@@ -132,8 +132,18 @@ nmTest({
         )
       )))
       expect_equal(.fit$covMethod, "linFim", label = .m)
-      # each component is linearized at its own posterior; msaem has one eta
-      expect_length(.fit$env$saem$mpostPhiMix, if (.m == "parallel") 2L else 0L)
+      # each component is linearized at its own posterior
+      .mp <- .fit$env$saem$mpostPhiMix
+      expect_length(.mp, 2L)
+      if (.m == "msaem") {
+        # msaem weights its one trajectory's draws by their responsibilities
+        # (#2286): the components' means average back to the posterior mean
+        .w <- attr(.mp, "w")
+        .i1 <- attr(.fit$env$saem, "saem.cfg")$i1 + 1L
+        .avg <- .mp[[1]][, .i1] * .w[, 1] + .mp[[2]][, .i1] * .w[, 2]
+        expect_equal(.avg, .fit$env$saem$mpost_phi[, .i1], tolerance = 1e-8)
+        expect_equal(rowSums(.w), rep(1, nrow(.w)), tolerance = 1e-8)
+      }
       # each subject linearized under its own component: close to the FIM SEs
       expect_equal(unname(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"]), c(0.057, 0.049), tolerance = 0.1, label = .m)
     }
@@ -269,7 +279,7 @@ nmTest({
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
     # with the weights standing in for the labels: parallel 0.151/0.149,
     # msaem 0.352/0.881
-    .ref <- list(parallel = c(0.232, 0.276), msaem = c(0.420, 1.056))
+    .ref <- list(parallel = c(0.232, 0.276), msaem = c(0.430, 1.059))
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -364,7 +374,7 @@ nmTest({
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
     # the independent probability block (NONMEM 7.51) gave p1 0.194/0.079
-    .ref <- list(parallel = c(0.232, 0.276, 0.201), msaem = c(0.420, 1.056, 0.0885))
+    .ref <- list(parallel = c(0.232, 0.276, 0.201), msaem = c(0.430, 1.059, 0.0903))
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -493,6 +503,6 @@ nmTest({
     expect_equal(.fit$covMethod, "linFim")
     expect_true(all(.fit$cov[c("tcl1", "tcl2"), c("add.sd", "om.eta.cl")] != 0))
     # the theta block alone gave add.sd 0.0479
-    expect_equal(unname(.fit$parFixedDf["add.sd", "SE"]), 0.0533, tolerance = 0.03)
+    expect_equal(unname(.fit$parFixedDf["add.sd", "SE"]), 0.0580, tolerance = 0.03)
   })
 })
