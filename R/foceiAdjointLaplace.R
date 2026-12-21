@@ -62,6 +62,13 @@ NULL
           "censored observations (CENS / LIMIT) of a non-Gaussian or transformed endpoint are not covered"
         }
       }
+    },
+    # the sweep Hessian (in place of `censoring`): the censored normal or t density of the transformed (f, r), as the
+    # forward gradient's kernel scores it; a row of an endpoint with no censored form stays uncensored
+    censSweep = function(x) {
+      if (isTRUE(x$facts$cens) && !.foceiLapCensOk(x$ui)) {
+        "censored observations (CENS / LIMIT) need a Gaussian or t endpoint (one df)"
+      }
     }
   ),
   text = list(
@@ -79,6 +86,11 @@ NULL
     }
   )
 )
+
+#' The checks of the Laplace decline table the sweep Hessian's model leaves out: it is evaluated at the objective's
+#' modes (polished or not), serves trust's analytic Hessian itself, and covers censoring by `censSweep`
+#' @noRd
+.foceiLapSweepSkip <- c("trustHessian", "etaPolish", "censoring")
 
 #' First reason of one stage of the Laplace decline table
 #' @param stage `"control"` or `"text"`
@@ -333,6 +345,7 @@ NULL
     rx_lkap_ = .toRx(.conK(.pred))
   )
   .cSe <- NULL
+  .cAux <- NULL
   if (isTRUE(split$facts$cens)) {
     # censored observations: the prediction, the variance, their eta derivatives and their W-contractions (the
     # censored density's arguments) are outputs too
@@ -350,6 +363,14 @@ NULL
       list(rx_ckf_ = .conK(.pf), rx_ckr_ = .conK(.rr))
     )
     .outs <- c(.outs, vapply(.cSe, .toRx, ""))
+    # the sweep of a transformed or t endpoint: each row's transform and df (values, not moving with a direction)
+    if (sweep && .foceiLapCensAux(ui)) {
+      .ex <- .foceiLapCensAuxExprs(ui, .s, c(.st, .eta, split$adjTheta, .foceiLapEstThetas(ui)))
+      if (is.null(.ex)) {
+        return(.foceiAnalyticNote("a censored endpoint's transform or t df that moves with a parameter is not covered"))
+      }
+      .cAux <- vapply(.ex, .toRx, "")
+    }
   }
   if (sweep) {
     return(.foceiLapSweepModel(
@@ -363,7 +384,8 @@ NULL
       .wNames,
       .sgSe,
       .icSe,
-      .cSe
+      .cSe,
+      .cAux
     ))
   }
   .adj <- .foceiAdjointBody(
@@ -451,9 +473,12 @@ NULL
 #' @param outs named outputs (L, a_k, kappa)
 #' @param wNames the weight parameters
 #' @param sgSe,icSe sigma's equations and initial values by state (symengine)
+#' @param cSe the censored density's arguments (symengine), or `NULL`
+#' @param cAux the rows' endpoint code, transform and t df (`.foceiLapCensAuxExprs()`, as rxode2 text), or `NULL`
+#'   when every endpoint is an untransformed Gaussian
 #' @return the model list, or `NULL` with the reason in `.foceiAnalyticWhy$detail`
 #' @noRd
-.foceiLapSweepModel <- function(ui, s, split, key, eLines, icL, outs, wNames, sgSe, icSe, cSe = NULL) {
+.foceiLapSweepModel <- function(ui, s, split, key, eLines, icL, outs, wNames, sgSe, icSe, cSe = NULL, cAux = NULL) {
   .st <- rxode2::rxStateOde(s)
   .eta <- split$dirs
   .dirs <- c(.eta, split$adjTheta)
@@ -529,6 +554,9 @@ NULL
       seq_along(.ctN)
     ]
   )
+  if (length(cAux)) {
+    .csL <- c(.csL, paste0(names(cAux), "=", cAux))
+  }
   # this model sizes the solve pool when it has the most states: the pool's output row must hold the widest model's
   .pad <- max(0L, nlmixr2global$foceiPoolNlhs - length(outs) - length(.csL))
   .csL <- c(.csL, sprintf("rx_pad_%d_=0", seq_len(.pad)))
@@ -569,7 +597,12 @@ NULL
     return(.foceiAnalyticNote("the weight parameters of the contracted model are not its last parameters"))
   }
   .at <- function(.n) .mv$lhs[match(.n[1L], .mv$lhs) - 1L + seq_along(.n)]
-  if (length(cSe) && !(identical(.at(names(cSe)), names(cSe)) && identical(.at(.ctN), .ctN))) {
+  if (
+    length(cSe) &&
+      !(identical(.at(names(cSe)), names(cSe)) &&
+        identical(.at(.ctN), .ctN) &&
+        (!length(cAux) || identical(.at(names(cAux)), names(cAux))))
+  ) {
     return(.foceiAnalyticNote("the censoring outputs of the sweep model are not in order"))
   }
   .P0 <- expand.grid(i = .eta, j = .eta, stringsAsFactors = FALSE)[0L, , drop = FALSE]
@@ -591,6 +624,7 @@ NULL
       kap = match("rx_lkap_", .mv$lhs) - 1L,
       cens = if (length(cSe)) match("rx_cf_", .mv$lhs) - 1L else -1L,
       ct = if (length(cSe)) match(.ctN[1L], .mv$lhs) - 1L else -1L,
+      aux = if (length(cAux)) match(names(cAux)[1L], .mv$lhs) - 1L else -1L,
       type = split$type,
       src = split$src,
       scale = ifelse(split$type == 2L, match(sprintf("rx_cs_%d_", seq_along(split$type)), .mv$lhs), 0L) - 1L
@@ -696,6 +730,7 @@ attr(rxUiGet.foceiOuterSweep, "rstudio") <- emptyenv()
       lsKap = .am$lap$kap,
       lsCens = .am$lap$cens,
       lsCt = .am$lap$ct,
+      lsAux = if (is.null(.am$lap$aux)) -1L else .am$lap$aux,
       lsType = .am$lap$type,
       lsSrc = .am$lap$src,
       lsScale = .am$lap$scale
@@ -721,4 +756,14 @@ attr(rxUiGet.foceiOuterSweep, "rstudio") <- emptyenv()
     return(NULL)
   }
   c(.hs, list(hsCols = .cols, hsSigCol = as.integer(.sig)))
+}
+
+#' The symbols of the estimated thetas (`THETA_<n>_`): a censored endpoint's transform or df that reads one moves
+#' @param ui model UI
+#' @return character
+#' @noRd
+.foceiLapEstThetas <- function(ui) {
+  .ie <- ui$iniDf
+  .n <- .ie$ntheta[!is.na(.ie$ntheta) & !.ie$fix]
+  sprintf("THETA_%d_", .n)
 }

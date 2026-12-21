@@ -9706,8 +9706,9 @@ struct FoceiGradPooledSetup : OuterCols {
   OuterCols lsCols;
   int lsKap = -1;
   // a censored fit (-1: none): lsCens the lhs column of f (the outputs q + 2 .. 3 q + 5, as lapCens), lsCt the
-  // column of those outputs' tangents (output major, direction minor)
-  int lsCens = -1, lsCt = -1;
+  // column of those outputs' tangents (output major, direction minor), lsAux the first of the rows' endpoint code,
+  // lambda, low, high and t df (-1: every endpoint is an untransformed Gaussian)
+  int lsCens = -1, lsCt = -1, lsAux = -1;
   std::vector<int> lsType, lsSrc, lsScale;
   int lapKap = -1, lapCens = -1;
 
@@ -9953,25 +9954,33 @@ static void lapChainFill(const double *lhs, const OuterCols &C, int ko, arma::cu
 // log-density (likInner0's focei_tCensLl).  False leaves the row uncensored, as likInner0 scores it:
 // a distribution without a censored form, a t endpoint without its df, a prediction outside the
 // transform's domain.
-static bool lapCensAuxPartials(const double *lhs, const LapMap &m, double cens, double dv, double lim,
-                               double f, double r, double *cg) {
-  if (m.censAux.size() != 5) return false;
-  const int yj = (int)lhs[m.censAux[0]];
-  const double lam = lhs[m.censAux[1]], lo = lhs[m.censAux[2]], hi = lhs[m.censAux[3]];
+// aux = (endpoint code, lambda, low, high, t df); order 3 (cg[0..8]) or 4 (cg[0..13])
+static bool censAuxPartials(const double *aux, double cens, double dv, double lim, double f, double r,
+                            int order, double *cg) {
+  const int yj = (int)aux[0];
+  const double lam = aux[1], lo = aux[2], hi = aux[3];
   int yj0 = yj, dist = 0, trans = 0;
   _splitYj(&yj0, &dist, &trans);
   double nu = 0.0;
   if (dist == rxDistributionT || dist == rxDistributionCauchy) {
-    nu = lhs[m.censAux[4]];
+    nu = aux[4];
     if (!R_FINITE(nu) || nu <= 0.0) return false;
   } else if (dist != rxDistributionNorm && dist != rxDistributionDnorm) {
     return false;
   }
-  double tb[4];
-  if (!censTbs3(f, lam, trans, lo, hi, tb) || !R_FINITE(tb[0])) return false;
+  double tb[5];
+  if (!censTbs4(f, lam, trans, lo, hi, tb) || !R_FINITE(tb[0])) return false;
   const double dvT = _powerD(dv, lam, yj, lo, hi);
   const double limT = R_FINITE(lim) ? _powerD(lim, lam, yj, lo, hi) : lim;
-  return censTaylorPartials(cens, dvT, limT, tb, r, nu, cg);
+  return order == 4 ? censTaylorPartials4(cens, dvT, limT, tb, r, nu, cg) :
+    censTaylorPartials(cens, dvT, limT, tb, r, nu, cg);
+}
+static bool lapCensAuxPartials(const double *lhs, const LapMap &m, double cens, double dv, double lim,
+                               double f, double r, double *cg) {
+  if (m.censAux.size() != 5) return false;
+  double aux[5];
+  for (int k = 0; k < 5; ++k) aux[k] = lhs[m.censAux[k]];
+  return censAuxPartials(aux, cens, dv, lim, f, r, 3, cg);
 }
 
 // A censored (M2/M3/M4) row of an ll() outer model: its log-density is the censored normal (or t)
@@ -10047,6 +10056,16 @@ NumericVector foceiLapCensPartials(double cens, double dv, double lim, double f,
   return out;
 }
 
+// The sweep Hessian's censored partials (orders 1 to 4) for a row with endpoint code yj (tests)
+// [[Rcpp::export]]
+NumericVector foceiLapCensPartials4(double cens, double dv, double lim, double f, double r, double yj,
+                                    double lambda, double low, double hi, double nu) {
+  NumericVector out(14);
+  const double aux[5] = {yj, lambda, low, hi, nu};
+  if (!censAuxPartials(aux, cens, dv, lim, f, r, 4, out.begin())) std::fill(out.begin(), out.end(), NA_REAL);
+  return out;
+}
+
 // [[Rcpp::export]]
 List foceiLapChain(const arma::mat &M, List lap, IntegerVector iiF, IntegerVector jjF, int nd,
                    IntegerVector i3, IntegerVector j3, IntegerVector k3) {
@@ -10102,6 +10121,7 @@ static void loadGradPooledSetupLs(List st, FoceiGradPooledSetup &G) {
   G.lsKap = as<int>(st["lsKap"]);
   G.lsType = _ivFrom(st["lsType"]); G.lsSrc = _ivFrom(st["lsSrc"]); G.lsScale = _ivFrom(st["lsScale"]);
   if (st.containsElementNamed("lsCens")) { G.lsCens = as<int>(st["lsCens"]); G.lsCt = as<int>(st["lsCt"]); }
+  if (st.containsElementNamed("lsAux")) G.lsAux = as<int>(st["lsAux"]);
   G.lsOn = G.lsKap >= 0 && (int)G.lsType.size() == G.nth && G.hsDim[3] == 0 &&
     G.hsDim[2] == (G.lsCens >= 0 && G.lsCt >= 0 ? 3 * G.neta + 6 : G.neta + 2);
 }
@@ -34530,6 +34550,8 @@ static bool lsReadBack(int cSub, int nobs, int ng, int nDir, const LsCtx &X, arm
     kap[ko] = l[G.lsKap];
     for (int c = 0; c < ng; ++c) cz(c, ko) = l[G.lsCens + c];
     for (int c = 0; c < ng * nDir; ++c) cz(ng + c, ko) = l[G.lsCt + c];
+    if (ng > 0 && G.lsAux >= 0)
+      for (int c = 0; c < 5; ++c) cz(ng * (1 + nDir) + c, ko) = l[G.lsAux + c];
     if (ko == 0)
       for (size_t p = 0; p < G.lsScale.size(); ++p) if (G.lsType[p] == 2) cs[p] = l[G.lsScale[p]];
   };
@@ -34557,6 +34579,16 @@ static bool lsNextObsCens(rx_solving_options_ind *ind, int &q, int &kk, int &cen
   if (hasRxLimit(rx) && !ISNA(getIndLimit(ind, kk))) lim = getIndLimit(ind, kk);
   return true;
 }
+// A censored row's partials D (orders 1 to 4) in (f, r): the censored normal density, or with the rows' endpoint
+// code (aux) the censored normal or t density of the transformed prediction, observation and limit (as
+// lapCensFill).  False: the row is scored uncensored (an endpoint with no censored form, as likInner0 does).
+static bool lsCensPartials(const FoceiGradPooledSetup &G, const double *aux, double cens, double dv, double lim,
+                           double f, double r, double *D) {
+  if (G.lsAux >= 0) return censAuxPartials(aux, cens, dv, lim, f, r, 4, D);
+  censNormalPartials(cens, dv, lim, f, r, 3, D);
+  censNormalPartials4(cens, dv, lim, f, r, D + 9);
+  return true;
+}
 // The seeds of every observation of a subject (a censored one's output-space part goes to T); false: refused
 static bool lsSeedObs(int cSub, int nobs, int ng, int nDir, int nOut, const arma::mat &cz,
                       const std::vector<char> &flat, const LsCtx &X, double *outSeed, arma::cube &T) {
@@ -34570,9 +34602,9 @@ static bool lsSeedObs(int cSub, int nobs, int ng, int nDir, int nOut, const arma
     double lim = R_NegInf, D[14] = {};
     if (ng > 0 && !lsNextObsCens(ind, q, kk, cens, lim)) return false;
     if ((size_t)oo < flat.size() && flat[(size_t)oo]) continue;
-    if (ng > 0 && (cens != 0 || R_FINITE(lim)) && R_FINITE(cz(1, oo)) && cz(1, oo) > 0.0) {
-      censNormalPartials(cens, getIndDv(ind, kk), lim, cz(0, oo), cz(1, oo), 3, D);
-      censNormalPartials4(cens, getIndDv(ind, kk), lim, cz(0, oo), cz(1, oo), D + 9);
+    if (ng > 0 && (cens != 0 || R_FINITE(lim)) && R_FINITE(cz(1, oo)) && cz(1, oo) > 0.0 &&
+        lsCensPartials(*X.G, cz.colptr(oo) + (size_t)ng * (1 + nDir), cens, getIndDv(ind, kk), lim, cz(0, oo),
+                       cz(1, oo), D)) {
       for (int l = 0; l < ne; ++l) E.a(oo, l) = -(D[0] * cz(2 + l, oo) + D[1] * cz(2 + ne + l, oo));
       isCens[(size_t)oo] = 1;
       // (gt: output major, direction minor in the lhs)
@@ -34594,7 +34626,8 @@ static int lsCb0Seed(int cSub, int nobs, double *outSeed, int *pairSet, const Ls
   if (lapPenalized(cSub)) return -1;
   arma::vec kap(nobs, arma::fill::zeros);
   const int ng = G.lsCens >= 0 ? 2 * ne + 4 : 0;
-  arma::mat cz(ng * (1 + nDir), nobs, arma::fill::zeros);   // per observation: g, then its tangents
+  // per observation: g, then its tangents, then the endpoint code of a transformed or t fit
+  arma::mat cz(ng * (1 + nDir) + (ng > 0 && G.lsAux >= 0 ? 5 : 0), nobs, arma::fill::zeros);
   arma::cube &T = (*X.T)[(size_t)cSub];
   T.zeros(nDir, nDir, K);
   if (!lsReadBack(cSub, nobs, ng, nDir, X, kap, cz)) return -1;
