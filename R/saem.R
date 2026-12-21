@@ -1517,7 +1517,7 @@
   if (is.null(.cm) || inherits(.cm, "try-error")) {
     return(NULL)
   }
-  .tn <- .ui$saemParamsToEstimate[!.ui$saemFixed]
+  .tn <- c(.ui$saemParamsToEstimate[!.ui$saemFixed], attr(.cm, "mixProbNames"))
   if (!identical(dim(.cm), c(length(.tn), length(.tn)))) {
     return(NULL)
   }
@@ -1890,6 +1890,8 @@
   }
   # .covm may have NA rows/columns for ill-identified parameters; validate only
   # the well-identified submatrix (.nlmixr2RobustCov()).
+  # a mixture's free probabilities come after the thetas
+  tn <- c(tn, attr(.covm, "mixProbNames"))
   .rep <- if (identical(dim(.covm), rep(length(tn), 2L))) .saemCovRepair(.covm, partial = TRUE) else NULL
   .g <- if (!is.null(.rep)) .saemCovGuard(.rep$mat) else NULL
   if (!isTRUE(.g$ok)) {
@@ -1957,8 +1959,13 @@
   .ui <- env$ui
   .idf <- .ui$iniDf
   .ini <- paste(.idf$name[is.na(.idf$err) & !is.na(.idf$ntheta) & !.idf$fix])
-  .ini <- .ini[!(.ini %in% .ui$mixProbs) & .ini %in% rownames(r$cov)]
+  # a mixing probability is kept when the covariance estimated it jointly
+  .ini <- .ini[.ini %in% rownames(r$cov)]
   env$cov <- r$cov[.ini, .ini, drop = FALSE] # structural-theta block
+  if (any(.ini %in% .ui$mixProbs)) {
+    # saem's probabilities are on the reported scale already
+    env$.mixCovPreRotated <- TRUE
+  }
   env$covMethod <- r$label
   # covFull: assemble the full theta + residual + Omega block-diagonal cov
   # (calc.COV attaches the variance block as "varCov").  The shared output
