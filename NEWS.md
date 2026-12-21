@@ -422,6 +422,10 @@
 - The `est = "saem"` Fisher information (`covMethod = "fim"`) of a `mix()` model
   now scores the mixing probabilities with the thetas, so `p1` is no longer
   treated as known (#2286).
+- The `est = "saem"` linearized FIM (`covMethod = "linFim"`) of a `mix()` model
+  now inverts its theta and variance (Omega and residual) blocks together, with
+  the label variance in both, so their SEs are no longer conditional on each
+  other (#2286).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
