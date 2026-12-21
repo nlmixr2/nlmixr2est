@@ -295,6 +295,9 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- `est = "saem"` gave wrong residual estimates for a model with more than one endpoint and a combined, power
+  or transform-estimating residual error (such as `add() + prop()`) on any of them: each endpoint was fitted
+  to a mix of its own and other endpoints' observations (#2341).
 - `est = "saem"` with `mixSampleMethod = "msaem"` no longer stops with `Mat::elem(): index out of bounds` for a
   `mix()` model with a combined, power or transform-estimating residual error (such as `add() + prop()`); each
   component's predictions are now weighted by the subject's membership probability (#2341).

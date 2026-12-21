@@ -5622,11 +5622,9 @@ public:
           break;
         case rmAddProp:
           {
-            uvec idx;
-            idx = find(ix_endpnt==b);
             vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
+            buildFsbYsb(b, fsM, wsM, fsb, ysb, wsb);
 
             // yptr = ysb.memptr();
             // fptr = fsb.memptr();
@@ -5695,11 +5693,9 @@ public:
           break;
         case rmAddPow:
           { // add + pow
-            uvec idx;
-            idx = find(ix_endpnt==b);
             vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
+            buildFsbYsb(b, fsM, wsM, fsb, ysb, wsb);
 
             // yptr = ysb.memptr();
             // fptr = fsb.memptr();
@@ -5777,11 +5773,9 @@ public:
           break;
         case rmPow:
           { // power
-            uvec idx;
-            idx = find(ix_endpnt==b);
             vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
+            buildFsbYsb(b, fsM, wsM, fsb, ysb, wsb);
 
             //len = ysb.n_elem;                                        //CHK: needed by nelder
             vec xmin(2);
@@ -5842,11 +5836,9 @@ public:
           break;
         case rmAddLam:
           { // additive + lambda
-            uvec idx;
-            idx = find(ix_endpnt==b);
             vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
+            buildFsbYsb(b, fsM, wsM, fsb, ysb, wsb);
 
             //len = ysb.n_elem;                                        //CHK: needed by nelder
             vec xmin(2);
@@ -5908,11 +5900,9 @@ public:
           break;
         case rmPropLam:
           { // prop + lambda
-            uvec idx;
-            idx = find(ix_endpnt==b);
             vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
+            buildFsbYsb(b, fsM, wsM, fsb, ysb, wsb);
 
             //len = ysb.n_elem;                                        //CHK: needed by nelder
             vec xmin(2);
@@ -5974,11 +5964,9 @@ public:
           break;
         case rmPowLam:
           { // pow + lambda
-            uvec idx;
-            idx = find(ix_endpnt==b);
             vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
+            buildFsbYsb(b, fsM, wsM, fsb, ysb, wsb);
 
             //len = ysb.n_elem;                                        //CHK: needed by nelder
             vec xmin(3);
@@ -6053,11 +6041,9 @@ public:
           break;
         case rmAddPropLam:
           { // add + prop + lambda
-            uvec idx;
-            idx = find(ix_endpnt==b);
             vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
+            buildFsbYsb(b, fsM, wsM, fsb, ysb, wsb);
 
             //len = ysb.n_elem;                                        //CHK: needed by nelder
             vec xmin(3);
@@ -6132,11 +6118,9 @@ public:
           break;
         case rmAddPowLam:
           { // add + pow + lambda
-            uvec idx;
-            idx = find(ix_endpnt==b);
             vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
+            buildFsbYsb(b, fsM, wsM, fsb, ysb, wsb);
 
             //len = ysb.n_elem;                                        //CHK: needed by nelder
             vec xmin(4);
@@ -6971,9 +6955,12 @@ private:
   // replicated to match) for a single endpoint b, used by the residual
   // parameter estimation switch cases.  wsM, when filled, gives the row
   // weights (wsb, _saemWptr); zero-weight rows are dropped.
-  void buildFsbYsb(const uvec &idx, const vec &fsM, const vec &wsM,
+  void buildFsbYsb(int b, const vec &fsM, const vec &wsM,
                    vec &fsb, vec &ysb, vec &wsb) const {
-    int nb_b = (int)idx.n_elem;
+    // ys and each fsM block are sorted by endpoint, so b's rows are contiguous
+    int nb_b = (int)(y_offset(b+1) - y_offset(b));
+    uvec idx((arma::uword)nb_b);
+    for (int i = 0; i < nb_b; i++) idx(i) = (arma::uword)(y_offset(b) + i);
     int nBlock = (int)(fsM.n_elem / ntotal);
     uvec fsb_idx((arma::uword)(nBlock * nb_b));
     for (int k = 0; k < nBlock; k++) {
