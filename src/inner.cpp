@@ -34057,6 +34057,20 @@ static void hsCorrection(arma::mat &T, const arma::vec &sc, const arma::mat &Q, 
     T(s, t) = v;
   }
 }
+// dG/de for the curvature term of hsCurvAdd: the seeded sum's first derivative along direction m
+static double hsCurvDg(const VaeOuterE &e, const arma::vec *gam, const arma::vec *del, const arma::mat *al,
+                       const arma::mat *be, int m, int ne, bool useR) {
+  double dg = 0.0;
+  for (int o = 0; o < e.nobs; ++o) {
+    if (gam != nullptr) dg += (*gam)[o] * e.a(o, m);
+    if (del != nullptr && useR) dg += (*del)[o] * e.aR(o, m);
+    for (int l = 0; l < ne; ++l) {
+      if (al != nullptr) dg += (*al)(o, l) * e.A(o, l, m);
+      if (be != nullptr && useR) dg += (*be)(o, l) * e.AR(o, l, m);
+    }
+  }
+  return dg;
+}
 // A theta-dependent covariate scale: d2/ds dt of the seeded sum gains (dc_s/dtheta_t) dG/de, G the seeded sum and e
 // the eta that s scales, which the sweep's scaled directions lack.  dG/de reads the solve's arrays (the seeds that
 // are absent are zero).
@@ -34070,17 +34084,7 @@ static bool hsCurvAdd(arma::mat &T, const FoceiGradPooledSetup &g, const VaeOute
   for (size_t q = 0; q + 2 < g.hsCurv.size(); q += 3) {
     const int s = g.hsCurv[q], t = g.hsCurv[q + 1], k = g.hsCurv[q + 2];
     if (k < 0 || k >= (int)e.cs.n_elem || s >= (int)T.n_rows || t >= (int)T.n_rows) return false;
-    const int m = hsOwnDir(g, s);
-    double dg = 0.0;
-    for (int o = 0; o < nobs; ++o) {
-      if (gam != nullptr) dg += (*gam)[o] * e.a(o, m);
-      if (del != nullptr && useR) dg += (*del)[o] * e.aR(o, m);
-      for (int l = 0; l < ne; ++l) {
-        if (al != nullptr) dg += (*al)(o, l) * e.A(o, l, m);
-        if (be != nullptr && useR) dg += (*be)(o, l) * e.AR(o, l, m);
-      }
-    }
-    const double v = e.cs[k] * dg;
+    const double v = e.cs[k] * hsCurvDg(e, gam, del, al, be, hsOwnDir(g, s), ne, useR);
     T(s, t) += v;
     if (s != t) T(t, s) += v;
   }
