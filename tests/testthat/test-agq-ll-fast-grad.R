@@ -17,14 +17,14 @@ nmTest({
       ll(cp) ~ -0.5 * (DV - cp)^2 / add.sd^2 - log(add.sd) - 0.5 * log(2 * pi)
     })
   }
-  .ctl <- function(...) {
+  .ctl <- function(..., sigdig = 7) {
     agqControl(
       maxOuterIterations = 0L,
       maxInnerIterations = 500L,
       covMethod = "",
       calcTables = FALSE,
       print = 0L,
-      sigdig = 7,
+      sigdig = sigdig,
       ...
     )
   }
@@ -38,6 +38,7 @@ nmTest({
       .g <- .foceiGradDirect(.f)
       expect_false(is.null(.g))
       expect_false(any(grepl("analytic outer gradient declined", .f$runInfo, fixed = TRUE)))
+      expect_gt(attr(nlmixr2ObjGrad(.f), "nAnalyticGradDirect"), 0)
       if (.n == 1L) {
         .g1 <- .g
         next
@@ -65,6 +66,79 @@ nmTest({
       expect_equal(unname(.g[names(.base)]), unname(.fd[names(.base)]), tolerance = 0.01)
       expect_equal(unname(.g[c("om.chol.1", "om.chol.2")]), unname(.fd[names(.om)]), tolerance = 0.01)
     }
+  })
+
+  test_that("ll() AGQ with an active agqLow/agqHi clamp matches central differences", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .fitAt <- function(...) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        .agqLlOneCmt,
+        nlmixr2data::theo_sd,
+        "agq",
+        .ctl(
+          nAGQ = 3L,
+          fast = TRUE,
+          sigdig = 8L,
+          rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10),
+          ...
+        )
+      )))
+    }
+    .objf0 <- .fitAt()$objf
+    # the node log-weights lie around -10 to -15 here: each bound clamps some of them
+    for (.args in list(list(agqLow = -15), list(agqHi = -12), list(agqLow = -14, agqHi = -11))) {
+      .f <- do.call(.fitAt, .args)
+      expect_gt(abs(.f$objf - .objf0), 0.1)
+      .g <- nlmixr2ObjGrad(.f)
+      expect_gt(attr(.g, "nAnalyticGradDirect"), 0)
+      .th <- .f$theta
+      .om <- .f$omega
+      .ofv <- function(theta = .th, omega = .om) nlmixr2ObjGrad(.f, theta = theta, omega = omega)$objective
+      .fd <- c(
+        vapply(
+          names(.th),
+          function(nm) {
+            h <- 1e-4 * max(abs(.th[[nm]]), 1)
+            .p <- .th
+            .p[nm] <- .p[nm] + h
+            .m <- .th
+            .m[nm] <- .m[nm] - h
+            (.ofv(theta = .p) - .ofv(theta = .m)) / (2 * h)
+          },
+          numeric(1)
+        ),
+        vapply(
+          seq_len(nrow(.om)),
+          function(i) {
+            .p <- .om
+            .p[i, i] <- .p[i, i] + 1e-4
+            .m <- .om
+            .m[i, i] <- .m[i, i] - 1e-4
+            (.ofv(omega = .p) - .ofv(omega = .m)) / 2e-4
+          },
+          numeric(1)
+        )
+      )
+      expect_equal(unname(.g$gradient), unname(.fd), tolerance = 1e-5)
+    }
+  })
+
+  test_that("ll() AGQ off the EBE grid or with censoring is downgraded to fast = FALSE", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .ui <- rxode2::.copyUi(rxode2::rxode2(.agqLlOneCmt))
+    for (.c in list(agqControl(nAGQ = 2L, agqCenter = "start"), agqControl(nAGQ = 2L, cholSEOpt = TRUE))) {
+      assign("control", .c, envir = .ui)
+      expect_false(.foceiLLGradInScope(.ui, "focei"))
+    }
+    assign("control", agqControl(nAGQ = 2L), envir = .ui)
+    expect_true(.foceiLLGradInScope(.ui, "focei"))
+    .d <- nlmixr2data::theo_sd
+    .d$CENS <- 0L
+    .d$CENS[.d$EVID == 0 & .d$DV < 1] <- 1L
+    .f <- suppressMessages(suppressWarnings(nlmixr2(.agqLlOneCmt, .d, "agq", .ctl(nAGQ = 2L, fast = TRUE))))
+    expect_false(isTRUE(.f$control$fast))
   })
 
   test_that("ll() AGQ: fast=TRUE and fast=FALSE give the same objective at the same point", {

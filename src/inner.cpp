@@ -23323,7 +23323,10 @@ static bool llAgqSubject(LlGradCtx &c, int i, const arma::mat &qx, const arma::m
                          const arma::mat &Ginv, const std::vector< std::vector<VaeOuterE> > &Ek) {
   const int neta = c.neta, np = c.nth + c.nom, nn = (int)qx.n_rows;
   const arma::vec ehat = c.ebes.row(i).t();
-  const double l0 = arma::accu(c.Es[(size_t)i].f) - 0.5 * arma::as_scalar(ehat.t() * c.Oi * ehat);
+  // likInner0 drops log(2 pi)/2 from each uncensored non-normal row (adjLik); the clamp sees it
+  const focei_ind &fi = inds_focei[i];
+  const double cAdj = op_focei.adjLik ? (fi.nNonNormal - fi.nCensLl) * M_LN_SQRT_2PI : 0.0;
+  const double l0 = arma::accu(c.Es[(size_t)i].f) - 0.5 * arma::as_scalar(ehat.t() * c.Oi * ehat) + cAdj;
   std::vector<arma::mat> dGinv((size_t)np);
   for (int p = 0; p < np; ++p) {
     const arma::mat &dH = c.dHA[(size_t)p][(size_t)i];
@@ -23339,7 +23342,7 @@ static bool llAgqSubject(LlGradCtx &c, int i, const arma::mat &qx, const arma::m
     const arma::vec x = qx.row(k).t();
     const arma::vec etaCur = ehat + M_SQRT2 * Ginv * x;
     const VaeOuterE &En = Ek[(size_t)k][(size_t)i];
-    const double lk = arma::accu(En.f) - 0.5 * arma::as_scalar(etaCur.t() * c.Oi * etaCur);
+    const double lk = arma::accu(En.f) - 0.5 * arma::as_scalar(etaCur.t() * c.Oi * etaCur) + cAdj;
     double lw = 0.0, xx = 0.0;
     for (int j = 0; j < neta; ++j) { lw += std::log(qw(k, j)); xx += x[j] * x[j]; }
     const double lc = std::min(std::max(lw + xx + lk, op_focei.aqLow), op_focei.aqHi);
@@ -23383,6 +23386,11 @@ static bool llGradAgq(LlGradCtx &c) {
   if (!llAgqGinv(c, GinvL)) return false;
   std::vector<int> nobsAll((size_t)c.nsub);
   for (int i = 0; i < c.nsub; ++i) nobsAll[(size_t)i] = c.Es[(size_t)i].nobs;
+  // a finite clamp compares the objective's node value, whose constant is known only when
+  // every row is a non-normal one (a normal row's log(2 pi) is scored differently)
+  if (R_finite(op_focei.aqLow) || R_finite(op_focei.aqHi))
+    for (int i = 0; i < c.nsub; ++i)
+      if (!c.pen[(size_t)i] && inds_focei[i].nNonNormal != nobsAll[(size_t)i]) return declineHere(127);
   std::vector< std::vector<VaeOuterE> > Ek;
   if (!agqNodeSolves(c.G, c.thVals, c.ebes, GinvL, nobsAll, qx, c.nsub, c.neta, c.cores, c.op,
                      &c.pen, Ek)) return false;

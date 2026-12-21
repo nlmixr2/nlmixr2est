@@ -7476,17 +7476,17 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # machinery.  But rx_pred_ IS the per-observation log-density, so the analytic outer
     # gradient differentiates it directly (gradPooledCoreLL, exact inner Hessian +
     # fd2 dH/dtheta) -- keep fast=TRUE for models in that scope.  Only downgrade the
-    # out-of-scope cases (censoring, nAGQ>1, IOV), where the augmented `..outer` model
+    # out-of-scope cases (censoring, IOV, an AGQ grid off the EBE), where the augmented `..outer` model
     # cannot supply the gradient and the fit uses finite
     # differences.  (linCmt() models are downgraded below.)
     # Censored data only stays fast when every endpoint is an untransformed Gaussian
     # (.foceiLapCensOk): the outer model then carries the prediction and variance of a
-    # censored row (#1902).  `.foceiLLGradInScope()` only sees the model, so the data
-    # is checked here.
+    # censored row (#1902), and the AGQ nodes have no censored form.
+    # `.foceiLLGradInScope()` only sees the model, so the data is checked here.
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
-          (.nlmixrDataHasCens(env$data) && !.foceiLapCensOk(.ui)))
+          (.nlmixrDataHasCens(env$data) && (!.foceiLapCensOk(.ui) || isTRUE(.control$nAGQ > 1L))))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
       # an old rxode2 / rxode2lincmt is one way out of scope; say so here, the linCmt() branch below is not reached

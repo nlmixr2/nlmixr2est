@@ -866,8 +866,9 @@
 #' is the per-observation log-density and the gradient is assembled by
 #' the log-density core (differentiating it directly) rather than
 #' the Gaussian (f,R) path.  Scope: at least one non-Gaussian endpoint, no
-#' linCmt/bounded transform/FO/un-rewritten IOV, at least one eta.  (Censoring is
-#' handled by falling back to the finite-difference gradient.)
+#' linCmt/bounded transform/FO/un-rewritten IOV, at least one eta, and with nAGQ > 1 a
+#' grid centred on each EBE by chol().  (Censoring is handled by falling back to the
+#' finite-difference gradient.)
 #'
 #' `caller` reaches the bounded-transform gate, which focei must fail and the VAE
 #' need not (see `.analyticGradAllowsBoundedTr`), and the IOV gate
@@ -919,6 +920,14 @@
         return(FALSE)
       }
       if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fo", FALSE)))) {
+        return(FALSE)
+      }
+      # AGQ differentiates the node grid chol(H)^-1 places around each EBE
+      if (
+        as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+          (!identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode") ||
+            isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE))))
+      ) {
         return(FALSE)
       }
       if (!.analyticGradAllowsIov(ui, caller)) {
