@@ -51,7 +51,15 @@ NULL
     ss2 = function(x) {
       if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
     },
-    censoring = function(x) if (isTRUE(x$facts$cens)) .foceiLapAdjCensWhy(x$ui)
+    censoring = function(x) {
+      if (isTRUE(x$facts$cens)) {
+        # the plain AGQ node model carries no censoring outputs
+        if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 1L)) > 1L) {
+          return("censored observations are not covered with nAGQ > 1")
+        }
+        .foceiLapAdjCensWhy(x$ui)
+      }
+    }
   ),
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
