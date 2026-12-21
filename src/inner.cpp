@@ -25838,16 +25838,19 @@ static arma::vec foceiMuFixedPointM(const std::vector<FoceiMuCondition> &cond) {
 template <typename Set>
 static bool muFdCentral(double *theta, const std::vector<FoceiMuCondition> &cond, double h, Set set,
                         double &df, arma::vec &dM) {
+  // a subject at the bad-solve penalty leaves the objective finite: its jump is no slope
   set(h);
   const double fp = foceiOfv0(theta);
+  const bool okP = foceiLik0NBad == 0;
   const arma::vec mp = foceiMuFixedPointM(cond);
   set(-h);
   const double fm = foceiOfv0(theta);
+  const bool okM = foceiLik0NBad == 0;
   const arma::vec mm = foceiMuFixedPointM(cond);
   set(0.0);
   df = (fp - fm) / (2.0 * h);
   dM = (mp - mm) / (2.0 * h);
-  return fp < 5e100 && fm < 5e100 && R_FINITE(df) && dM.is_finite();
+  return okP && okM && R_FINITE(df) && dM.is_finite();
 }
 // The finite-difference gradient holds b (the inner problem skips the M-step while calcGrad is set), so it is
 // f_p, while the objective is F(p) = f(p, b(p)).  Difference b and the fixed point M too and apply the analytic
@@ -25858,6 +25861,10 @@ static void numericGradMuProfile(double *theta, double *g) {
   if (!foceiOuterActive || _covStage >= 0 || _finalObfCalc) return;   // the outer search's gradient only
   const std::vector<FoceiMuCondition> cond = foceiMuConditions();
   if (cond.empty()) return;
+  // with a prior (or penalty) on a regressed theta the M-step solves another fixed point than M = 0
+  for (const FoceiMuCondition &c : cond) {
+    if (priorSpecReferencesTheta(c.th)) { op_focei.nMuProfileFdOff++; return; }
+  }
   const int np = (int)op_focei.npars, nb = (int)cond.size();
   ScopedRestore<int> calcGrad(op_focei.calcGrad);
   op_focei.calcGrad = 1;
@@ -25885,7 +25892,10 @@ static void numericGradMuProfile(double *theta, double *g) {
     return;
   }
   const arma::vec gb = db.t() * fb;
-  for (int c = 0; c < np; ++c) g[c] += gb[c];
+  for (int c = 0; c < np; ++c) {
+    g[c] += gb[c];
+    if (R_FINITE(op_focei.gradTrim)) g[c] = std::max(-op_focei.gradTrim, std::min(op_focei.gradTrim, g[c]));
+  }
   op_focei.nMuProfileFd++;
 }
 // The mu families' objective is F(p) = f(p, b(p)), with b the M-step's fixed point, so its gradient is the

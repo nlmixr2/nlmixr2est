@@ -23,7 +23,7 @@ nmTest({
       cp ~ add(add.sd) + prop(prop.sd)
     })
   }
-  .muFdFit <- function(fast, cycles = 200L) {
+  .muFdFit <- function(fast, cycles = 200L, model = .muFdModel) {
     .res <- new.env()
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       fn(par)
@@ -31,7 +31,7 @@ nmTest({
       list(x = par, convergence = 0L, message = "probe")
     }
     .res$fit <- suppressMessages(suppressWarnings(nlmixr2(
-      .muFdModel,
+      model,
       nlmixr2data::theo_sd,
       "mfoce",
       foceiControl(
@@ -74,6 +74,39 @@ nmTest({
     expect_gt(.fd$fit$env$nMuProfileFd, 0L)
     expect_equal(.fd$fit$env$nMuProfileFdOff, 0L)
     expect_length(.fd$g, 5L)
+  })
+
+  test_that("a prior on a regressed theta leaves the finite-difference gradient unprofiled (#2265)", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(exists("lotriPriorDists", envir = asNamespace("lotri"), inherits = FALSE))
+    # the M-step then solves the prior's fixed point, not sum x w eta-hat = 0
+    .prior <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wt.cl <- 0.1
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+        prop.sd <- 0.1
+        prior(tcl) ~ dnorm(1, 0.5)
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + wt.cl * log(WT / 70) + eta.cl)
+        v <- exp(tv + eta.v)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .fd <- .muFdFit(FALSE, model = .prior)
+    expect_equal(.fd$fit$env$nMuProfileFd, 0L)
+    expect_gt(.fd$fit$env$nMuProfileFdOff, 0L)
   })
 
   test_that("a single M-step cycle leaves the finite-difference gradient unprofiled (#2265)", {
