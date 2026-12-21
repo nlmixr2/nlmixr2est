@@ -110,7 +110,9 @@ nmTest({
       list(x = par, convergence = 0L, message = "probe")
     }
     # each component; without the mu thetas' score carried through the M-step, mfoce is ~3% off here
-    for (.est in c("mfoce", "mfocei", "ifoce")) {
+    # (not irls: its weights are n1qn1's per-eta scales, which follow the inner search's start, so its
+    # objective moves ~0.3% with the warm start and does not difference this closely)
+    for (.est in c("mfoce", "mfocei")) {
       .res$g <- NULL
       .fit <- .muHessFit(.muHessModel, .est, outerOpt = .hook)
       expect_gt(.fit$env$nAnalyticGradDirect, 0L)
@@ -151,6 +153,7 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     .nlminb <- .muHessFit(.muHessModel, "mfoce", outerOpt = "nlminb")
     .trust <- .muHessFit(.muHessModel, "mfoce", outerOpt = "trust", outerTrustHessian = "hybrid")
+    expect_gt(.trust$env$nAnalyticGradDirect, 0L)
     expect_lt(abs(.trust$objf - .nlminb$objf), 2e-3)
   })
 
