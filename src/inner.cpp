@@ -4957,10 +4957,11 @@ static void lagCorrApply(bool lagUse, const arma::vec &lagLp, int id, double &li
 }
 
 // Size of the Newton step H^-1 g scaled by 1 / lambda_min(H): how far log det H is from its value at the
-// mode.  NaN when H is not positive definite or the solve fails.
+// mode.  NaN when H is not positive definite, is singular to its own finite-difference noise
+// (lambda_min <= 1e-6 lambda_max, e.g. a zeroed Hessian column), or the solve fails.
 static double etaNewtonCondStep(const mat &H, const arma::vec &g, arma::vec &s) {
   arma::vec ev;
-  if (!g.is_finite() || !arma::eig_sym(ev, H) || !(ev.min() > 0.0) ||
+  if (!g.is_finite() || !arma::eig_sym(ev, H) || !(ev.min() > 1e-6 * ev.max()) ||
       !arma::solve(s, H, g, arma::solve_opts::no_approx)) {
     return NA_REAL;
   }

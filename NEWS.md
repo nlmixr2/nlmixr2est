@@ -146,6 +146,8 @@
 
 ## Bug fixes
 
+- The inner-mode Newton polish of an `ll()`/Laplace subject is skipped when its eta Hessian is singular to
+  its own finite-difference noise (`lambda_min <= 1e-6 lambda_max`), instead of running for every subject (#2235).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
