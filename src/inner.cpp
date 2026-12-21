@@ -11890,7 +11890,6 @@ NumericVector foceiSetup_(const RObject &obj,
     stop("ODE options must be specified.");
   }
   List foceiO = as<List>(control);
-  op_focei.cholSEOpt=as<double>(foceiO["cholSEOpt"]);   // the subject set-up below reads it
   List rxControl = as<List>(foceiO["rxControl"]);
   // This fills in op_focei.neta
   List mvi;
@@ -12465,6 +12464,8 @@ NumericVector foceiSetup_(const RObject &obj,
   params.names() = paramsNames;
   params.attr("class") = "data.frame";
   params.attr("row.names") = IntegerVector::create(NA_INTEGER,-expected_nsub);
+  // the subject set-up below reads it (after rxOptionsFreeFocei(), which resets op_focei)
+  op_focei.cholSEOpt=as<double>(foceiO["cholSEOpt"]);
   // Now pre-fill parameters.
   if (!Rf_isNull(obj)) {
     // Don't force cores=1: the user-requested core count must propagate to

@@ -2,7 +2,7 @@
 # makes it correct the Hessian, so the objective shows which factor was used (#1842)
 
 nmTest({
-  test_that("cholSEOpt applies to its own fit and not to the next one", {
+  test_that("cholSEOpt applies to its own fit only", {
     .mod <- function() {
       ini({
         tka <- log(1.5)
