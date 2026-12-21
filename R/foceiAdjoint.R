@@ -839,7 +839,13 @@
       weight = lap$weight
     )
   }
-  .jump <- .foceiAdjointDoseJumps(c(.lines[.isOde][.base %in% st], dose), dose, mfDirs, .tan, split$facts, .lapJ)
+  # (a plain node model has no tangents: the etas are quadrature parameters, which the engine's dosing-modifier terms
+  # carry without a jump)
+  .jump <- if (plain) {
+    list(lines = character(0))
+  } else {
+    .foceiAdjointDoseJumps(c(.lines[.isOde][.base %in% st], dose), dose, mfDirs, .tan, split$facts, .lapJ)
+  }
   if (is.character(.jump)) {
     return(.jump)
   }

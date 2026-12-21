@@ -787,6 +787,8 @@
   finite differences are the limit there) and is about 10 times faster per gradient than the finite-difference one.
   Whatever it does not cover (`agqCenter` other than "mode", finite `agqLow` / `agqHi`, `cholSEOpt`, censored data, another
   solver, `etaPolish` other than "none", ...) is said once at set-up and the fit keeps the finite-difference gradient.
+  An eta in a modeled `f()`, `alag()`, `rate()` or `dur()` is covered too (the mode adjoint takes the Laplace
+  route's second-order dose jump, the node sweeps need none), for `ll()` and Gaussian endpoints (#1891).
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
   `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction: one seeded sweep per quadrature node
