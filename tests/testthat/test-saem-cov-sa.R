@@ -1051,6 +1051,15 @@ nmTest({
     expect_equal(.full["a", "a"], .cond["a", "a"])
     expect_equal(unname(.full["a", .m]), c(0, 0))
     expect_equal(.full["b", .m], .src["b", .m])
+    # a singular block of thetas without an eta falls back to the block splice, with a note
+    .sing <- .src
+    .sing["p2", ] <- .sing[, "p2"] <- .sing["p1", ] * c(1, 1, 1, 1)
+    .sing["p2", "p2"] <- .sing["p1", "p1"]
+    expect_warning(
+      .full <- .saemSpliceConditional(.cond, .sing, .m),
+      "without cross-terms"
+    )
+    expect_equal(unname(.full["a", .m]), c(0, 0))
   })
 
   test_that("covMethod='sa'/'fim' keep a confounded phi0 theta's correlation (#2307)", {
