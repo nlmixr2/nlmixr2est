@@ -67,17 +67,19 @@ NULL
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
     doseMod = function(x) {
-      # an eta in a dosing modifier moves the second-order state at the dose: rxode2 forms that jump for a modeled
-      # duration or rate (.foceiAdjointDoseJumps(), which declines what the installed rxode2 does not form)
+      # an eta in a dosing modifier moves the second-order state at the dose: rxode2 forms that jump
+      # (.foceiAdjointDoseJumps(), which declines what the installed rxode2 does not form)
       .eta <- function(.fn) {
         any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", x$dose[grepl(paste0("^\\s*(", .fn, ")\\("), x$dose)]))
       }
-      if (.eta("f|alag|lag")) {
-        return("an eta in a bioavailability or lag is not covered")
+      # (the copies of the second-order jump are not built for steady-state records)
+      if (.eta("f|alag|lag|rate|dur") && (isTRUE(x$facts$anySs) || isTRUE(x$facts$ss))) {
+        return("an eta in a dosing modifier with steady-state doses is not covered")
       }
-      # (the window copies of the second-order jump are not built for steady-state records)
-      if (.eta("rate|dur") && (isTRUE(x$facts$anySs) || isTRUE(x$facts$ss))) {
-        "an eta in a modeled rate or duration with steady-state doses is not covered"
+      # the bolus copies of the contracted states land in the inner Hessian model's second-order states unless rxode2
+      # ignores them there
+      if (.eta("f|alag|lag") && !.foceiAdjointDoseCaps()[["sens2DoseCopy"]]) {
+        "an eta in a bioavailability or lag needs a newer rxode2"
       }
     },
     pkTime = function(x) {

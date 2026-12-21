@@ -412,10 +412,14 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .r <- .fitMsg(.lag, nlmixr2data::theo_sd, .ctl(TRUE))
+    # (an rxode2 that would dose the contracted states' copies into the inner Hessian model)
+    .r <- withr::with_options(
+      list(nlmixr2est.adjointDoseCaps = c(sens2DoseCopy = FALSE)),
+      .fitMsg(.lag, nlmixr2data::theo_sd, .ctl(TRUE))
+    )
     .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
     expect_length(.m, 1L)
-    expect_match(.m, "an eta in a bioavailability or lag is not covered", fixed = TRUE)
+    expect_match(.m, "an eta in a bioavailability or lag needs a newer rxode2", fixed = TRUE)
     expect_match(.m, "fitting as with adjointGrad = FALSE", fixed = TRUE)
     expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
     # adaptive quadrature

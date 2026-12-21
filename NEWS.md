@@ -42,7 +42,9 @@
   (without steady-state doses): the contracted second-order states get
   rxode2's second-order dose jump (#1844).  With an rxode2 whose dose copies
   carry a stop term quadratic in the dose, an eta in a modeled `rate()` is
-  covered the same way (#2258).
+  covered the same way (#2258).  An eta in a modeled `f()` or `alag()` of a
+  bolus is covered too, with an rxode2 that keeps the contracted states' dose
+  copies out of the inner Hessian model (#1891).
 - `est="saem"` accepts `ini({})` priors (#1988).  The prior is a population
   likelihood penalty (`-2 log p`), so the mu-referenced, non-mu and
   residual-error M-steps and the objective all honor it, giving a MAP

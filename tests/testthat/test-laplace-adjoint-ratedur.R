@@ -147,7 +147,7 @@ nmTest({
     .skipAdj()
     .r <- .fitMsg(.oral, .oralData(1L), TRUE)
     expect_length(.r$msg, 1L)
-    expect_match(.r$msg, "modeled rate or duration with steady-state doses", fixed = TRUE)
+    expect_match(.r$msg, "an eta in a dosing modifier with steady-state doses", fixed = TRUE)
     expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
   })
 
