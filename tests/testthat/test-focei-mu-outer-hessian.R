@@ -64,7 +64,7 @@ nmTest({
       .err$n <- .n
       list(x = par, convergence = 0L, message = "probe")
     }
-    # mfoce's Hessian does not have the (d2b/dp2)' g_b term yet, ~2% of it at the estimate
+    # mfoce's Hessian does not have the (d2b/dp2)' g_b term yet (#2265), ~2% of it at the estimate
     for (.est in c("mfoce", "mfocei", "ifocei")) {
       .start <- .muHessFit(.muHessModel, .est, outerOpt = "nlminb")$finalUi
       .err$rel <- NULL
