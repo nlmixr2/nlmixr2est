@@ -1230,9 +1230,11 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' @param linParts function(cfg, hat.phi) giving the per-subject parts under
 #'   `cfg$opt`, linearized at `hat.phi`
 #' @param phiK list of each component's `hat.phi`, `.saemLinFimMixPhi()`
+#' @param pA the mixing probabilities' complete-data scores,
+#'   `.saemLinFimMixProbScore()`, or `NULL` to treat them as known
 #' @return list of parts, as `linParts()` returns them
 #' @noRd
-.saemLinFimMixParts <- function(w, cfg, linParts, phiK) {
+.saemLinFimMixParts <- function(w, cfg, linParts, phiK, pA = NULL) {
   .pk <- lapply(seq_len(ncol(w)), function(k) {
     cfg$opt$mixest <- rep(k, nrow(w))
     linParts(cfg, phiK[[k]])
@@ -1246,8 +1248,62 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
     }),
     recursive = FALSE
   )
-  attr(.parts, "labelVar") <- .saemLinFimLabelVar(w, .pk)
+  attr(.parts, "labelVar") <- .saemLinFimLabelVar(w, .pk, pA)
+  if (!is.null(pA)) {
+    # complete-data information of the free probabilities, sum_i A diag(w_i) A'
+    attr(.parts, "mixInfo") <- pA %*% (colSums(w / rowSums(w)) * t(pA))
+  }
   .parts
+}
+
+#' Complete-data scores of a mixture's free probabilities
+#'
+#' Column `k` is the score of the free probabilities when the subject belongs to
+#' component `k`: `1/p_l` on its own row, `-1/p_K` for the last component.
+#' @param p every component's probability, in `mix()` order
+#' @param free which of the first `K - 1` are estimated
+#' @param w subject x component weights, to check the probabilities are at the
+#'   score-zero point
+#' @return the free-probability x component score matrix, or `NULL` when none is
+#'   free or the probabilities are not at their score zero (penalized)
+#' @noRd
+.saemLinFimMixProbScore <- function(p, free, w) {
+  .k <- length(p)
+  if (.k < 2L || length(free) != .k - 1L || !any(free) || any(!is.finite(p)) || any(p <= 0)) {
+    return(NULL)
+  }
+  .a <- cbind(diag(1 / p[-.k], .k - 1L), -1 / p[.k])[free, , drop = FALSE]
+  # each subject's observed score, A w_i; their sum is zero at the MLE
+  .si <- .a %*% t(w / rowSums(w))
+  .s <- rowSums(.si)
+  .stat <- tryCatch(drop(crossprod(.s, solve(tcrossprod(.si), .s))), error = function(e) NA_real_)
+  if (!is.finite(.stat) || .stat > 1e-3) {
+    return(NULL)
+  }
+  .a
+}
+
+#' The free mixing probabilities' scores for a mixture's linearized FIM
+#'
+#' @param fit saemFit fit
+#' @param ui the model
+#' @param w `.saemLinFimMixW()`
+#' @return `.saemLinFimMixProbScore()` with the probabilities' names as row
+#'   names, or `NULL`
+#' @noRd
+.saemLinFimMixProbFree <- function(fit, ui, w) {
+  .mp <- tryCatch(ui$mixProbs, error = function(e) NULL)
+  .p <- fit$mixProb
+  if (is.null(w) || length(.mp) != ncol(w) - 1L || length(.p) != ncol(w)) {
+    return(NULL)
+  }
+  .idf <- ui$iniDf
+  .free <- !.idf$fix[match(.mp, .idf$name)]
+  .a <- .saemLinFimMixProbScore(.p, .free, w)
+  if (!is.null(.a)) {
+    rownames(.a) <- .mp[.free]
+  }
+  .a
 }
 
 #' Label variance of a mixture's linearized theta score
@@ -1255,14 +1311,18 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' Weighting each component's information by membership treats the weights as
 #' the labels; Louis' identity takes away the score's variance over the label,
 #' `sum_k w_ik (s_ik - m_i)(s_ik - m_i)'`.  Subjects with an `ll()` row have no
-#' linearized score and are left out.
+#' linearized score; only their probability scores are kept.
 #' @param w subject x component weights
 #' @param pk per component, the per-subject parts (with their score `s`)
+#' @param pA the free probabilities' complete-data scores
+#'   (`.saemLinFimMixProbScore()`), appended below the theta scores, or `NULL`
 #' @return the missing-information matrix, or `NULL` when no subject has one
 #' @noRd
-.saemLinFimLabelVar <- function(w, pk) {
+.saemLinFimLabelVar <- function(w, pk, pA = NULL) {
   .M <- NULL
   .skip <- FALSE
+  # the theta-score length, for subjects that have none
+  .nth <- max(0L, vapply(pk[[1]], function(.p) length(.p$s), integer(1)))
   for (i in seq_len(nrow(w))) {
     .s <- lapply(pk, function(.p) .p[[i]]$s)
     .wi <- w[i, ]
@@ -1271,10 +1331,13 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
     }
     if (any(vapply(.s, is.null, logical(1)))) {
       .skip <- .skip || max(.wi) < sum(.wi)
-      next
+      if (is.null(pA) || .nth == 0L) {
+        next
+      }
+      .s <- rep(list(numeric(.nth)), length(.s))
     }
     .wi <- .wi / sum(.wi)
-    .s <- do.call(cbind, .s)
+    .s <- rbind(do.call(cbind, .s), pA)
     .d <- .s - drop(.s %*% .wi)
     .Mi <- .d %*% (.wi * t(.d))
     .M <- if (is.null(.M)) .Mi else .M + .Mi
@@ -1290,21 +1353,37 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' @param X stacked square-root information blocks
 #' @param labelVar `.saemLinFimLabelVar()`
 #' @param cov `.nlmixr2RobustCov(X)`, whose `NA` rows mark unidentified thetas
+#' @param mixInfo the free probabilities' complete-data information, when
+#'   `labelVar` carries their scores; `NULL` treats them as known
 #' @return the covariance of the identified thetas from `X'X - labelVar`, or
-#'   `cov` when that is not positive definite
+#'   `cov` when that is not positive definite.  With `mixInfo`, the covariance
+#'   has the probabilities' rows appended.
 #' @noRd
-.saemLinFimLabelCov <- function(X, labelVar, cov) {
+.saemLinFimLabelCov <- function(X, labelVar, cov, mixInfo = NULL) {
   .keep <- which(!is.na(diag(cov)))
   if (length(.keep) == 0L) {
     return(cov)
   }
-  .info <- crossprod(X[, .keep, drop = FALSE]) - labelVar[.keep, .keep, drop = FALSE]
+  .nth <- ncol(X)
+  .np <- if (is.null(mixInfo)) 0L else nrow(mixInfo)
+  .kp <- c(.keep, .nth + seq_len(.np))
+  .info <- matrix(0, length(.kp), length(.kp))
+  .info[seq_along(.keep), seq_along(.keep)] <- crossprod(X[, .keep, drop = FALSE])
+  if (.np > 0L) {
+    .info[length(.keep) + seq_len(.np), length(.keep) + seq_len(.np)] <- mixInfo
+  }
+  .info <- .info - labelVar[.kp, .kp, drop = FALSE]
   .ch <- tryCatch(chol(.info), error = function(e) NULL)
   if (is.null(.ch) || !all(is.finite(.ch))) {
     .covWarn("linFim label variance left out: information not positive definite")
     return(cov)
   }
-  cov[.keep, .keep] <- chol2inv(.ch)
+  if (.np > 0L) {
+    .cov <- matrix(NA_real_, .nth + .np, .nth + .np)
+    .cov[seq_len(.nth), seq_len(.nth)] <- cov
+    cov <- .cov
+  }
+  cov[.kp, .kp] <- chol2inv(.ch)
   cov
 }
 
@@ -1535,16 +1614,21 @@ calc.COV <- function(fit0) {
       .saemGaussSubjectPart(i, ix, DF, g, omega, nphi, i1, saem.cfg$Mcovariables, cov.est.ix, .v, .res)
     })
   }
+  .pA <- .saemLinFimMixProbFree(fit, .env$ui, .mixW)
   .parts <- if (is.null(.mixW)) {
     .linParts(saem.cfg, hat.phi)
   } else {
-    .saemLinFimMixParts(.mixW, saem.cfg, .linParts, .saemLinFimMixPhi(fit, hat.phi, i1))
+    .saemLinFimMixParts(.mixW, saem.cfg, .linParts, .saemLinFimMixPhi(fit, hat.phi, i1), .pA)
   }
   X <- do.call("rbind", lapply(.parts, `[[`, "x"))
   ret <- .nlmixr2RobustCov(X)
   .labelVar <- attr(.parts, "labelVar")
   if (!is.null(.labelVar)) {
-    ret <- .saemLinFimLabelCov(X, .labelVar, ret)
+    ret <- .saemLinFimLabelCov(X, .labelVar, ret, attr(.parts, "mixInfo"))
+    if (nrow(ret) > ncol(X)) {
+      # the free probabilities' rows, appended after the thetas
+      attr(ret, "mixProbNames") <- rownames(.pA)
+    }
   }
   if (.doVar) {
     # the variance block is an optional add-on to the (existing) theta cov; keep it
