@@ -2315,11 +2315,12 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
     .lhs <- .rxLineLhs(.lines)
     .mt <- grepl(.rxMtimeRe, .lines)
     .lhs[.mt] <- sub(.rxMtimeRe, "\\1", .lines[.mt])
-    .p <- try(str2lang(sub(.rxMtimeRe, "\\3", .lines[.i])), silent = TRUE)
-    .dep <- if (inherits(.p, "try-error")) NA_character_ else all.vars(.p)
-    if (anyNA(.dep)) {
+    .rhs <- sub(.rxMtimeRe, "\\3", .lines[.i])
+    if (inherits(try(str2lang(.rhs), silent = TRUE), "try-error")) {
       next
     }
+    # every name the value relies on, through the assignments before it, so none is reassigned below
+    .dep <- .rxMtimeDeps(.lines, .lhs, .i, .rhs)
     .def <- which(!is.na(.lhs) & .lhs %in% .dep & seq_along(.lhs) < .i)
     # nesting depth before each line: never land inside an if/else block
     .open <- cumsum(

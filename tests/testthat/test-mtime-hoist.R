@@ -28,6 +28,19 @@ nmTest({
     )
     .l <- strsplit(.rxMtimeHoist(.txt), "\n")[[1]]
     expect_equal(.l[3], "mtime(t1)=tsw+1;")
+    # ...through the names those definitions read, so none is assigned again below it
+    .txt <- paste(
+      c(
+        "a=exp(THETA[1]);",
+        "b=a;",
+        "a=2;",
+        "d/dt(x)=-x*(t>=t1);",
+        "mtime(t1)=b;"
+      ),
+      collapse = "\n"
+    )
+    .l <- strsplit(.rxMtimeHoist(.txt), "\n")[[1]]
+    expect_equal(.l[4], "mtime(t1)=b;")
     # a later mtime reading an earlier one follows it
     .txt <- paste(
       c(
