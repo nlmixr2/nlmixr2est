@@ -7452,6 +7452,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## before the shape install below: registering a band loads the model
   if (exists("model", .ret) && is.list(.ret$model)) {
     .nlmixr2estSetModelBand(.ret$model, .ret$control$rxControl)
+    .foceiPeersLocked <- .foceiOuterPeersLoad(.ret$model)
+    on.exit(.foceiOuterPeersUnlock(.foceiPeersLocked), add = TRUE)
   }
   if (
     identical(.eventSens, "jump") &&
@@ -7591,6 +7593,40 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .Call(`_nlmixr2est_lcHessThreadInit`, .foceiLinCmtHessThread())
     foceiFitCpp_(.ret)
   }
+}
+
+#' Load and lock the pooled outer-gradient peers for the C++ fit
+#'
+#' `odeSwapRegister()` does not load a peer and every estimation starts with
+#' `rxUnloadAll()`, so an unlocked `outer`/`outerNode` dll can be unloaded
+#' while its stale entry points are still registered (cf. #1938).
+#'
+#' @param model focei model bundle
+#' @return list of the locked models, for `.foceiOuterPeersUnlock()`
+#' @noRd
+.foceiOuterPeersLoad <- function(model) {
+  .peers <- list(model[["outer"]], model[["outerNode"]])
+  .peers <- .peers[vapply(.peers, inherits, logical(1), what = "rxode2")]
+  .locked <- list()
+  for (.m in .peers) {
+    if (isTRUE(tryCatch(rxode2::rxLoad(.m), error = function(e) FALSE))) {
+      rxode2::rxLock(.m)
+      .locked <- c(.locked, list(.m))
+    }
+  }
+  .locked
+}
+
+#' Unlock the peers locked by `.foceiOuterPeersLoad()`
+#'
+#' @param locked list returned by `.foceiOuterPeersLoad()`
+#' @return nothing, called for side effects
+#' @noRd
+.foceiOuterPeersUnlock <- function(locked) {
+  for (.m in locked) {
+    rxode2::rxUnlock(.m)
+  }
+  invisible()
 }
 
 #' Is this error the freezeFlatTheta restart signal?
