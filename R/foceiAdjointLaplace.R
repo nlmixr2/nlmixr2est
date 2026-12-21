@@ -237,12 +237,8 @@ NULL
     }
     .e
   }
-  # The same contraction for an expression of the model's states and etas (`.g2n()` of every pair, W_kl-weighted),
-  # written on the shared factors V_jk = sum_l W_kl S_jl (state j, eta k) and Q_ij = sum_k S_ik V_jk, whose sums are
-  # one node each (so the text holds them once, rxode2:::.rxSeShare()) instead of once per weight and entry:
-  #   sum_kl W_kl d2e/deta_k deta_l = sum_j e_xj sigma_j + sum_kl W_kl e_etak etal
-  #     + 2 sum_jk e_(etak xj) V_jk + sum_ij e_(xi xj) Q_ij
-  # (W symmetric; the same value as the sum over the weights, in another summation order)
+  # .con(.ex, .g2n) on shared factors V = S W and Q = S V' (one node each, so the shared text holds them once):
+  #   e_x sigma + sum_kl W_kl e_(eta_k eta_l) + 2 sum_jk e_(eta_k x_j) V_jk + sum_ij e_(x_i x_j) Q_ij (W symmetric)
   .wSym <- function(.k, .l) symengine::Symbol(sprintf("rx_lw_%d_%d_", min(.k, .l), max(.k, .l)))
   .vMat <- lapply(.st, function(.j) {
     lapply(seq_len(.q), function(.k) {
