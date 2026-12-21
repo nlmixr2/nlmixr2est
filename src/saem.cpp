@@ -4143,6 +4143,29 @@ public:
   double mixFimW(int i, int k, unsigned int j) {
     return mixFimDraws() ? mixPostWRow(i + k * N, j) : mixShiftW(i, j);
   }
+  double mixFimMeanW(int i, unsigned int j) {
+    double w = 0.0;
+    for (int k = 0; k < nmc; k++) w += mixFimW(i, k, j);
+    return w / nmc;
+  }
+  // chain k's residual SSR of endpoint b at the draw's own responsibilities
+  double mixDrawSsr(int k, int b) {
+    double r = 0.0;
+    for (int i = 0; i < N; i++) {
+      for (int j = 0; j < nMix; j++) r += mixPostWRow(i + k * N, j) * _mixSsr(i, j, b);
+    }
+    return r;
+  }
+  // msaem reports its responsibilities averaged over the draws, not the last
+  // draw's: the marginal ones its FIM and linFim score
+  void mixReportDrawAvg() {
+    if (nMix < 2 || mixSampleMethod != 1 || mixProbRegress) return;
+    if (mpostMsaemDen.n_rows != (uword)N) return;
+    const vec sw = sum(mpostMsaemDen, 1);
+    if (!all(sw > 0.0)) return;
+    mixWeights = mpostMsaemDen;
+    mixWeights.each_col() /= sw;
+  }
 
   // msaem: one eta per subject serves every component, so each row gives back
   // its weight (mixRecenterW) of component j's shift; predictions are unchanged for a subject
@@ -4792,14 +4815,7 @@ public:
             }
             statr[b] += resk;
             resy(b, k) = resk;
-            // the FIM scores this draw at its own responsibilities (#2308)
-            if (mixFimDraws() && _mixSsr.n_elem > 0) {
-              double r = 0.0;
-              for (int i = 0; i < N; i++) {
-                for (int j = 0; j < nMix; j++) r += mixPostWRow(i + k * N, j) * _mixSsr(i, j, b);
-              }
-              resy(b, k) = r;
-            }
+            if (mixFimDraws() && _mixSsr.n_elem > 0) resy(b, k) = mixDrawSsr(k, b);
           }
 
           mat dphi1k = phi1k - mprior_phi1;
@@ -6410,11 +6426,7 @@ public:
         for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
           unsigned int l0 = nl1 + mixOwnLam0(o), e = mixOwnEta1(o);
           vec w(N);
-          for (int i = 0; i < N; i++) {
-            w(i) = 0.0;
-            for (int k = 0; k < nmc; k++) w(i) += mixFimW(i, k, mixOwnComp(o));
-            w(i) /= nmc;
-          }
+          for (int i = 0; i < N; i++) w(i) = mixFimMeanW(i, mixOwnComp(o));
           DDa(l0, l0) += accu(w) * IGamma2_phi1(e, e) - CGamma20(mixOwnLam0(o), mixOwnLam0(o));
           // cross-information with the mu-referenced thetas, through Omega's
           // correlations with the shared eta
@@ -6628,15 +6640,7 @@ public:
     // annealed step size and the Dirichlet-style regularization above stabilize the
     // TRAJECTORY; leaving their shrinkage in the reported value makes the proportion
     // disagree with the fit's own per-subject probabilities (#1058).
-    // msaem reports its responsibilities averaged over the draws, not the last
-    // draw's: the marginal ones its FIM and linFim score (#2308)
-    if (nMix > 1 && mixSampleMethod == 1 && !mixProbRegress && mpostMsaemDen.n_rows == (uword)N) {
-      const vec sw = sum(mpostMsaemDen, 1);
-      if (all(sw > 0.0)) {
-        mixWeights = mpostMsaemDen;
-        mixWeights.each_col() /= sw;
-      }
-    }
+    mixReportDrawAvg();
     if (nMix > 1 && arma::accu(mixWeights) > 0.0) mixProb = mean(mixWeights, 0).t();
     nmRngGuard([&]{ computeEtaMode(); return 0; });
   }
