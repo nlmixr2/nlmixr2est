@@ -6276,8 +6276,10 @@ public:
         if (mixProbMethod == 1) {
           // Dirichlet-style regularization: blend in mixProbPriorN pseudo-subjects from the
           // initial mixing distribution before the SA step, damping the responsibility average
-          // even during burn-in's flat gainSa==1.
-          vec mean_aji_reg = (mean_aji * N + mixProbPriorN * mixProbInit) / (N + mixProbPriorN);
+          // even during burn-in's flat gainSa==1.  The prior fades with gainSa afterwards, so
+          // the draws settle at the unregularized proportion the fit reports (#2342).
+          const double priorN = mixProbPriorN * gainSa;
+          vec mean_aji_reg = (mean_aji * N + priorN * mixProbInit) / (N + priorN);
           // "msaem" separation develops more slowly than "parallel", so stay at full-replacement
           // step for 80% of the fit to give mixProb time to track the slower signal.
           mixProb = mixProb + (mixSampleMethod == 1 ? gainSaSplit : gainSa) * (mean_aji_reg - mixProb);

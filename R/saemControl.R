@@ -363,8 +363,10 @@
 #'   * `"regularized"`: blend `mixProbPriorN` pseudo-subjects,
 #'     distributed per the initial mixing probability, into the
 #'     responsibility average each iteration (Dirichlet/MAP-EM-style).
-#'     Prevents collapse even in difficult cases, at the cost of some
-#'     bias toward the initial guess; may need larger `nBurn`/`nEm`.
+#'     The pseudo-subjects count in full during `nBurn` and fade out with
+#'     the step size during `nEm`, so they guard against an early collapse
+#'     without biasing the final estimate toward the initial guess; may
+#'     need larger `nBurn`/`nEm`.
 #'
 #'   * `"annealed"`: give the mixing-probability update its own decaying
 #'     step-size schedule (`mixProbStepExp`) instead of the
@@ -378,8 +380,8 @@
 #'
 #' @param mixProbPriorN Only used when `mixProbMethod="regularized"`.
 #'   Number of pseudo-subjects blended into the responsibility average
-#'   each iteration. Larger values are more robust to collapse but bias
-#'   the estimate more and need more `nBurn`/`nEm`. Default 20.
+#'   during `nBurn`; they fade out during `nEm`. Larger values are more
+#'   robust to an early collapse but need more `nBurn`/`nEm`. Default 20.
 #'
 #' @param mixSampleMethod For mixture models with per-component etas
 #'   (split-ETA, e.g. `cl <- mix(tcl1 + eta.cl1, p1, tcl2 + eta.cl2)`),
