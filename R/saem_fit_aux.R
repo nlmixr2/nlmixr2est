@@ -200,6 +200,28 @@
   }
 }
 
+#' Second derivative of the residual variance in two residual parameters
+#'
+#' With `s = V^(1/2)/w`, combined1 has `s = a + b*fac` and
+#' `d2V = 2 w^2 (s_x s_y + s s_xy)`; combined2 has `V = w^2 (a^2 + b^2 fac^2)`.
+#' @param tx,ty the two parameters' `.saemResParType()`
+#' @inheritParams .saemResidVarDeriv
+#' @return per-observation `d2V/dx dy`
+#' @noRd
+.saemResidVarDeriv2 <- function(tx, ty, g, fac, ares, bres, w, addProp, logBase = 0) {
+  .c2 <- rep_len(addProp, length(g)) == 2
+  .t <- sort(c(tx, ty))
+  .key <- paste(.t, collapse = "")
+  .lb <- fac * logBase
+  # combined2: d2(a^2 + b^2 fac^2) / 2
+  .h2 <- switch(.key, "11" = 1, "22" = fac^2, "33" = 2 * bres^2 * .lb^2, "23" = 2 * bres * fac * .lb, 0)
+  # combined1: s_x s_y + s s_xy
+  .sx <- list(1, fac, bres * .lb)
+  .sxy <- switch(.key, "23" = .lb, "33" = bres * .lb * logBase, 0)
+  .h1 <- .sx[[.t[1]]] * .sx[[.t[2]]] + g / w * .sxy
+  2 * w^2 * ifelse(.c2, .h2, .h1)
+}
+
 ##' Log-likelihood using Gaussian Quadrature
 ##'
 ##' Estimate the log-likelihood using Gaussian Quadrature (multidimensional
@@ -1203,10 +1225,71 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
     .ret$s <- drop(crossprod(DFAi, .vr))
     if (!is.null(.A)) {
       .ret <- c(.ret, .saemLinFimVarScore(.A, res[ix], .vr, DFAi))
+      .ret$bo <- .saemLinFimVarObs(.A, .vr, Vi, colSums(invVi.5^2), .saemLinFimVarD2(ix, v))
     }
   }
   rxode2::rxTick()
   .ret
+}
+
+#' Each residual-parameter pair's second derivative of one subject's variance
+#'
+#' @inheritParams .saemLinFimVarPart
+#' @return `nres` x `nres` list of per-observation `d2V`, `NULL` where it is zero
+#' @noRd
+.saemLinFimVarD2 <- function(ix, v) {
+  .nr <- length(v$resNames)
+  .eix <- v$endpnt[ix]
+  .d2 <- vector("list", .nr * .nr)
+  dim(.d2) <- c(.nr, .nr)
+  for (a in seq_len(.nr)) {
+    for (b in seq_len(a)) {
+      if (v$resEndpnt[a] != v$resEndpnt[b]) {
+        next
+      }
+      .d <- .saemResidVarDeriv2(
+        v$resType[a],
+        v$resType[b],
+        v$g[ix],
+        v$fac0[ix],
+        v$ares[ix],
+        v$bres[ix],
+        v$resW[ix],
+        v$addProp[ix],
+        v$logBase0[ix]
+      )
+      .d[.eix != v$resEndpnt[a] | v$gZero[ix]] <- 0
+      .d2[[a, b]] <- .d2[[b, a]] <- .d
+    }
+  }
+  .d2
+}
+
+#' Observed variance-parameter information of one subject
+#'
+#' `-tr(A_a A_b)/2 + r' Vi^-1 dV_a Vi^-1 dV_b Vi^-1 r + tr(Vi^-1 d2V)/2 -
+#' r' Vi^-1 d2V Vi^-1 r / 2`; only residual pairs have a (diagonal) `d2V`.
+#' @param .A `.saemLinFimVarA()`
+#' @param vr `Vi^-1 r`
+#' @param V `Vi`
+#' @param iVd `diag(Vi^-1)`
+#' @param d2 `.saemLinFimVarD2()`
+#' @return the information matrix
+#' @noRd
+.saemLinFimVarObs <- function(.A, vr, V, iVd, d2) {
+  .n <- length(.A)
+  .av <- vapply(.A, function(.a) drop(.a %*% vr), numeric(length(vr)))
+  dim(.av) <- c(length(vr), .n)
+  .b <- crossprod(.av, V %*% .av) - .saemLinFimVarInfo(.A)
+  .nr <- nrow(d2)
+  for (a in seq_len(.nr)) {
+    for (b in seq_len(.nr)) {
+      if (!is.null(d2[[a, b]])) {
+        .b[a, b] <- .b[a, b] + sum(d2[[a, b]] * (iVd - drop(vr)^2)) / 2
+      }
+    }
+  }
+  .b
 }
 
 #' Variance scores and theta-variance cross information of one subject
@@ -1295,7 +1378,8 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
         list(
           x = sqrt(w[i, k]) * .p$x,
           b = if (is.null(.p$b)) NULL else w[i, k] * .p$b,
-          cr = if (is.null(.p$cr)) NULL else w[i, k] * .p$cr
+          cr = if (is.null(.p$cr)) NULL else w[i, k] * .p$cr,
+          bo = if (is.null(.p$bo)) NULL else w[i, k] * .p$bo
         )
       })
     }),
@@ -1304,8 +1388,9 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
   attr(.parts, "labelVar") <- .saemLinFimLabelVar(w, .pk, pA)
   .cr <- lapply(.parts, `[[`, "cr")
   if (length(.cr) > 0L && !any(vapply(.cr, is.null, logical(1)))) {
-    # the observed theta-variance information, membership weighted
+    # the observed theta-variance and variance information, membership weighted
     attr(.parts, "crossInfo") <- Reduce(`+`, .cr)
+    attr(.parts, "varObsInfo") <- Reduce(`+`, lapply(.parts, `[[`, "bo"))
   }
   if (!is.null(pA)) {
     # complete-data information of the free probabilities, sum_i A diag(w_i) A'
@@ -1339,6 +1424,16 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
     return(NULL)
   }
   .a
+}
+
+#' Whether any subject is only softly classified
+#'
+#' @param w subject x component weights
+#' @return `TRUE` when some subject's label is uncertain
+#' @noRd
+.saemLinFimMixSoft <- function(w) {
+  .w <- w / rowSums(w)
+  any(.w * (1 - .w) > sqrt(.Machine$double.eps))
 }
 
 #' The free mixing probabilities' scores for a mixture's linearized FIM
@@ -1416,7 +1511,7 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' @param mixInfo the free probabilities' complete-data information, when
 #'   `labelVar` carries their scores; `NULL` treats them as known
 #' @param varInfo list(C = theta x variance observed cross information, B =
-#'   variance information), when `labelVar` carries the variance scores;
+#'   observed variance information), when `labelVar` carries the variance scores;
 #'   `NULL` leaves the variance block out
 #' @return the covariance of the identified thetas from `X'X - labelVar`, or
 #'   `cov` when that is not positive definite.  With `mixInfo`, the covariance
@@ -1727,7 +1822,16 @@ calc.COV <- function(fit0) {
   if (!is.null(.labelVar)) {
     # a mixture's variance block is joint with the thetas (#2286)
     .cross <- attr(.parts, "crossInfo")
-    .varInfo <- if (!is.null(.cross) && !is.null(.blocB)) list(C = .cross, B = .blocB)
+    .varInfo <- NULL
+    if (!is.null(.cross) && !is.null(.blocB)) {
+      if (.saemLinFimMixSoft(.mixW)) {
+        .varInfo <- list(C = .cross, B = attr(.parts, "varObsInfo"))
+      } else {
+        # labels known: each subject is one Gaussian, the block-diagonal linFim
+        .vi <- ncol(X) + seq_len(nrow(.blocB))
+        .labelVar <- .labelVar[-.vi, -.vi, drop = FALSE]
+      }
+    }
     ret <- .saemLinFimLabelCov(X, .labelVar, ret, attr(.parts, "mixInfo"), .varInfo)
     if (nrow(ret) > ncol(X)) {
       # the free probabilities' rows, appended after the thetas
