@@ -1006,13 +1006,15 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .why <- .foceiAdjointWhy$split
   if (!is.null(.adj)) {
     .am <- .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj)
-    if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am))) {
-      return(.am)
-    }
-    .why <- if (is.null(.am)) {
-      .foceiAnalyticWhy$detail
-    } else {
-      paste("the adjoint companion did not build:", .foceiAnalyticWhy$detail)
+    .why <- .foceiAnalyticWhy$detail
+    if (!is.null(.am)) {
+      # only what the companion build itself notes explains its failure
+      .foceiAnalyticNote(NULL)
+      if (!is.null(.foceiAdjointSetup(.am))) {
+        .foceiAnalyticWhy$detail <- .why
+        return(.am)
+      }
+      .why <- paste(c("the adjoint companion did not build", .foceiAnalyticWhy$detail), collapse = ": ")
     }
     if (is.null(.why)) .why <- "the adjoint model build declined"
   }
