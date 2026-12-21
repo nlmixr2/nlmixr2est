@@ -72,6 +72,14 @@ nmTest({
       expect_equal(.err$n, 5L, label = .est)
       expect_lt(.err$rel, 5e-3, label = .est)
     }
+    # a user-fixed covariate coefficient (kept in the model: literalFix = FALSE) is held out of the regression,
+    # so it adds no fixed-point condition
+    .fixed <- .muHessModel |> ini(wt.cl = fix(0.1))
+    .start <- .muHessFit(.fixed, "mfocei", outerOpt = "nlminb", literalFix = FALSE)$finalUi
+    .err$rel <- NULL
+    .muHessFit(.start, "mfocei", outerOpt = .hook, literalFix = FALSE)
+    expect_equal(.err$n, 5L)
+    expect_lt(.err$rel, 5e-3)
   })
 
   test_that("trust reads the mu-profiled analytic Hessian and reaches the nlminb objective", {
