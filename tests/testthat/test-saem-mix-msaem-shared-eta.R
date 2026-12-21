@@ -409,9 +409,10 @@ nmTest({
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
     # the independent probability block (NONMEM 7.51) gave p1 0.194; msaem
-    # leaves tka unidentified on this data (its dense check is below)
+    # leaves tka unidentified on this data, so only its shape is checked here
+    # (its dense check is below)
     .ref <- list(parallel = c(0.232, 0.276, 0.201))
-    for (.m in names(.ref)) {
+    for (.m in c("parallel", "msaem")) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
         .d,
@@ -429,7 +430,10 @@ nmTest({
       # estimated jointly: p1 correlates with the component thetas
       expect_true(all(.fit$cov["p1", c("tcl1", "tcl2")] != 0), label = .m)
       .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "p1"), "SE"])
-      expect_equal(.se, .ref[[.m]], tolerance = 0.03, label = .m)
+      expect_true(all(is.finite(.se)), label = .m)
+      if (.m == "parallel") {
+        expect_equal(.se, .ref[[.m]], tolerance = 0.03, label = .m)
+      }
       expect_equal(.se[3], sqrt(.fit$cov["p1", "p1"]), label = .m)
     }
   })
@@ -623,6 +627,17 @@ nmTest({
       "probabilities not joint"
     )
     expect_equal(.cov, diag(1 / 9, 2))
+    # with a variance block, it stays joint with the thetas
+    .vi <- list(C = matrix(0.5, 2, 1), B = matrix(4))
+    .lv4 <- matrix(0, 4, 4)
+    .lv4[-3, -3] <- .lv
+    .lv4[3, 3] <- 1
+    expect_warning(
+      .cov <- .saemLinFimLabelCov(.X, .lv4, solve(crossprod(.X)), matrix(5), .vi),
+      "probabilities not joint"
+    )
+    .inf <- rbind(cbind(diag(9, 2), 0.5), c(0.5, 0.5, 3))
+    expect_equal(attr(.cov, "varCov"), solve(.inf)[3, 3, drop = FALSE])
     # positive definite: the probability rows are appended
     .lv[c(3, 7)] <- 1
     expect_equal(dim(.saemLinFimLabelCov(.X, .lv, solve(crossprod(.X)), matrix(5))), c(3L, 3L))
