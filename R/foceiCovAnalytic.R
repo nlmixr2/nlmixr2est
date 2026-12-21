@@ -2752,7 +2752,6 @@
       }
       # model directions first (they define the columns the covariate columns scale), covariate
       # directions after -- rxode2 evaluates assignments in order.
-      # (an ll() chain-rule build without covariate directions writes them from the chain below)
       # (an ll() chain-rule build writes them from the chain below)
       .fL1 <- if (!is.null(.lapU)) {
         character(0)
