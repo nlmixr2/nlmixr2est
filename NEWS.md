@@ -2,6 +2,11 @@
 
 ## New features
 
+- The mu-referenced FOCE family (`mfocei`, `mfoce`, `ifocei`, ...) now has an analytic
+  outer Hessian for `outerOpt = "trust"` (`outerTrustHessian = "analytic"`/`"hybrid"`) and
+  for `nlminb` with `outerTrustHessian = "analytic"` (#2177).  It differentiates the outer
+  gradient through the regression M-step that profiles the mu thetas out.
+
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
   rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
   installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic

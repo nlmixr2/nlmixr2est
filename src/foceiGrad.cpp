@@ -972,7 +972,8 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
                            const arma::vec& ehat, const arma::mat& Oi,
                            const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
                            int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
-                           const FoceiHessianQuadrature *quadrature, const arma::mat *sweep) {
+                           const FoceiHessianQuadrature *quadrature, const arma::mat *sweep,
+                           arma::mat *etaPOut) {
   const int nobs = (int)a.n_rows;
   const int np = ndirP + nom;
   FoceiDensityChain C = foceiDensityChain(a, A, Ath, aR, AR, AthR, dvSens, dvSens2, censv, limv,
@@ -1014,6 +1015,7 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
     return 0.0; };
   std::vector<vec> Mcols(np); for (int p = 0; p < np; p++) Mcols[p] = Mcol(p);
   mat etaP(neta, np); for (int p = 0; p < np; p++) etaP.col(p) = -HiM * Mcols[p];
+  if (etaPOut != nullptr) *etaPOut = etaP;
   auto eta2 = [&](int aa, int bb) {
     mat SmA = Smat(aa).cols(0, neta - 1), SmB = Smat(bb).cols(0, neta - 1);
     vec b = Svec(aa, bb) + SmA * etaP.col(bb) + SmB * etaP.col(aa);
@@ -1155,7 +1157,7 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
                                const arma::vec& ehat, const arma::mat& Oi,
                                const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
                                int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
-                               const arma::mat *sweep, const arma::mat *sweep0) {
+                               const arma::mat *sweep, const arma::mat *sweep0, arma::mat *etaPOut) {
   const int nobs = (int)a.n_rows;
   const int np = ndirP + nom;
   vec res = yv - fv;
@@ -1280,6 +1282,7 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
   auto Cpp = [&](int aa, int bb) { return 0.5 * (trace(Hti * d2Ht_pp(aa, bb)) - trace(Hti * dHtP(aa) * Hti * dHtP(bb))); };
   std::vector<vec> McolV(np); for (int p = 0; p < np; p++) McolV[p] = McolData(p);
   mat etaP(neta, np); for (int p = 0; p < np; p++) etaP.col(p) = -HfInv * McolEBE(p);
+  if (etaPOut != nullptr) *etaPOut = etaP;
   auto eta2 = [&](int aa, int bb) -> vec {
     mat SmA = SmatEBE(aa).cols(0, neta - 1), SmB = SmatEBE(bb).cols(0, neta - 1);
     vec b = SvecEBE(aa, bb) + SmA * etaP.col(bb) + SmB * etaP.col(aa);
