@@ -9995,6 +9995,8 @@ static bool declineIsTransient(int site) {
   case 23:                                            // non-finite gradient
   case 27: case 28: case 29: case 30:                 // conditional-Hessian flagged / non-finite
   case 109: case 112: case 114: case 115: case 116:   // a throw; non-finite or missing FD column
+  case 129: case 132: case 133: case 135: case 136:   // ll(): subject Hessian / FD leg / non-finite
+  case 138:                                           // ll(): a subject's 2nd-order solve failed
     return true;
   default:
     return false;                                     // unknown (0) is treated as structural
@@ -23267,7 +23269,7 @@ static bool llGradFd(LlGradCtx &c, bool useHess2) {
     if (!llGradFdThetas(c, p, thp, thm, kk)) return false;
     if (!llHdiffFill(useHess2, c.G, c.thVals, thp, thm, kk, c.hFD, c.ebP[(size_t)p],
                      c.ebM[(size_t)p], c.ebes, c.cores, c.op, c.nsub, c.neta, dHs, c.pen))
-      return declineHere(134);
+      return false;                             // named inside (132/133)
     for (int i = 0; i < c.nsub; ++i) {
       if (c.pen[(size_t)i]) continue;
       arma::mat dH = dHs[(size_t)i];

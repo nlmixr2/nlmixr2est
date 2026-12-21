@@ -167,7 +167,6 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
     "131" = "a theta position is outside the parameter vector",
     "132" = "the finite-difference solves of the inner Hessian failed",
     "133" = "the 4-point finite-difference solves of the inner Hessian failed",
-    "134" = "the finite-difference inner Hessian is not finite",
     "135" = "dH/dtheta is not finite",
     "136" = "the gradient is not finite",
     "137" = "the second-order (innerHess2) model is missing",
