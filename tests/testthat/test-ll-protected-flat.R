@@ -487,6 +487,44 @@ nmTest({
       })
     }
     expect_equal(.lagFlags(.mv), c(0, 0, 0, 0, 0, 0))
+    # v reads w through its snapshot, so it steps by w's first definition, not its last
+    .vw <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        w <- log(mu)
+        v <- w + 1
+        w <- 2 * w
+        ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.vw), c(0, 0, 0, 1, 1, 1))
+    # a later definition reading the variable's own history: its hit reads only that history
+    .vh <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        v <- log(mu)
+        v <- v + 0.5 * lag0(v, 1)
+        ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.vh), c(0, 0, 0, 0, 0, 0))
+    .ui <- rxode2::.copyUi(rxode2::rxode2(.vh))
+    assign("control", laplaceControl(fast = TRUE), envir = .ui)
+    .hit <- grep(
+      "^rx_llhitv_1_=",
+      strsplit(suppressMessages(rxUiGet.foceEnv(list(.ui)))$..inner, "\n")[[1]],
+      value = TRUE
+    )
+    expect_length(.hit, 2L)
+    expect_false(grepl("(?<![(_A-Za-z0-9])rx_llhitv_1_(?![A-Za-z0-9_])", sub("^[^=]*=", "", .hit[2]), perl = TRUE))
   })
 
   test_that("an ll() row reading a reassigned protected lag()ged value is a constant (#2277)", {
