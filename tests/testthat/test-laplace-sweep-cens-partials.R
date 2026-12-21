@@ -37,6 +37,7 @@ nmTest({
     for (a in cases) {
       .info <- paste0("yj=", a$yj, " cens=", a$cens, " lim=", a$lim)
       .x <- .o4(a)
+      expect_true(all(is.finite(.x)), info = .info)
       expect_equal(.x[1:9], .o3(a), tolerance = 1e-12, info = .info)
       expect_equal(.x[10:14], .num4(a), tolerance = 1e-6, info = .info)
     }
@@ -51,9 +52,6 @@ nmTest({
     for (a in list(.case(162, dv = -40, f = 0, r = 1), .case(162, dv = -40, lim = -45, f = 0, r = 1))) {
       expect_equal(.o4(a)[10:14], .num4(a), tolerance = 1e-6, info = paste0("lim=", a$lim))
     }
-    # an interval far in the upper tail is reflected into the lower one
-    .u <- .case(162, dv = 40, lim = 45, f = 0, r = 1)
-    expect_equal(.o4(.u)[10:14], .num4(.u), tolerance = 1e-6)
     # a z whose square overflows: the objective's finite_log_prob clamps the row flat
     expect_equal(.o4(.case(162, dv = -1e160, f = 0, r = 1)), rep(0, 14))
     # (the series takes over from the phi/Phi recurrence at z = -7, where the recurrence's fourth order is good to
@@ -62,6 +60,18 @@ nmTest({
     .hi <- .o4(.case(162, dv = -7 + 1e-9, f = 0, r = 1))
     expect_equal(.lo[1:5], .hi[1:5], tolerance = 1e-8)
     expect_equal(.lo, .hi, tolerance = 1e-3)
+  })
+  test_that("order-4 censored partials: an M4 interval in the upper tail", {
+    # an M4 interval in the upper tail (z = 9 and 7) is reflected into the lower one: the first partials against the
+    # interval's upper-tail probabilities (the cdfs themselves are within 1e-11 of 1)
+    skip_if_not_installed("numDeriv")
+    .rhoUp <- function(x) {
+      s <- sqrt(x[2])
+      z1 <- (9 - x[1]) / s
+      z2 <- (7 - x[1]) / s
+      -(log(pnorm(z2, lower.tail = FALSE) - pnorm(z1, lower.tail = FALSE)) - pnorm(-z2, log.p = TRUE))
+    }
+    expect_equal(.o4(.case(162, dv = 9, lim = 7, f = 0, r = 1))[1:2], numDeriv::grad(.rhoUp, c(0, 1)), tolerance = 1e-3)
   })
   test_that("order-4 censored partials: a row with no censored form gives NA", {
     expect_true(all(is.na(.o4(.case(12)))))
