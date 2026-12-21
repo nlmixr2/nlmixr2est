@@ -30,17 +30,28 @@ nmTest({
     .d$DV[.z] <- 0
     .d2 <- .d[!.z, ]
     for (.cs in c(FALSE, TRUE)) {
+      .lhs <- character(0)
       .fit <- function(dat) {
-        suppressMessages(suppressWarnings(nlmixr2(
-          .llProp,
-          dat,
-          "impmap",
-          impmapControl(print = 0L, covMethod = "", calcTables = FALSE, combSens = .cs)
-        )))
+        .orig <- .nlmixr2estRxode2
+        local_mocked_bindings(.nlmixr2estRxode2 = function(model, ...) {
+          .m <- .orig(model, ...)
+          .lhs <<- c(.lhs, rxode2::rxModelVars(.m)$lhs)
+          .m
+        })
+        .ctl <- impmapControl(print = 0L, covMethod = "", calcTables = FALSE, combSens = .cs)
+        .ui <- rxode2::.copyUi(rxode2::rxode2(.llProp))
+        assign("control", .ctl, envir = .ui)
+        unlink(.ui$foceiModelCache)
+        suppressMessages(suppressWarnings(nlmixr2(.llProp, dat, "impmap", .ctl)))
       }
       .f <- .fit(.d)
+      .info <- paste("combSens =", .cs)
+      # the non-mu thetas (tka, prop.sd) have guarded sensitivity columns
+      expect_true(all(c("rx_llflat_THETA_1__", "rx_llflat_THETA_4__") %in% .lhs), info = .info)
       .f2 <- .fit(.d2)
-      expect_equal(.f$theta, .f2$theta, tolerance = 1e-3, info = paste("combSens =", .cs))
+      # and the M-step moves them
+      expect_false(isTRUE(all.equal(unname(.f2$theta[c("tka", "prop.sd")]), c(0.45, 0.2), tolerance = 1e-3)))
+      expect_equal(.f$theta, .f2$theta, tolerance = 1e-3, info = .info)
     }
   })
 })
