@@ -146,6 +146,9 @@
 
 ## Bug fixes
 
+- `est = "saem"` now defines a `lag()`/`lag0()`/`diff()`ged calculated variable in its model even
+  without a `tte()` endpoint, instead of failing with "required for solving" (#2296).
+
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
