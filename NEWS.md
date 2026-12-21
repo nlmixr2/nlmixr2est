@@ -423,9 +423,10 @@
   now scores the mixing probabilities with the thetas, so `p1` is no longer
   treated as known (#2286).
 - The `est = "saem"` linearized FIM (`covMethod = "linFim"`) of a `mix()` model
-  now inverts its theta and variance (Omega and residual) blocks together, with
-  the label variance in both, so their SEs are no longer conditional on each
-  other (#2286).
+  with softly classified subjects now inverts its theta and variance (Omega and
+  residual) blocks together, from their observed information with the label
+  variance taken out, so their SEs are no longer conditional on each other
+  (#2286).
 - Under `saemControl(mixSampleMethod = "msaem")`, the linearized FIM of a `mix()`
   model now linearizes each component at its own posterior, not at the blended
   posterior mean of a subject that switches between components (#2286).
