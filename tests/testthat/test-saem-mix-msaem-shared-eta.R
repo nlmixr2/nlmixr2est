@@ -146,6 +146,11 @@ nmTest({
       }
       # each subject linearized under its own component: close to the FIM SEs
       expect_equal(unname(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"]), c(0.057, 0.049), tolerance = 0.1, label = .m)
+      # the regress assignment fixes the labels: p1 is estimated with the
+      # thetas (#2286), and its SE is the binomial one
+      .p <- unname(.fit$parFixedDf["p1", "Estimate"])
+      expect_true("p1" %in% rownames(.fit$cov), label = .m)
+      expect_equal(unname(.fit$parFixedDf["p1", "SE"]), sqrt(.p * (1 - .p) / 40), tolerance = 1e-6, label = .m)
     }
   })
   test_that("FIM SEs of shared-eta thetas include the label variance (#2280)", {
@@ -370,6 +375,16 @@ nmTest({
     # a fixed probability has no score; a penalized one is not at its score zero
     expect_null(.saemLinFimMixProbScore(.p, FALSE, .w))
     expect_null(.saemLinFimMixProbScore(.p + c(0.1, -0.1), TRUE, .w))
+    # three components, the second fixed: the free probability's information
+    # less its label variance is the observed sum_i (A w_i)^2 at any p
+    .w3 <- rbind(c(0.6, 0.3, 0.1), c(0.1, 0.1, 0.8), c(0, 0.2, 0.8), c(0.1, 0.6, 0.3))
+    .p3 <- colMeans(.w3)
+    .a3 <- .saemLinFimMixProbScore(.p3, c(TRUE, FALSE), .w3)
+    expect_equal(.a3, matrix(c(1 / .p3[1], 0, -1 / .p3[3]), 1))
+    .pk3 <- lapply(1:3, function(k) lapply(1:4, function(i) list(s = 0)))
+    .lv3 <- .saemLinFimLabelVar(.w3, .pk3, .a3)
+    .si <- drop(.a3 %*% t(.w3))
+    expect_equal(drop(.a3 %*% (colSums(.w3) * t(.a3))) - .lv3[2, 2], sum(.si^2))
     skip_on_cran()
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
