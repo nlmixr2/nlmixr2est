@@ -87,6 +87,31 @@ nmTest({
       }
     }
   })
+  test_that("the inner Hessian chain differentiates a guarded node piece by piece", {
+    .f <- "exp(ETA_1_ + THETA_1_)"
+    .sd <- sprintf("sqrt((%s*THETA_2_)^2 + THETA_3_^2)", .f)
+    .g <- sprintf("ifelse(rxLeq(1e+30*%s, 0), 1, %s)", .sd, .sd)
+    .pred <- S(sprintf("-0.5*((DV - %s)/%s)^2 - log(%s)", .f, .g, .g))
+    .D <- function(.e, .p) symengine::D(.e, S(.p))
+    .l <- .foceiHdEta2Chain(.pred, character(0), "ETA_1_", .D, function(.e, .a, .b) .D(.D(.e, .a), .b), toRx)
+    # the guarded standard deviation is an argument, and its derivatives are written in pieces
+    expect_true(any(grepl("^rxh_u[0-9]+f2_1_1_ ~ ifelse", .l)))
+    .ref <- toRx(.D(.D(.pred, "ETA_1_"), "ETA_1_"))
+    for (.th in list(c(0.3, 0.2, 0.7), c(-0.2, 0.4, 0.05), c(0.3, 0, 0))) {
+      .e <- list2env(list(
+        THETA = .th,
+        ETA = 0.15,
+        DV = 1.3,
+        Rx_pow_di = function(a, b) a^b,
+        Rx_pow = function(a, b) a^b
+      ))
+      for (.x in .l) {
+        eval(parse(text = sub("^([A-Za-z0-9_]+) *[~=]", "\\1 <-", .x)), .e)
+      }
+      expect_equal(.e$rx__d2pred_1_1__, eval(parse(text = .ref), .e), tolerance = 1e-10)
+    }
+  })
+
   test_that("an add + prop Laplace fit takes the analytic route and equals the unfloored ll() model", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
