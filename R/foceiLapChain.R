@@ -218,7 +218,7 @@
   rxNot = function(a) as.numeric(a == 0)
 )
 
-#' Are `G`'s comparisons (other than the `rxEq(CMT, c)` indicators) unchanged by `s -> s/t`, `hid -> hid*t`?
+#' Are `G`'s comparisons and steps (other than the `rxEq(CMT, c)` indicators) unchanged by `s -> s/t`, `hid -> hid*t`?
 #'
 #' A two-point probe cannot see a comparison on the bare state whose threshold it does not cross, so
 #' the comparisons are checked symbolically.
@@ -226,14 +226,24 @@
 #' @return logical
 #' @noRd
 .foceiLapCmpInv <- function(G, s, hid) {
-  .ops <- paste0("rx", c("Eq", "Neq", "Lt", "Leq", "Gt", "Geq"), "(")
+  .ops <- paste0(c("rxEq", "rxNeq", "rxLt", "rxLeq", "rxGt", "rxGeq", "round", "trunc"), "(")
+  .num <- c("Integer", "RealDouble", "Rational")
+  # rxEq(CMT, <number>): an endpoint indicator, set to 0 / 1 by the probe
+  .isInd <- function(.e) {
+    .a <- symengine::get_args(.e)
+    length(.a) == 2L && identical(symengine::get_str(.a[[1]]), "CMT") && symengine::get_type(.a[[2]]) %in% .num
+  }
   .walk <- function(.e) {
     .t <- symengine::get_type(.e)
-    if (.t %in% c("Symbol", "Integer", "RealDouble", "Rational", "Constant")) {
+    if (.t %in% c("Symbol", "Constant", .num)) {
       return(list())
     }
     .str <- symengine::get_str(.e)
-    if (.t == "FunctionSymbol" && any(startsWith(.str, .ops)) && !startsWith(.str, "rxEq(CMT,")) {
+    if (
+      .t %in%
+        c("Floor", "Ceiling", "Sign") ||
+        (.t == "FunctionSymbol" && any(startsWith(.str, .ops)) && !(startsWith(.str, "rxEq(") && .isInd(.e)))
+    ) {
       return(list(.e))
     }
     unlist(lapply(symengine::get_args(.e), .walk), recursive = FALSE)
