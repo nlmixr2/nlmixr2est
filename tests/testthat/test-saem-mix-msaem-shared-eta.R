@@ -190,6 +190,12 @@ nmTest({
       # information also carries their variance over the draws)
       .s <- .fit$env$saem
       expect_equal(.s$HaMixP, 1L, label = .m)
+      # msaem scores each draw at its own responsibilities (#2308)
+      if (.m == "msaem") {
+        expect_gt(.s$mixFimDrawsN, 0L)
+      } else {
+        expect_equal(.s$mixFimDrawsN, 0L)
+      }
       .p <- .s$mixProb[1]
       .H <- .s$Ha
       if (.m == "parallel") {
@@ -665,11 +671,12 @@ nmTest({
       .s <- .fit$env$saem
       .w <- attr(.s$mpostPhiMix, "w")
       expect_equal(.s$mixWeights, .w / rowSums(.w), tolerance = 1e-10)
-      expect_equal(.s$mixProb[1], mean(.s$mixWeights[, 1]), tolerance = 1e-10)
+      expect_equal(.s$mixProb[1], mean(.w[, 1] / rowSums(.w)), tolerance = 1e-10)
       # one draw's weights were nearly 0/1; the overlap shows over the draws
       expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.05)
       if (.cm == "fim") {
         expect_equal(.s$HaMixP, 1L)
+        expect_gt(.s$mixFimDrawsN, 0L)
         expect_true(all(.fit$cov["p1", c("tcl1", "tcl2")] != 0))
       }
       unname(.fit$parFixedDf[c("tcl1", "tcl2", "p1"), "SE"])

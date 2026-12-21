@@ -2744,6 +2744,7 @@ public:
   }
 
   int get_HaMixP() { return nMixP; }
+  int get_mixFimDrawsN() { return _mixFimDrawsN; }
 
   mat get_Ha() {
     return Ha;
@@ -4283,6 +4284,7 @@ public:
     if (mixFimDraws()) {
       n = sum(mixPostWRow.rows(k * N, (k + 1) * N - 1), 0);
       mixProbW = mixDrawAvgProb();
+      if (k == 0) _mixFimDrawsN++;
     } else {
       mixProbW = (n / std::max(accu(n), 1e-300)).t();
     }
@@ -6841,6 +6843,8 @@ private:
   // E[gamma_j(phi) phi] / E[gamma_j(phi)], gamma from each draw (#2286)
   field<mat> mpostMsaemNum;
   mat mpostMsaemDen;
+  // FIM iterations msaem scored at each draw's responsibilities
+  int _mixFimDrawsN = 0;
 
   vec resValue;
   uvec resFixed;
@@ -9231,6 +9235,7 @@ SEXP saem_fit(SEXP xSEXP) {
     Named("plateauIter") = saem.get_plateauIter(),
     Named("stopIter") = saem.get_stopIter()
   );
+  out["mixFimDrawsN"] = saem.get_mixFimDrawsN();
   current_saem_state = nullptr;
   int nModeFail = (int)accu(saem.get_etaModeConv() < 0);
   if (nModeFail > 0) {
