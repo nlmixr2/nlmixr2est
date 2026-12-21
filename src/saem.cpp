@@ -4205,6 +4205,18 @@ public:
     }
   }
 
+  // the label weight of the FIM's complete-data Hessian: under msaem the mean
+  // of the chains' own posteriors, as the chain scores use them
+  double mixFimW(int i, unsigned int j) {
+    if (mixSampleMethod != 1 || mixProbRegress || mixChainL.n_rows != (unsigned int)(N * nmc) ||
+        mixChainL.n_cols <= j) {
+      return mixShiftW(i, j);
+    }
+    double w = 0.0;
+    for (int k = 0; k < nmc; k++) w += mixChainL(i + k * N, j);
+    return w / nmc;
+  }
+
   // msaem: chain k's score and Hessian take the label at that chain's own
   // posterior mixChainL, not the pooled one, so Louis' E[d1 d1' | eta_k] is
   // m m' + Var with one center (#2280).  The entries that do not depend on the
@@ -6341,7 +6353,7 @@ public:
         for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
           unsigned int l0 = nl1 + mixOwnLam0(o), e = mixOwnEta1(o);
           vec w(N);
-          for (int i = 0; i < N; i++) w(i) = mixShiftW(i, mixOwnComp(o));
+          for (int i = 0; i < N; i++) w(i) = mixFimW(i, mixOwnComp(o));
           DDa(l0, l0) += accu(w) * IGamma2_phi1(e, e) - CGamma20(mixOwnLam0(o), mixOwnLam0(o));
           // cross-information with the mu-referenced thetas, through Omega's
           // correlations with the shared eta
