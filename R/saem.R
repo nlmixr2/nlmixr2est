@@ -1525,6 +1525,11 @@
     return(NULL)
   }
   dimnames(.cm) <- list(.tn, .tn)
+  .linR <- attr(.cm, "linR")
+  if (is.matrix(.linR) && ncol(.linR) == length(.tn)) {
+    colnames(.linR) <- .tn
+    attr(.cm, "linR") <- .linR
+  }
   .miss <- .miss[.miss %in% .tn]
   if (length(.miss) == 0L) {
     return(.cov)
@@ -1540,15 +1545,31 @@
 #' `[.cov + B S B', B S; S B', S]` with `S = .src[m, m]`: positive definite
 #' whenever `.cov` and `S` are, and its conditional block is `.cov` again.  A
 #' row `.src` reports as rank-deficient (`NA`) takes no part in `B` and is
-#' block-spliced as before.
+#' block-spliced as before.  A theta tied with the other group
+#' (`.saemCrossTied()`) has no SE either way, so its row is `NA`.
 #' @param .cov covariance conditional on `.miss`
 #' @param .src covariance carrying the `.miss` rows and their cross-terms
 #' @param .miss names to splice in (all present in `.src`)
+#' @param .linR the linearized design's R factor (`calc.COV()`'s "linR"), or
+#'   `NULL` to skip the tie check
 #' @return `.cov` extended by the `.miss` rows, marginal over them
 #' @noRd
-.saemSpliceConditional <- function(.cov, .src, .miss) {
+.saemSpliceConditional <- function(.cov, .src, .miss, .linR = attr(.src, "linR")) {
+  .tie <- .saemCrossTied(.linR, intersect(rownames(.cov), rownames(.src)), .miss)
+  if (length(.tie) > 0L) {
+    .pre <- "no SE for thetas tied to one without an eta: "
+    .covWarn(paste0(.pre, .vaeTruncList(.tie, prefix = .pre, budget = .covWarnWidth)))
+  }
+  .saemCovNaRows(.saemSpliceConditional0(.cov, .src, .miss, .tie), .tie)
+}
+#' `.saemSpliceConditional()` without the tie check
+#' @inheritParams .saemSpliceConditional
+#' @param .tie names left out of the regression
+#' @return `.cov` extended by the `.miss` rows
+#' @noRd
+.saemSpliceConditional0 <- function(.cov, .src, .miss, .tie) {
   # a rank-deficient source row is all NA (.nlmixr2RobustCov()): block-splice it
-  .fin <- function(.n) .n[is.finite(diag(.src)[.n])]
+  .fin <- function(.n) .n[is.finite(diag(.src)[.n]) & !(.n %in% .tie)]
   .m <- .fin(.miss)
   .rn <- rownames(.cov)
   .r <- .fin(.rn[.rn %in% rownames(.src)])
@@ -1598,7 +1619,61 @@
   .full <- matrix(0, length(.fn), length(.fn), dimnames = list(.fn, .fn))
   .full[.rn, .rn] <- .cov
   .full[.miss, .miss] <- .src[.miss, .miss, drop = FALSE]
-  .full
+  # an NA source row stays a whole NA row (.foceiDropMalformedCov())
+  .saemCovNaRows(.full, .miss[!is.finite(diag(.src)[.miss])])
+}
+#' Mark covariance rows as unidentified
+#' @param .cov covariance
+#' @param .nm row names to set to `NA` (whole rows and columns)
+#' @return `.cov` with those rows and columns `NA`
+#' @noRd
+.saemCovNaRows <- function(.cov, .nm) {
+  .nm <- intersect(.nm, rownames(.cov))
+  .cov[.nm, ] <- NA_real_
+  .cov[, .nm] <- NA_real_
+  .cov
+}
+#' Thetas the linearized FIM ties across the mu-referenced/phi0 split
+#'
+#' A theta that is identified within its own group (the mu-referenced thetas
+#' `.p`, or the thetas without an eta `.m`) but not once the other group is
+#' added has no SE: the analytic covariance of `.p` is conditional on `.m`, so
+#' it would report the SE as if the theta it is tied with were known.
+#' Identified means the column of the linearized design keeps more than
+#' `.tol` of its norm after projecting out the others, as in `qr()`.
+#' @param .linR R factor of the linearized design (same column cross-products),
+#'   columns named by theta, or `NULL`
+#' @param .p mu-referenced theta names
+#' @param .m theta names without an eta
+#' @param .tol relative residual norm below which a column is unidentified
+#' @return names of the tied thetas
+#' @noRd
+.saemCrossTied <- function(.linR, .p, .m, .tol = 1e-7) {
+  if (!is.matrix(.linR) || !all(is.finite(.linR))) {
+    return(character(0))
+  }
+  .p <- intersect(.p, colnames(.linR))
+  .m <- intersect(.m, colnames(.linR))
+  if (length(.p) == 0L || length(.m) == 0L) {
+    return(character(0))
+  }
+  .res <- function(.d, .s) {
+    .x <- .linR[, .d]
+    .nx <- sqrt(sum(.x^2))
+    if (length(.s) == 0L || .nx == 0) {
+      return(if (.nx == 0) 0 else 1)
+    }
+    .q <- qr(.linR[, .s, drop = FALSE], tol = .tol)
+    sqrt(sum(qr.resid(.q, .x)^2)) / .nx
+  }
+  .tied <- function(.d, .own, .other) {
+    .own <- setdiff(.own, .d)
+    .res(.d, .own) > .tol && .res(.d, c(.own, .other)) <= .tol
+  }
+  c(
+    .p[vapply(.p, .tied, logical(1), .own = .p, .other = .m)],
+    .m[vapply(.m, .tied, logical(1), .own = .m, .other = .p)]
+  )
 }
 #' The linearized FIM's variance block (blocB), or `NULL`
 #'
