@@ -939,6 +939,8 @@ nmTest({
       .sweep <- hess(.m, list(nlmixr2est.outerHessianSweep = TRUE))
       .main <- hess(.m, list(nlmixr2est.outerHessianSweep = FALSE))
       expect_true(is.matrix(.sweep) && all(is.finite(.sweep)))
+      # the sweep ran (a decline gives main's Hessian bit for bit)
+      expect_false(identical(.sweep, .main))
       expect_lt(max(abs(.sweep - .main)) / max(abs(.main)), 1e-7)
     }
   })
