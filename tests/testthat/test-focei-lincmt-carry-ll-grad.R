@@ -1,6 +1,7 @@
 # #1903: the fast = TRUE gradient of an ll() endpoint on a time-varying linCmt() slot.  The carry
 # supplies only the first and second derivatives of the concentration, so the outer model has no
-# third-order block (dH/dX is differenced) and the gradient matches central differences.
+# third-order block (dH/dX is differenced) and the gradient matches central differences.  The
+# log-density goes through the chain rule with the concentration as one of its arguments.
 # Shared fixtures in helper-lincmt-carry.R / helper-lincmt-carry-ll.R.
 
 .carryLlGradFit <- function(mod, dv) {
@@ -64,6 +65,11 @@ test_that("a carried ll() outer model has no third-order block", {
   expect_true(grepl("rx_lcConc_", txt, fixed = TRUE))
   expect_false(grepl("rx_f3_", txt, fixed = TRUE))
   expect_false(grepl("rx_u[0-9]+f3_", txt))
+  # the chain-rule route: the concentration is an argument u, its derivatives are the carried ones
+  expect_false(is.null(am$cols$lap))
+  expect_length(am$cols$f2, 0L)
+  expect_false(grepl("rx_f2_", txt, fixed = TRUE))
+  expect_true(grepl("rx_u1f2_ETA_1__ETA_1_=rx_ecC1_1_", txt, fixed = TRUE))
 })
 
 test_that("a carried ll() fast gradient matches central differences", {

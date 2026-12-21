@@ -107,6 +107,9 @@
   standard deviation is now taken piece by piece (`ifelse(c, da, db)`), not through symengine's
   substituted derivatives, which rxode2 translated with a slow R walker (theophylline add + prop
   set-up 29 to 6 s, warfarin PK/PD 157 to 57 s; the same objective and gradient) (#1906).
+- The `fast = TRUE` outer model of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
+  covariate now carries the log-density's arguments and the C++ chain rule (#1897) instead of the
+  expanded `rx_f2_` lines; the carried concentration is one of the arguments (#1903).
 - `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`
   now uses the damped-BFGS update instead of the analytic outer Hessian at every
   iteration (warfarin PK/PD 139 to 39 s, a 5-state model from more than 30 min to

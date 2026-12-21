@@ -2726,24 +2726,32 @@
       # ll() endpoint (third): the log-density L = G(u) is carried as its few arguments u with their
       # derivatives to order 3 and the partials of G; C++ (`foceiLapChain`) forms the order-2 and
       # order-3 derivatives of L by the chain rule.  Declined (old expanded rx_f2_/rx_f3_ lines) for a
-      # linCmt() carry, a log-density that does not split, or a covariate-reuse direction on which a
-      # u does not follow its eta's column.
+      # log-density that does not split, or a covariate-reuse direction on which a u does not follow
+      # its eta's column.  A linCmt() carry's concentration is a state of the split (its derivatives
+      # are the carried ones).
       .lapU <- NULL
       .ne <- sum(startsWith(dirs, "ETA_"))
-      if (isTRUE(third) && order >= 2L && is.null(.lcc) && .ne > 0L && all(startsWith(dirs[seq_len(.ne)], "ETA_"))) {
+      if (isTRUE(third) && order >= 2L && .ne > 0L && all(startsWith(dirs[seq_len(.ne)], "ETA_"))) {
         .lapU <- tryCatch(
           {
+            .lcSub <- function(.e) {
+              if (is.null(.lcc)) .e else symengine::subs(symengine::S(.e), .lcc$call, symengine::S(.lcc$conc))
+            }
+            .stL <- c(.st, .lcc$conc)
             .sp <- .foceiLapCensNodes(
               .foceiLapSplit(
                 .pred,
-                c(.st, dirs),
-                preds = .foceiEndpointPreds(ui, .s),
-                states = .st,
+                c(.stL, dirs),
+                preds = lapply(.foceiEndpointPreds(ui, .s), .lcSub),
+                states = .stL,
                 cmts = .foceiEndpointCmts(ui)
               ),
               ui,
               .s
             )
+            if (!is.null(.sp)) {
+              .sp$nodes <- lapply(.sp$nodes, .lcSub)
+            }
             for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
               .m <- .covMap[[.cd]]
               .sc <- if (!is.null(.m$scaleSE)) .m$scaleSE else symengine::S(.m$scale)
