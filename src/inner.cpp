@@ -10140,8 +10140,11 @@ static void loadGradPooledSetupAdjLap(List st, FoceiGradPooledSetup &G) {
 // the plain node model of an AGQ adjoint gradient: a copy of this setup with its own companion and columns
 static void loadGradPooledNodeAdj(const List &st, FoceiGradPooledSetup &G) {
   if (!G.adjOn || !G.hasNode || !st.containsElementNamed("nodeAdj") || Rf_isNull(st["nodeAdj"])) return;
+  // the plain node model carries no censoring outputs (a censored fit declines in R)
+  if (G.lapCens >= 0) return;
   auto N = std::make_shared<FoceiGradPooledSetup>(G);
   N->nodeG.reset();
+  N->lapKap = -1;   // nor kappa: the outer model's column would read another output of the node model
   static_cast<OuterCols &>(*N) = G.colsNode;
   N->adjOn = false;
   N->adjBlk.clear();
