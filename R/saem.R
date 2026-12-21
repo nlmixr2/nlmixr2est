@@ -1559,6 +1559,9 @@
     .sInv <- tryCatch(solve(.s / outer(.d, .d)) / outer(.d, .d), error = function(e) NULL)
   }
   if (is.null(.sInv) || !all(is.finite(.sInv))) {
+    if (length(.m) > 0L && length(.r) > 0L) {
+      .covWarn("thetas without an eta spliced into the covariance without cross-terms")
+    }
     return(.saemSpliceBlock(.cov, .src, .miss))
   }
   .b <- matrix(0, length(.rn), length(.m), dimnames = list(.rn, .m))
