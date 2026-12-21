@@ -11872,6 +11872,9 @@ NumericVector foceiSetup_(const RObject &obj,
   op_focei.nEtaFdNoSlope.store(0, std::memory_order_relaxed);
   op_focei.nEtaHessFallback.store(0, std::memory_order_relaxed);
   op_focei.nInnerDropped.store(0, std::memory_order_relaxed);
+  // the polish diagnostics, for every method (imp, npag, ... never reach foceiOuter())
+  op_focei.etaPolishWhy = 0;
+  op_focei.nEtaPolish = 0;
   // Fallback 2 ("none") for a control list that predates/omits warm=: 0 ("save")
   // used to BE self-init because updateZm() was a no-op (#1043), so "none" is what
   // keeps such a list behaving the way it always did.
