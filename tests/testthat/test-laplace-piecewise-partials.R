@@ -49,14 +49,26 @@ nmTest({
     )
   })
 
-  test_that("a term with too many independent ifelse() stays whole", {
-    .x <- S(paste(sprintf("ifelse(rxLt(x%d, 0), 1, x%d)", 1:7, 1:7), collapse = "*"))
+  test_that("a term with too many independent ifelse() is hoisted, not left to the Subs() path", {
+    .x <- S(paste0("(DV - u0)^2*", paste(sprintf("ifelse(rxLt(u0*x%d, 0), u0, x%d^2)", 1:6, 1:6), collapse = "*")))
     .p <- .foceiPw(.x)
     expect_length(.p, 1L)
-    expect_null(.p[[1]]$cond)
-    expect_identical(symengine::get_str(.p[[1]]$e), symengine::get_str(.x))
-    # within the limit it splits
-    .y <- S(paste(sprintf("ifelse(rxLt(x%d, 0), 1, x%d)", 1:3, 1:3), collapse = "*"))
+    expect_length(.p[[1]]$defs, 6L)
+    .d <- function(.e) symengine::D(symengine::D(.e, S("u0")), S("x1"))
+    .txt <- .foceiPwApply(.p, .d, toRx)
+    expect_false(grepl("Subs|Derivative|rx_pw", .txt))
+    .ref <- toRx(.d(.x))
+    .env <- list(Rx_pow_di = function(a, b) a^b, Rx_pow = function(a, b) a^b, rxLt = function(a, b) a < b)
+    for (.u in c(-0.7, 0.4, 1.3)) {
+      .e <- list2env(c(
+        list(DV = 1.3, u0 = .u),
+        as.list(stats::setNames(c(0.3, -0.5, 1.1, -0.2, 0.8, 0.6), paste0("x", 1:6))),
+        .env
+      ))
+      expect_equal(eval(parse(text = .txt), .e), eval(parse(text = .ref), .e), tolerance = 1e-12)
+    }
+    # within the limit it splits into pieces
+    .y <- S(paste(sprintf("ifelse(rxLt(x%d, 0), 1, x%d)", 1:5, 1:5), collapse = "*"))
     expect_false(is.null(.foceiPw(.y)[[1]]$cond))
   })
 

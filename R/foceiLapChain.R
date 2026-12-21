@@ -433,12 +433,92 @@
   list(cond = .a[[1L]], t = .br(TRUE), f = .br(FALSE))
 }
 
-# independent ifelse() in one term multiply the pieces: past this many the term stays whole
-.foceiPwMaxPieces <- 64L
+# independent ifelse() in one term double the pieces and the text; the hoisted text
+# ([.foceiPwHoist()]) grows polynomially and is the shorter one from 64 pieces on
+.foceiPwMaxPieces <- 32L
+
+#' A term with ifelse() nodes hoisted into opaque functions of their free symbols
+#'
+#' symengine differentiates `rx_pwh<k>_(x, y)` to `Derivative(rx_pwh<k>_(x, y), x)` without the
+#' `Subs()` tuples an inline ifelse() gives, and [.foceiPwHoistText()] writes each derivative back
+#' as `ifelse(c, da, db)`.  Unlike the piece tree the text does not double with every condition.
+#' @param e symengine expression
+#' @return list(h, defs): `h` the term in the hoisted functions, `defs` their nodes by name
+#' @noRd
+.foceiPwHoist <- function(e) {
+  .defs <- list()
+  while (!is.null(.f <- .foceiPwInner(e))) {
+    .nm <- paste0("rx_pwh", length(.defs) + 1L, "_")
+    .a <- as.list(symengine::get_args(.f))
+    .fs <- as.list(symengine::free_symbols(.f))
+    .h <- if (length(.fs)) symengine::FunctionSymbol(.nm, .fs) else symengine::S(.nm)
+    .defs[[.nm]] <- list(cond = .a[[1L]], t = .a[[2L]], f = .a[[3L]])
+    e <- symengine::subs(e, .f, .h)
+  }
+  list(h = e, defs = .defs)
+}
+
+# the hoisted functions (and their derivatives) in a symengine expression, by text
+.foceiPwHoistNodes <- function(e, defs, acc = list()) {
+  .ty <- symengine::get_type(e)
+  .a <- as.list(symengine::get_args(e))
+  if (.ty %in% c("FunctionSymbol", "Symbol") && symengine::get_str(e) %in% names(defs)) {
+    acc[[symengine::get_str(e)]] <- list(nm = symengine::get_str(e), v = character(0), e = e)
+    return(acc)
+  }
+  if (.ty == "FunctionSymbol" && symengine::get_name(e) %in% names(defs)) {
+    acc[[symengine::get_str(e)]] <- list(nm = symengine::get_name(e), v = character(0), e = e)
+    return(acc)
+  }
+  if (.ty == "Derivative" && symengine::get_name(.a[[1L]]) %in% names(defs)) {
+    acc[[symengine::get_str(e)]] <- list(
+      nm = symengine::get_name(.a[[1L]]),
+      v = vapply(.a[-1L], symengine::get_str, character(1)),
+      e = e
+    )
+    return(acc)
+  }
+  for (.x in .a) {
+    acc <- .foceiPwHoistNodes(.x, defs, acc)
+  }
+  acc
+}
+
+#' rx text of an expression in hoisted functions, each written back as ifelse()
+#' @param e symengine expression
+#' @param defs hoisted nodes, [.foceiPwHoist()]
+#' @param toRx symengine to text
+#' @noRd
+.foceiPwHoistText <- function(e, defs, toRx) {
+  .n <- .foceiPwHoistNodes(e, defs)
+  if (!length(.n)) {
+    return(toRx(e))
+  }
+  # longest text first: a derivative holds its function's text
+  .n <- .n[order(-nchar(names(.n)))]
+  .ph <- paste0("rx_pwp", seq_along(.n), "_")
+  for (.i in seq_along(.n)) {
+    e <- symengine::subs(e, .n[[.i]]$e, symengine::S(.ph[.i]))
+  }
+  .txt <- toRx(e)
+  for (.i in seq_along(.n)) {
+    .d <- defs[[.n[[.i]]$nm]]
+    .D <- function(.x) Reduce(function(.y, .v) symengine::D(.y, symengine::S(.v)), .n[[.i]]$v, .x)
+    .t <- .foceiPwHoistText(.D(.d$t), defs, toRx)
+    .f <- .foceiPwHoistText(.D(.d$f), defs, toRx)
+    .r <- if (identical(.t, .f)) {
+      .t
+    } else {
+      paste0("ifelse(", .foceiPwHoistText(.d$cond, defs, toRx), ", ", .t, ", ", .f, ")")
+    }
+    .txt <- gsub(.ph[.i], paste0("(", .r, ")"), .txt, fixed = TRUE)
+  }
+  .txt
+}
 
 #' A symengine expression as a sum of piece trees: one per term that holds an ifelse(), the rest as one
 #' @param e symengine expression
-#' @return list of trees (see [.foceiPwTree()])
+#' @return list of trees (see [.foceiPwTree()]), or hoisted terms (see [.foceiPwHoist()])
 #' @noRd
 .foceiPw <- function(e) {
   e <- symengine::S(e)
@@ -447,7 +527,7 @@
   }
   .t <- if (symengine::get_type(e) == "Add") as.list(symengine::get_args(e)) else list(e)
   .if <- vapply(.t, function(.x) grepl("ifelse(", symengine::get_str(.x), fixed = TRUE), logical(1))
-  .r <- lapply(.t[.if], function(.x) tryCatch(.foceiPwTree(.x), error = function(e) list(e = .x)))
+  .r <- lapply(.t[.if], function(.x) tryCatch(.foceiPwTree(.x), error = function(e) .foceiPwHoist(.x)))
   if (any(!.if)) {
     .r <- c(list(list(e = Reduce(`+`, .t[!.if]))), .r)
   }
@@ -457,6 +537,9 @@
 # `fn` applied to every piece of a sum of piece trees
 .foceiPwMap <- function(pw, fn) {
   .m <- function(.tr) {
+    if (!is.null(.tr$defs)) {
+      return(list(h = fn(.tr$h), defs = .tr$defs))
+    }
     if (is.null(.tr$cond)) list(e = fn(.tr$e)) else list(cond = .tr$cond, t = .m(.tr$t), f = .m(.tr$f))
   }
   lapply(pw, .m)
@@ -465,6 +548,9 @@
 # rx text of a sum of piece trees
 .foceiPwText <- function(pw, toRx) {
   .tx <- function(.tr) {
+    if (!is.null(.tr$defs)) {
+      return(.foceiPwHoistText(.tr$h, .tr$defs, toRx))
+    }
     if (is.null(.tr$cond)) {
       return(toRx(.tr$e))
     }
