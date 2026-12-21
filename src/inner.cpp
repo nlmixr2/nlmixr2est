@@ -25834,28 +25834,35 @@ static arma::vec foceiMuFixedPointM(const std::vector<FoceiMuCondition> &cond) {
     for (size_t k = 0; k < cond.size(); ++k) M[k] += foceiMuWeight(cond[k], id) * inds_focei[id].eta[cond[k].eta];
   return M;
 }
-// central differences of the objective and of M with b held; set(s) moves the point s along the direction
+// the objective and M at the point set(s) moves to, with b held; false when a subject sits at the bad-solve penalty
+// (the objective stays finite, so its jump would pass for a slope)
 template <typename Set>
-static bool muFdCentral(double *theta, const std::vector<FoceiMuCondition> &cond, double h, Set set,
-                        double &df, arma::vec &dM) {
-  // a subject at the bad-solve penalty leaves the objective finite: its jump is no slope
-  set(h);
-  const double fp = foceiOfv0(theta);
-  const bool okP = foceiLik0NBad == 0;
-  const arma::vec mp = foceiMuFixedPointM(cond);
-  set(-h);
-  const double fm = foceiOfv0(theta);
-  const bool okM = foceiLik0NBad == 0;
-  const arma::vec mm = foceiMuFixedPointM(cond);
+static bool muFdAt(double *theta, const std::vector<FoceiMuCondition> &cond, double s, Set set,
+                   double &f, arma::vec &M) {
+  set(s);
+  f = foceiOfv0(theta);
+  const bool ok = foceiLik0NBad == 0;
+  M = foceiMuFixedPointM(cond);
   set(0.0);
-  df = (fp - fm) / (2.0 * h);
-  dM = (mp - mm) / (2.0 * h);
-  return okP && okM && R_FINITE(df) && dM.is_finite();
+  return ok && R_FINITE(f) && M.is_finite();
+}
+// the difference of the objective and of M over [-hm, hp] (a zero side is the point itself, f0/M0)
+template <typename Set>
+static bool muFdDiff(double *theta, const std::vector<FoceiMuCondition> &cond, double hp, double hm, Set set,
+                     double f0, const arma::vec &M0, double &df, arma::vec &dM) {
+  double fp = f0, fm = f0;
+  arma::vec mp = M0, mm = M0;
+  if (hp > 0 && !muFdAt(theta, cond, hp, set, fp, mp)) return false;
+  if (hm > 0 && !muFdAt(theta, cond, -hm, set, fm, mm)) return false;
+  df = (fp - fm) / (hp + hm);
+  dM = (mp - mm) / (hp + hm);
+  return R_FINITE(df) && dM.is_finite();
 }
 // The finite-difference gradient holds b (the inner problem skips the M-step while calcGrad is set), so it is
 // f_p, while the objective is F(p) = f(p, b(p)).  Difference b and the fixed point M too and apply the analytic
 // profile's chain rule: g += (db/dp)' f_b, db/dp = -M_b^-1 M_p (#2265).  The steps are wider than the gradient's:
-// M reads the eta-hats, which carry the inner search's tolerance.
+// M reads the eta-hats, which carry the inner search's tolerance.  Central, or one-sided at the same step where
+// a side would leave the outer bounds.
 static void numericGradMuProfile(double *theta, double *g) {
   if (!gradMuProfileOn() || !muProfileAtFixedPoint() || op_focei.mixIdxN != 0 || op_focei.zeroGrad) return;
   if (!foceiOuterActive || _covStage >= 0 || _finalObfCalc) return;   // the outer search's gradient only
@@ -25869,20 +25876,19 @@ static void numericGradMuProfile(double *theta, double *g) {
   ScopedRestore<int> calcGrad(op_focei.calcGrad);
   op_focei.calcGrad = 1;
   arma::mat Mp(nb, np), Mb(nb, nb);
-  arma::vec fb(nb), dM;
-  double df = 0.0;
-  bool ok = true;
+  arma::vec fb(nb), dM, M0;
+  double df = 0.0, f0 = 0.0;
+  bool ok = muFdAt(theta, cond, 0.0, [](double) {}, f0, M0);
   for (int c = 0; c < np && ok; ++c) {
-    const double cur = theta[c];
-    // both legs inside the outer bounds
-    const double h = std::min({1e-4 * (std::fabs(cur) + 1.0), op_focei.upper[c] - cur, cur - op_focei.lower[c]});
-    ok = h > 0 && muFdCentral(theta, cond, h, [&](double s) { theta[c] = cur + s; }, df, dM);
+    const double cur = theta[c], h = 1e-4 * (std::fabs(cur) + 1.0);
+    const double hp = op_focei.upper[c] - cur >= h ? h : 0.0, hm = cur - op_focei.lower[c] >= h ? h : 0.0;
+    ok = (hp > 0 || hm > 0) && muFdDiff(theta, cond, hp, hm, [&](double s) { theta[c] = cur + s; }, f0, M0, df, dM);
     Mp.col(c) = dM;
   }
   for (int k = 0; k < nb && ok; ++k) {
     double &b = op_focei.fullTheta[cond[(size_t)k].th];
-    const double cur = b;
-    ok = muFdCentral(theta, cond, 1e-4 * (std::fabs(cur) + 1.0), [&](double s) { b = cur + s; }, df, dM);
+    const double cur = b, h = 1e-4 * (std::fabs(cur) + 1.0);
+    ok = muFdDiff(theta, cond, h, h, [&](double s) { b = cur + s; }, f0, M0, df, dM);
     fb[k] = df;
     Mb.col(k) = dM;
   }
