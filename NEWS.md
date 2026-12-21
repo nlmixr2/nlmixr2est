@@ -222,6 +222,8 @@
 - An `mtime()` declared after the line that reads its variable (`t >= t1` above `mtime(t1) <- exp(tf)`)
   is now moved above that line before the model is differentiated.  The switch was a second switch at a
   fixed time, so the `foceiControl(fast = TRUE)` gradient was wrong for every parameter (#2290).
+- The `fast = TRUE` gradient of an `ll()` / Laplace fit was 0 for a parameter that moves an `mtime()` or a
+  time switch: rxode2 adds no moving-time jump at third order.  Such a fit now uses finite differences (#2290).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
