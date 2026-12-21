@@ -241,15 +241,30 @@ static inline CensTay censTayLogPhiTail(const CensTay &z) {
 
 // log cdf(z) as a polynomial
 static inline CensTay censTayLogCdf(const CensKern &K, const CensTay &z) {
-  const double z0 = z.c[0][0];
-  if (K.nu <= 0.0 && z0 < -7.0) return censTayLogPhiTail(z);
-  const double lc = K.lcdf(z0);
+  const double z0 = z.c[0][0], lc = K.lcdf(z0);
   if (!R_FINITE(lc)) return CensTay(log(DBL_MIN));   // finite_log_prob's clamp
+  if (K.nu <= 0.0 && z0 < -7.0) return censTayLogPhiTail(z);
   const double m = exp(K.lpdf(z0) - lc), qq = K.q(z0), q1 = K.dq(z0);
   const double m1 = m * (qq - m);
   const double m2 = m1 * (qq - m) + m * (q1 - m1);
   const double g[5] = {lc, m, m1, m2, m2 * (qq - m) + 2.0 * m1 * (q1 - m1) + m * (K.d2q(z0) - m2)};
   return censTayCompose(g, z);
+}
+
+// log(1 - exp(u)), u < 0, as a polynomial; w = e^u / (1 - e^u) is the derivatives' building block
+static inline CensTay censTayLog1mExp(const CensTay &u) {
+  const double u0 = u.c[0][0], w = 1.0 / expm1(-u0), w1 = 1.0 + w;
+  const double g[5] = {censLog1mExp(u0), -w, -w * w1, -w * w1 * (1.0 + 2.0 * w),
+                       -w * w1 * (1.0 + 6.0 * w + 6.0 * w * w)};
+  return censTayCompose(g, u);
+}
+
+// log|Phi(z1) - Phi(z2)| with both arguments far in the lower tail: log Phi(hi) + log(1 - Phi(lo) / Phi(hi)) from the
+// tail series (the scaled-density increments cancel there)
+static inline CensTay censTayLogPhiDiffTail(const CensTay &z1, const CensTay &z2) {
+  const bool first = z1.c[0][0] > z2.c[0][0];
+  const CensTay hi = censTayLogPhiTail(first ? z1 : z2), lo = censTayLogPhiTail(first ? z2 : z1);
+  return censTayAdd(hi, censTayLog1mExp(censTayAdd(lo, hi, -1.0)));
 }
 
 // log|cdf(z1) - cdf(z2)| as a polynomial (logspace_sub orders the two, as doCensNormal1 does)
@@ -258,6 +273,7 @@ static inline CensTay censTayLogCdfDiff(const CensKern &K, const CensTay &z1, co
   const double ld = logspace_sub(l1, l2);
   // indistinguishable cdfs: finite_log_prob clamps the term to a constant in likInner0
   if (!R_FINITE(ld)) return CensTay(log(DBL_MIN));
+  if (K.nu <= 0.0 && fmax(z1.c[0][0], z2.c[0][0]) < -7.0) return censTayLogPhiDiffTail(z1, z2);
   double g1[5], g2[5];
   K.pdfScaled(z1.c[0][0], ld, g1);
   K.pdfScaled(z2.c[0][0], ld, g2);
