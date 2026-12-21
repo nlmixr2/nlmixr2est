@@ -62,9 +62,9 @@
 ## Performance
 
 - The zero guard of the Laplace, `nlm` and `nls` models (`propZero = "focei"`) is now written as a blend that is
-  linear in the residual value, `(1 - lt) * v + lt * c`, with two hard switches `lt` and `c` that rxode2 treats as
-  constants (needs nlmixr2/rxode2#2667). The rule and its values are unchanged; the symbolic derivatives no
-  longer nest an `ifelse()`, so the Laplace set-up of `prop()` models is much shorter.
+  linear in the residual value, `(1 - lt) * v + lt * c`, with two hard switches `lt` and `c`. The rule and its
+  values are unchanged; the symbolic derivatives no longer nest an `ifelse()`, so the Laplace set-up of `prop()`
+  models is much shorter (shorter still with nlmixr2/rxode2#2667, which treats the switches as constants).
 - `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`
   now uses the damped-BFGS update instead of the analytic outer Hessian at every
   iteration (warfarin PK/PD 139 to 39 s, a 5-state model from more than 30 min to

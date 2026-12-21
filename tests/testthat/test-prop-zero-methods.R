@@ -78,12 +78,24 @@ test_that(".foceiZeroGuard adds FOCEi's zero rule after the residual SD", {
   expect_identical(.foceiZeroGuard(.lines, .ui), .lines)
   .ui$control <- nlmControl()
   expect_length(.foceiZeroGuard(list(quote(rx_rll_ ~ 1)), .ui), 1L)
+  # the variance form used by nls guards rx_r_ at the variance floor itself
+  .gr <- .foceiZeroGuard(list(quote(rx_r_ ~ (rx_pred_f_ * prop.sd)^2)), .ui, "rx_r_")
+  expect_length(.gr, 4L)
+  .evR <- function(x) {
+    rx_r_ <- x
+    for (.i in 2:4) {
+      eval(str2lang(paste(gsub("~", "<-", deparse(.gr[[.i]])), collapse = "\n")))
+    }
+    rx_r_
+  }
+  # the floor as the model text writes it (15 significant digits)
+  .flR <- as.numeric(deparse(.foceiRFloor))
+  for (.v in c(-1, -0, 0, 1e-300, .flR / 2, .flR * (1 - 1e-15), .flR, .flR * (1 + 1e-15), 1e-30, 0.2, Inf)) {
+    expect_identical(.evR(.v), .old(.v, .flR), info = format(.v))
+  }
 })
 
-test_that("the zero guard adds no derivative text to the sensitivities (#1625)", {
-  skip_if_not_installed("symengine")
-  # needs rxode2's constant treatment of 1e30-scaled switches (nlmixr2/rxode2#2667)
-  skip_if_not(exists(".rxSEhardStep", envir = asNamespace("rxode2")))
+.zeroGuardSE <- function() {
   .ui <- rxode2::rxUiDecompress(rxode2::rxode2(function() {
     ini({
       tcl <- 1
@@ -101,11 +113,34 @@ test_that("the zero guard adds no derivative text to the sensitivities (#1625)",
     c("f = a*exp(eta)", vapply(.g, function(x) paste(gsub("~", "=", deparse(x)), collapse = ""), ""), "y = rx_rll_"),
     collapse = "\n"
   )
-  .s <- rxode2::rxS(.txt)
-  .d <- symengine::D(symengine::D(symengine::D(.s$y, "eta"), "eta"), "eta")
-  expect_false(grepl("Derivative(", as.character(.d), fixed = TRUE))
-  # the mask itself: with the switches off the derivative is the unguarded one, with them on it is 0
+  rxode2::rxS(.txt)
+}
+
+test_that("every derivative of the guarded SD is the unguarded one times (1 - lt) (#1625)", {
+  skip_if_not_installed("symengine")
+  .s <- .zeroGuardSE()
+  .d <- .s$y
+  for (.k in 1:3) {
+    .d <- symengine::D(.d, "eta")
+    .ch <- as.character(.d)
+    .t <- eval(bquote(rxode2::rxFromSE(.(.ch))))
+    expect_false(grepl("Derivative|Subs|tanh|ifelse", .t), info = .t)
+    # f = a * exp(eta), rx_rll_ = f * prop.sd: every eta derivative is f * prop.sd, masked below the floor
+    .at <- function(a) eval(str2lang(.t), list(a = a, eta = 0, prop.sd = 0.1))
+    expect_equal(.at(1), 0.1, info = .t)
+    expect_equal(.at(1e-25), 0, info = .t)
+    expect_equal(.at(0), 0, info = .t)
+  }
+})
+
+test_that("the zero guard adds no derivative text to the sensitivities (#1625)", {
+  skip_if_not_installed("symengine")
+  # needs rxode2's constant treatment of 1e30-scaled switches (nlmixr2/rxode2#2667)
+  skip_if_not(exists(".rxSEhardStep", envir = asNamespace("rxode2")))
+  .s <- .zeroGuardSE()
   .d1 <- symengine::D(symengine::D(symengine::D(.s$y, "eta"), "eta"), "eta")
+  expect_false(grepl("Derivative(", as.character(.d1), fixed = TRUE))
+  # the mask itself: with the switches off the derivative is the unguarded one, with them on it is 0
   .sw <- grep("^rx_hs_", symengine::free_symbols(.d1), value = TRUE)
   expect_gt(length(.sw), 0L)
   .at <- function(val) {
