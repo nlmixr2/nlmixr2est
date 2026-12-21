@@ -416,6 +416,9 @@
 - The `est = "saem"` linearized FIM (`covMethod = "linFim"`) of a `mix()` model
   now also takes out the variance of each subject's component label, so softly
   classified subjects no longer give too-small structural-theta SEs (#2280).
+- The `est = "saem"` linearized FIM (`covMethod = "linFim"`) of a `mix()` model
+  now estimates the mixing probabilities with the thetas.  The component-theta
+  SEs had treated `p1` as known, and `p1` took its SE from a separate block (#2286).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
