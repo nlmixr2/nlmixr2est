@@ -7,7 +7,7 @@
 #' states at `s + h ds/dp`), it is unchanged.  The estimation then takes every derivative along `p` as zero.
 #' A row whose value still moves (another term, or a coefficient of the protected one) keeps its
 #' generated derivatives.  A log-density with a `linCmt()` call gets no guards.  A lagged value
-#' (`lag()`, a `tte()` endpoint's carried hazard) steps along its `rx_lsens_` sensitivity.
+#' (`lag()`, a `tte()` endpoint's carried hazard) steps along its sensitivity, guarded the same way.
 #' @param pred symengine log-density
 #' @param value name of the model's output holding `pred` (`rx_pred_`, `rx_predf_`)
 #' @param dirs direction symbols (`ETA_1_`, `THETA_2_`, ...)
@@ -15,7 +15,8 @@
 #' @param sens function(state, dir) giving the symengine sensitivity of the state along the direction
 #' @param toRx converts a symengine expression to rxode2 text
 #' @param lag the model's `.foceiLagSens()` list, or `NULL` when no value is lagged
-#' @return the guard lines (a suppressed `rx_llhit_` then one `rx_llflat_<dir>_` per direction), or
+#' @return the guard lines (the lagged variables' own, a suppressed `rx_llhit_`, then one `rx_llflat_<dir>_`
+#'   per direction), or
 #'   `character(0)` when no operand can hit the protection
 #' @noRd
 .foceiLlFlatLines <- function(
@@ -29,58 +30,154 @@
 ) {
   pred <- symengine::S(pred)
   # a probe cannot call linCmt() again: its sensitivity carry reads the concentration once
-  if (grepl("linCmt", symengine::get_str(pred), fixed = TRUE)) {
+  if (grepl("linCmt", symengine::get_str(pred), fixed = TRUE) || !length(dirs)) {
     return(character(0))
   }
-  .moving <- states
-  .txt <- function(e, d) toRx(e)
-  if (!is.null(lag)) {
-    # a history call is a symbol here, so stepping its variable leaves the call alone
-    pred <- lag$hist(pred)
-    .hist <- paste0("rx_hist_", seq_len(lag$nHist), "_")
-    .moving <- c(states, lag$vars, .hist)
-    .txt <- lag$txt
+  .lv <- .foceiLlFlatLag(lag, toRx, states)
+  if (is.null(.lv)) {
+    return(character(0))
   }
-  .terms <- unique(.foceiLlFlatTerms(pred, character(0), .moving, function(e) .txt(e, "")))
-  if (!length(.terms) || !length(dirs)) {
+  # a history call is a symbol here, so stepping its variable leaves the call alone
+  pred <- .lv$lag$hist(pred)
+  .terms <- unique(c(.foceiLlFlatTerms(pred, character(0), .lv$moving, function(e) .lv$text(e, "")), .lv$refs(pred)))
+  if (!length(.terms)) {
     return(character(0))
   }
   .flag <- vapply(
     dirs,
     function(.d) {
-      # relative to the direction's value: a theta on a large natural scale still moves the row
-      .h <- symengine::S(.foceiLlFlatStep) * (1 + abs(symengine::S(.d)))
-      .p <- symengine::subs(pred, symengine::S(.d), symengine::S(.d) + .h)
-      for (.st in states) {
-        .p <- symengine::subs(.p, symengine::S(.st), symengine::S(.st) + .h * symengine::S(sens(.st, .d)))
-      }
-      if (!is.null(lag)) {
-        for (.i in seq_along(lag$vars)) {
-          .v <- symengine::S(lag$vars[.i])
-          .p <- symengine::subs(.p, .v, .v + .h * symengine::S(paste0("rx_lsens_", .i, "_", .d)))
-        }
-        for (.j in seq_along(.hist)) {
-          .v <- symengine::S(.hist[.j])
-          .p <- symengine::subs(.p, .v, .v + .h * symengine::S(paste0("rx_hsens_", .j, "_")))
-        }
-      }
       paste0(
         "rx_llflat_",
         .d,
-        "_=(rx_llhit_>0)*(abs(",
-        .txt(.p, .d),
-        "-",
-        value,
-        ")<=",
-        .foceiLlFlatTol,
-        "*(1+abs(",
-        value,
-        ")))"
+        "_=",
+        .foceiLlFlatTest("rx_llhit_", .lv$text(.lv$probe(pred, .d, states, sens), .d), value)
       )
     },
     character(1)
   )
-  c(paste0("rx_llhit_~", paste(.terms, collapse = "+")), unname(.flag))
+  c(.lv$lines(dirs, states, sens), paste0("rx_llhit_~", paste(.terms, collapse = "+")), unname(.flag))
+}
+
+#' The test that a protected value did not move: hit, and unchanged at the probe
+#' @param hit name of the hit sum
+#' @param probe rxode2 text of the value at the probe
+#' @param value name of the value
+#' @return rxode2 text
+#' @noRd
+.foceiLlFlatTest <- function(hit, probe, value) {
+  paste0("(", hit, ">0)*(abs(", probe, "-", value, ")<=", .foceiLlFlatTol, "*(1+abs(", value, ")))")
+}
+
+#' The lagged values of a guarded log-density
+#'
+#' A lagged variable whose own definition can hit the protection gets its hit sum `rx_llhitv_<i>_` and
+#' steps by `rx_llstepv_<i>_<dir>_`, its sensitivity, zeroed where its value did not move; any other
+#' steps by its sensitivity `rx_lsens_<i>_<dir>`.  A history call steps by the same call of the step.
+#' @param lag `.foceiLagSens()` list, or `NULL`
+#' @inheritParams .foceiLlFlatLines
+#' @return `NULL` (no guards: a protected variable defined more than once), else a list with `lag`,
+#'   `moving` (the operands that can hit), `text(e, d)`, `refs(e)` (the hits of the lagged values `e`
+#'   reads), `probe(e, d, states, sens)` and `lines(dirs, states, sens)` (the variables' own guards)
+#' @noRd
+.foceiLlFlatLag <- function(lag, toRx, states) {
+  if (is.null(lag)) {
+    lag <- list(
+      vars = character(0),
+      nHist = 0L,
+      hist = function(e) e,
+      txt = function(e, p) toRx(e),
+      defVar = integer(0),
+      rhs = list(),
+      histVar = integer(0)
+    )
+  }
+  .n <- length(lag$vars)
+  .hist <- sprintf("rx_hist_%d_", seq_len(lag$nHist))
+  .moving <- c(states, lag$vars, .hist)
+  .hitName <- function(i) sprintf("rx_llhitv_%d_", i)
+  .sy <- function(e) vapply(symengine::free_symbols(e), symengine::get_str, "")
+  .env <- new.env(parent = emptyenv())
+  .env$hit <- rep(FALSE, .n)
+  .refs <- function(e) {
+    .s <- .sy(e)
+    .v <- which(lag$vars %in% .s & .env$hit)
+    .m <- which(.hist %in% .s & .env$hit[lag$histVar])
+    c(
+      .hitName(.v),
+      vapply(.m, function(m) paste0(.hitName(lag$histVar[m]), "+", lag$histOf(m, .hitName(lag$histVar[m])), "^2"), "")
+    )
+  }
+  .step <- function(i, d) {
+    if (.env$hit[i]) paste0("rx_llstepv_", i, "_", d, "_") else paste0("rx_lsens_", i, "_", d)
+  }
+  .text <- function(e, d) {
+    .t <- lag$txt(e, d)
+    for (.m in seq_along(.hist)) {
+      .t <- gsub(
+        paste0("\\brx_llhs_", .m, "_(?![A-Za-z0-9_.])"),
+        lag$histOf(.m, .step(lag$histVar[.m], d)),
+        .t,
+        perl = TRUE
+      )
+    }
+    .t
+  }
+  .terms <- function(k) {
+    c(.foceiLlFlatTerms(lag$rhs[[k]], character(0), .moving, function(e) .text(e, "")), .refs(lag$rhs[[k]]))
+  }
+  # which variables can hit, through their own operands or a lagged value they read
+  repeat {
+    .old <- .env$hit
+    for (.k in seq_along(lag$defVar)) {
+      if (length(.terms(.k))) .env$hit[lag$defVar[.k]] <- TRUE
+    }
+    if (identical(.old, .env$hit)) break
+  }
+  if (any(.env$hit & tabulate(lag$defVar, .n) > 1L)) {
+    return(NULL)
+  }
+  .probe <- function(e, d, states, sens) {
+    # relative to the direction's value: a theta on a large natural scale still moves the row
+    .h <- symengine::S(.foceiLlFlatStep) * (1 + abs(symengine::S(d)))
+    .p <- symengine::subs(e, symengine::S(d), symengine::S(d) + .h)
+    for (.st in states) {
+      .p <- symengine::subs(.p, symengine::S(.st), symengine::S(.st) + .h * symengine::S(sens(.st, d)))
+    }
+    for (.i in seq_len(.n)) {
+      .v <- symengine::S(lag$vars[.i])
+      .p <- symengine::subs(.p, .v, .v + .h * symengine::S(.step(.i, d)))
+    }
+    for (.m in seq_along(.hist)) {
+      .v <- symengine::S(.hist[.m])
+      .p <- symengine::subs(.p, .v, .v + .h * symengine::S(paste0("rx_llhs_", .m, "_")))
+    }
+    .p
+  }
+  .lines <- function(dirs, states, sens) {
+    .k <- which(.env$hit[lag$defVar])
+    .hl <- vapply(.k, function(k) paste0(.hitName(lag$defVar[k]), "=", paste(.terms(k), collapse = "+")), "")
+    .sl <- unlist(lapply(dirs, function(d) {
+      vapply(
+        .k,
+        function(k) {
+          .i <- lag$defVar[k]
+          paste0(
+            .step(.i, d),
+            "=rx_lsens_",
+            .i,
+            "_",
+            d,
+            "*(1-",
+            .foceiLlFlatTest(.hitName(.i), .text(.probe(lag$rhs[[k]], d, states, sens), d), lag$vars[.i]),
+            ")"
+          )
+        },
+        ""
+      )
+    }))
+    c(.hl, .sl)
+  }
+  list(lag = lag, moving = .moving, text = .text, refs = .refs, probe = .probe, lines = .lines)
 }
 
 # the step of the direction probe and the relative change the value must stay within

@@ -115,8 +115,11 @@
 #'   sensitivity lhs, in model order), `dfe(e, p, lagOnly)`, the symengine
 #'   total derivative of `e` by `p` (only its terms through the lagged
 #'   variables when `lagOnly`), `txt(d, p)`, its rxode2 text, `vars`, the
-#'   lagged variables, and `hist(e)`, `e` with its `nHist` history calls as
-#'   `rx_hist_<j>_` (whose sensitivity `txt()` writes for `rx_hsens_<j>_`)
+#'   lagged variables, `hist(e)`, `e` with its `nHist` history calls as
+#'   `rx_hist_<j>_` (whose sensitivity `txt()` writes for `rx_hsens_<j>_`),
+#'   `defVar`/`rhs`, the variable and (history-substituted) value of each
+#'   definition, `histVar`, the variable of each history call, and
+#'   `histOf(j, v)`, the text of history call `j` applied to `v`
 #' @noRd
 .foceiLagSens <- function(s, stateVars, pars, exprs = "rx_pred_", statePars = pars) {
   .defs <- .foceiLagDefs(s)
@@ -215,7 +218,15 @@
     txt = .unsub,
     vars = .vars,
     hist = function(e) .subsHist(.sym(e)),
-    nHist = length(.histSE)
+    nHist = length(.histSE),
+    defVar = match(.defVar, .vars),
+    rhs = .rhsSE,
+    histVar = vapply(.calls, function(x) match(as.character(str2lang(x)[[2]]), .vars), 1L, USE.NAMES = FALSE),
+    histOf = function(j, v) {
+      .e <- str2lang(.calls[j])
+      .e[[2]] <- as.name(v)
+      deparse1(.e)
+    }
   )
 }
 
