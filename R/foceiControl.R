@@ -1553,9 +1553,9 @@
 #'   observations of a Gaussian, `t` or `cauchy` endpoint (transformed or not) are
 #'   covered, and those of other `ll()` endpoints keep their own density, as in the
 #'   objective.  Censored `t` endpoints with an estimated `nu`,
-#'   an eta in a modeled bioavailability or lag (an
-#'   eta in a modeled duration is covered without steady-state doses, as is a
-#'   modeled rate when rxode2 forms its second-order jump),
+#'   an eta in a dosing modifier with steady-state
+#'   doses (without them an eta in a modeled duration, bioavailability or lag
+#'   is covered, as is a modeled rate when rxode2 forms its second-order jump),
 #'   steady-state doses the engine does not cross and `linCmt()` keep the
 #'   forward gradient there.
 #'   The objective is evaluated with the first-order mode correction (the
