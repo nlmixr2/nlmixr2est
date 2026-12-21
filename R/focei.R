@@ -7723,9 +7723,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       }
       .control <- .foceiDowngradeFast(.control)
       if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) && .nlmixrDataHasCens(env$data)) {
-        # (the sweep lives in the analytic kernel, which a censored ll() fit keeps with the adjoint gradient only)
+        # (the sweep lives in the analytic kernel, which this censored ll() fit does not keep)
         .minfo(paste0(
-          "outer Hessian sweep: censored observations (CENS / LIMIT) are covered with adjointGrad = TRUE only; ",
+          "outer Hessian sweep: censored observations (CENS / LIMIT) of this endpoint are not covered; ",
           "keeping the quasi-Newton approximation"
         ))
       }
