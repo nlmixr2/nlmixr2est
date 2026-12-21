@@ -164,7 +164,7 @@ nmTest({
     # msaem 0.0192/0.0291/0.0288
     .ref <- list(parallel = c(0.125, 0.121, 0.0315), msaem = c(0.0208, 0.0355, 0.0332))
     # p1, estimated with the thetas; the independent block gave 0.194/0.079
-    .ref1 <- list(parallel = 0.196, msaem = 0.0887)
+    .ref1 <- list(parallel = 0.196, msaem = 0.0800)
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,

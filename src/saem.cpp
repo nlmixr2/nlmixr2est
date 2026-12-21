@@ -4224,25 +4224,27 @@ public:
   double mixProbScoreJ(int l, int j) {
     const int K = nMix - 1;
     double s = 0.0;
-    if (j == l && mixProb(l) > 0.0) s += 1.0 / mixProb(l);
-    if (j == K && mixProb(K) > 0.0) s -= 1.0 / mixProb(K);
+    if (j == l && mixProbW(l) > 0.0) s += 1.0 / mixProbW(l);
+    if (j == K && mixProbW(K) > 0.0) s -= 1.0 / mixProbW(K);
     return s;
   }
 
   // The free probabilities' score and complete-data Hessian, each label
-  // replaced by its weight; mixLabelScoreVar() adds the label variance.
+  // replaced by its weight; mixLabelScoreVar() adds the label variance.  Taken
+  // at mean(mixWeights), the reported value, not the (regularized) iteration's.
   void mixProbScore(vec &d1logk, mat &d2logk) {
     if (nMixP == 0) return;
     const int base = nb_param - nMixP, K = nMix - 1;
     const rowvec n = sum(mixWeights, 0);
-    const double hK = mixProb(K) > 0.0 ? n(K) / (mixProb(K) * mixProb(K)) : 0.0;
+    mixProbW = (n / std::max(accu(n), 1e-300)).t();
+    const double hK = mixProbW(K) > 0.0 ? n(K) / (mixProbW(K) * mixProbW(K)) : 0.0;
     for (int l = 0; l < nMixP; l++) {
       double s = 0.0;
       for (int j = 0; j <= K; j++) s += n(j) * mixProbScoreJ(l, j);
       d1logk(base + l) = s;
       for (int m = 0; m < nMixP; m++) {
         double h = hK;
-        if (m == l && mixProb(l) > 0.0) h += n(l) / (mixProb(l) * mixProb(l));
+        if (m == l && mixProbW(l) > 0.0) h += n(l) / (mixProbW(l) * mixProbW(l));
         d2logk(base + l, base + m) = -h;
       }
     }
@@ -6749,6 +6751,8 @@ private:
   const mcmcphi *_penMphi1 = NULL;
 
   int nlambda1, nlambda0, nlambda, nb_param, nMixP = 0;
+  // the probabilities the FIM scores, mean(mixWeights) (see mixProbScore())
+  vec mixProbW;
   uvec ilambda1, ilambda0;
   // one FIM residual slot per endpoint (see the nb_param comment in inits());
   // residEpIdx[b] is that endpoint's compacted slot, or -1 when the whole
