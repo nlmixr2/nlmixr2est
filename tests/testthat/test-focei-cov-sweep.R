@@ -51,15 +51,17 @@ nmTest({
     .R <- sw$env$.fdFullR
     .Rg <- gr$env$.fdFullR
     expect_identical(dimnames(.R), dimnames(.Rg), info = info)
+    expect_equal(sw$env$.fdFullX0, gr$env$.fdFullX0, tolerance = 1e-8, info = info)
     .om <- grepl("^om\\.", rownames(.Rg))
     .sc <- max(abs(.Rg))
     expect_true(any(.om) && any(!.om), info = info)
     expect_lt(max(abs(.R - .Rg)) / .sc, tol, label = info)
     if (any(.om) && any(!.om)) {
-      expect_lt(max(abs((.R - .Rg)[!.om, !.om])) / .sc, tol, label = paste(info, "theta block"))
-      expect_lt(max(abs((.R - .Rg)[.om, .om])) / .sc, tol, label = paste(info, "omega block"))
+      expect_lt(max(abs((.R - .Rg)[!.om, !.om])) / max(abs(.Rg[!.om, !.om])), tol, label = paste(info, "theta block"))
+      expect_lt(max(abs((.R - .Rg)[.om, .om])) / max(abs(.Rg[.om, .om])), tol, label = paste(info, "omega block"))
     }
   }
+  .tight <- rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
   .covSweepOk <- function() {
     withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep())
   }
@@ -69,7 +71,6 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.covSweepOk())
     # tight solves: at the default tolerance the two fits stop at points 1e-4 apart (rounding of the solves), which moves R by 2e-5
-    .tight <- rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
     .sw <- .covSweepFit(TRUE, covMethod = "r,s", rxControl = .tight)
     .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, rxControl = .tight)
     expect_true(isTRUE(.sw$env$covRSweep))
@@ -112,11 +113,18 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.covSweepOk())
     for (.foce in c("nonmem", "foce+")) {
-      .sw <- .covSweepFit(TRUE, covMethod = "r,s", interaction = FALSE, foce = .foce)
-      .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, interaction = FALSE, foce = .foce)
+      .sw <- .covSweepFit(TRUE, covMethod = "r,s", interaction = FALSE, foce = .foce, rxControl = .tight)
+      .gr <- .covSweepFit(
+        FALSE,
+        covMethod = "r,s",
+        covGrad = TRUE,
+        interaction = FALSE,
+        foce = .foce,
+        rxControl = .tight
+      )
       expect_true(isTRUE(.sw$env$covRSweep), info = .foce)
       expect_identical(.sw$env$covRSource, "sweep", info = .foce)
-      .sw <- .covSweepAt(.gr, interaction = FALSE, foce = .foce)
+      .sw <- .covSweepAt(.gr, interaction = FALSE, foce = .foce, rxControl = .tight)
       expect_true(isTRUE(.sw$env$covRSweep), info = .foce)
       .expectSameR(.sw, .gr, info = .foce)
       expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-4, info = .foce)
@@ -165,12 +173,12 @@ nmTest({
         ))
       })
     }
-    .sw <- .agq(TRUE)
-    .gr <- .agq(FALSE, covGrad = TRUE)
+    .sw <- .agq(TRUE, rxControl = .tight)
+    .gr <- .agq(FALSE, covGrad = TRUE, rxControl = .tight)
     expect_true(isTRUE(.sw$env$covRSweep))
     expect_identical(.sw$env$covRSource, "sweep")
-    # at one point; covGrad re-converges the modes at its differencing step 1e-3, which costs about 3e-6 here
-    .sw <- .covSweepAt(.gr, nlmixr2, agqControl, "agq", nAGQ = 2L)
+    # at one point; covGrad re-converges the modes at its differencing step 1e-3, which costs about 2e-6 at tight tolerances
+    .sw <- .covSweepAt(.gr, nlmixr2, agqControl, "agq", nAGQ = 2L, rxControl = .tight)
     expect_true(isTRUE(.sw$env$covRSweep))
     .expectSameR(.sw, .gr, tol = 1e-5)
     expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-3)
