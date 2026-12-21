@@ -129,7 +129,12 @@ nmTest({
     .Rg <- .gr$env$.fdFullR
     expect_identical(dimnames(.R), dimnames(.Rg))
     expect_lt(max(abs(.R - .Rg)) / max(abs(.Rg)), 1e-3)
-    expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 2e-3)
+    expect_identical(.gr$env$covRSource, NULL)
+    # per-parameter, so a wrong scaled-theta SE is not averaged away
+    .se <- sqrt(diag(.sw$cov))
+    .seG <- sqrt(diag(.gr$cov))
+    expect_identical(names(.se), names(.seG))
+    expect_lt(max(abs(.se / .seG - 1)), 5e-3)
   })
 
   test_that("the sweep covariance does not depend on the number of threads", {
