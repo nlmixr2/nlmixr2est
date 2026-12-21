@@ -3166,12 +3166,15 @@ foceiControl <- function(
   fun = NULL,
   extra = character(0)
 ) {
-  if (.foceiFastWasAuto(object$fast, object$fastAuto)) {
-    # deparse what was asked for: the rebuild puts back fast="auto"
+  .wasAuto <- .foceiFastWasAuto(object$fast, object$fastAuto)
+  # a pinned fast (fastAuto NA) is rebuilt too: its defaulted fields follow it
+  if (.wasAuto || (is.atomic(object$fastAuto) && length(object$fastAuto) == 1L && is.na(object$fastAuto))) {
     object <- tryCatch(do.call(type, unclass(object)), error = function(e) {
       # a control its constructor cannot take back (np fits) only resolves to FALSE,
       # whose optimizer and rel.tol are already the defaults
-      object$fast <- "auto"
+      if (.wasAuto) {
+        object$fast <- "auto"
+      }
       object
     })
   }

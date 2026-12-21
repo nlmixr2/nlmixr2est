@@ -321,6 +321,10 @@ nmTest({
     .pin <- do.call(foceiControl, .pin)
     expect_true(.pin$fast)
     expect_identical(.pin$outerOptTxt, "trust")
+    # a fast pinned against the auto pick deparses its defaulted fields as defaults
+    .opp <- .resolve(.theoOde)
+    .opp$fast <- !.opp$fast
+    expect_false(grepl("covGrad|sensPrune|rel.tol", deparse1(rxUiDeparse(.opp, "ctl"))))
     .pin <- .resolve(.theoOde)
     .pin[["fast"]] <- FALSE
     expect_false(.resolve(.theoAlg, do.call(foceiControl, .pin))$fast)
