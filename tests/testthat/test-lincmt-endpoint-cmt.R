@@ -9,6 +9,16 @@ test_that("an endpoint CMT that collides with a linCmt() peripheral is renumbere
   expect_equal(.residEndpointCmt(.df, .predDf, .model)$CMT, c(1L, 3L, 6L, 7L))
   # without an evid column every row is an observation
   expect_equal(.residEndpointCmt(data.frame(CMT = c(3L, 6L)), .predDf, .model)$CMT, 6:7)
+  # addDosing adds a cmt column with the dose records' compartment only
+  .df <- data.frame(cmt = c(1L, NA, NA), CMT = c(1L, 3L, 6L), evid = c(1L, 0L, 0L))
+  .new <- .residEndpointCmt(.df, .predDf, .model)
+  expect_equal(.new$cmt, .df$cmt)
+  expect_equal(.new$CMT, c(1L, 6L, 7L))
+
+  # with two peripherals both endpoints collide and neither is shifted
+  .three <- list(state = append(.state, "peripheral2", 3), stateExtra = c("cp", "e2"))
+  expect_equal(.endpointSolveCmt(.predDf, .three$state), 3:4)
+  expect_equal(.residEndpointCmt(data.frame(CMT = 3:4), .predDf, .three)$CMT, 7:8)
 
   # endpoints numbered after every compartment, and models with ODE states, are unchanged
   .one <- list(state = .state[-3], stateExtra = c("cp", "e2"))
