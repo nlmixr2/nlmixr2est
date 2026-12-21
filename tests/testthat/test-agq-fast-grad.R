@@ -110,15 +110,30 @@ nmTest({
     # fast=FALSE: no analytic gradient at all
     .f0 <- suppressMessages(nlmixr2(.agq_one_cmt, nlmixr2data::theo_sd, "agq", .ctl(nAGQ = 2L)))
     expect_null(.foceiGradDirect(.f0))
-    # cholSEOpt uses a different Cholesky factor than chol(), and the factor places the
-    # quadrature nodes -- differentiating chol() would be the wrong function
-    .fs <- suppressMessages(nlmixr2(
-      .agq_one_cmt,
-      nlmixr2data::theo_sd,
-      "agq",
-      .ctl(nAGQ = 2L, fast = TRUE, cholSEOpt = TRUE)
-    ))
-    expect_null(.foceiGradDirect(.fs))
+  })
+
+  test_that("cholSEOpt: the analytic AGQ gradient runs unless the factor was corrected", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .fitAt <- function(...) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        .agq_one_cmt,
+        nlmixr2data::theo_sd,
+        "agq",
+        .ctl(nAGQ = 2L, fast = TRUE, sigdig = 7, ...)
+      )))
+    }
+    # an uncorrected generalized Cholesky factor is chol(Ht): the same nodes and gradient
+    .f0 <- .fitAt()
+    .fs <- .fitAt(cholSEOpt = TRUE)
+    expect_equal(.fs$objf, .f0$objf, tolerance = 1e-8)
+    .g <- nlmixr2ObjGrad(.fs)
+    expect_gt(attr(.g, "nAnalyticGradDirect"), 0)
+    expect_equal(.g$gradient, nlmixr2ObjGrad(.f0)$gradient, tolerance = 1e-6)
+    # a tolerance that makes it correct Ht moves the nodes: chol(Ht) is then the wrong function
+    .fc <- .fitAt(cholSEOpt = TRUE, cholSEtol = 0.9)
+    expect_gt(abs(.fc$objf - .f0$objf), 1e-3)
+    expect_null(.foceiGradDirect(.fc))
   })
 
   test_that("an active llikLow/llikHi clamp: the analytic AGQ gradient matches central differences", {

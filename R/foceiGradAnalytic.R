@@ -600,14 +600,6 @@
   if (nAGQ > 1L && interaction != 1L) {
     return(NULL)
   }
-  # The grid is placed by Ht's Cholesky FACTOR (etaCur = etahat + chol(Ht)^-1 x), so we
-  # must differentiate the exact factorization the objective used.  cholSEOpt forces the
-  # generalized Cholesky, whose factor differs from chol() even for a PD matrix.  (The
-  # runtime doChol flips are temporary and fire only when the plain Cholesky fails --
-  # where chol(Ht) fails in R too, so those are already covered.)
-  if (nAGQ > 1L && isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE)))) {
-    return(NULL)
-  }
   ef <- .foceiAnalyticErrFull(ui)
   if (is.null(ef)) {
     return(NULL)
