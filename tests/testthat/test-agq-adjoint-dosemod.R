@@ -166,10 +166,11 @@ nmTest({
 
   test_that("ll() AGQ adjoint: an eta in a modeled duration or rate is the difference of the objective", {
     .skipAdj()
-    .expectLl(.inf("dur", TRUE), .infData(-2))
     .f <- .nmRxFun(".rxAdjointDoseContractedDur")
+    skip_if(is.null(.f), "this rxode2 has no second-order dose jump for a modeled duration")
+    .expectLl(.inf("dur", TRUE), .infData(-2))
     skip_if(
-      is.null(.f) || any(grepl("grows with the squared amount", deparse(.f), fixed = TRUE)),
+      any(grepl("grows with the squared amount", deparse(.f), fixed = TRUE)),
       "this rxode2 has no second-order dose jump for a modeled rate"
     )
     .expectLl(.inf("rate", TRUE), .infData(-1))
