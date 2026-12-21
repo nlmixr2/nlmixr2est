@@ -99,7 +99,7 @@
   # only to report them (.covInnerIterations(), R/cov.R)
   "covMaxInnerIterations",
   # the agqCenter="start" grid a stieltjes fit saves for posthoc; a
-  # foceiControl() does not keep it
+  # foceiControl() keeps it only when marked `keep` (.agqStartGridSaved())
   "agqStartGrid",
   # a default Laplace fit's own use of detHessian = "conditional"
   # (.laplaceGaussInScope(), R/focei.R)
@@ -1551,7 +1551,7 @@
 #'   stage of NONMEM's `STIELTJES`).
 #'   `"prior"` uses one grid on `N(0, Omega)` for every subject, which needs
 #'   a fine grid when the data are informative.  Only `"mode"` has an
-#'   analytic gradient and covariance.
+#'   analytic covariance.
 #'
 #' @param agqCheck When `TRUE`, an `est="agq"` fit's objective is
 #'   re-evaluated at the final estimates with `nAGQ` and `nAGQ + 2` nodes
@@ -2962,6 +2962,9 @@ foceiControl <- function(
   )
   if (!is.null(.xtra$est)) {
     .ret$est <- .xtra$est
+  }
+  if (isTRUE(.xtra$agqStartGrid$keep)) {
+    .ret$agqStartGrid <- .xtra$agqStartGrid
   }
   if (!is.null(.xtra$covMaxInnerIterations)) {
     checkmate::assertCount(.xtra$covMaxInnerIterations, positive = TRUE)

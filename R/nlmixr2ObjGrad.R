@@ -175,6 +175,25 @@ nlmixr2ObjGrad <- function(
   ui
 }
 
+#' The frozen agqCenter="start" grid of a fit, marked for `foceiControl()` to keep
+#' @param env the fit's environment
+#' @param eta eta names of the fit's model, in order
+#' @return the grid as `.agqStartGridFor()` reads it, or `NULL`
+#' @noRd
+.agqStartGridSaved <- function(env, eta) {
+  .grid <- env$aqStartGrid
+  if (is.null(.grid)) {
+    .grid <- env$stieltjesControl$agqStartGrid
+  } else {
+    .grid$id <- env$idLvl
+    .grid$eta <- eta
+  }
+  if (!is.null(.grid)) {
+    .grid$keep <- TRUE
+  }
+  .grid
+}
+
 #' Re-enter estimation at a pinned ui and read back the objective and gradient
 #'
 #' The gradient is the one `analyticOuterGrad()` stashes in the fit's own C++ path
@@ -203,6 +222,12 @@ nlmixr2ObjGrad <- function(
       .control$calcTables <- FALSE
       .control <- .covNoneControl(.control)
       .control$skipCov <- fit$skipCov
+      # agqCenter = "start": the grid belongs to the fit's objective, so it is not placed anew
+      .control$agqStartGrid <- .agqStartGridSaved(.env, .uiEtaNames(ui))
+      # est = "stieltjes" would run its first stage again; its objective is est = "agq"'s
+      if (identical(.est, "stieltjes")) {
+        .est <- "agq"
+      }
       .control[names(update)] <- update
       if (forceFast) {
         .control$fast <- TRUE

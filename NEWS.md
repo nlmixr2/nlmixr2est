@@ -72,6 +72,9 @@
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
 
+- AGQ fits with `agqCenter = "start"` or `"prior"` (also `est = "stieltjes"`) now get the analytic outer
+  gradient (`fast = TRUE`) for Gaussian endpoints instead of finite differences.  `nlmixr2ObjGrad()` of an
+  `agqCenter = "start"` fit evaluates on the grid the fit froze (#1842).
 - AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).
@@ -295,6 +298,8 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- `fast = TRUE` with `nAGQ = 1` and `agqCenter = "prior"` or `"start"` used the gradient of the Laplace
+  objective, which is not the objective of that fit; it now uses finite differences (#1842).
 - Quadrature fits (`est = "agq"`, `"stieltjes"` and their variants with `nAGQ > 1`) of a model with correlated
   etas counted each omega covariance as an extra eta.  The grid had `nAGQ` times too many nodes per covariance
   and the Gauss-Hermite objective was too low by `2 * nsub * log(nAGQ)` for each.  A Stieltjes fit's frozen grid
