@@ -4176,9 +4176,9 @@ public:
   // The chain-k score replaces each subject's label with its weight, which
   // keeps the mean but drops the label variance Louis' identity needs in
   // E[d1 d1'] (#2280).  Adds sum_i Cov_z(s_i) to D11.  phi1Of(j)/phi0Of(j)
-  // give the rows component j reads.
-  template <typename F1, typename F0>
-  void mixLabelScoreVar(int k, F1 phi1Of, F0 phi0Of, mat &D11) {
+  // give the rows component j reads; wOf(i, j) the label posterior.
+  template <typename F1, typename F0, typename FW>
+  void mixLabelScoreVar(int k, F1 phi1Of, F0 phi0Of, FW wOf, mat &D11) {
     // the regress assignment fixes the labels: no label variance
     if (mixProbRegress) return;
     const int nb = D11.n_rows;
@@ -4187,7 +4187,7 @@ public:
     for (int i = 0; i < N; i++) {
       vec m(nb, fill::zeros);
       for (int j = 0; j < nMix; j++) {
-        w(j) = mixShiftW(i, j);
+        w(j) = wOf(i, j);
         if (w(j) <= 0.0) continue;
         const rowvec d1 = phi1Of(j).row(i + k * N) - mprior_phi1.row(i);
         const rowvec d0 = phi0Of(j).row(i + k * N) - mprior_phi0.row(i);
@@ -4716,9 +4716,12 @@ public:
           mixShiftScore(0, [&](unsigned int) -> const mat & { return phi1k; }, d1logk, d2logk);
           D1 = D1 + d1logk;
           D11 = D11 + d1logk * d1logk.t();
-          // one trajectory: only shared-eta theta and residual scores vary by label
+          // one trajectory: only shared-eta theta and residual scores vary by
+          // label, under this chain's own eta; the pooled posterior would count
+          // the chains' spread between modes twice
           mixLabelScoreVar(0, [&](unsigned int) -> const mat & { return phi1k; },
-                           [&](unsigned int) -> const mat & { return phi0k; }, D11);
+                           [&](unsigned int) -> const mat & { return phi0k; },
+                           [&](int i, int j) { return mixPostWRow(i + k * N, j); }, D11);
 
           vec w2phi = -0.5 * sdg1;
           for (int j = 0, l = 0; j < nphi1; j++) {
@@ -5056,7 +5059,8 @@ public:
           D1 = D1 + d1logk;
           D11 = D11 + d1logk * d1logk.t();
           mixLabelScoreVar(k, [&](unsigned int j) -> const mat & { return phi1_mix(j); },
-                           [&](unsigned int j) -> const mat & { return phi0_mix(j); }, D11);
+                           [&](unsigned int j) -> const mat & { return phi0_mix(j); },
+                           [&](int i, int j) { return mixShiftW(i, j); }, D11);
 
           vec w2phi = -0.5 * sdg1;
           for (int j = 0, l = 0; j < nphi1; j++) {
