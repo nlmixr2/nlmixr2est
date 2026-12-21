@@ -2505,7 +2505,12 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
     # its covariance has no mixture rows; append that block (NONMEM 7.51) from
     # the fit's own responsibilities.  (.mixFixTable(), which used to follow,
     # was removed in #1052 -- with the solve fixed it corrupted correct values.)
-    .mixCovAppendBlock(if (rxode2::rxIs(.ret, "nlmixr2FitData")) .ret$env else .ret)
+    .mixEnv <- if (rxode2::rxIs(.ret, "nlmixr2FitData")) .ret$env else .ret
+    .mixCovAppendBlock(.mixEnv)
+    if (isTRUE(get0(".mixCovPreRotated", envir = .mixEnv, inherits = FALSE))) {
+      # the covariance estimated the proportions itself: the block's warning
+      .mixWarnBoundary(.mixEnv$mixProbabilities)
+    }
     .setSaemExtra(.ret, "FOCEi")
     .ret
   })
