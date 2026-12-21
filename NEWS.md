@@ -1492,9 +1492,9 @@
 
 - `saemControl(mixProbMethod = "regularized")` now fades its `mixProbPriorN`
   pseudo-subjects out over `nEm`.  They used to keep their full weight, so the
-  random effects were sampled at a mixing probability pulled toward the initial
-  estimate (0.70) while the fit reported the unregularized one (0.80); both now
-  settle at the same value (#2342).
+  random effects were sampled at a mixing probability pulled toward its initial
+  estimate while the fit reported the unregularized one; both now settle at the
+  same value (#2342).
 
 - The analytic (`fast = TRUE`) outer gradient of an `ll()` endpoint (also
   `est = "laplace"`) differenced the inner Hessian with 2 points, which
