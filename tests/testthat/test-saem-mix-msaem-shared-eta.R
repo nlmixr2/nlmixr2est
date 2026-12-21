@@ -455,6 +455,31 @@ nmTest({
       }
     }
   })
+  test_that("a residual pair's second derivative stays on its own endpoint (#2286)", {
+    # endpoint 1: add + prop (combined2); endpoint 2: add; rows 1:2 / 3:4
+    .v <- list(
+      resNames = c("a1", "b1", "a2"),
+      resType = c(1L, 2L, 1L),
+      resEndpnt = c(1L, 1L, 2L),
+      endpnt = c(1L, 1L, 2L, 2L),
+      g = c(0.5, 0.7, 0.3, 0.3),
+      fac0 = c(1, 2, 3, 4),
+      ares = c(0.2, 0.2, 0.3, 0.3),
+      bres = c(0.25, 0.25, 0, 0),
+      resW = rep(1, 4),
+      addProp = c(2, 2, 1, 1),
+      logBase0 = rep(0, 4),
+      gZero = c(FALSE, FALSE, FALSE, TRUE)
+    )
+    .d2 <- .saemLinFimVarD2(1:4, .v)
+    expect_null(.d2[[1, 3]])
+    expect_null(.d2[[2, 3]])
+    expect_equal(.d2[[1, 1]], c(2, 2, 0, 0))
+    expect_equal(.d2[[2, 2]], c(2, 8, 0, 0))
+    expect_equal(.d2[[1, 2]], c(0, 0, 0, 0))
+    # a replaced (zero) SD row is constant
+    expect_equal(.d2[[3, 3]], c(0, 0, 2, 0))
+  })
   test_that("linFim inverts a mixture's theta and variance blocks jointly (#2286)", {
     # y = tcl_k + eta + eps with Omega estimated: by Louis' identity the
     # corrected observed information is the exact marginal one
