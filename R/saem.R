@@ -1560,7 +1560,70 @@
     .pre <- "no SE for thetas tied to one without an eta: "
     .covWarn(paste0(.pre, .vaeTruncList(.tie, prefix = .pre, budget = .covWarnWidth)))
   }
-  .saemCovNaRows(.saemSpliceConditional0(.cov, .src, .miss, .tie), .tie)
+  .full <- if (length(.tie) > 0L) .saemSpliceTied(.cov, .linR, .miss, .tie) else NULL
+  if (is.null(.full)) {
+    .full <- .saemSpliceConditional0(.cov, .src, .miss, .tie)
+  }
+  .saemCovNaRows(.full, .tie)
+}
+#' Invert a covariance on the correlation scale
+#' @param .x positive definite matrix
+#' @return its inverse, or `NULL`
+#' @noRd
+.saemCorSolve <- function(.x) {
+  .d <- sqrt(diag(.x))
+  .r <- tryCatch(solve(.x / outer(.d, .d)) / outer(.d, .d), error = function(e) NULL)
+  if (is.null(.r) || !all(is.finite(.r))) NULL else .r
+}
+#' `.saemSpliceConditional()` when thetas are tied across the phi0 split
+#'
+#' The tied mu-referenced thetas join the thetas `.cov` is conditioned on, and
+#' that set is cut down to a basis the linearized design identifies alongside
+#' the remaining rows; the rest of it is an exact combination of the basis, so
+#' conditioning on the basis is the same.  The basis is then spliced in with the
+#' linearized inverse of the design on those columns, which is exact for every
+#' identified theta.
+#' @inheritParams .saemSpliceConditional
+#' @param .tie the tied thetas (`.saemCrossTied()`)
+#' @return `.cov` extended by the `.miss` rows, the tied and redundant ones
+#'   still to be marked `NA`, or `NULL` when it cannot be computed
+#' @noRd
+.saemSpliceTied <- function(.cov, .linR, .miss, .tie) {
+  .rn <- rownames(.cov)
+  .t <- intersect(.tie, .rn)
+  .k <- setdiff(.rn, .t)
+  .c <- .cov[.k, .k, drop = FALSE]
+  if (length(.t) > 0L) {
+    .inv <- .saemCorSolve(.cov[.t, .t, drop = FALSE])
+    if (is.null(.inv)) {
+      return(NULL)
+    }
+    .c <- .c - .cov[.k, .t, drop = FALSE] %*% .inv %*% .cov[.t, .k, drop = FALSE]
+  }
+  .th <- intersect(.k, colnames(.linR))
+  .cand <- intersect(c(.t, .miss), colnames(.linR))
+  .all <- c(.th, .cand)
+  .x <- .linR[, .all, drop = FALSE]
+  .n <- sqrt(colSums(.x^2))
+  if (any(.n == 0)) {
+    return(NULL)
+  }
+  .x <- sweep(.x, 2L, .n, "/")
+  .q <- qr(.x, tol = 1e-7)
+  .id <- .all[sort(.q$pivot[seq_len(.q$rank)])]
+  .inv <- tryCatch(solve(crossprod(.x[, .id, drop = FALSE])), error = function(e) NULL)
+  if (is.null(.inv) || !all(is.finite(.inv))) {
+    return(NULL)
+  }
+  .src <- .inv / outer(.n[.id], .n[.id])
+  dimnames(.src) <- list(.id, .id)
+  .full <- .saemSpliceConditional0(.c, .src, intersect(.cand, .id), character(0))
+  # the rest of the conditioning set has no SE of its own
+  .rest <- setdiff(c(.t, .miss), rownames(.full))
+  .fn <- c(rownames(.full), .rest)
+  .ret <- matrix(NA_real_, length(.fn), length(.fn), dimnames = list(.fn, .fn))
+  .ret[rownames(.full), rownames(.full)] <- .full
+  .ret
 }
 #' `.saemSpliceConditional()` without the tie check
 #' @inheritParams .saemSpliceConditional
@@ -1576,10 +1639,9 @@
   .sInv <- NULL
   if (length(.m) > 0L && length(.r) > 0L && all(is.finite(.src[.r, .m]))) {
     .s <- .src[.m, .m, drop = FALSE]
-    .d <- sqrt(diag(.s))
-    .sInv <- tryCatch(solve(.s / outer(.d, .d)) / outer(.d, .d), error = function(e) NULL)
+    .sInv <- .saemCorSolve(.s)
   }
-  if (is.null(.sInv) || !all(is.finite(.sInv))) {
+  if (is.null(.sInv)) {
     if (length(.m) > 0L && length(.r) > 0L) {
       .covWarn("thetas without an eta spliced into the covariance without cross-terms")
     }

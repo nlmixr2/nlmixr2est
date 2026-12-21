@@ -294,7 +294,8 @@
   # An engine whose covariance carries no mixture rows at all (saem) needs the
   # (7.51) block appended again -- the recomputed matrix REPLACED the one that
   # had it, so without this a setCov() drops the proportion back to SE = NA.
-  .covInstall(env, .cov, r$covMethod, what = what, warn = warn, mixAppend = TRUE)
+  # saem's sa/fim/linFim mark an unidentified theta with a whole NA row
+  .covInstall(env, .cov, r$covMethod, what = what, warn = warn, mixAppend = TRUE, partial = TRUE)
 }
 
 #' The covariance control a fit's deferred or fallback "sa"/"imp" covariance uses

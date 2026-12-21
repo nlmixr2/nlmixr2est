@@ -1659,7 +1659,18 @@ getVarCov.nlmixr2FitCoreSilent <- getVarCov.nlmixr2FitCore
 #' @return the transformed covariance
 #' @noRd
 .covJacobian <- function(cov, jac, names = rownames(jac)) {
+  # an unidentified (whole NA) row stays NA without spreading to the others
+  .bad <- is.na(diag(cov))
+  if (any(.bad)) {
+    cov[.bad, ] <- 0
+    cov[, .bad] <- 0
+  }
   .c <- jac %*% cov %*% t(jac)
+  if (any(.bad)) {
+    .na <- rowSums(abs(jac[, .bad, drop = FALSE])) > 0
+    .c[.na, ] <- NA_real_
+    .c[, .na] <- NA_real_
+  }
   dimnames(.c) <- if (is.null(names)) NULL else list(names, names)
   .c
 }

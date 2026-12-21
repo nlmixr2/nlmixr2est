@@ -1112,6 +1112,38 @@ nmTest({
     expect_identical(.saemCrossTied(.saemLinR(.x3), c("a", "k"), c("t1", "t2")), character(0))
   })
 
+  test_that(".saemSpliceConditional() keeps identified thetas marginal over a tie (#2326)", {
+    .x <- rxode2::rxWithSeed(3, matrix(rxode2::rxnorm(0, 1, n = 200), 50))
+    colnames(.x) <- c("t1", "t2", "a", "k")
+    .x[, "k"] <- .x[, "k"] + .x[, "t1"]
+    # a = t1 + t2: the tie covers one of the two directions of (t1, t2)
+    .x[, "a"] <- .x[, "t1"] + .x[, "t2"]
+    .ik <- function(.c) solve(crossprod(.x[, .c]))
+    .truth <- .ik(c("t1", "t2", "k"))["k", "k"]
+    # the analytic covariance is conditional on the thetas without an eta
+    .cond <- .ik(c("a", "k"))
+    .cond <- rbind(cbind(.cond, 0), c(0, 0, 0.5))
+    dimnames(.cond) <- list(c("a", "k", "om.a"), c("a", "k", "om.a"))
+    for (.o in list(c("t1", "t2", "a", "k"), c("a", "k", "t1", "t2"))) {
+      .src <- .nlmixr2RobustCov(.x[, .o])
+      dimnames(.src) <- list(.o, .o)
+      attr(.src, "linR") <- .saemLinR(.x[, .o])
+      expect_warning(.full <- .saemSpliceConditional(.cond, .src, c("t1", "t2")), "a, t1, t2")
+      expect_equal(.full["k", "k"], .truth, tolerance = 1e-8)
+      expect_equal(.full["om.a", "om.a"], 0.5)
+      expect_true(all(is.na(.full[c("a", "t1", "t2"), ])))
+    }
+  })
+
+  test_that(".covJacobian() keeps an NA row to itself (#2326)", {
+    .nm <- c("a", "k", "s")
+    .cov <- matrix(c(NA, NA, NA, NA, 1, 0.1, NA, 0.1, 2), 3, dimnames = list(.nm, .nm))
+    .j <- diag(c(2, 3, 1))
+    .c <- .covJacobian(.cov, .j, .nm)
+    expect_true(all(is.na(.c["a", ])) && all(is.na(.c[, "a"])))
+    expect_equal(.c[c("k", "s"), c("k", "s")], matrix(c(9, 0.3, 0.3, 2), 2), ignore_attr = TRUE)
+  })
+
   test_that("splices and installs keep unidentified rows whole NA rows (#2326)", {
     .nm <- c("a", "k")
     .cov <- matrix(c(NA, NA, NA, 1), 2, dimnames = list(.nm, .nm))
@@ -1142,7 +1174,7 @@ nmTest({
     )
     expect_true(all(is.na(.full[c("a", "p"), ])))
     expect_true(all(is.na(.full[, c("a", "p")])))
-    expect_equal(.full["k", "k"], 1)
+    expect_gt(.full["k", "k"], 0)
     # a linFim NA row without a tie is block-spliced as a whole NA row
     .na <- .src
     attr(.na, "linR") <- NULL
@@ -1202,6 +1234,12 @@ nmTest({
     }
     .chk(m3, "sa", c("a", "t1", "t2"), c("add.sd", "prop.sd"))
     .chk(m4, "sa", c("a", "tsh"), "add.sd")
+    # a bounded theta: the Jacobian keeps the NA rows to themselves
+    m5 <- function() {
+      ini({ tsh <- 4; a <- 3; tk <- c(0, 1, 5); eta.a ~ 1; add.sd <- 0.5 })
+      model({ ap <- a + eta.a; y <- tsh + ap + tk * XX; y ~ add(add.sd) })
+    }
+    .chk(m5, "sa", c("a", "tsh"), "add.sd")
     # linFim's own full covariance keeps the row it pivoted out a whole NA row
     .f <- .nlmixr(m2, d, est = "saem", control = saemControl(print = 0, seed = 1L, covMethod = "linFim"))
     expect_equal(.f$covMethod, "linFim")
@@ -1209,5 +1247,10 @@ nmTest({
     expect_true(all(is.na(.f$cov["a", ])) && all(is.na(.f$cov[, "a"])))
     expect_true(is.finite(.f$parFixedDf["add.sd", "SE"]))
     expect_false(any(grepl("is not finite", .f$runInfo)))
+    # and setCov() installs the sa covariance with its NA rows
+    suppressWarnings(setCov(.f, "sa"))
+    expect_equal(.f$covMethod, "sa")
+    expect_true(all(is.na(.f$cov[c("a", "tsh"), ])))
+    expect_true(is.finite(.f$cov["tk", "tk"]))
   })
 })
