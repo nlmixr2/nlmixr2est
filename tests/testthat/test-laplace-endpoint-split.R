@@ -199,7 +199,13 @@ nmTest({
     # a comparison on the bare state with a threshold the probe does not cross is refused
     Lc <- S("rxEq(CMT, 4.0)*(-0.5*((DV - rx_hid1_1_*s1)/sa)^2 + ifelse(rxLt(s1, 1000.0), 0.0, 1.0))")
     expect_false(.foceiLapScaleInv(Lc, "s1", "rx_hid1_1_"))
-    for (.x in c("floor(s1/1000.0)", "sign(s1 - 1000.0)", "rxEq(CMT, s1/1000.0)")) {
+    for (.x in c(
+      "floor(s1/1000.0)",
+      "sign(s1 - 1000.0)",
+      "rxEq(CMT, s1/1000.0)",
+      "max(s1, 1000.0)",
+      "min(s1, 1000.0)"
+    )) {
       .l <- S(paste0("rxEq(CMT, 4.0)*(-0.5*((DV - rx_hid1_1_*s1)/sa)^2 + ", .x, ")"))
       expect_false(.foceiLapScaleInv(.l, "s1", "rx_hid1_1_"), label = .x)
     }

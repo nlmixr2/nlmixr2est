@@ -239,11 +239,9 @@
       return(list())
     }
     .str <- symengine::get_str(.e)
-    if (
-      .t %in%
-        c("Floor", "Ceiling", "Sign") ||
-        (.t == "FunctionSymbol" && any(startsWith(.str, .ops)) && !(startsWith(.str, "rxEq(") && .isInd(.e)))
-    ) {
+    .step <- .t %in% c("Floor", "Ceiling", "Sign", "Max", "Min")
+    .cmp <- .t == "FunctionSymbol" && any(startsWith(.str, .ops)) && !(startsWith(.str, "rxEq(") && .isInd(.e))
+    if (.step || .cmp) {
       return(list(.e))
     }
     unlist(lapply(symengine::get_args(.e), .walk), recursive = FALSE)
