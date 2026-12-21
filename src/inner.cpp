@@ -34074,13 +34074,15 @@ static double hsCurvDg(const VaeOuterE &e, const arma::vec *gam, const arma::vec
 // A theta-dependent covariate scale: d2/ds dt of the seeded sum gains (dc_s/dtheta_t) dG/de, G the seeded sum and e
 // the eta that s scales, which the sweep's scaled directions lack.  dG/de reads the solve's arrays (the seeds that
 // are absent are zero).
+static bool hsCurvShapeOk(const arma::mat *m, int nobs, int ne) {
+  return m == nullptr || (m->n_rows == (unsigned)nobs && (int)m->n_cols >= ne);
+}
 static bool hsCurvAdd(arma::mat &T, const FoceiGradPooledSetup &g, const VaeOuterE &e, const arma::vec *gam,
                       const arma::vec *del, const arma::mat *al, const arma::mat *be) {
   if (g.hsCurv.empty()) return true;
   const int nobs = e.nobs, ne = g.neta;
   const bool useR = e.aR.n_rows == e.a.n_rows && e.aR.n_cols == e.a.n_cols && e.AR.n_slices == e.A.n_slices;
-  if ((al != nullptr && (al->n_rows != (unsigned)nobs || (int)al->n_cols < ne)) ||
-      (be != nullptr && (be->n_rows != (unsigned)nobs || (int)be->n_cols < ne))) return false;
+  if (!hsCurvShapeOk(al, nobs, ne) || !hsCurvShapeOk(be, nobs, ne)) return false;
   for (size_t q = 0; q + 2 < g.hsCurv.size(); q += 3) {
     const int s = g.hsCurv[q], t = g.hsCurv[q + 1], k = g.hsCurv[q + 2];
     if (k < 0 || k >= (int)e.cs.n_elem || s >= (int)T.n_rows || t >= (int)T.n_rows) return false;
