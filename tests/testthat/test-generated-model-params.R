@@ -14,7 +14,7 @@ nmTest({
   }
 
   .captureModels <- function(model, ctl, est = "focei") {
-    if (est == "focei") {
+    if (est %in% c("focei", "agq")) {
       .ui <- rxode2::.copyUi(rxode2::rxode2(model))
       assign("control", ctl, envir = .ui)
       # the fit's model bundle is cached on disk; drop it so every model is built
@@ -90,6 +90,16 @@ nmTest({
         expect_true(any(vapply(.caps, function(.c) grepl("rx_predf_", .c$txt, fixed = TRUE), logical(1))))
       }
     }
+    # nAGQ > 1 adds the 1st-order node model of the ll() direction set (#1890)
+    .ctlAgq <- agqControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      nAGQ = 2L,
+      maxOuterIterations = 0L
+    )
+    .checkModels(.captureModels(.m, .ctlAgq, est = "agq"), "dt agq fast=TRUE")
   })
 
   test_that("generated models declare their parameters (normal endpoint)", {
