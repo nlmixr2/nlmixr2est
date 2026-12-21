@@ -54,6 +54,9 @@ nmTest({
     expect_true(all(vapply(.hi, function(.x) all(startsWith(.x[-1L], "ETA_")), logical(1))))
     # third-order states are there (a theta-only f() or mtime() has zero 3rd-order jumps)
     expect_true(any(lengths(.sets) == 3L))
+    # ordered, not symmetric: both orders of an eta pair are states
+    .keys <- vapply(.hi, paste, "", collapse = ",")
+    expect_true(all(c("ETA_1_,ETA_2_", "ETA_2_,ETA_1_") %in% .keys))
   }
   test_that("a modeled f() integrates no (theta, theta) pair and no (eta, theta) order", {
     skip_on_cran()
