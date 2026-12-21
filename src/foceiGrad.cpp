@@ -144,6 +144,29 @@ static void foceiLagrangeLam(arma::vec* lamOut, const mat& HiM, const mat& Hti, 
   for (int l = 0; l < neta; l++) u[l] = trace(Hti * dHtD[l]);
   *lamOut = HiM * u;
 }
+// True when every block foceiGradSubjectFR_ reads matches a's nobs x ndir layout and
+// every direction/sigma index is in range.
+static bool foceiGradFRShapeOk(const mat& a, const cube& A, const mat& aR, const cube& AR,
+                               const mat& Rsig, const cube& RsigDir,
+                               const vec& fv, const vec& yv, const vec& Rv, const mat& Oi,
+                               int neta, int nth, int nsg,
+                               const arma::ivec& dirTh, const arma::ivec& sigCol) {
+  const uword no = a.n_rows, nd = a.n_cols;
+  if (neta > (int)nd || Oi.n_rows != (uword)neta || Oi.n_cols != (uword)neta) return false;
+  if (nth > (int)dirTh.n_elem || nsg > (int)sigCol.n_elem) return false;
+  if (fv.n_elem != no || yv.n_elem != no || Rv.n_elem != no) return false;
+  if (aR.n_rows != no || aR.n_cols != nd) return false;
+  if (A.n_rows != no || A.n_cols != nd || A.n_slices != nd) return false;
+  if (AR.n_rows != no || AR.n_cols != nd || AR.n_slices != nd) return false;
+  for (int p = 0; p < nth; p++) if (dirTh[p] < 1 || dirTh[p] > (int)nd) return false;
+  if (nsg == 0) return true;
+  if (Rsig.n_rows != no || RsigDir.n_rows != no || RsigDir.n_cols < nd) return false;
+  for (int k = 0; k < nsg; k++) {
+    const int c = sigCol[k];
+    if (c < 1 || c > (int)Rsig.n_cols || c > (int)RsigDir.n_slices) return false;
+  }
+  return true;
+}
 void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::mat& aR, const arma::cube& AR,
                          const arma::mat& Rsig, const arma::cube& RsigDir,
@@ -159,6 +182,11 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   const int nobs = (int)a.n_rows;
   const int ndir = (int)a.n_cols;
   const int np = nth + nsg + nom;
+  // The loops below read with unchecked .at(), so refuse any shape they would overrun.
+  if (!foceiGradFRShapeOk(a, A, aR, AR, Rsig, RsigDir, fv, yv, Rv, Oi, neta, nth, nsg, dirTh, sigCol)) {
+    g_out.set_size(np); g_out.fill(datum::nan); etaP_out.zeros(neta, np);
+    return;
+  }
   // DV-transform chain (estimated boxCox/yeoJohnson lambda): a lambda DIRECTION also
   // moves the DV (y'=tbs(DV,lambda)), so the residual pred sensitivity is a-dvSens
   // (dvSens=dy'/dlambda, nonzero only in the lambda column; the determinant keeps pred a).
@@ -207,8 +235,8 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
       Nsg.at(l, k) = s;
     }
   // dHt/d(direction s) (moving mode s=eta and explicit theta columns)
-  // d(dff)/ddir_s = pfff*a.at(s) + pffR*aR.at(s); d(dfr)/ddir_s = pfrf*a.at(s) + pfRR*aR.at(s);
-  // d(drr)/ddir_s = pfRR*a.at(s) + pRRR*aR.at(s)  (coeff (f,R) partials chained through dir s).
+  // d(dff)/ddir_s = pfff*a(s) + pffR*aR(s); d(dfr)/ddir_s = pfrf*a(s) + pfRR*aR(s);
+  // d(drr)/ddir_s = pfRR*a(s) + pRRR*aR(s)  (coeff (f,R) partials chained through dir s).
   // The f-partial of dfr is pfrf, not pffR -- they differ for the Gauss-Newton
   // determinant, where dfr is identically zero (see censGradCoefs).
   // These are indexed (o, s) only, so compute them once per s instead of inside the l/m
