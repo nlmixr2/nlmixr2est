@@ -29,8 +29,24 @@ test_that("an endpoint CMT that collides with a linCmt() peripheral is renumbere
   expect_identical(.residEndpointCmt(.df, .predDf, .ode), .df)
 })
 
+test_that("npag/npb look for an endpoint where the inner solve reports it", {
+  .predDf <- data.frame(cond = c("cp", "e2"), var = c("cp", "e2"), cmt = 3:4)
+  .extra <- c("cp", "e2")
+  .inner <- list(state = c("depot", "central", "peripheral1", "rx__sens_central_BY_p1"), stateExtra = .extra)
+  expect_equal(.npEndpointCmt(.predDf, .inner), c(3L, 5L))
+  .inner$state <- c("depot", "central", "rx__sens_central_BY_p1")
+  expect_equal(.npEndpointCmt(.predDf, .inner), 4:5)
+  .inner$state <- c("depot", "center", "rx__sens_depot_BY_ETA_1___")
+  expect_equal(.npEndpointCmt(.predDf, .inner), 4:5)
+})
+
 nmTest({
-  .fitLinCmt2 <- function(oral, table = tableControl()) {
+  .fitLinCmt2 <- function(
+    oral,
+    table = tableControl(),
+    est = "focei",
+    control = foceiControl(print = 0, maxOuterIterations = 0, covMethod = "")
+  ) {
     .model <- function() {
       ini({
         tka <- log(1)
@@ -74,8 +90,8 @@ nmTest({
     .fit <- .nlmixr(
       .model,
       .data,
-      est = "focei",
-      control = foceiControl(print = 0, maxOuterIterations = 0, covMethod = ""),
+      est = est,
+      control = control,
       table = table
     )
     list(fit = .fit, cmt = .data$cmt[.data$evid == 0])
@@ -95,5 +111,16 @@ nmTest({
         expect_equal(.r$fit$IPRED[.e2], 2 * .r$fit$IPRED[!.e2])
       }
     }
+  })
+
+  test_that("npag matches every observation of a 2-compartment linCmt() fit to its endpoint", {
+    .r <- .fitLinCmt2(
+      TRUE,
+      est = "npag",
+      control = npagControl(print = 0, points = 50L, cycles = 3L, gammaOptimize = TRUE)
+    )
+    expect_equal(.r$fit$control$npEndpointCmt[1], 3L)
+    expect_false(any(grepl("match no endpoint", .r$fit$runInfo)))
+    expect_equal(as.character(.r$fit$CMT), .r$cmt)
   })
 })
