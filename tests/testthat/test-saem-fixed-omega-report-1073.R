@@ -125,5 +125,13 @@ nmTest({
     expect_equal(.fit$covMethod, "fim")
     expect_false("om.eta.ka" %in% rownames(.fit$cov))
     expect_true("om.eta.cl" %in% rownames(.fit$cov))
+    # dropped before inverting, so the other parameters get the conditional
+    # information, not the marginal one
+    .cov <- .saemFimToCov(.fit$saem$Ha, .fit$env)
+    expect_false("om.eta.ka" %in% rownames(.cov))
+    local_mocked_bindings(.saemFimFixedOmegaRows = function(...) integer(0))
+    .covKeep <- .saemFimToCov(.fit$saem$Ha, .fit$env)
+    expect_true("om.eta.ka" %in% rownames(.covKeep))
+    expect_gt(abs(.covKeep["tcl", "tcl"] / .cov["tcl", "tcl"] - 1), 1e-3)
   })
 })
