@@ -209,6 +209,10 @@
   components (e.g. `tcl1`/`tcl2` ended at 0.90/1.24 instead of 0.24/1.78): the
   component thetas now follow the eta's membership-weighted recentering, as
   they already did under `"parallel"` (#1977).
+- On overlapping components, `mixSampleMethod = "msaem"` no longer overstates
+  the separation of shared-eta component thetas (by ~0.18 on the log scale on
+  the test data).  After burn-in, each chain's eta is recentered by its own
+  membership posterior instead of the subject's pooled one (#2289).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).

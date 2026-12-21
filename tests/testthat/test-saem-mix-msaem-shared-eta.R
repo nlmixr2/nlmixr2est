@@ -76,7 +76,7 @@ nmTest({
     expect_true(all(abs(.m) < 0.05))
   })
 
-  test_that("msaem shared-eta thetas stay apart on overlapping components (#1977)", {
+  test_that("msaem shared-eta thetas stay apart on overlapping components (#1977, #2289)", {
     skip_on_cran()
     # dense data under the fixed (regress) assignment: recentering on the
     # assignment instead of msaem's posterior drove tcl2 to ~40.  Sparse, noisy
@@ -104,6 +104,9 @@ nmTest({
       .tcl <- sort(unname(.fit$theta[c("tcl1", "tcl2")]))
       expect_lt(max(abs(.tcl - log(.c$cl))), 0.3, label = .c$method)
       expect_gt(diff(.tcl), 0.2, label = .c$method)
+      # recentering on the pooled posterior throughout overstated the
+      # separation by ~0.18 in both cases (#2289)
+      expect_lt(abs(diff(.tcl) - diff(log(.c$cl))), 0.1, label = .c$method)
     }
   })
 })
