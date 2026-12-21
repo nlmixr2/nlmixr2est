@@ -627,6 +627,10 @@
   its exact derivatives.  More than about 8 SD away the score of the inner problem was infinite (M3) or 0 (M2), and
   from about 20 SD the second and third derivatives were wrong by orders of magnitude, without a message: the etas
   could stay at 0 and the `fast = TRUE` gradient was wrong.
+- The mu-referenced FOCE family without interaction (`mfoce`, `ifoce`, ...) now has an outer
+  gradient that is the gradient of the objective it reports: the mu thetas' score is carried
+  through the regression M-step that sets them (#2251).  `mfoce` estimates change, and
+  `nlminb` and `outerOpt = "trust"` now reach the same objective.
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
