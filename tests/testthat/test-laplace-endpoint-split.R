@@ -163,9 +163,10 @@ nmTest({
     expect_null(nlmixr2est:::.foceiLapSplitPreds(S("(DV - s1)^2/(1 + s2)^2"), list(S("s1")), st, c(st, "ETA_1_")))
     # the callers' fall-back: when the second level declines, .foceiLapSplit() gives the earlier split
     .L <- symengine::get_str(L2)
+    .str <- function(.sp) vapply(c(.sp$nodes, .sp$G), symengine::get_str, "")
     expect_identical(
-      nlmixr2est:::.foceiLapSplit(.L, act2, preds = list(S("s1 + 1")), states = c("s1", "s2"), cmts = 4),
-      nlmixr2est:::.foceiLapSplit(.L, act2)
+      .str(nlmixr2est:::.foceiLapSplit(.L, act2, preds = list(S("s1 + 1")), states = c("s1", "s2"), cmts = 4)),
+      .str(nlmixr2est:::.foceiLapSplit(.L, act2))
     )
   })
 
