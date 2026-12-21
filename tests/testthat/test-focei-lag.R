@@ -235,6 +235,23 @@ nmTest({
       })
     }
     .odeLagFd(.viaMod)
+    # lag() only in the ODE, with a modeled initial condition
+    .odeOnly <- rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0) - eff))
+    .odeOnly <- rxode2::model(.odeOnly, cp <- eff)
+    .odeLagFd(.odeOnly)
+    .odeLagFd(rxode2::model(.odeOnly, eff(0) <- exp(eta.v), append = c0))
+    # impmap's theta sensitivities, and the combined eta+theta inner model (#958)
+    .mod <- rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0) - eff))
+    .ts <- rxode2::rxode2(.mod)$impmapThetaSens
+    .fd <- .lagFd(.mod, .ts$thetaSens, "THETA", .ts$thetaSensIdx, method = "dop853")
+    expect_true(any(.fd$fd[.fd$v == "rx_pred_"] > 0.1))
+    expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
+    .u <- rxode2::rxUiDecompress(rxode2::rxode2(.mod))
+    assign("control", impmapControl(combSens = TRUE), envir = .u)
+    .s <- .u$foceiEnv
+    expect_true(length(.s$..combThetaIdx) > 0L)
+    .fd <- .lagFd(.mod, .s$..inner, "THETA", .s$..combThetaIdx, method = "dop853")
+    expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
   })
 
   test_that("a lagged variable read before it is reassigned keeps its sensitivity", {
@@ -439,6 +456,7 @@ nmTest({
       control = foceiControl(print = 0, maxOuterIterations = 3, rxControl = rxode2::rxControl(method = "dop853"))
     )
     expect_true(is.finite(.fit$objf))
+    expect_true(sd(.fit$eta$eta.cl) > 0.01)
   })
 
   test_that("rxode2's rx_lagv snapshot lines are taken with the lagged definitions", {
