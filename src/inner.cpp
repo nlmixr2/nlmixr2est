@@ -1060,6 +1060,8 @@ struct focei_options {
   int nFDGradFast = 0;      // # FD fallbacks while fast was requested
   int nMuProfileOff = 0;    // # analytic gradients left unprofiled: a single M-step cycle
   int nMuProfileOn = 0;     // # analytic gradients profiled through the M-step
+  int nMuProfileFd = 0;     // # finite-difference gradients profiled through the M-step
+  int nMuProfileFdOff = 0;  // # finite-difference gradients the profile could not difference
   int warnedAnalyticFallback = 0; // one-time FD-fallback warning latch
   int warnedAdjRefused = 0;       // one-time latch: subjects rxode2 refused in the adjoint solve are finite-differenced
   int warnedResetNoProgress = 0; // one-time "reset back to its bound" warning latch
@@ -10311,7 +10313,13 @@ static bool analyticOuterGrad(double *theta, double *g) {
 // callback) evaluates no R.
 static bool _foceiProgInPlace = false;
 
+static void numericGradMuProfile(double *theta, double *g);
+static void numericGradFd(double *theta, double *g);
 void numericGrad(double *theta, double *g){
+  numericGradFd(theta, g);
+  if (!op_focei.curAnalytic) numericGradMuProfile(theta, g);
+}
+static void numericGradFd(double *theta, double *g){
   op_focei.mixDeriv=0;
   op_focei.reducedTol2=0;
   op_focei.curGill=0;
@@ -14333,6 +14341,8 @@ Environment foceiOuter(Environment e){
   op_focei.nFDGradFast=0;
   op_focei.nMuProfileOff=0;
   op_focei.nMuProfileOn=0;
+  op_focei.nMuProfileFd=0;
+  op_focei.nMuProfileFdOff=0;
   op_focei.warnedAnalyticFallback=0;
   op_focei.warnedAdjRefused=0;
   op_focei.warnedResetNoProgress=0;
@@ -17601,6 +17611,9 @@ void foceiFinalizeTables(Environment e){
           _details += "; grad: fd";
         }
       }
+      // fast or not: the finite-difference gradient is profiled too
+      e["nMuProfileFd"] = IntegerVector::create(op_focei.nMuProfileFd);
+      e["nMuProfileFdOff"] = IntegerVector::create(op_focei.nMuProfileFdOff);
       // Inner restarts ranked on the marginal objective, and how often that
       // ordered them differently from the inner objective.  Not gated on mceta:
       // the nudge cascade produces multiple candidates too.
@@ -25813,6 +25826,68 @@ static bool gradMuProfileOn() { return op_focei.muModel != 0 && op_focei.muGroup
 // A single M-step cycle (muModelMaxCycles = 1) evaluates the objective at the b carried over from the last
 // call, f(p, b), whose slope is f_p; with more cycles b follows p and the profile applies.
 static bool muProfileAtFixedPoint() { return op_focei.muGroupMaxCycles > 1; }
+// M(p, b) = sum_i x_i w_i eta-hat_i, one entry per condition, at the etas the last evaluation left
+static arma::vec foceiMuFixedPointM(const std::vector<FoceiMuCondition> &cond) {
+  arma::vec M(cond.size(), arma::fill::zeros);
+  const int ns = (int)getRxNsub(rx);
+  for (int id = 0; id < ns; ++id)
+    for (size_t k = 0; k < cond.size(); ++k) M[k] += foceiMuWeight(cond[k], id) * inds_focei[id].eta[cond[k].eta];
+  return M;
+}
+// central differences of the objective and of M with b held; set(s) moves the point s along the direction
+template <typename Set>
+static bool muFdCentral(double *theta, const std::vector<FoceiMuCondition> &cond, double h, Set set,
+                        double &df, arma::vec &dM) {
+  set(h);
+  const double fp = foceiOfv0(theta);
+  const arma::vec mp = foceiMuFixedPointM(cond);
+  set(-h);
+  const double fm = foceiOfv0(theta);
+  const arma::vec mm = foceiMuFixedPointM(cond);
+  set(0.0);
+  df = (fp - fm) / (2.0 * h);
+  dM = (mp - mm) / (2.0 * h);
+  return fp < 5e100 && fm < 5e100 && R_FINITE(df) && dM.is_finite();
+}
+// The finite-difference gradient holds b (the inner problem skips the M-step while calcGrad is set), so it is
+// f_p, while the objective is F(p) = f(p, b(p)).  Difference b and the fixed point M too and apply the analytic
+// profile's chain rule: g += (db/dp)' f_b, db/dp = -M_b^-1 M_p (#2265).  The steps are wider than the gradient's:
+// M reads the eta-hats, which carry the inner search's tolerance.
+static void numericGradMuProfile(double *theta, double *g) {
+  if (!gradMuProfileOn() || !muProfileAtFixedPoint() || op_focei.mixIdxN != 0 || op_focei.zeroGrad) return;
+  if (!foceiOuterActive || _covStage >= 0 || _finalObfCalc) return;   // the outer search's gradient only
+  const std::vector<FoceiMuCondition> cond = foceiMuConditions();
+  if (cond.empty()) return;
+  const int np = (int)op_focei.npars, nb = (int)cond.size();
+  ScopedRestore<int> calcGrad(op_focei.calcGrad);
+  op_focei.calcGrad = 1;
+  arma::mat Mp(nb, np), Mb(nb, nb);
+  arma::vec fb(nb), dM;
+  double df = 0.0;
+  bool ok = true;
+  for (int c = 0; c < np && ok; ++c) {
+    const double cur = theta[c];
+    ok = muFdCentral(theta, cond, 1e-4 * (std::fabs(cur) + 1.0), [&](double s) { theta[c] = cur + s; }, df, dM);
+    Mp.col(c) = dM;
+  }
+  for (int k = 0; k < nb && ok; ++k) {
+    double &b = op_focei.fullTheta[cond[(size_t)k].th];
+    const double cur = b;
+    ok = muFdCentral(theta, cond, 1e-4 * (std::fabs(cur) + 1.0), [&](double s) { b = cur + s; }, df, dM);
+    fb[k] = df;
+    Mb.col(k) = dM;
+  }
+  // last at the point itself: the caller reads the etas and likelihoods as the point's
+  foceiOfv0(theta);
+  arma::mat db;
+  if (!ok || !arma::solve(db, Mb, -Mp, arma::solve_opts::no_approx) || !db.is_finite()) {
+    op_focei.nMuProfileFdOff++;
+    return;
+  }
+  const arma::vec gb = db.t() * fb;
+  for (int c = 0; c < np; ++c) g[c] += gb[c];
+  op_focei.nMuProfileFd++;
+}
 // The mu families' objective is F(p) = f(p, b(p)), with b the M-step's fixed point, so its gradient is the
 // kernel's f_p plus (db/dp)' f_b; f_p alone is dF/dp only when M is the objective's own b-score (#2251).  The
 // per-subject columns get the same chain rule.  etaP stays the partial: the next objective's first inner pass
