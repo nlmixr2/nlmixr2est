@@ -7487,10 +7487,15 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # The ui carries no control yet, so the AGQ grid is read from .control here.
     .agq <- isTRUE(.control$nAGQ > 1L)
     .agqOffGrid <- .agq && (!identical(.control$agqCenter, "mode") || isTRUE(as.logical(.control$cholSEOpt)))
+    # a finite agqLow/agqHi stays analytic for a literal ll() endpoint only (.foceiAnalyticGradSetup)
+    .agqClamp <- .agq &&
+      isTRUE(is.finite(.control$agqLow) || is.finite(.control$agqHi)) &&
+      any(as.character(.ui$predDfFocei$distribution) != "LL")
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
           .agqOffGrid ||
+          .agqClamp ||
           (.nlmixrDataHasCens(env$data) && (!.foceiLapCensOk(.ui) || .agq)))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")

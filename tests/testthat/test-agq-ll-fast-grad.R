@@ -184,6 +184,68 @@ nmTest({
     expect_equal(unname(.g$gradient), unname(.fd), tolerance = 1e-5)
   })
 
+  .agqDt <- function() {
+    ini({
+      tka <- log(1.5); tcl <- log(2.7); tv <- log(31.5)
+      eta.ka ~ 0.6; eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd) + dt(5)
+    })
+  }
+
+  test_that("closed-form dt() AGQ gradient matches central differences (nAGQ=2)", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .f <- suppressMessages(suppressWarnings(nlmixr2(
+      .agqDt,
+      nlmixr2data::theo_sd,
+      "agq",
+      .ctl(
+        nAGQ = 2L,
+        fast = TRUE,
+        sigdig = 8L,
+        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
+      )
+    )))
+    .g <- nlmixr2ObjGrad(.f)
+    expect_gt(attr(.g, "nAnalyticGradDirect"), 0)
+    .th <- .f$theta
+    .om <- .f$omega
+    .ofv <- function(theta = .th, omega = .om) nlmixr2ObjGrad(.f, theta = theta, omega = omega)$objective
+    .fd <- c(
+      vapply(
+        intersect(names(.th), names(.g$gradient)), # the fixed dt() degrees of freedom is not estimated
+        function(nm) {
+          h <- 1e-4 * max(abs(.th[[nm]]), 1)
+          .p <- .th
+          .p[nm] <- .p[nm] + h
+          .m <- .th
+          .m[nm] <- .m[nm] - h
+          (.ofv(theta = .p) - .ofv(theta = .m)) / (2 * h)
+        },
+        numeric(1)
+      ),
+      vapply(
+        seq_len(nrow(.om)),
+        function(i) {
+          .p <- .om
+          .p[i, i] <- .p[i, i] + 1e-4
+          .m <- .om
+          .m[i, i] <- .m[i, i] - 1e-4
+          (.ofv(omega = .p) - .ofv(omega = .m)) / 2e-4
+        },
+        numeric(1)
+      )
+    )
+    expect_equal(unname(.g$gradient), unname(.fd), tolerance = 1e-5)
+  })
+
   test_that("ll() AGQ off the EBE grid or with censoring is downgraded to fast = FALSE", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
@@ -194,6 +256,9 @@ nmTest({
     expect_false(.fast(.agqLlOneCmt, nlmixr2data::theo_sd, agqCenter = "start"))
     expect_false(.fast(.agqLlOneCmt, nlmixr2data::theo_sd, cholSEOpt = TRUE))
     expect_true(.fast(.agqLlOneCmt, nlmixr2data::theo_sd))
+    # a finite clamp keeps the analytic gradient for a literal ll() endpoint only
+    expect_true(.fast(.agqLlOneCmt, nlmixr2data::theo_sd, agqLow = -15))
+    expect_false(.fast(.agqDt, nlmixr2data::theo_sd, agqLow = -15))
     # dnorm() keeps the analytic Laplace gradient with censored data (#1902), but its AGQ
     # nodes have no censored form
     .dn <- function() {
