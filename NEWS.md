@@ -23,7 +23,8 @@
   Hessian (the observed information of the full Laplace objective, omega block included) from one seeded reverse
   sweep over the solves, as `est = "focei"` already did: `outerOpt = "trust"` with `outerTrustHessian = "analytic"`
   uses it, and so does the covariance step (R and S).  A model the sweep does not cover says why at set-up and keeps
-  the finite-difference Hessian.  The objective and the gradient are unchanged.
+  the finite-difference Hessian.  The objective and the gradient are unchanged.  Censored Gaussian observations
+  (M2 / M3 / M4) are covered with the forward gradient as well as with `adjointGrad = TRUE` (#1871).
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
   rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
   installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic
