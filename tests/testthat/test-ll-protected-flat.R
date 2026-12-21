@@ -388,6 +388,37 @@ nmTest({
     expect_equal(.lagFlags(.m), c(0, 0, 0, 1, 1, 1))
   })
 
+  test_that("a protected value read through diff0() or another lag()ged variable is guarded", {
+    skip_on_cran()
+    # diff0(v) still moves on the first row off (through the last exposure), then is frozen
+    .d0 <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        v <- log(mu)
+        ll(err) ~ DV * diff0(v, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.d0), c(0, 0, 0, 1, 1, 0))
+    # b reads a and its history; the log-density reads b's history, frozen from the 2nd row off
+    .ab <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        a <- log(mu)
+        b <- lag0(a, 1) + a
+        ll(err) ~ DV * lag0(b, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.ab), c(0, 0, 0, 0, 1, 1))
+  })
+
   test_that("a lag()ged variable that reads its own history gets guards that compile", {
     skip_on_cran()
     # a running sum dividing by a theta: its hit reads only the history of its own hit
