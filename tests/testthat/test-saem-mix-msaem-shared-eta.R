@@ -717,10 +717,15 @@ nmTest({
         seed = 1,
         calcTables = FALSE,
         covMethod = "",
+        nmc = 3,
         mixSampleMethod = "msaem",
         mixProbMethod = "regularized"
       )
     )))
+    # soft labels over several chains, scored per draw
+    .s <- .fit$env$saem
+    expect_gt(.s$mixFimDrawsN, 0L)
+    expect_gt(mean(.s$mixWeights[, 1] * (1 - .s$mixWeights[, 1])), 0.05)
     .sd <- unname(.fit$theta["add.sd"])
     expect_gt(.sd, 0.09)
     expect_lt(.sd, 0.12)
