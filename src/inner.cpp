@@ -789,7 +789,7 @@ struct focei_options {
   std::vector<double> adjTolTight[3];
   // AGQ adjoint: subject-node solves that needed rxode2's reversal check and were re-solved on the checked model
   int nAgqZNode = 0;
-  int nAgqPlainNode = 0;   // AGQ adjoint: node rounds solved on the plain (states-only) node model
+  int nAgqPlainNode = 0;   // AGQ adjoint: gradients whose nodes ran on the plain (states-only) node model
   std::vector<int> adjChkFailedIds;   // the subjects counted in nAdjChkFailed (0-based), named in the one message
   int warnedAdjCheck = 0;      // the per-fit message was given
   // Subjects whose augmented solve produced a non-finite read and was RESCUED by the
