@@ -2544,6 +2544,13 @@ public:
   // With propZero="focei" a prop()-only row whose prediction is 0 has variance 1
   // whatever bres is, so it is left out of the SSR and its weight added to zeroW
   // (the M-step divides by the remaining count).
+  // Chain whose residuals arResk() is weighting; msaem weights each draw by
+  // its own responsibilities, as the FIM scores it (#2321)
+  int _mixResChain = -1;
+  double mixResW(int i, int j) {
+    if (_mixResChain >= 0 && mixFimDraws()) return mixPostWRow(i + _mixResChain * N, j);
+    return mixWeights(i, j);
+  }
   double arResk(int b, const vec &f_cur, const vec &y_cur, int weightCol, double &zeroW) {
     const double double_xmin = 1.0e-200, xmax = 1e300;
     double resk = 0.0;
@@ -2568,7 +2575,7 @@ public:
       for (int i = 0; i < (int)y_cur.size(); i++) {
         int idx_orig = ix_sorting(y_offset(b) + i);
         int i_subj = obs_subject(idx_orig);
-        double w = (weightCol < 0) ? 1.0 : mixWeights(i_subj, weightCol);
+        double w = (weightCol < 0) ? 1.0 : mixResW(i_subj, weightCol);
         double r_ji = _arRorig(idx_orig);
         if (ISNAN(r_ji)) {
           zeroW += w;
@@ -2603,7 +2610,7 @@ public:
         if (res_mod(b) == rmProp) {
           double fci = f_cur[i];
           if (saemPropZeroRow(propT(b), ft, fci)) {
-            zeroW += (weightCol < 0) ? 1.0 : mixWeights(i_subj, weightCol);
+            zeroW += (weightCol < 0) ? 1.0 : mixResW(i_subj, weightCol);
             continue;
           }
           double fa = handleF(propT(b), ft, fci, true, true);
@@ -2614,7 +2621,7 @@ public:
         double r_ji_sq = r_ji * r_ji;
         if (r_ji_sq > xmax) r_ji_sq = xmax;
         else if (r_ji_sq < double_xmin) r_ji_sq = double_xmin;
-        double w = (weightCol < 0) ? 1.0 : mixWeights(i_subj, weightCol);
+        double w = (weightCol < 0) ? 1.0 : mixResW(i_subj, weightCol);
         resk += w * r_ji_sq;
         if (weightCol >= 0 && _mixSsr.n_elem > 0) _mixSsr(i_subj, weightCol, b) += r_ji_sq;
       }
@@ -4149,14 +4156,6 @@ public:
     for (int k = 0; k < nmc; k++) w += mixFimW(i, k, j);
     return w / nmc;
   }
-  // chain k's residual SSR of endpoint b at the draw's own responsibilities
-  double mixDrawSsr(int k, int b) {
-    double r = 0.0;
-    for (int i = 0; i < N; i++) {
-      for (int j = 0; j < nMix; j++) r += mixPostWRow(i + k * N, j) * _mixSsr(i, j, b);
-    }
-    return r;
-  }
   // msaem's probabilities at the responsibilities averaged over the earlier
   // iterations, held fixed across the chains (frozen in the "sa" phase) so the
   // score keeps its variance over the draws; the first iteration uses its own
@@ -4822,11 +4821,12 @@ public:
                                     censK(span(y_offset(b), y_offset(b+1)-1)),
                                     limitK(span(y_offset(b), y_offset(b+1)-1)),
                                     (int)kiter, k, mHyp);
+              _mixResChain = k;
               resk += arResk(b, f_cur, y_cur, mHyp, statz[b]);
+              _mixResChain = -1;
             }
             statr[b] += resk;
             resy(b, k) = resk;
-            if (mixFimDraws() && _mixSsr.n_elem > 0) resy(b, k) = mixDrawSsr(k, b);
           }
 
           mat dphi1k = phi1k - mprior_phi1;
