@@ -456,6 +456,29 @@ nmTest({
       })
     }
     expect_equal(.lagFlags(.re), c(0, 0, 0, 1, 1, 1))
+    # the middle definition reads a snapshot: its own sensitivity and value, not v's last
+    .re3 <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        v <- log(mu)
+        v <- v + 1
+        v <- v * 2
+        ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.re3), c(0, 0, 0, 1, 1, 1))
+    .innerLines <- function(model) {
+      .ui <- rxode2::.copyUi(rxode2::rxode2(model))
+      assign("control", laplaceControl(fast = TRUE), envir = .ui)
+      strsplit(suppressMessages(rxUiGet.foceEnv(list(.ui)))$..inner, "\n")[[1]]
+    }
+    .step <- grep("^rx_llstepv_1_ETA_1__=", .innerLines(.re3), value = TRUE)
+    expect_length(.step, 3L)
+    expect_equal(grepl("rx_lsens_1_ETA_1_", .step, fixed = TRUE), c(FALSE, FALSE, TRUE))
     # each branch of an if/else is a definition
     .ie <- function() {
       ini({
@@ -516,13 +539,7 @@ nmTest({
       })
     }
     expect_equal(.lagFlags(.vh), c(0, 0, 0, 0, 0, 0))
-    .ui <- rxode2::.copyUi(rxode2::rxode2(.vh))
-    assign("control", laplaceControl(fast = TRUE), envir = .ui)
-    .hit <- grep(
-      "^rx_llhitv_1_=",
-      strsplit(suppressMessages(rxUiGet.foceEnv(list(.ui)))$..inner, "\n")[[1]],
-      value = TRUE
-    )
+    .hit <- grep("^rx_llhitv_1_=", .innerLines(.vh), value = TRUE)
     expect_length(.hit, 2L)
     expect_false(grepl("(?<![(_A-Za-z0-9])rx_llhitv_1_(?![A-Za-z0-9_])", sub("^[^=]*=", "", .hit[2]), perl = TRUE))
   })
