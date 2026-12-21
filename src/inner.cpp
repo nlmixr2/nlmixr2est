@@ -34062,8 +34062,11 @@ static void hsCorrection(arma::mat &T, const arma::vec &sc, const arma::mat &Q, 
 // are absent are zero).
 static bool hsCurvAdd(arma::mat &T, const FoceiGradPooledSetup &g, const VaeOuterE &e, const arma::vec *gam,
                       const arma::vec *del, const arma::mat *al, const arma::mat *be) {
+  if (g.hsCurv.empty()) return true;
   const int nobs = e.nobs, ne = g.neta;
   const bool useR = e.aR.n_rows == e.a.n_rows && e.aR.n_cols == e.a.n_cols && e.AR.n_slices == e.A.n_slices;
+  if ((al != nullptr && (al->n_rows != (unsigned)nobs || (int)al->n_cols < ne)) ||
+      (be != nullptr && (be->n_rows != (unsigned)nobs || (int)be->n_cols < ne))) return false;
   for (size_t q = 0; q + 2 < g.hsCurv.size(); q += 3) {
     const int s = g.hsCurv[q], t = g.hsCurv[q + 1], k = g.hsCurv[q + 2];
     if (k < 0 || k >= (int)e.cs.n_elem || s >= (int)T.n_rows || t >= (int)T.n_rows) return false;
@@ -34073,8 +34076,8 @@ static bool hsCurvAdd(arma::mat &T, const FoceiGradPooledSetup &g, const VaeOute
       if (gam != nullptr) dg += (*gam)[o] * e.a(o, m);
       if (del != nullptr && useR) dg += (*del)[o] * e.aR(o, m);
       for (int l = 0; l < ne; ++l) {
-        if (al != nullptr && al->n_rows == (unsigned)nobs) dg += (*al)(o, l) * e.A(o, l, m);
-        if (be != nullptr && be->n_rows == (unsigned)nobs && useR) dg += (*be)(o, l) * e.AR(o, l, m);
+        if (al != nullptr) dg += (*al)(o, l) * e.A(o, l, m);
+        if (be != nullptr && useR) dg += (*be)(o, l) * e.AR(o, l, m);
       }
     }
     const double v = e.cs[k] * dg;
