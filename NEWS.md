@@ -2,6 +2,11 @@
 
 ## New features
 
+- FOCEi (and Laplace) now fits a model whose ODE reads `lag()` (or another history
+  function) of a calculated variable, such as `d/dt(eff) <- ke * (lag(cp) - eff)`, instead
+  of refusing it.  The eta sensitivity ODEs carry `lag()` of the variable's sensitivity
+  (#2309).
+
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
   rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
   installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic

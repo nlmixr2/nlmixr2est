@@ -97,7 +97,7 @@ nmTest({
 
   # max |analytic - central difference| of rx__sens_<v>_BY_<par>___ per
   # parameter, from a solve of the model text `txt`
-  .lagFd <- function(mod, txt, par, idx, at = 0.2, dat = .lagDat) {
+  .lagFd <- function(mod, txt, par, idx, at = 0.2, dat = .lagDat, method = "liblsoda") {
     .ui <- rxode2::rxode2(mod)
     .m <- rxode2::rxode2(txt)
     .th <- .ui$iniDf$est[!is.na(.ui$iniDf$ntheta)]
@@ -107,7 +107,7 @@ nmTest({
       setNames(rep(at, .neta), paste0("ETA[", seq_len(.neta), "]"))
     )
     .sol <- function(p) {
-      as.data.frame(rxode2::rxSolve(.m, p, dat, atol = 1e-12, rtol = 1e-12, addDosing = FALSE))
+      as.data.frame(rxode2::rxSolve(.m, p, dat, atol = 1e-12, rtol = 1e-12, addDosing = FALSE, method = method))
     }
     .s0 <- .sol(.p)
     .h <- 1e-5
@@ -161,7 +161,7 @@ nmTest({
     }
   })
 
-  test_that("an ODE can use a lagged variable defined by if/else, not its lag()", {
+  test_that("an ODE can use a lagged variable defined by if/else", {
     .ui <- rxode2::rxode2(.lagMod3)
     .ifOde <- function() {
       ini({
@@ -192,8 +192,49 @@ nmTest({
     .s <- rxode2::rxode2(.ifOde)$foceiEnv
     .fd <- .lagFd(.ifOde, .s$..inner, "ETA", seq_len(.s$..maxEta))
     expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
-    .histOde <- rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0) - eff))
-    expect_error(rxode2::rxode2(.histOde)$foceiEnv, "inside an ODE is not supported")
+  })
+
+  # lag(v) inside an ODE holds the previous record's v (#2309); liblsoda's
+  # solve of such a model is not smooth in the parameters, so check by dop853
+  .odeLagFd <- function(mod) {
+    .s <- rxode2::rxode2(mod)$foceiEnv
+    expect_true(isTRUE(.s$..lagOde))
+    .fd <- .lagFd(mod, .s$..inner, "ETA", seq_len(.s$..maxEta), method = "dop853")
+    expect_true(all(.fd$fd[.fd$v == "rx_pred_"] > 0.1))
+    expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
+  }
+
+  test_that("an ODE can read lag() of a variable", {
+    .ui <- rxode2::rxode2(.lagMod3)
+    .odeLagFd(rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0) - eff)))
+    # the variable itself in the same ODE, and lag(v, 2)
+    .odeLagFd(rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0) + c0 * lag(c0, 2) - eff)))
+    # through a variable defined by a history call, itself lagged
+    .viaMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tke <- -1
+        eta.cl ~ 0.1
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        ke <- exp(tke)
+        c0 <- central / v
+        c1 <- 0.5 * lag0(c0) + c0
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        d/dt(eff) <- ke * (c1 - eff)
+        cp <- eff + lag(c1)
+        cp ~ add(add.sd)
+      })
+    }
+    .odeLagFd(.viaMod)
   })
 
   test_that("a lagged variable read before it is reassigned keeps its sensitivity", {
@@ -387,6 +428,17 @@ nmTest({
       nlmixr2(.lagMod, nlmixr2data::theo_sd, est = "focei", control = foceiControl(print = 0, covMethod = "analytic")),
       "lag\\(\\) of a calculated variable"
     )
+  })
+
+  test_that("focei fits a model whose ODE reads lag() of a variable", {
+    .mod <- rxode2::model(rxode2::rxode2(.lagMod3), d/dt(eff) <- ke * (lag(c0) - eff))
+    .fit <- nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      est = "focei",
+      control = foceiControl(print = 0, maxOuterIterations = 3, rxControl = rxode2::rxControl(method = "dop853"))
+    )
+    expect_true(is.finite(.fit$objf))
   })
 
   test_that("rxode2's rx_lagv snapshot lines are taken with the lagged definitions", {
