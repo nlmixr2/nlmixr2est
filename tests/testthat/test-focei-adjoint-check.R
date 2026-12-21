@@ -103,8 +103,12 @@ nmTest({
     .g0 <- .g(FALSE)$gradient
     .r1 <- .g(TRUE)
     .g1 <- .r1$gradient
-    # the asymmetry of H, not rxode2's first-order check, flagged a subject
+    # the asymmetry of H, not rxode2's first-order check, flagged a subject, and a tighter solve (not the finite
+    # difference) fixed it
     expect_gt(.r1$nAdjCheck[["hess"]], 0L)
+    expect_gt(.r1$nAdjCheck[["retight"]], 0L)
+    expect_equal(.r1$nAdjCheck[["failed"]], 0L)
+    expect_equal(.r1$nOuterFdInd, 0L)
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1.5e-4)
   })
 
