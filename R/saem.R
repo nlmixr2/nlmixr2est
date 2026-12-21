@@ -2045,9 +2045,11 @@
     .full[.ini, .ini] <- env$cov
     .full[.vn, .vn] <- .vc
     .cr <- r$crossCov
-    if (is.matrix(.cr) && all(is.finite(.cr[.ini, .vn]))) {
-      .full[.ini, .vn] <- .cr[.ini, .vn]
-      .full[.vn, .ini] <- t(.cr[.ini, .vn])
+    if (is.matrix(.cr)) {
+      .cr <- .cr[.ini, .vn, drop = FALSE]
+      .cr[!is.finite(.cr)] <- 0 # an unidentified theta's row
+      .full[.ini, .vn] <- .cr
+      .full[.vn, .ini] <- t(.cr)
     }
     # two-level IOV: the K per-occasion columns are ONE variance, so they
     # appear K times here under their internal `om.rx.<iov>.<k>` names.
