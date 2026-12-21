@@ -1625,6 +1625,11 @@
 
 ### Covariance
 
+- `est = "saem"` with `covMethod = "sa"` or `"fim"` now splices a theta with no
+  eta into the covariance with its linearized-FIM cross-terms to the other
+  thetas instead of as its own block.  A theta confounded with it got a
+  standard error that was far too small, and the condition-number and
+  correlation notes did not fire (#2307).
 - `est = "saem"` with `covMethod = "sa"` no longer gives standard errors that
   are too small with few chains.  The covariance phase took Louis' `E[S]E[S]'`
   term from each iteration's chain-mean score, which carries an extra

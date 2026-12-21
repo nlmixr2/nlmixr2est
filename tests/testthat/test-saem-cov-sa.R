@@ -1003,4 +1003,40 @@ nmTest({
     expect_equal(.s$se[2:3], unname(sqrt(diag(.f$cov))[c("tcl", "tv")]), tolerance = 1e-12)
     expect_identical(utils::capture.output(print(.f$saem)), .out)
   })
+
+  test_that(".saemSpliceConditional() makes a conditional covariance marginal (#2307)", {
+    .src <- matrix(c(4, 3.9, 3.9, 4), 2, dimnames = list(c("a", "p"), c("a", "p")))
+    # the covariance of `a` given `p`, plus a variance row the source does not carry
+    .cond <- matrix(c(4 - 3.9^2 / 4, 0.01, 0.01, 1), 2, dimnames = list(c("a", "om.a"), c("a", "om.a")))
+    .full <- .saemSpliceConditional(.cond, .src, "p")
+    expect_equal(.full[c("a", "p"), c("a", "p")], .src)
+    expect_equal(.full["om.a", "om.a"], 1)
+    expect_equal(.full["om.a", "p"], 0)
+    # conditioning on `p` again gives back the conditional covariance
+    .back <- .full[1:2, 1:2] - .full[1:2, 3, drop = FALSE] %*% t(.full[1:2, 3, drop = FALSE]) / .full[3, 3]
+    expect_equal(.back, .cond)
+    expect_true(all(eigen(.full, only.values = TRUE)$values > 0))
+  })
+
+  test_that("covMethod='sa'/'fim' keep a confounded phi0 theta's correlation (#2307)", {
+    rxode2::rxWithSeed(42, {
+      d <- data.frame(ID = rep(1:40, each = 6), TIME = rep(c(.5, 1, 2, 4, 8, 12), 40))
+      d$C <- d$TIME * 0.05
+      eta <- rep(rxode2::rxnorm(0, 0.3, n = 40), each = 6)
+      d$DV <- 0.3 * d$C / (80 + d$C) * exp(eta) * 100 * exp(rxode2::rxnorm(0, 0.1, n = 240))
+    })
+    mm <- function() {
+      ini({ lvm <- log(30); lkm <- log(300); eta.vm ~ 0.1; prop.sd <- 0.1 })
+      model({ vm <- exp(lvm + eta.vm); km <- exp(lkm); y <- vm * C / (km + C); y ~ prop(prop.sd) })
+    }
+    for (.m in c("sa", "fim")) {
+      .f <- .nlmixr(mm, d, est = "saem", control = saemControl(print = 0, seed = 1L, covMethod = .m))
+      expect_equal(.f$covMethod, .m)
+      .r <- cov2cor(.f$cov)
+      expect_gt(abs(.r["lvm", "lkm"]), 0.99)
+      # the mu-referenced theta's SE is marginal over lkm, not conditional on it
+      expect_gt(sqrt(.f$cov["lvm", "lvm"]), 0.5 * sqrt(.f$cov["lkm", "lkm"]))
+      expect_true(any(grepl("condition number is large", .f$runInfo)))
+    }
+  })
 })
