@@ -47,6 +47,12 @@ nmTest({
     .a <- .o4(.case(160, dv = 1, f = 2, r = 2^-14))
     expect_equal(.a[10], (-6 / 128^4 + 120 / 128^6 - 2100 / 128^8) * 2^28, tolerance = 1e-8)
     expect_true(all(is.finite(.a)))
+    # M3 and M4 (both bounds in the tail) 40 standard deviations below the prediction
+    for (a in list(.case(162, dv = -40, f = 0, r = 1), .case(162, dv = -40, lim = -45, f = 0, r = 1))) {
+      expect_equal(.o4(a)[10:14], .num4(a), tolerance = 1e-6, info = paste0("lim=", a$lim))
+    }
+    # a z whose square overflows: the objective's finite_log_prob clamps the row flat
+    expect_equal(.o4(.case(162, dv = -1e160, f = 0, r = 1)), rep(0, 14))
     # (the series takes over from the phi/Phi recurrence at z = -7, where the recurrence's fourth order is good to
     # about 1e-4)
     .lo <- .o4(.case(162, dv = -7 - 1e-9, f = 0, r = 1))
