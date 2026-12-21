@@ -4205,6 +4205,38 @@ public:
     }
   }
 
+  // msaem: chain k's score and Hessian take the label at that chain's own
+  // posterior mixChainL, not the pooled one, so Louis' E[d1 d1' | eta_k] is
+  // m m' + Var with one center (#2280).  The entries that do not depend on the
+  // label cancel, as both weights sum to one.
+  void mixChainScoreShift(int k, const mat &phi1k, const mat &phi0k, vec &d1logk, mat &d2logk) {
+    if (mixProbRegress) return;
+    const int nb = d1logk.n_elem;
+    for (int i = 0; i < N; i++) {
+      const rowvec d1 = phi1k.row(i) - mprior_phi1.row(i);
+      const rowvec d0 = phi0k.row(i) - mprior_phi0.row(i);
+      for (int j = 0; j < nMix; j++) {
+        const double dw = mixChainL(i + k * N, j) - mixShiftW(i, j);
+        if (dw == 0.0) continue;
+        d1logk += dw * mixSubjScore(i, (unsigned int)j, d1, d0, nb);
+        for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
+          if (mixOwnComp(o) != (unsigned int)j) continue;
+          const unsigned int e = mixOwnEta1(o), l0 = nlambda1 + mixOwnLam0(o);
+          const double h = -dw * d1(e) / gamma2_phi1(e);
+          d2logk(l0, nlambda + e) += h;
+          d2logk(nlambda + e, l0) += h;
+        }
+        if (_mixSsr.n_elem == 0) continue;
+        for (int b = 0; b < nendpnt; b++) {
+          const int idx = residEpIdx[b];
+          if (idx < 0 || res_mod(b) != rmAdd) continue;
+          const int col = nlambda + nphi1 + idx;
+          d2logk(col, col) -= 0.5 * dw * _mixSsr(i, j, b) / sigma2[b];
+        }
+      }
+    }
+  }
+
   // Burn-in solves at a looser ODE tolerance; EM and SA-cov at the full one
   // (#1608).  niter, not just nPhase1: a stop inside the burn-in shortens niter.
   void burnTolSwitch(unsigned int kiter) {
@@ -4714,11 +4746,11 @@ public:
           vec d1logk = join_cols(d1_mu_phi1, join_cols(d1_mu_phi0, join_cols(d1_loggamma2_phi1, d1_logsigma2)));
           // msaem: every component reads the one trajectory (rows of chain k only)
           mixShiftScore(0, [&](unsigned int) -> const mat & { return phi1k; }, d1logk, d2logk);
+          // one trajectory: only shared-eta theta and residual scores vary by
+          // label, taken at this chain's own posterior
+          mixChainScoreShift(k, phi1k, phi0k, d1logk, d2logk);
           D1 = D1 + d1logk;
           D11 = D11 + d1logk * d1logk.t();
-          // one trajectory: only shared-eta theta and residual scores vary by
-          // label, under this chain's own eta; the pooled posterior would count
-          // the chains' spread between modes twice
           mixLabelScoreVar(0, [&](unsigned int) -> const mat & { return phi1k; },
                            [&](unsigned int) -> const mat & { return phi0k; },
                            [&](int i, int j) { return mixPostWRow(i + k * N, j); }, D11);
