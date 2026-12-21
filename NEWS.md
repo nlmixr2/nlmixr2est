@@ -409,9 +409,10 @@
   had linearized every subject with no component selected, so component thetas
   (e.g. shared-eta `tcl1`/`tcl2`) had no SE (#2280).
 - The `est = "saem"` Fisher information (`covMethod = "fim"`) of a `mix()` model now
-  includes the variance of each subject's component label.  The score had used
-  the membership weights in place of the labels, so softly classified subjects
-  overstated the information and gave SEs that were too small (#2280).
+  includes the variance of each subject's component label, in both the
+  structural and additive residual scores.  The score had used the membership
+  weights in place of the labels, so softly classified subjects overstated the
+  information and gave SEs that were too small (#2280).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
