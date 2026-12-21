@@ -19,17 +19,20 @@ nmTest({
       })
     }
     .t <- c(1, 2.5, 4, 7, 9, 14, 20)
-    set.seed(11)
-    .d <- do.call(
-      rbind,
-      lapply(1:4, function(i) {
-        .y <- 100 / exp(2 + 0.3 * rnorm(1)) * exp(-0.1 * .t) * exp(-0.2 * .t[1] * 0) + rnorm(length(.t), sd = 0.5)
-        rbind(
-          data.frame(ID = i, TIME = 0, EVID = 1, AMT = 100, CMT = "depot", DV = NA_real_),
-          data.frame(ID = i, TIME = .t, EVID = 0, AMT = 0, CMT = "central", DV = .y)
-        )
-      })
+    .d <- rxode2::rxWithSeed(
+      11,
+      do.call(
+        rbind,
+        lapply(1:4, function(i) {
+          .y <- 100 / exp(2 + 0.3 * rxode2::rxnorm(1)) * exp(-0.1 * .t) + rxode2::rxnorm(length(.t), sd = 0.5)
+          rbind(
+            data.frame(ID = i, TIME = 0, EVID = 1, AMT = 100, CMT = "depot", DV = NA_real_),
+            data.frame(ID = i, TIME = .t, EVID = 0, AMT = 0, CMT = "central", DV = .y)
+          )
+        })
+      )
     )
+    withr::local_options(nlmixr2est.objLagrangian = NULL)
     .fit <- function(fast) {
       suppressMessages(suppressWarnings(nlmixr2(
         .m,
@@ -51,6 +54,8 @@ nmTest({
     .f0 <- .fit(FALSE)
     .f1 <- .fit(TRUE)
     expect_equal(.f1$objf, .f0$objf, tolerance = 1e-6)
+    expect_gt(.f1$env$nAnalyticGradDirect, 0)
+    expect_true(all(unlist(.f0$eta[, -1]) == 0))
     expect_true(all(unlist(.f1$eta[, -1]) == 0))
   })
 })
