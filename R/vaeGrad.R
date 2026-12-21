@@ -62,10 +62,10 @@
     # vaeOuterSolve_() pools only when this is the registered model
     md5 = rxode2::rxModelVars(am$augMod)$md5
   )
-  # the protected-arithmetic row guard of an ll() outer model (#2228)
-  .llFlat <- .ix("rx_llflat_")
-  if (!is.null(.llFlat)) {
-    .o$llflat <- .llFlat
+  # the protected-arithmetic guards of an ll() outer model, per direction (-1: none; #2228)
+  .llFlat <- match(paste0("rx_llflat_", .dirs, "_"), .lhs)
+  if (any(!is.na(.llFlat))) {
+    .o$llflat <- as.integer(ifelse(is.na(.llFlat), -1L, .llFlat - 1L))
   }
   # the 3rd-order eta block of an ll() outer model (absent: dH/dX is differenced)
   if (!is.null(.cm$f3)) {

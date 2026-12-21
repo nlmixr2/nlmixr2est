@@ -4617,11 +4617,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   # through rx__sens_rx_r__BY_ETA_<neta>___; inner.cpp resolves these by name.
   .censCols <- c(.foceiCensLlikCols(.s), .s$..predFEtaSens, .s$..censREta)
   # a log-density row that hits rxode2's protected arithmetic is a constant (#2228); read by name
-  .llFlat <- if (isTRUE(.s$..llFlatOn)) {
-    .foceiLlFlatLine(get("rx_pred_", envir = .s), .rxode2stateOdeNoOutput(.s))
-  } else {
-    character(0)
-  }
+  .llFlat <- .foceiLlFlatInner(.s)
   .s$..inner <- paste(
     c(
       .preLhs,
@@ -6039,7 +6035,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 45 (44: another open pull request): extended mu-referencing expands inside exponents, so more
   ## thetas reuse an eta's sensitivity states.
   ## Version 48 (46, 47: other open pull requests): dropZeroSens defaults to TRUE for every route.
-  ## Version 49: ll() inner, 2nd-order and outer models carry the rx_llflat_ row guard (#2228).
+  ## Version 49: ll() inner, 2nd-order and outer models carry the rx_llflat_<dir>_ guards (#2228).
   .cacheFormat <- 49L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a

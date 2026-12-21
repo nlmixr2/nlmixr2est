@@ -1,25 +1,59 @@
-#' The `rx_llflat_` row guard of a log-density (#2228)
+#' The `rx_llflat_<dir>_` guards of a log-density (#2228)
 #'
-#' rxode2 evaluates `log(0)`, `x/0` and `0^-n` with a protected constant, so a row that hits one
-#' has a value that does not move with the parameters while its generated derivatives do.  The
-#' guard is nonzero on such a row, and the estimation then takes the row as a constant of the
-#' objective.  Only operands that read a parameter or a state count; an `rxEq(CMT, c)` factor
-#' restricts the operands it multiplies to the rows of that endpoint.
+#' rxode2 evaluates `log(0)`, `x/0` and `0^-n` with a protected constant, so on a row that hits one
+#' the value can stop moving with the parameters while its generated derivatives do not (symengine
+#' cancels factors that the protection freezes).  The guard of direction `p` is nonzero on such a row
+#' when the value does not move along `p` either: evaluated again at `p + h` (and the states at
+#' `s + h ds/dp`), it is unchanged.  The estimation then takes every derivative along `p` as zero.
+#' A row whose value still moves (another term, or a coefficient of the protected one) keeps its
+#' generated derivatives.
 #' @param pred symengine log-density
+#' @param value name of the model's output holding `pred` (`rx_pred_`, `rx_predf_`)
+#' @param dirs direction symbols (`ETA_1_`, `THETA_2_`, ...)
 #' @param states names of the model's states
+#' @param sens function(state, dir) giving the symengine sensitivity of the state along the direction
 #' @param toRx converts a symengine expression to rxode2 text
-#' @return the `rx_llflat_=` line, or `character(0)` when no operand can hit the protection
+#' @return the guard lines (a suppressed `rx_llhit_` then one `rx_llflat_<dir>_` per direction), or
+#'   `character(0)` when no operand can hit the protection
 #' @noRd
-.foceiLlFlatLine <- function(pred, states, toRx = function(e) rxode2::rxFromSE(e)) {
-  .terms <- .foceiLlFlatTerms(symengine::S(pred), character(0), states, toRx)
-  .terms <- unique(.terms)
-  if (!length(.terms)) {
+.foceiLlFlatLines <- function(pred, value, dirs, states, sens, toRx = function(e) rxode2::rxFromSE(e)) {
+  pred <- symengine::S(pred)
+  .terms <- unique(.foceiLlFlatTerms(pred, character(0), states, toRx))
+  if (!length(.terms) || !length(dirs)) {
     return(character(0))
   }
-  paste0("rx_llflat_=", paste(.terms, collapse = "+"))
+  .h <- symengine::S(.foceiLlFlatStep)
+  .flag <- vapply(
+    dirs,
+    function(.d) {
+      .p <- symengine::subs(pred, symengine::S(.d), symengine::S(.d) + .h)
+      for (.st in states) {
+        .p <- symengine::subs(.p, symengine::S(.st), symengine::S(.st) + .h * symengine::S(sens(.st, .d)))
+      }
+      paste0(
+        "rx_llflat_",
+        .d,
+        "_=(rx_llhit_>0)*(abs(",
+        toRx(.p),
+        "-",
+        value,
+        ")<=",
+        .foceiLlFlatTol,
+        "*(1+abs(",
+        value,
+        ")))"
+      )
+    },
+    character(1)
+  )
+  c(paste0("rx_llhit_~", paste(.terms, collapse = "+")), unname(.flag))
 }
 
-#' Is the inner `rx_pred_` a log-density, so it gets the `rx_llflat_` guard?
+# the step of the direction probe and the relative change the value must stay within
+.foceiLlFlatStep <- 1e-4
+.foceiLlFlatTol <- 1e-12
+
+#' Is the inner `rx_pred_` a log-density, so it gets the `rx_llflat_` guards?
 #' @param ui model UI
 #' @param build also take the llik-forced build (all endpoints written as log-densities)
 #' @return logical
@@ -27,6 +61,23 @@
 .foceiLlFlatOn <- function(ui, build = TRUE) {
   (build && isTRUE(.getRxPredLlikOption())) ||
     isTRUE(tryCatch(any(as.character(ui$predDfFocei$distribution) != "norm"), error = function(e) FALSE))
+}
+
+#' The inner (and 2nd-order) model's guard lines: one per eta
+#' @param s symengine environment of the inner model
+#' @return character vector of lines
+#' @noRd
+.foceiLlFlatInner <- function(s) {
+  if (!isTRUE(s$..llFlatOn) || is.null(s$..maxEta) || s$..maxEta < 1L) {
+    return(character(0))
+  }
+  .foceiLlFlatLines(
+    get("rx_pred_", envir = s),
+    "rx_pred_",
+    paste0("ETA_", seq_len(s$..maxEta), "_"),
+    .rxode2stateOdeNoOutput(s),
+    function(.st, .d) .nmSensSym(s, paste0("rx__sens_", .st, "_BY_", .d, "__"))
+  )
 }
 
 #' Does a symengine expression read a parameter or a state?
@@ -39,11 +90,14 @@
   any(grepl("^(THETA|ETA)_[0-9]+_$", .sy) | startsWith(.sy, "rx__sens_") | .sy %in% states)
 }
 
-#' The guard terms of one symengine expression
+#' The protected-operand tests of one symengine expression
+#'
+#' A `log()` argument `<= 0` or a negative power's base `== 0`, for operands that read a parameter or
+#' a state; an `rxEq(CMT, c)` factor restricts the operands it multiplies to its endpoint's rows.
 #' @param e symengine expression
 #' @param cond rxode2 text of the endpoint indicators that multiply `e`
-#' @inheritParams .foceiLlFlatLine
-#' @return character vector of guard terms
+#' @inheritParams .foceiLlFlatLines
+#' @return character vector of tests
 #' @noRd
 .foceiLlFlatTerms <- function(e, cond, states, toRx) {
   .t <- symengine::get_type(e)

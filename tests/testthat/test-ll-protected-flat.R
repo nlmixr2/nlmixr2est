@@ -1,14 +1,36 @@
 nmTest({
   # An ll() row that hits rxode2's protected arithmetic (log(0), x/0) has a constant value, so its
   # eta score, Hessian and gradient terms are zero (#2228).
-  test_that(".foceiLlFlatLine() guards the parameter operands, per endpoint", {
-    .l <- .foceiLlFlatLine(
+  test_that(".foceiLlFlatLines() tests the parameter operands per endpoint, and every direction", {
+    .l <- .foceiLlFlatLines(
       symengine::S("rxEq(CMT, 3)*log(THETA_1_*center) + rxEq(CMT, 4)*(DV - b)/ETA_1_ + log(WT) + DV/pi"),
-      "center"
+      "rx_pred_",
+      c("ETA_1_", "THETA_1_"),
+      "center",
+      function(st, d) symengine::S(paste0("rx__sens_", st, "_BY_", d, "__"))
     )
-    .t <- strsplit(sub("^rx_llflat_=", "", .l), "+", fixed = TRUE)[[1]]
+    expect_length(.l, 3L)
+    .t <- strsplit(sub("^rx_llhit_~", "", .l[1]), "+", fixed = TRUE)[[1]]
     expect_setequal(.t, c("(CMT==3)*(center*THETA[1]<=0)", "(CMT==4)*(ETA[1]==0)"))
-    expect_identical(.foceiLlFlatLine(symengine::S("-0.5*(DV - THETA_1_)^2 + log(WT)"), character(0)), character(0))
+    expect_match(.l[2], "^rx_llflat_ETA_1__=\\(rx_llhit_>0\\)")
+    expect_match(.l[2], "rx__sens_center_BY_ETA_1__", fixed = TRUE)
+    expect_match(.l[3], "^rx_llflat_THETA_1__=")
+    # a symbolic exponent only counts when it is negative
+    expect_match(
+      .foceiLlFlatLines(symengine::S("THETA_1_^ETA_1_"), "rx_pred_", "ETA_1_", character(0), function(...) 0)[1],
+      "(THETA[1]==0)*(ETA[1]<0)",
+      fixed = TRUE
+    )
+    expect_identical(
+      .foceiLlFlatLines(
+        symengine::S("-0.5*(DV - THETA_1_)^2 + log(WT)"),
+        "rx_pred_",
+        "ETA_1_",
+        character(0),
+        function(...) 0
+      ),
+      character(0)
+    )
   })
 
   .llProp <- function() {
@@ -66,6 +88,57 @@ nmTest({
     .g21 <- nlmixr2ObjGrad(.f2, theta = .th * 1.01, omega = .om)
     expect_equal(.g1$objective - .g21$objective, .g$objective - .g2$objective, tolerance = 1e-6)
     # and the central difference of the objective itself
+    .fd <- vapply(
+      seq_along(.th),
+      function(.i) {
+        .h <- 1e-3 * max(abs(.th[.i]), 0.1)
+        .tp <- .tm <- .th
+        .tp[.i] <- .tp[.i] + .h
+        .tm[.i] <- .tm[.i] - .h
+        (nlmixr2ObjGrad(.f, theta = .tp, omega = .om)$objective -
+          nlmixr2ObjGrad(.f, theta = .tm, omega = .om)$objective) /
+          (2 * .h)
+      },
+      numeric(1)
+    )
+    expect_equal(unname(.g$gradient[names(.th)]), .fd, tolerance = 1e-3)
+  })
+
+  # The value of a row that hits the protection can still move: here the hazard is 0 once the exposure is
+  # off, so DV * log(haz) takes log(0), but the cumulative hazard keeps moving.  Its derivatives stay.
+  .tte <- function() {
+    ini({
+      tlh <- -1
+      tcl <- 1
+      tv <- 3.45
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+    })
+    model({
+      ka <- 1.5
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      haz <- exp(tlh) * cp * ON
+      d / dt(cumhaz) <- haz
+      ll(err) ~ DV * log(haz) - cumhaz
+    })
+  }
+
+  test_that("a protected row whose value still moves keeps its derivatives (time-to-event, exposure off)", {
+    skip_on_cran()
+    .d <- nlmixr2data::theo_sd
+    .d$ON <- as.integer(.d$TIME < 6)
+    .o <- .d$EVID == 0
+    .d$DV[.o] <- 0
+    .d$DV[.o & .d$TIME > 0.5 & .d$TIME < 4 & .d$ID %% 2 == 0] <- 1
+    .f <- suppressMessages(suppressWarnings(nlmixr2(.tte, .d, "laplace", .ctl())))
+    .th <- .f$theta * 1.02
+    .om <- .f$omega * 1.1
+    .g <- nlmixr2ObjGrad(.f, theta = .th, omega = .om)
+    expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
     .fd <- vapply(
       seq_along(.th),
       function(.i) {
