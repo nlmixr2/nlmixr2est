@@ -124,21 +124,96 @@ nmTest({
     }
   })
 
+  test_that("ll() AGQ with a block omega matches central differences (nAGQ=2)", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .blk <- function() {
+      ini({
+        tka <- log(1.5); tcl <- log(2.7); tv <- log(31.5)
+        eta.ka + eta.cl ~ c(0.6, 0.1, 0.3)
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        ll(cp) ~ -0.5 * (DV - cp)^2 / add.sd^2 - log(add.sd) - 0.5 * log(2 * pi)
+      })
+    }
+    .f <- suppressMessages(suppressWarnings(nlmixr2(
+      .blk,
+      nlmixr2data::theo_sd,
+      "agq",
+      .ctl(
+        nAGQ = 2L,
+        fast = TRUE,
+        sigdig = 8L,
+        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
+      )
+    )))
+    .g <- nlmixr2ObjGrad(.f)
+    expect_gt(attr(.g, "nAnalyticGradDirect"), 0)
+    .th <- .f$theta
+    .om <- .f$omega
+    .ofv <- function(theta = .th, omega = .om) nlmixr2ObjGrad(.f, theta = theta, omega = omega)$objective
+    .omFd <- function(i, j) {
+      .p <- .om
+      .p[i, j] <- .p[j, i] <- .om[i, j] + 1e-4
+      .m <- .om
+      .m[i, j] <- .m[j, i] <- .om[i, j] - 1e-4
+      (.ofv(omega = .p) - .ofv(omega = .m)) / 2e-4
+    }
+    .fd <- c(
+      vapply(
+        names(.th),
+        function(nm) {
+          h <- 1e-4 * max(abs(.th[[nm]]), 1)
+          .p <- .th
+          .p[nm] <- .p[nm] + h
+          .m <- .th
+          .m[nm] <- .m[nm] - h
+          (.ofv(theta = .p) - .ofv(theta = .m)) / (2 * h)
+        },
+        numeric(1)
+      ),
+      .omFd(1, 1),
+      .omFd(2, 1),
+      .omFd(2, 2)
+    )
+    expect_equal(unname(.g$gradient), unname(.fd), tolerance = 1e-5)
+  })
+
   test_that("ll() AGQ off the EBE grid or with censoring is downgraded to fast = FALSE", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    .ui <- rxode2::.copyUi(rxode2::rxode2(.agqLlOneCmt))
-    for (.c in list(agqControl(nAGQ = 2L, agqCenter = "start"), agqControl(nAGQ = 2L, cholSEOpt = TRUE))) {
-      assign("control", .c, envir = .ui)
-      expect_false(.foceiLLGradInScope(.ui, "focei"))
+    .fast <- function(model, data, ...) {
+      .f <- suppressMessages(suppressWarnings(nlmixr2(model, data, "agq", .ctl(nAGQ = 2L, fast = TRUE, ...))))
+      isTRUE(.f$control$fast)
     }
-    assign("control", agqControl(nAGQ = 2L), envir = .ui)
-    expect_true(.foceiLLGradInScope(.ui, "focei"))
+    expect_false(.fast(.agqLlOneCmt, nlmixr2data::theo_sd, agqCenter = "start"))
+    expect_false(.fast(.agqLlOneCmt, nlmixr2data::theo_sd, cholSEOpt = TRUE))
+    expect_true(.fast(.agqLlOneCmt, nlmixr2data::theo_sd))
+    # dnorm() keeps the analytic Laplace gradient with censored data (#1902), but its AGQ
+    # nodes have no censored form
+    .dn <- function() {
+      ini({
+        tka <- log(1.5); tcl <- log(2.7); tv <- log(31.5)
+        eta.ka ~ 0.6; eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd) + dnorm()
+      })
+    }
     .d <- nlmixr2data::theo_sd
     .d$CENS <- 0L
     .d$CENS[.d$EVID == 0 & .d$DV < 1] <- 1L
-    .f <- suppressMessages(suppressWarnings(nlmixr2(.agqLlOneCmt, .d, "agq", .ctl(nAGQ = 2L, fast = TRUE))))
-    expect_false(isTRUE(.f$control$fast))
+    expect_false(.fast(.dn, .d))
   })
 
   test_that("ll() AGQ: fast=TRUE and fast=FALSE give the same objective at the same point", {

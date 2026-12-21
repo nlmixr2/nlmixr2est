@@ -565,6 +565,13 @@
     if (is.null(.oe)) {
       return(NULL)
     }
+    # a finite agqLow/agqHi clamps the objective's node value, whose constants are matched
+    # for a literal ll() endpoint only
+    .agqClamp <- is.finite(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf))) ||
+      is.finite(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf)))
+    if (nAGQ > 1L && .agqClamp && any(as.character(ui$predDfFocei$distribution) != "LL")) {
+      return(NULL)
+    }
     return(list(
       ef = list(isLL = TRUE),
       dir = .dir,

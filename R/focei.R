@@ -5317,7 +5317,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 22: a modeled f()/alag()/rate()/dur() uses the minimal grid (symmetric dose jumps).
   ## Version 23: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
   ## Version 24: the key carries propZero (zero-variance guard) and the mu-model gate.
-  .cacheFormat <- 24L
+  ## Version 25: an ll() AGQ fit builds its node model over the ll() direction set.
+  .cacheFormat <- 25L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -7483,10 +7484,14 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # (.foceiLapCensOk): the outer model then carries the prediction and variance of a
     # censored row (#1902), and the AGQ nodes have no censored form.
     # `.foceiLLGradInScope()` only sees the model, so the data is checked here.
+    # The ui carries no control yet, so the AGQ grid is read from .control here.
+    .agq <- isTRUE(.control$nAGQ > 1L)
+    .agqOffGrid <- .agq && (!identical(.control$agqCenter, "mode") || isTRUE(as.logical(.control$cholSEOpt)))
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
-          (.nlmixrDataHasCens(env$data) && (!.foceiLapCensOk(.ui) || isTRUE(.control$nAGQ > 1L))))
+          .agqOffGrid ||
+          (.nlmixrDataHasCens(env$data) && (!.foceiLapCensOk(.ui) || .agq)))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
       # an old rxode2 / rxode2lincmt is one way out of scope; say so here, the linCmt() branch below is not reached
