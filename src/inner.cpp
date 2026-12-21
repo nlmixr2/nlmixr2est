@@ -25874,7 +25874,9 @@ static void numericGradMuProfile(double *theta, double *g) {
   bool ok = true;
   for (int c = 0; c < np && ok; ++c) {
     const double cur = theta[c];
-    ok = muFdCentral(theta, cond, 1e-4 * (std::fabs(cur) + 1.0), [&](double s) { theta[c] = cur + s; }, df, dM);
+    // both legs inside the outer bounds
+    const double h = std::min({1e-4 * (std::fabs(cur) + 1.0), op_focei.upper[c] - cur, cur - op_focei.lower[c]});
+    ok = h > 0 && muFdCentral(theta, cond, h, [&](double s) { theta[c] = cur + s; }, df, dM);
     Mp.col(c) = dM;
   }
   for (int k = 0; k < nb && ok; ++k) {

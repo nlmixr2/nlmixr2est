@@ -28,6 +28,8 @@ nmTest({
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       fn(par)
       .res$g <- gr(par)
+      # the second gradient takes the forward/central branch, not the first one's step search
+      .res$g2 <- gr(par)
       list(x = par, convergence = 0L, message = "probe")
     }
     .res$fit <- suppressMessages(suppressWarnings(nlmixr2(
@@ -65,6 +67,7 @@ nmTest({
     expect_length(.fd$g, 5L)
     # the finite-difference gradient holding b (f_p) is ~2% off the analytic dF/dp here
     expect_lt(max(abs(.fd$g - .analytic$g) / pmax(abs(.analytic$g), 1)), 7.5e-3)
+    expect_lt(max(abs(.fd$g2 - .analytic$g) / pmax(abs(.analytic$g), 1)), 7.5e-3)
   })
 
   test_that("fast = FALSE: the finite-difference gradient is profiled", {
