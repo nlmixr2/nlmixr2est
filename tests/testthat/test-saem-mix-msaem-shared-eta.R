@@ -461,26 +461,26 @@ nmTest({
       log(2.8) + c(-0.3, -0.42, -0.25, -0.38, -0.31, -0.29, -0.4)
     )
     .one <- rep(1, .n)
-    .Vf <- function(om) om * tcrossprod(.one) + diag(0.04, .n)
-    .ldens <- function(y, m, om) {
-      .V <- .Vf(om)
+    .Vf <- function(om, sd) om * tcrossprod(.one) + diag(sd^2, .n)
+    .ldens <- function(y, m, om, sd) {
+      .V <- .Vf(om, sd)
       -0.5 * (drop(crossprod(y - m, solve(.V, y - m))) + determinant(.V)$modulus + .n * log(2 * pi))
     }
     .lw <- function(th) {
-      t(apply(.y, 1, function(y) log(0.5) + vapply(th[1:2], function(t) .ldens(y, t, th[3]), double(1))))
+      t(apply(.y, 1, function(y) log(0.5) + vapply(th[1:2], function(t) .ldens(y, t, th[3], th[4]), double(1))))
     }
     .ll <- function(th) sum(log(rowSums(exp(.lw(th)))))
     .th <- optim(
-      c(log(c(2, 2.8)), 0.01),
+      c(log(c(2, 2.8)), 0.01, 0.2),
       function(x) -.ll(x),
       method = "L-BFGS-B",
-      lower = c(-Inf, -Inf, 1e-4),
+      lower = c(-Inf, -Inf, 1e-4, 0.01),
       control = list(factr = 1e-2, pgtol = 0)
     )$par
-    .hs <- c(1e-4, 1e-4, 1e-6)
-    .H <- matrix(0, 3, 3)
-    for (.a in 1:3) {
-      for (.b in 1:3) {
+    .hs <- c(1e-4, 1e-4, 1e-6, 1e-5)
+    .H <- matrix(0, 4, 4)
+    for (.a in 1:4) {
+      for (.b in 1:4) {
         .f <- function(da, db) {
           .t <- .th
           .t[.a] <- .t[.a] + da
@@ -492,11 +492,14 @@ nmTest({
         .H[.a, .b] <- -(.f(.ha, .hb) - .f(.ha, -.hb) - .f(-.ha, .hb) + .f(-.ha, -.hb)) / (4 * .ha * .hb)
       }
     }
-    .V <- .Vf(.th[3])
+    .V <- .Vf(.th[3], .th[4])
     .iV <- solve(.V)
     .e <- eigen(.V, symmetric = TRUE)
     .iV5 <- diag(1 / sqrt(.e$values)) %*% t(.e$vectors)
-    .A <- list(.iV %*% tcrossprod(.one))
+    # the residual SD first, as .saemLinFimVarA() orders them, then Omega
+    .sd <- rep(.th[4], .n)
+    .A <- list(.iV * rep(.saemResidVarDeriv(1L, .sd, 1, .sd, 0, 1, 1), each = .n), .iV %*% tcrossprod(.one))
+    .d2 <- matrix(list(.saemResidVarDeriv2(1L, 1L, .sd, 1, .sd, 0, 1, 1)), 1, 1)
     .pk <- lapply(1:2, function(k) {
       lapply(seq_len(nrow(.y)), function(i) {
         .d <- matrix(0, .n, 2)
@@ -508,7 +511,7 @@ nmTest({
             x = .iV5 %*% .d,
             b = .saemLinFimVarInfo(.A),
             s = drop(crossprod(.d, .vr)),
-            bo = .saemLinFimVarObs(.A, .vr, .V, diag(.iV), matrix(list(), 0, 0))
+            bo = .saemLinFimVarObs(.A, .vr, .V, diag(.iV), .d2)
           ),
           .saemLinFimVarScore(.A, .r, .vr, .d)
         )
@@ -537,7 +540,7 @@ nmTest({
     )
     .cr <- attr(.cov, "crossCov")
     .info <- solve(rbind(cbind(.cov, .cr), cbind(t(.cr), attr(.cov, "varCov"))))
-    expect_equal(.info, .H, tolerance = 1e-4)
+    expect_equal(.info, .H[c(1, 2, 4, 3), c(1, 2, 4, 3)], tolerance = 1e-4)
     # an indefinite joint block keeps the thetas' correction apart from it
     .vi$B <- .vi$B / 1e4
     expect_warning(
@@ -546,6 +549,14 @@ nmTest({
     )
     expect_null(attr(.c2, "varCov"))
     expect_equal(solve(.c2), .H[1:2, 1:2], tolerance = 1e-4)
+    # the joint block needs soft labels and Gaussian (uncensored) residuals
+    expect_true(.saemLinFimMixSoft(.w))
+    expect_false(.saemLinFimMixSoft(rbind(c(1, 0), c(0, 1))))
+    .env <- new.env()
+    .env$origData <- data.frame(ID = 1, DV = 1:2, cens = c(0, 1))
+    expect_true(.saemLinFimCensored(.env))
+    .env$origData$cens <- 0
+    expect_false(.saemLinFimCensored(.env))
     skip_on_cran()
     # dense sampling, overlapping components: identified, softly classified
     .d <- .msaemSharedEtaData(2, 3, c(0.5, 1, 2, 4, 8, 12, 24), 0.1)
