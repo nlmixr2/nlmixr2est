@@ -196,17 +196,20 @@ nmTest({
 
   # lag(v) inside an ODE holds the previous record's v (#2309); liblsoda's
   # solve of such a model is not smooth in the parameters, so check by dop853
-  .odeLagFd <- function(mod) {
+  .odeLagFd <- function(mod, dat = .lagDat) {
     .s <- rxode2::rxode2(mod)$foceiEnv
     expect_true(isTRUE(.s$..lagOde))
-    .fd <- .lagFd(mod, .s$..inner, "ETA", seq_len(.s$..maxEta), method = "dop853")
+    .fd <- .lagFd(mod, .s$..inner, "ETA", seq_len(.s$..maxEta), dat = dat, method = "dop853")
     expect_true(all(.fd$fd[.fd$v == "rx_pred_"] > 0.1))
     expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
   }
 
   test_that("an ODE can read lag() of a variable", {
     .ui <- rxode2::rxode2(.lagMod3)
-    .odeLagFd(rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0) - eff)))
+    # two subjects: lag() restarts at the next subject's first record
+    .two <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID %in% 1:2, ]
+    .odeLagFd(rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0) - eff)), .two)
+    .odeLagFd(rxode2::model(.ui, d/dt(eff) <- ke * (c0 + diff(c0) - eff)))
     # the variable itself in the same ODE, and lag0()
     .odeLagFd(rxode2::model(.ui, d/dt(eff) <- ke * (lag(c0) + c0 * lag0(c0) - eff)))
     # rxode2 defines only the previous record of a calculated variable
