@@ -1527,15 +1527,31 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
   if (length(which(!is.na(diag(cov)))) == 0L) {
     return(cov)
   }
-  .ret <- .saemLinFimLabelCov0(X, labelVar, cov, mixInfo, varInfo)
-  if (is.null(.ret) && !is.null(varInfo)) {
-    # keep the thetas' correction, with the variance block apart
-    .nv <- nrow(varInfo$B)
-    .lv <- labelVar[-(ncol(X) + seq_len(.nv)), -(ncol(X) + seq_len(.nv)), drop = FALSE]
-    .ret <- .saemLinFimLabelCov0(X, .lv, cov, mixInfo)
+  .nv <- if (is.null(varInfo)) 0L else nrow(varInfo$B)
+  .np <- if (is.null(mixInfo)) 0L else nrow(mixInfo)
+  # keep the thetas' correction, with the variance block and then the
+  # probabilities apart (#2308)
+  .tries <- unique(list(c(.nv > 0L, .np > 0L), c(FALSE, .np > 0L), c(FALSE, FALSE)))
+  for (.try in .tries) {
+    .drop <- c(
+      if (!.try[1]) ncol(X) + seq_len(.nv),
+      if (!.try[2]) ncol(X) + .nv + seq_len(.np)
+    )
+    .lv <- if (length(.drop) == 0L) labelVar else labelVar[-.drop, -.drop, drop = FALSE]
+    .ret <- .saemLinFimLabelCov0(
+      X, .lv, cov,
+      if (.try[2]) mixInfo,
+      if (.try[1]) varInfo
+    )
     if (!is.null(.ret)) {
-      .covWarn("linFim variance block not joint: information not positive definite")
+      break
     }
+  }
+  if (!is.null(.ret) && .nv > 0L && !.try[1]) {
+    .covWarn("linFim variance block not joint: information not positive definite")
+  }
+  if (!is.null(.ret) && .np > 0L && !.try[2]) {
+    .covWarn("linFim probabilities not joint: information not positive definite")
   }
   if (is.null(.ret)) {
     .covWarn("linFim label variance left out: information not positive definite")
