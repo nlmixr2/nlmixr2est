@@ -430,6 +430,12 @@
 - Under `saemControl(mixSampleMethod = "msaem")`, the linearized FIM of a `mix()`
   model now linearizes each component at its own posterior, not at the blended
   posterior mean of a subject that switches between components (#2286).
+- Under `saemControl(mixSampleMethod = "msaem")` with soft labels, `mix()`
+  reports its subject weights and mixing probabilities averaged over the eta
+  draws, and the FIM scores each draw at its own responsibilities.  One draw's
+  near-0/1 weights had understated the label variance and the `p1` SE.  linFim
+  keeps the thetas' label variance when only its probability block is not
+  positive definite (#2308).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
