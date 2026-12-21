@@ -73,6 +73,8 @@ nmTest({
       if (.fast) {
         expect_s3_class(.raw$innerHess2, "rxode2")
         expect_s3_class(.raw$outer, "rxode2")
+      } else {
+        expect_null(.raw$innerHess2)
       }
       # not built: the plain set the tables read
       for (.n in c("inner", "predOnly", "innerOeta")) {
