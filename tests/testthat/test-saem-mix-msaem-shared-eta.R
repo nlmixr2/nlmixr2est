@@ -185,15 +185,18 @@ nmTest({
     # sparse, noisy data under soft EM: the components overlap and subjects are
     # only softly classified, so the label adds score variance (to the
     # residual score too, as add.sd is estimated)
-    .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
+    .d <- .msaemSharedEtaData(2, 6, c(4, 24), 0.3)
     .mod <- .msaemSparseMod()
-    # regression values, smaller than linFim's (#2331)
+    # parallel: the exact marginal observed information at the estimates, from
+    # adaptive Gauss-Hermite quadrature (#2331).  msaem: regression values, as its
+    # omega is near 0 and the draws cannot resolve what little information is left
     .ref <- list(
-      parallel = c(0.169, 0.159, 0.0246, 0.0294, 0.0358),
-      msaem = c(0.0155, 0.0254, 0.0217, 0.0328, 0.000864)
+      parallel = c(0.104, 0.0886, 0.0464, 0.0398, 0.0315),
+      msaem = c(0.0574, 0.0730, 0.0351, 0.0383, 0.00469)
     )
+    .tol <- c(parallel = 0.15, msaem = 0.05)
     # p1, estimated with the thetas
-    .ref1 <- list(parallel = 0.232, msaem = 0.0800)
+    .ref1 <- list(parallel = 0.0999, msaem = 0.0880)
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -215,7 +218,7 @@ nmTest({
       # the fixed eta.v variance has no row (#2328)
       expect_false("om.eta.v" %in% rownames(.fit$cov), label = .m)
       .se <- unname(sqrt(diag(.fit$cov))[.msaemSparseSe])
-      .msaemExpectSe(.se, .ref[[.m]], 0.05, .m)
+      .msaemExpectSe(.se, .ref[[.m]], .tol[[.m]], .m)
       # p1 has the kernel's last information row (#2286): its complete-data
       # information less the label variance is the exact observed information
       # (msaem scores each draw at its own responsibilities, #2308, so its
@@ -235,8 +238,29 @@ nmTest({
         expect_equal(.H[nrow(.H), nrow(.H)], sum(((.w[, 1] - .p) / (.p * (1 - .p)))^2), tolerance = 0.1)
       }
       expect_true(all(.fit$cov["p1", c("tcl1", "tcl2")] != 0), label = .m)
-      .msaemExpectSe(.fit$parFixedDf["p1", "SE"], .ref1[[.m]], 0.05, .m)
+      .msaemExpectSe(.fit$parFixedDf["p1", "SE"], .ref1[[.m]], .tol[[.m]], .m)
     }
+  })
+  test_that("FIM does not understate SEs when most information is missing (#2331)", {
+    skip_on_cran()
+    # overlapping components: what is left after the missing information is
+    # within the draws' noise, so "fim" either resolves it or gives way to linFim
+    .fit <- suppressMessages(suppressWarnings(nlmixr2(
+      .msaemSparseMod(),
+      .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3),
+      "saem",
+      control = saemControl(
+        print = 0,
+        seed = 1,
+        calcTables = FALSE,
+        covMethod = "fim",
+        mixSampleMethod = "msaem",
+        mixProbMethod = "regularized"
+      )
+    )))
+    # the exact marginal observed information's SEs; "fim" gave 0.0155 and 0.0254
+    .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "p1"), "SE"])
+    expect_true(all(.se / c(0.0714, 0.157, 0.117) > 0.6))
   })
   test_that("FIM reports only the free, stationary probability rows (#2286)", {
     # three components, p2 fixed: only p1's row follows the core rows
@@ -682,8 +706,9 @@ nmTest({
   })
   test_that("msaem scores the probabilities at draw-averaged responsibilities (#2308)", {
     skip_on_cran()
-    .d <- .msaemSharedEtaData(2, 3.5)
-    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
+    # closer components have an indefinite observed information here (#2331)
+    .d <- .msaemSharedEtaData(2, 4.5)
+    .mod <- .msaemSparseMod()
     .se <- lapply(c(fim = "fim", linFim = "linFim"), function(.cm) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -705,7 +730,7 @@ nmTest({
       expect_equal(.s$mixWeights, .w / rowSums(.w), tolerance = 1e-10)
       expect_equal(.s$mixProb[1], mean(.w[, 1] / rowSums(.w)), tolerance = 1e-10)
       # one draw's weights were nearly 0/1; the overlap shows over the draws
-      expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.05)
+      expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.02)
       if (.cm == "fim") {
         expect_equal(.s$HaMixP, 1L)
         expect_gt(.s$mixFimDrawsN, 0L)
@@ -715,6 +740,7 @@ nmTest({
     })
     # the two information matrices agree once both use the same weights
     expect_equal(.se$linFim, .se$fim, tolerance = 0.15)
-    expect_equal(.se$fim, c(0.0788, 0.0664, 0.1055), tolerance = 0.05)
+    # and with the exact marginal information, from adaptive quadrature
+    .msaemExpectSe(.se$fim, c(0.0792, 0.0556, 0.0858), 0.1, "fim")
   })
 })

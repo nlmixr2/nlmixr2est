@@ -439,6 +439,11 @@
 - The `est = "saem"` FIM covariance (`covMethod = "fim"`/`"sa"`) no longer
   keeps a row for a `fix()`ed eta variance, which had reported it as estimated
   and given the other parameters its marginal information (#2328).
+- SAEM `covMethod = "fim"` (and `"r,s"`, `"r"`, `"s"`, which invert the same matrix)
+  understated standard errors on sparse data, overlapping `mix()` components and small
+  `omega`s: it added back one part in `nmc` of the information lost to the random effects.
+  That part is now taken out, and when what remains is too small to resolve, `"fim"`
+  falls back to `"linFim"` (#2331).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).

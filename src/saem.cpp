@@ -6461,8 +6461,8 @@ public:
           }
         }
       }
-      // Louis' E[S]E[S]' from the averaged score L, not each iteration's chain mean:
-      // that adds back Var(S)/nmc of the missing information (#2331)
+      // Louis' E[S]E[S]' from the averaged score L: each iteration's chain mean would
+      // add back Var(S)/nmc of the missing information (#2331)
       const vec d1m = D1 / nmc;
       const mat DDg = DDa - d1m * d1m.t();
       L=L+gainAvg*(d1m-L);
