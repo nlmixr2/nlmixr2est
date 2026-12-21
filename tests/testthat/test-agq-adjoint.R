@@ -265,12 +265,17 @@ nmTest({
         v <- exp(tv)
         d/dt(depot) <- -ka * depot
         d/dt(center) <- ka * depot - cl / v * center
-        f(depot) <- exp(tf + eta.cl)   # an eta in a modeled bioavailability is not covered (an eta-free one is)
+        f(depot) <- exp(tf + eta.cl)
         cp <- center / v
         ll(err) ~ -0.5 * log(2 * pi) - log(add.sd) - 0.5 * ((DV - cp) / add.sd)^2
       })
     }
-    .r <- .fitMsg(.llF, .ctl(TRUE, iter = 1L))
+    # (an eta in a modeled bioavailability, declined by an rxode2 that would dose the contracted states' copies into
+    # the inner Hessian model)
+    .r <- withr::with_options(
+      list(nlmixr2est.adjointDoseCaps = c(sens2DoseCopy = FALSE)),
+      .fitMsg(.llF, .ctl(TRUE, iter = 1L))
+    )
     .r0 <- .fitMsg(.llF, .ctl(FALSE, iter = 1L))
     expect_equal(sum(grepl("adjointGrad: .*fitting as with adjointGrad = FALSE", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
