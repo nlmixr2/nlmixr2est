@@ -226,6 +226,38 @@ nmTest({
     expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
   })
 
+  test_that("a lagged variable reassigned through its own diff() is defined (#2284)", {
+    .diffMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v * exp(eta.cl)
+        c0 <- c0 + diff0(c0)
+        cp <- c0 + lag0(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    .s <- rxode2::rxode2(.diffMod)$foceiEnv
+    # rxode2 builds before rxode2#1435 have no diff() snapshot
+    skip_if_not(any(grepl("^rx_diff0v1_c0=", .s$..lhs)))
+    expect_true(grepl("rx_diff0v1_c0=diff0(c0)", .s$..inner, fixed = TRUE))
+    expect_true(any(grepl("^rx_lsens_[0-9]+_ETA_1_=diff0\\(rx_lsens_", strsplit(.s$..inner, "\n")[[1]])))
+    .fd <- .lagFd(.diffMod, .s$..inner, "ETA", seq_len(.s$..maxEta))
+    expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
+    expect_true(all(.fd$fd[.fd$v == "rx_pred_"] > 0))
+  })
+
   test_that("an ODE between two assignments of a lagged variable reads the snapshot", {
     # rxode2 builds before rxode2#1445 bind the final c0 in the ODE
     skip_if_not(grepl(
@@ -397,12 +429,18 @@ nmTest({
       "cp=eff+lag(c0)",
       "rx_lagv1_cp=cp",
       "c00=1",
-      "rx_lagvx_c0=1"
+      "rx_lagvx_c0=1",
+      "rx_diffv1_c0=diff(c0)",
+      "rx_diff0v2_c0=diff0(c0)",
+      "rx_diffv1_cp=diff(cp)"
     )
-    expect_identical(.foceiIsLagDef(.lhs, "c0"), c(TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE))
+    expect_identical(
+      .foceiIsLagDef(.lhs, "c0"),
+      c(TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, TRUE, TRUE, FALSE)
+    )
     .s <- new.env()
     .s$..laggedVars <- c("c0", "rx_ar1")
     .s$..lhs <- c(.lhs, "rx_ar1=1", "rx_lagv1_rx_ar1=rx_ar1")
-    expect_identical(.foceiLagDefs(.s), .lhs[1:3])
+    expect_identical(.foceiLagDefs(.s), .lhs[c(1:3, 8:9)])
   })
 })
