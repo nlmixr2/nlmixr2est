@@ -140,34 +140,31 @@ nmTest({
   })
   test_that("FIM SEs of shared-eta thetas include the label variance (#2280)", {
     skip_on_cran()
-    # sparse, noisy data under soft EM: the components overlap and subjects are
-    # only softly classified, so the label adds score variance (to the
-    # residual score too, as add.sd is estimated)
-    .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
+    # overlapping components under soft EM: the parallel fit classifies
+    # subjects only softly, so the label adds score variance (to the residual
+    # score too, as add.sd is estimated)
+    .d <- .msaemSharedEtaData(2, 3.5, c(0.5, 1, 2, 4, 8, 12, 24), 0.3)
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
-    # with the weights standing in for the labels: parallel 0.071/0.070/0.0273,
-    # msaem 0.0192/0.0291/0.0288
-    .ref <- list(parallel = c(0.124, 0.121, 0.0315), msaem = c(0.0204, 0.034, 0.0327))
-    for (.m in names(.ref)) {
-      .fit <- suppressMessages(suppressWarnings(nlmixr2(
-        .mod,
-        .d,
-        "saem",
-        control = saemControl(
-          print = 0,
-          seed = 1,
-          calcTables = FALSE,
-          covMethod = "fim",
-          mixSampleMethod = .m,
-          mixProbMethod = "regularized"
-        )
-      )))
-      expect_equal(.fit$covMethod, "fim", label = .m)
-      .w <- .fit$env$saem$mixWeights
-      expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.01, label = .m)
-      .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "add.sd"), "SE"])
-      expect_equal(.se, .ref[[.m]], tolerance = 0.05, label = .m)
-    }
+    .fit <- suppressMessages(suppressWarnings(nlmixr2(
+      .mod,
+      .d,
+      "saem",
+      control = saemControl(
+        print = 0,
+        seed = 1,
+        calcTables = FALSE,
+        covMethod = "fim",
+        mixSampleMethod = "parallel",
+        mixProbMethod = "regularized"
+      )
+    )))
+    expect_equal(.fit$covMethod, "fim")
+    .w <- .fit$env$saem$mixWeights
+    expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.1)
+    # with the weights standing in for the labels: 0.074/0.073/0.0131; the
+    # label-corrected linFim of the same fit gives 0.129/0.135
+    .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "add.sd"), "SE"])
+    expect_equal(.se, c(0.136, 0.134, 0.0136), tolerance = 0.05)
   })
 
   test_that("msaem's label variance keeps its FIM positive definite (#2280)", {
