@@ -2780,7 +2780,7 @@ arma::mat grabRFmatFromInner(int id, bool predSolve) {
   // likInner0 solved under this slot's stride scope; read the buffer with the same one
   OdeSwapScope _neqScope(predSolve ? odeSlotPred : odeSlotInner, ind, op);
   OdeSwapCmtScope _cmtScope(predSolve ? odeSlotPred : odeSlotInner, op, ind);
-  // the pred model's own set-up is the last one either way; predSolve already ran it
+  // the pred model's set-up always runs last; the inner set-up is only needed when reading the inner model
   if (!predSolve) iniSubjectE(_rxId, 1, ind, op, rx, rxInner.update_inis);
   iniSubjectE(_rxId, 1, ind, op, rx, rxPred.update_inis);
   LhsWalk lhsWalk;
