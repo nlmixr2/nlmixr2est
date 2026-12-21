@@ -33,6 +33,38 @@ nmTest({
     )
   })
 
+  test_that("a Gaussian prediction gets no guards: only a log-density does", {
+    skip_on_cran()
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        lcp <- log(center / v)
+        lcp ~ add(add.sd) + dnorm()
+      })
+    }
+    .ui <- rxode2::rxUiDecompress(rxode2::assertRxUi(.mod))
+    .lhs <- function(llik) {
+      .am <- .foceiAnalyticAugModelDirs(.ui, c("ETA_1_", "THETA_1_"), llik = llik)
+      skip_if(is.null(.am))
+      rxode2::rxModelVars(.am$augMod)$lhs
+    }
+    # the covariance build's rx_predf_ is the prediction log(center / v)
+    expect_false(any(grepl("^rx_llflat_", .lhs(FALSE))))
+    # the ll() route's rx_predf_ is the dnorm() log-density
+    expect_true(all(c("rx_llflat_ETA_1__", "rx_llflat_THETA_1__") %in% .lhs(TRUE)))
+  })
+
   .llProp <- function() {
     ini({
       tka <- 0.45
@@ -73,14 +105,34 @@ nmTest({
     .ui <- rxode2::.copyUi(rxode2::rxode2(model))
     assign("control", .ctl(), envir = .ui)
     unlink(.ui$foceiModelCache)
-    .lhs <- character(0)
+    .lhs <- list()
     .orig <- .nlmixr2estRxode2
     local_mocked_bindings(.nlmixr2estRxode2 = function(model, ...) {
       .m <- .orig(model, ...)
-      .lhs <<- c(.lhs, rxode2::rxModelVars(.m)$lhs)
+      .lhs[[length(.lhs) + 1L]] <<- rxode2::rxModelVars(.m)$lhs
       .m
     })
     list(fit = suppressMessages(suppressWarnings(nlmixr2(model, dat, "laplace", .ctl()))), lhs = .lhs)
+  }
+
+  # the roles (inner, 2nd-order, outer) of the captured models that carry every one of `cols`
+  .guarded <- function(lhs, cols) {
+    .role <- vapply(
+      lhs,
+      function(.l) {
+        if ("rx__d2pred_1_1__" %in% .l) {
+          "hess2"
+        } else if ("rx_predf_" %in% .l) {
+          "outer"
+        } else if ("rx_pred_" %in% .l) {
+          "inner"
+        } else {
+          "other"
+        }
+      },
+      character(1)
+    )
+    sort(unique(.role[vapply(lhs, function(.l) all(cols %in% .l), logical(1))]))
   }
 
   test_that("an ll() row at a zero prediction is a constant of the Laplace objective", {
@@ -152,7 +204,8 @@ nmTest({
     .c <- .capFit(.tte, .d)
     .f <- .c$fit
     # the guards are there (inner, 2nd-order and outer models), and stay off the rows that move
-    expect_true(all(c("rx_llflat_ETA_1__", "rx_llflat_ETA_2__", "rx_llflat_THETA_1__") %in% .c$lhs))
+    expect_equal(.guarded(.c$lhs, c("rx_llflat_ETA_1__", "rx_llflat_ETA_2__")), c("hess2", "inner", "outer"))
+    expect_equal(.guarded(.c$lhs, "rx_llflat_THETA_1__"), "outer")
     .th <- .f$theta * 1.02
     .om <- .f$omega * 1.1
     .g <- nlmixr2ObjGrad(.f, theta = .th, omega = .om)
@@ -232,7 +285,7 @@ nmTest({
     .d$DV[.d$ON == 0] <- 2
     .d2 <- .d[.d$ON == 1, ]
     .c <- .capFit(.poisCurv, .d)
-    expect_true("rx_llflat_ETA_1__" %in% .c$lhs)
+    expect_equal(.guarded(.c$lhs, "rx_llflat_ETA_1__"), c("hess2", "inner", "outer"))
     .f2 <- suppressMessages(suppressWarnings(nlmixr2(.poisCurv, .d2, "laplace", .ctl())))
     .th <- .f2$theta * 1.02
     .om <- .f2$omega * 1.1
