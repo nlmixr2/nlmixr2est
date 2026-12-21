@@ -1143,6 +1143,7 @@ nmTest({
     }
     .cases <- list(
       list(scaled, list()),
+      list(scaled, list(interaction = FALSE, foce = "nonmem")),
       list(varOnly, list()),
       list(covFirst, list()),
       list(scaledSd, list()),
@@ -1151,6 +1152,7 @@ nmTest({
       list(scaledSd, list(nAGQ = 2L)),
       list(scaledCross, list()),
       list(scaledCross, list(interaction = FALSE, foce = "nonmem")),
+      list(scaledCross, list(interaction = FALSE, foce = "foce+")),
       list(scaledCross, list(nAGQ = 2L))
     )
     for (.c in .cases) {
