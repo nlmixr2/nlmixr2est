@@ -42,10 +42,14 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
 }
 
 
-#' Compartments of a `linCmt()` model without ODEs
+#' Whether a solved model has only `linCmt()` compartments
 #'
+#' @param state states of the solved model
+#' @return `TRUE` when no state is an ODE of the model's own
 #' @noRd
-.linCmtStates <- c("depot", "central", "peripheral1", "peripheral2")
+.onlyLinCmtStates <- function(state) {
+  all(state[!startsWith(state, "rx__")] %in% c("depot", "central", "peripheral1", "peripheral2"))
+}
 
 #' The CMT number a solve reports for each endpoint
 #'
@@ -77,8 +81,7 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
 .residEndpointCmt <- function(df, predDf, model) {
   .w <- which(tolower(names(df)) == "cmt")
   .state <- model$state
-  .base <- .state[!startsWith(.state, "rx__")]
-  if (length(.w) == 0L || is.null(predDf) || !all(.base %in% .linCmtStates)) {
+  if (length(.w) == 0L || is.null(predDf) || !.onlyLinCmtStates(.state)) {
     return(df)
   }
   .from <- .endpointSolveCmt(predDf, .state)
