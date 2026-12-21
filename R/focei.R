@@ -6031,7 +6031,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 48 (46, 47: other open pull requests): dropZeroSens defaults to TRUE for every route.
   ## Version 49: the adjoint and one-sweep Hessian set-ups carry the blocks of their base states, and the
   ## AGQ adjoint set-up carries the plain node model (nodeAdj) beside the one-pass blocks.
-  .cacheFormat <- 49L
+  ## Version 50: the plain AGQ node model of a censored ll() fit carries the censored density's transformed f, r and nu.
+  .cacheFormat <- 50L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
