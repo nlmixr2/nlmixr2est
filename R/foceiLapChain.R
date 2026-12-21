@@ -218,6 +218,41 @@
   rxNot = function(a) as.numeric(a == 0)
 )
 
+#' Are `G`'s comparisons (other than the `rxEq(CMT, c)` indicators) unchanged by `s -> s/t`, `hid -> hid*t`?
+#'
+#' A two-point probe cannot see a comparison on the bare state whose threshold it does not cross, so
+#' the comparisons are checked symbolically.
+#' @inheritParams .foceiLapScaleInv
+#' @return logical
+#' @noRd
+.foceiLapCmpInv <- function(G, s, hid) {
+  .ops <- paste0("rx", c("Eq", "Neq", "Lt", "Leq", "Gt", "Geq"), "(")
+  .walk <- function(.e) {
+    .t <- symengine::get_type(.e)
+    if (.t %in% c("Symbol", "Integer", "RealDouble", "Rational", "Constant")) {
+      return(list())
+    }
+    .str <- symengine::get_str(.e)
+    if (.t == "FunctionSymbol" && any(startsWith(.str, .ops)) && !startsWith(.str, "rxEq(CMT,")) {
+      return(list(.e))
+    }
+    unlist(lapply(symengine::get_args(.e), .walk), recursive = FALSE)
+  }
+  .t <- symengine::S("rx_tscale_")
+  for (.c in .walk(G)) {
+    for (.a in as.list(symengine::get_args(.c))) {
+      for (.h in hid) {
+        .b <- symengine::subs(.a, symengine::S(s), symengine::S(s) / .t)
+        .b <- symengine::subs(.b, symengine::S(.h), symengine::S(.h) * .t)
+        if (!identical(symengine::get_str(symengine::expand(.b - .a)), "0")) {
+          return(FALSE)
+        }
+      }
+    }
+  }
+  TRUE
+}
+
 #' Does `G` read the state `s` only through the product `s * prod(hid)`?
 #'
 #' The second level replaces `s` by `u / a`.  That is only safe when every `a` that `G` reads comes with `s`
@@ -242,6 +277,9 @@
       suppressWarnings(as.numeric(eval(parse(text = .t), .foceiLapEvalEnv, baseenv()))),
       error = function(.x) NA_real_
     )
+  }
+  if (!.foceiLapCmpInv(G, s, hid)) {
+    return(FALSE)
   }
   .eq <- .foceiLapIndicators(G)
   .cm <- suppressWarnings(as.numeric(vapply(.eq, function(.e) symengine::get_str(symengine::get_args(.e)[[2L]]), "")))

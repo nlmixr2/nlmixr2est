@@ -189,6 +189,16 @@ nmTest({
       "s1",
       "rx_hid1_1_"
     ))
+    # a guarded proportional SD reads the state only with its factor: still invariant
+    Lq <- S(paste0(
+      "rxEq(CMT, 4.0)*(-0.5*((DV - rx_hid1_1_*s1)/",
+      .sd("sqrt((rx_hid1_1_*s1)^2.0*pr^2.0)"),
+      ")^2.0)"
+    ))
+    expect_true(.foceiLapScaleInv(Lq, "s1", "rx_hid1_1_"))
+    # a comparison on the bare state with a threshold the probe does not cross is refused
+    Lc <- S("rxEq(CMT, 4.0)*(-0.5*((DV - rx_hid1_1_*s1)/sa)^2 + ifelse(rxLt(s1, 1000.0), 0.0, 1.0))")
+    expect_false(.foceiLapScaleInv(Lc, "s1", "rx_hid1_1_"))
     sg <- .foceiLapSplit(
       symengine::get_str(Lg),
       c("s1", "s2", "ETA_1_", "sa", "sb", "pr"),
