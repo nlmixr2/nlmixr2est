@@ -218,7 +218,8 @@
 - `est = "vae"` with `nonMuTheta = "grad"` and `ll()` endpoints now leaves out of its analytic
   gradient a subject whose inner Hessian is not positive definite at the M-step's point, as the
   Laplace gradient does, instead of declining the gradient and falling back to bobyqa (#1926).
-  A subject with an `ll()` record of likelihood 0 at that point is left out the same way (#2257).
+  A subject with an `ll()` record of likelihood 0 at that point (a log-density of `-Inf` whose
+  derivatives are finite, e.g. a zero from the data) is left out the same way (#2257).
 - The `fast = TRUE` Laplace outer model again writes a multi-endpoint log-density as a sum over the
   endpoints with their predictions as arguments; the residual zero-variance guard (#1625) had made
   it fall back to the longer plain lines (#2257).
