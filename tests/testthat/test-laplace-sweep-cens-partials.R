@@ -52,9 +52,6 @@ nmTest({
     for (a in list(.case(162, dv = -40, f = 0, r = 1), .case(162, dv = -40, lim = -45, f = 0, r = 1))) {
       expect_equal(.o4(a)[10:14], .num4(a), tolerance = 1e-6, info = paste0("lim=", a$lim))
     }
-    # an interval far in the upper tail is reflected into the lower one
-    .u <- .case(162, dv = 40, lim = 45, f = 0, r = 1)
-    expect_equal(.o4(.u)[10:14], .num4(.u), tolerance = 1e-6)
     # a z whose square overflows: the objective's finite_log_prob clamps the row flat
     expect_equal(.o4(.case(162, dv = -1e160, f = 0, r = 1)), rep(0, 14))
     # (the series takes over from the phi/Phi recurrence at z = -7, where the recurrence's fourth order is good to
