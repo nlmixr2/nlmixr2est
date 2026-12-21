@@ -3258,6 +3258,13 @@
       .llFlat <- if (is.null(.lcc) && (isTRUE(llik) || .foceiLlFlatOn(ui, FALSE))) {
         .foceiLlFlatLines(.pred, "rx_predf_", .mfDirs, .st, .sn1, .toRx)
       }
+      # a covariate-reuse direction's columns are its eta's, scaled: so is its guard
+      if (length(.llFlat)) {
+        .cd <- .covDirs[vapply(.covDirs, function(.d) .covMap[[.d]]$etaDir %in% .mfDirs, logical(1))]
+        for (.d in .cd) {
+          .llFlat <- c(.llFlat, paste0("rx_llflat_", .d, "_=rx_llflat_", .covMap[[.d]]$etaDir, "_"))
+        }
+      }
       .modTxt <- paste(
         c(
           .baseOde,
