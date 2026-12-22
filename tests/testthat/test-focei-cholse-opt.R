@@ -45,8 +45,6 @@ nmTest({
     expect_equal(.objf(cholSEOpt = TRUE), .o0, tolerance = 1e-8)
   })
   test_that("cholSEderiv_ is the derivative of the diagonal cholSE0 adds", {
-    # one matrix per rule for the added diagonal: the 2x2 eigenvalues, the column norm, the largest diagonal
-    # and the previous step's value
     .chk <- function(a, tol) {
       .r <- cholSEderiv_(a, tol)
       expect_true(.r$ok)
@@ -57,11 +55,13 @@ nmTest({
       .fd <- (cholSEpd_(a + .h * .b, tol)$E - cholSEpd_(a - .h * .b, tol)$E) / (2 * .h)
       expect_equal(apply(.r$dE, 3, function(w) sum(w * .b)), as.vector(.fd), tolerance = 1e-6)
     }
+    # one matrix per rule: the last block's eigenvalue spread, the largest diagonal in that block, the column
+    # norm, the largest diagonal in an earlier step, and the previous step's value carried over
     .chk(matrix(c(4, 1, 1, 0.5), 2), 0.5)
-    .chk(matrix(c(4, 0.1, 0.1, 3.9), 2), 0.95)
-    .chk(matrix(c(1, 0.9, -0.8, 0.9, 2, 0.1, -0.8, 0.1, 3), 3), 0.1)
-    .chk(matrix(c(1, 0.1, 0.1, 0.1, 9, 0.2, 0.1, 0.2, 8), 3), 0.5)
+    .chk(diag(c(20, 5, 5.5)) + 0.05, 0.5)
+    .chk(matrix(c(1, 0.9, -0.8, 0.9, 2, 0.1, -0.8, 0.1, 3), 3), 0.5)
     .chk(diag(c(0.1, 5, 6, 20)) + 0.05, 0.5)
+    .chk(diag(c(0.1, 20, 8, 14)) + 0.05, 0.5)
     .chk(matrix(2, 1, 1), 1.5)
     # nothing added: no derivative to carry
     .r <- cholSEderiv_(diag(3), 1e-5)
