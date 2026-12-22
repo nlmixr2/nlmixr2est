@@ -1297,6 +1297,8 @@ public:
     lim = fMat(r, 2);
     if (cens == 0.0 && !(_phi0M2 && R_FINITE(lim))) return false;
     lim = R_FINITE(lim) ? _powerD(lim, lambda(b), yj(b), low(b), hi(b)) : R_NegInf;
+    // a LIMIT on the bound of the transform does not truncate
+    if (cens == 0.0 && !R_FINITE(lim)) return false;
     return true;
   }
 

@@ -372,7 +372,7 @@ test_that("nonMuThetaOpt='newton' uses the fallback refinement when the fit has 
 })
 
 # Arm the score check, run a short newton fit, return list(fit, grad, fd)
-.newtonScoreCheck <- function(mod, data, ...) {
+.newtonScoreCheck <- function(mod, data, nBurn = 2, ...) {
   saemPhi0NewtonCheck_(TRUE)
   on.exit(saemPhi0NewtonCheck_(FALSE))
   .fit <- suppressWarnings(nlmixr2(
@@ -380,7 +380,7 @@ test_that("nonMuThetaOpt='newton' uses the fallback refinement when the fit has 
     data,
     est = "saem",
     control = saemControl(
-      nBurn = 2,
+      nBurn = nBurn,
       nEm = 2,
       print = 0,
       calcTables = FALSE,
@@ -623,15 +623,39 @@ test_that("the newton score of a censored normal endpoint matches finite differe
 
 test_that("the newton score of M2 rows matches finite differences (#2406)", {
   skip_on_cran()
-  .d <- nlmixr2data::theo_sd
-  .d <- .d[.d$EVID != 0 | .d$DV > 2, ]
-  .d$CENS <- 0
-  .d$LIMIT <- ifelse(.d$EVID == 0, 2, NA_real_)
-  for (.err in c("cp ~ add(add.sd)", "cp ~ prop(add.sd)", "cp ~ lnorm(add.sd)")) {
-    .r <- .newtonScoreCheck(.newtonCensMod(.err), .d)
-    expect_length(.r$grad, 2L)
-    expect_equal(.r$grad, .r$fd, tolerance = 1e-4, info = .err)
+  .theo <- nlmixr2data::theo_sd
+  .obs <- .theo$EVID == 0
+  .m2 <- function(keep, limit) {
+    .d <- .theo[!.obs | keep(.theo$DV), ]
+    .d$CENS <- 0
+    .d$LIMIT <- ifelse(.d$EVID == 0, limit, NA_real_)
+    .d
   }
+  .low <- .m2(function(dv) dv > 2, 2)
+  .up <- .m2(function(dv) dv > 0 & dv < 8, 8)
+  # a limit on the transform's bound does not truncate
+  .bound <- .m2(function(dv) dv > 0, 0)
+  .cases <- list(
+    list("cp ~ add(add.sd)", .low),
+    list("cp ~ prop(add.sd)", .low),
+    list("cp ~ lnorm(add.sd)", .low),
+    list("cp ~ add(add.sd)", .up),
+    list("cp ~ logitNorm(add.sd, 0, 100)", .bound)
+  )
+  for (.c in .cases) {
+    .info <- paste(.c[[1]], "LIMIT:", max(.c[[2]]$LIMIT, na.rm = TRUE))
+    # the limit counts from the end of the burn-in: no burn-in, no wait
+    .r <- .newtonScoreCheck(.newtonCensMod(.c[[1]]), .c[[2]], nBurn = 0)
+    expect_length(.r$grad, 2L)
+    expect_true(all(.r$grad != 0), info = .info)
+    expect_equal(.r$grad, .r$fd, tolerance = 1e-4, info = .info)
+  }
+  # the limit changes the score, so the check above saw it
+  .d <- .low
+  .d$LIMIT <- NULL
+  .r <- .newtonScoreCheck(.newtonCensMod("cp ~ add(add.sd)"), .low, nBurn = 0)
+  .r0 <- .newtonScoreCheck(.newtonCensMod("cp ~ add(add.sd)"), .d, nBurn = 0)
+  expect_gt(max(abs(.r$grad - .r0$grad)), 0.01)
 })
 
 test_that("the newton score follows the endpoint's own residual SD (#2406)", {
