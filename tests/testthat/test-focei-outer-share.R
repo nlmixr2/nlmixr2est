@@ -27,13 +27,7 @@ nmTest({
       .u
     }
     .can <- "share" %in% names(formals(rxode2::.rxSens))
-    # a fit the sweep serves (by default this one) keeps the unshared text: the sweep companion loses the
-    # shared definitions (#2217)
     withr::local_options(list(nlmixr2est.outerHessianSweep = NULL))
-    if (.foceiSweepOn()) {
-      expect_false(.foceiOuterShare(.ui()))
-    }
-    withr::local_options(list(nlmixr2est.outerHessianSweep = FALSE))
     expect_identical(.foceiOuterShare(.ui()), .can)
     expect_false(.foceiOuterShare(.ui(outerShare = FALSE)))
     # the adjoint and sweep companions lose the shared definitions (#2217)

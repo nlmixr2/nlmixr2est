@@ -2331,6 +2331,7 @@
 .foceiOuterShare <- function(ui) {
   isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE)) &&
     !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
+    !isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
     !.foceiHessianSweepServes(ui) &&
     "share" %in% names(formals(rxode2::.rxSens)) &&
     exists(".rxSeShare", envir = asNamespace("rxode2"), inherits = FALSE)
