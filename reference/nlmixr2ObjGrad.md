@@ -129,7 +129,7 @@ nlmixr2ObjGrad(fit)
 #> 
 #> $gradient
 #>         tka         tcl          tv      add.sd      eta.ka      eta.cl 
-#> -0.08798940  0.10238892 -0.77723659  0.20900037 -0.09393057 -0.17973848 
+#> -0.08798942  0.10238870 -0.77723828  0.20900137 -0.09393066 -0.17973783 
 #> 
 #> $par
 #>       tka       tcl        tv    add.sd    eta.ka    eta.cl 
@@ -140,13 +140,15 @@ nlmixr2ObjGrad(fit)
 #> 
 #> attr(,"nAnalyticGradDirect")
 #> [1] 1
+#> attr(,"nAdjSeeded")
+#> [1] 0
 nlmixr2ObjGrad(fit, theta = c(tka = 0.5))
 #> $objective
 #> [1] 130.6228
 #> 
 #> $gradient
 #>         tka         tcl          tv      add.sd      eta.ka      eta.cl 
-#>   6.7596743   0.1215388 -12.4335192   0.3437920  -1.3291911  -0.1965269 
+#>   6.7596742   0.1215388 -12.4335188   0.3437925  -1.3291911  -0.1965268 
 #> 
 #> $par
 #>       tka       tcl        tv    add.sd    eta.ka    eta.cl 
@@ -157,5 +159,7 @@ nlmixr2ObjGrad(fit, theta = c(tka = 0.5))
 #> 
 #> attr(,"nAnalyticGradDirect")
 #> [1] 1
+#> attr(,"nAdjSeeded")
+#> [1] 0
 # }
 ```

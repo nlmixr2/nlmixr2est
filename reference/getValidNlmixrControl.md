@@ -32,6 +32,9 @@ getValidNlmixrCtl(control)
 # S3 method for class 'focepf'
 getValidNlmixrCtl(control)
 
+# S3 method for class 'afoceif'
+getValidNlmixrCtl(control)
+
 # S3 method for class 'mfoceif'
 getValidNlmixrCtl(control)
 

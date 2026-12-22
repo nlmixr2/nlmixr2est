@@ -127,9 +127,9 @@ print(f)
 #> ── Time (sec $time): ──
 #> 
 #>              setup   optimize covariance preprocess configure      saem
-#> elapsed 0.08438421 2.7862e-05  0.7852346      0.222     0.122 0.6757796
+#> elapsed 0.05455635 2.4257e-05  0.6029386      0.165     0.105 0.6360753
 #>         postprocess compress     other
-#> elapsed       0.181    0.058 0.8565736
+#> elapsed       0.164    0.042 0.5784055
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
@@ -161,9 +161,9 @@ print(f)
 #> ── Time (sec $time): ──
 #> 
 #>              setup   optimize covariance preprocess configure      saem
-#> elapsed 0.08438421 2.7862e-05  0.7852346      0.222     0.122 0.6757796
+#> elapsed 0.05455635 2.4257e-05  0.6029386      0.165     0.105 0.6360753
 #>         postprocess compress     other
-#> elapsed       0.181    0.058 0.8565736
+#> elapsed       0.164    0.042 0.5784055
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 

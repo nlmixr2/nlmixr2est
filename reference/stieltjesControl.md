@@ -205,6 +205,9 @@ stieltjesControl()
 #> $sensPrune
 #> [1] FALSE
 #> 
+#> $outerShare
+#> [1] TRUE
+#> 
 #> $priorMethod
 #> [1] "auto"
 #> 
@@ -397,7 +400,7 @@ stieltjesControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x55838d456938>
+#> <bytecode: 0x55dd01ab9f70>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1531,6 +1534,9 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #> $sensPrune
 #> [1] FALSE
 #> 
+#> $outerShare
+#> [1] TRUE
+#> 
 #> $priorMethod
 #> [1] "auto"
 #> 
@@ -1723,7 +1729,7 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x55838d456938>
+#> <bytecode: 0x55dd01ab9f70>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg

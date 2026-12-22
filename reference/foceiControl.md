@@ -567,23 +567,23 @@ foceiControl(
   next inner-problem starting values. Requires an analytic-scope model.
   Conditionally Gaussian endpoints route through the general (f,R)
   assembler, which covers more than the plain add/prop case – multiple
-  endpoints, combined and power error, both-sides transforms and a
-  single estimated boxCox/yeoJohnson lambda. A single non-Gaussian
+  endpoints, combined and power error, both-sides transforms and
+  estimated boxCox/yeoJohnson lambdas. A single non-Gaussian
   (`ll()`/generalized) endpoint instead differentiates the log-density
   directly, giving an exact inner Hessian and analytic outer gradient.
-  Out of scope are `linCmt()`, `fo`, more than one estimated lambda, a
-  theta mu-referenced by several random effects, and (for the
-  non-Gaussian path) multiple endpoints, censoring or `nAGQ > 1`; those
-  fall back to the finite-difference gradient with a message (linCmt()
-  and out-of-scope log-likelihood models downgrade to `fast=FALSE` up
-  front). When unspecified, the outer optimizer defaults to `"trust"`
-  for FOCEi and `"nlminb"` for the other methods (vs `"bobyqa"` for
-  `fast=FALSE`); pairing `fast=TRUE` with a derivative-free `outerOpt`
-  reverts to `fast=FALSE`. The `*f` methods (e.g. `foceif`) default this
-  to `TRUE`. With the default `outerOpt="trust"` the curvature comes
-  from the damped-BFGS update (`outerTrustHessian="auto"`); the exact
-  outer Hessian is `outerTrustHessian="analytic"`, and `"hybrid"`
-  reseeds BFGS from it.
+  Out of scope are `linCmt()`, `fo`, a theta mu-referenced by several
+  random effects, and (for the non-Gaussian path) multiple endpoints,
+  censoring or `nAGQ > 1`; those fall back to the finite-difference
+  gradient with a message (linCmt() and out-of-scope log-likelihood
+  models downgrade to `fast=FALSE` up front). When unspecified, the
+  outer optimizer defaults to `"trust"` for FOCEi and FOCE and
+  `"nlminb"` for AGQ and `adjointGrad` (vs `"bobyqa"` for `fast=FALSE`);
+  pairing `fast=TRUE` with a derivative-free `outerOpt` reverts to
+  `fast=FALSE`. The `*f` methods (e.g. `foceif`) default this to `TRUE`.
+  With the default `outerOpt="trust"` the curvature comes from the
+  damped-BFGS update (`outerTrustHessian="auto"`); the exact outer
+  Hessian is `outerTrustHessian="analytic"`, and `"hybrid"` reseeds BFGS
+  from it.
 
 - sensPrune:
 
@@ -1073,7 +1073,7 @@ foceiControl(
   FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients only if
   curvature is unavailable. `"trust"` is a trust-region Newton method
   (RcppTrust) built on that same Hessian; see `outerTrustHessian`; it is
-  the default for fast FOCEi (with the BFGS curvature unless
+  the default for fast FOCEi and FOCE (with the BFGS curvature unless
   `outerTrustHessian` says otherwise). A parameter whose steps keep
   leaving the box is held on its bound. Other optimizers can be added
   with
@@ -2101,42 +2101,44 @@ foceiControl(
   When \`TRUE\`, the analytic gradient of FOCE/FOCEI is formed with
   rxode2's discrete adjoint instead of forward sensitivities in the
   structural parameters (\`fast = TRUE\` and \`etaPolish = "none"\`
-  unless given; the default outer optimizer is then \`"nlminb"\`). The
-  model is solved once by liblsoda for the states and their
-  random-effect sensitivities with the steps recorded; one backward
-  sweep over exactly those steps (the reversal of the solver's own
-  steps) gives the exact inner Hessian, the log-determinant derivative
-  and the gradient of the structural parameters that have no random
-  effect (mu-referenced parameters and covariate coefficients need
-  none). The gradient is the forward one up to the solver tolerance; it
-  pays off for models with about five or more states and several
-  structural parameters without a random effect. A fit the route does
-  not cover (another solver, an eta in a bioavailability or lag of a
-  steady-state, rate-infusion or mixed bolus/infusion record, \`SS =
-  2\`, a lag time with steady-state or \`ADDL\` doses, a modeled rate or
-  duration with steady-state doses or an eta, replace/multiply records,
-  \`linCmt()\`, \`delay()\`, an \`mtime()\` or time switch that moves
-  with a parameter, AGQ or \`ll()\` endpoints, an analytic outer
-  Hessian, ...) says so once and keeps the forward gradient. A fixed
-  \`mtime()\` (from constants or subject-constant covariates) is
-  covered; one that moves would need the time-jump term of the switch in
-  the backward sweep, which rxode2's adjoint does not have. A subject
-  rxode2 declines at run time is said once and takes the per-subject
-  finite difference of a failed subject while the others keep the
-  adjoint gradient (the fit starts again on the forward gradient when
-  more than a quarter of the subjects are declined). A subject whose
-  reversal passes through steps past the stability limit of their
-  formula is verified by rxode2's per-subject check (the reversed
-  `d x / d eta` against the forward tangents of the same solve); one
-  that fails it is solved again by the same solver at 10, 100, ... up to
-  100000 times tighter tolerance, and only one that still fails takes
-  the finite difference. `options(nlmixr2est.adjointCheck = FALSE)`
-  leaves such subjects declined. The objective is evaluated with the
-  first-order mode correction (the Lagrangian at the computed mode, half
-  the multiplier times the inner score is added: the log-determinant's
-  first-order error in the inner mode is cancelled with the multiplier
-  of the last gradient call; `options(nlmixr2est.objLagrangian = FALSE)`
-  turns it off).
+  unless given; the default outer optimizer is then \`"nlminb"\`; \`est
+  = "afoceif"\` is \`est = "focei"\` with this on). The model is solved
+  once by liblsoda for the states and their random-effect sensitivities
+  with the steps recorded; one backward sweep over exactly those steps
+  (the reversal of the solver's own steps) gives the exact inner
+  Hessian, the log-determinant derivative and the gradient of the
+  structural parameters that have no random effect (mu-referenced
+  parameters and covariate coefficients need none). The gradient is the
+  forward one up to the solver tolerance; it pays off for models with
+  about five or more states and several structural parameters without a
+  random effect. A fit the route does not cover (another solver, an eta
+  in a bioavailability or lag of a steady-state, rate-infusion or mixed
+  bolus/infusion record, \`SS = 2\`, a lag time with steady-state or
+  \`ADDL\` doses, a modeled rate or duration with steady-state doses or
+  an eta, replace/multiply records, \`linCmt()\`, \`delay()\`, an
+  \`mtime()\` or time switch that moves with a parameter, AGQ or
+  \`ll()\` endpoints, an analytic outer Hessian, an estimated
+  boxCox/yeoJohnson lambda with \`LIMIT\` (M2/M4) data, ...) says so
+  once and keeps the forward gradient. A fixed \`mtime()\` (from
+  constants or subject-constant covariates) is covered; one that moves
+  would need the time-jump term of the switch in the backward sweep,
+  which rxode2's adjoint does not have. A subject rxode2 declines at run
+  time is said once and takes the per-subject finite difference of a
+  failed subject while the others keep the adjoint gradient (the fit
+  starts again on the forward gradient when more than a quarter of the
+  subjects are declined). A subject whose reversal passes through steps
+  past the stability limit of their formula is verified by rxode2's
+  per-subject check (the reversed `d x / d eta` against the forward
+  tangents of the same solve); one that fails it is solved again by the
+  same solver at 10, 100, ... up to 100000 times tighter tolerance, and
+  only one that still fails takes the finite difference.
+  `options(nlmixr2est.adjointCheck = FALSE)` leaves such subjects
+  declined. The objective is evaluated with the first-order mode
+  correction (the Lagrangian at the computed mode, half the multiplier
+  times the inner score is added: the log-determinant's first-order
+  error in the inner mode is cancelled with the multiplier of the last
+  gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it
+  off).
 
 ## Value
 

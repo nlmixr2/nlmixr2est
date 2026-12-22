@@ -136,7 +136,7 @@
 <h3 id="ci-tiers-githubworkflowsciyaml">CI tiers (<code>.github/workflows/ci.yaml</code>)<a class="anchor" aria-label="anchor" href="#ci-tiers-githubworkflowsciyaml"></a></h3>
 <p>Modelled on rxode2’s CI. Two tiers, chosen by the <code>gate</code> job:</p>
 <ul><li>
-<strong>fast</strong> (~15 min; every non-draft PR push to main, every push to main, a <code>/ci</code> comment): air format + lint (changed files) + CRAN-mirror <code>R CMD check --as-cran</code> on ubuntu release (<code>NOT_CRAN=false</code>, so <code>tests/testthat.R</code>’s CRAN subset) + the core NOT_CRAN tests listed in <code>tests/ci-core.txt</code>, sharded.</li>
+<strong>fast</strong> (~15 min; every non-draft PR push to main, every push to main, a <code>/ci</code> comment): air format + lint (changed files) + CRAN-mirror <code>R CMD check --as-cran</code> on ubuntu release (<code>NOT_CRAN=false</code>, so <code>tests/testthat.R</code>’s CRAN subset) + the core NOT_CRAN tests listed in <code>tests/ci-core.txt</code>, sharded. A PR also runs the “related” tests: the non-core files its changes can affect, picked by <code>.github/scripts/ci-related.R</code> (changed test files, test names matching a changed <code>R/</code>/<code>src/</code> file’s stem, and the path rules in <code>tests/ci-related.txt</code>).</li>
 <li>
 <strong>full</strong> (nightly when main moved, a <code>/cifull</code> comment, or a manual dispatch): fast plus the CRAN-mirror check on macOS/Windows/devel/oldrel, EVERY test file sharded over ubuntu, coverage and pkgdown. A failure on main opens a <code>ci-main-failure-&lt;tier&gt;</code> issue listing the PRs merged since the last green run of that tier (the integration window) and the failing tests; the next green run closes it.</li>
 </ul><p>Test shards run <code><a href="https://testthat.r-lib.org/reference/test_dir.html" class="external-link">testthat::test_dir()</a></code> directly (not <code>R CMD check</code>), assigned by <code>.github/scripts/ci-shards.R</code> from recorded per-file times in <code>tests/ci-timings.csv</code>. Refresh that file from a full run’s <code>junit-*</code> artifacts with <code>.github/scripts/ci-test-timings.R</code> when the shards drift out of balance.</p>
@@ -144,7 +144,7 @@
 <ul><li>
 <strong>Core</strong> (<code>tests/ci-core.txt</code>): only fast, high-signal files – unit tests plus one basic end-to-end fit per major feature. The core list must stay within the fast tier’s ~15 min budget; check its total in <code>tests/ci-timings.csv</code> before adding.</li>
 <li>
-<strong>Everything else</strong> needs no registration: the nightly full tier runs every file.</li>
+<strong>Everything else</strong> needs no registration: the nightly full tier runs every file. When its tests pin numerics of a source file whose name they do not share, add a rule to <code>tests/ci-related.txt</code> so a PR changing that file runs them too.</li>
 <li>
 <strong>Do NOT use <code>skip_on_ci()</code></strong> for a slow file: every CI shard sets <code>CI=true</code>, so the file would never run anywhere. Keep <code>skip_on_cran()</code> where CRAN must not run it.</li>
 </ul></div>

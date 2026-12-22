@@ -38,6 +38,9 @@ nlmixr2Est(env, ...)
 # S3 method for class 'focepf'
 nlmixr2Est(env, ...)
 
+# S3 method for class 'afoceif'
+nlmixr2Est(env, ...)
+
 # S3 method for class 'mfoceif'
 nlmixr2Est(env, ...)
 

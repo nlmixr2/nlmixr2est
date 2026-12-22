@@ -171,6 +171,9 @@ ifoceiControl()
 #> $sensPrune
 #> [1] FALSE
 #> 
+#> $outerShare
+#> [1] TRUE
+#> 
 #> $priorMethod
 #> [1] "auto"
 #> 
@@ -363,7 +366,7 @@ ifoceiControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x55838d456938>
+#> <bytecode: 0x55dd01ab9f70>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
