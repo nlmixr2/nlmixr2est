@@ -2946,6 +2946,10 @@ static inline bool nnOuterUsable() {
   return true;
 }
 
+extern "C" SEXP _nlmixr2est_hasNnOuterFn(void) {
+  return Rf_ScalarLogical(_nnOuterFn != NULL);
+}
+
 // Outer-problem NN training: hand the current per-observation prediction + state
 // matrix to the registered callback (nlmixr2nn) so it can step the network
 // weights.  Only on real objective evaluations (not gradient FD) and when the
@@ -15070,6 +15074,8 @@ struct EsShapeKeep {
 // the sweep Hessian is on (the default) and a fit with the sweep model: the full stage takes R from
 // the one sweep (finite-difference "r,s" sandwich shape), so the augmented solves are not run
 static bool covSweepTakesR(Environment e, std::string &rung) {
+  // "analytic" (observed information) is another estimator: only the option set explicitly replaces it
+  if (Rf_GetOption1(Rf_install("nlmixr2est.outerHessianSweep")) == R_NilValue) return false;
   if (!op_focei.covFull || !foceiCovSweepAsked() || !foceiHessianSweepOn(_gradPooled)) return false;
   int slot = covAnalyticFallbackSlot(e, rung);
   if (slot == 0) return false;

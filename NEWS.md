@@ -17,6 +17,7 @@
   the sweep engine and the model is one it serves (liblsoda, no steady-state doses, no replace records, multiply records only on compartments whose bioavailability and lag time read no direction, ...).
   The covariance step then takes R from the same sweep.  A fit the sweep cannot serve keeps the BFGS update, as before,
   and `fast = FALSE` is unchanged.  `options(nlmixr2est.outerHessianSweep = FALSE)` restores the previous behaviour.
+  A requested `covMethod = "analytic"` stays analytic; only `options(nlmixr2est.outerHessianSweep = TRUE)` replaces it.
 
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
