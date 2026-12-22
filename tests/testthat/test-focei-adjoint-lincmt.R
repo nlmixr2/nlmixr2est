@@ -166,7 +166,7 @@ test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced 
 test_that("adjointGrad declines visibly, without a crash, when rxode2lincmt lacks the costate entry points", {
   skip_on_cran()
   skip_if_not(
-    all(.rxode2Optional()[c("linCmtAdjSet", "linCmtAdjGrad")]),
+    all(.rxode2Optional()["linCmtAdjSet"]),
     "rxode2 without the linCmt() costate driver"
   )
   # the probe's answer is replaced, so nothing is uninstalled
@@ -191,46 +191,6 @@ test_that("adjointGrad declines visibly, without a crash, when rxode2lincmt lack
   expect_true(any(grepl("costate entry points", .msg, fixed = TRUE)))
   expect_equal(.a$g, .gr(.m, .d, FALSE)$g, tolerance = 1e-12)
   expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
-})
-
-test_that("adjointGrad declines visibly when the rxode2 driver lacks seed sets and the second-order slot terms", {
-  skip_on_cran()
-  skip_if_not(
-    all(.rxode2Optional()[c("linCmtAdjSet", "linCmtAdjGrad")]),
-    "rxode2 without the linCmt() costate driver"
-  )
-  # the entry-point decline fires first when rxode2lincmt lacks the costate entry points; forcing the probe
-  # TRUE there would call missing entry points, so this test needs the real ones
-  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the linCmt() costate entry points")
-  # an older driver reports no `caps`; the report is replaced, so nothing is uninstalled
-  withr::local_options(nlmixr2est.lincmtDriverCaps = character(0))
-  .ok <- .foceiLinCmtAdjOk()
-  expect_false(isTRUE(.ok))
-  expect_match(attr(.ok, "reason"), "lacks seed sets", fixed = TRUE)
-  # a driver that binds inside the parallel loop or drops the first-record volume term reports neither fix
-  for (.caps in list(c("nSet", "d2slot"), c("nSet", "d2slot", "mainBind"), c("nSet", "d2slot", "firstObs"))) {
-    withr::with_options(list(nlmixr2est.lincmtDriverCaps = .caps), expect_false(isTRUE(.foceiLinCmtDriverOk())))
-  }
-  .m <- function() {
-    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
-    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
-  }
-  .d <- .dat(FALSE, FALSE)
-  .d$CMT <- 1
-  .msg <- character(0)
-  .a <- withCallingHandlers(
-    .gr(.m, .d, TRUE),
-    message = function(c) {
-      .msg <<- c(.msg, conditionMessage(c))
-      invokeRestart("muffleMessage")
-    }
-  )
-  expect_true(any(grepl("seed sets", .msg, fixed = TRUE)))
-  expect_equal(.a$g, .gr(.m, .d, FALSE)$g, tolerance = 1e-12)
-  expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
-  # and the real probe on the installed driver answers without error
-  withr::local_options(nlmixr2est.lincmtDriverCaps = NULL)
-  expect_true(is.logical(.foceiLinCmtDriverOk()))
 })
 
 # the model-side declines (review of #2225): each of these was served with a silently wrong gradient
@@ -359,7 +319,7 @@ test_that("adjointGrad keeps the forward gradient, visibly, for reset records an
     list("EVID 4", .reset(4), "reset"),
     list("EVID 3", .reset(3), "reset"),
     list("SS = 1", .ss(.d1), "steady-state doses"),
-    list("overlapping infusions", .over, "declined")
+    list("overlapping infusions", .over, NULL)
   )) {
     .msg <- character(0)
     .a <- withCallingHandlers(
@@ -370,8 +330,13 @@ test_that("adjointGrad keeps the forward gradient, visibly, for reset records an
       }
     )
     .f <- .gr(.m, .cs[[2]], FALSE)
-    expect_true(any(grepl(.cs[[3]], .msg, fixed = TRUE)), label = .cs[[1]])
     expect_equal(.a$g, .f$g, tolerance = 1e-8, label = .cs[[1]])
+    if (is.null(.cs[[3]])) {
+      # fixed doses have no bars, so rates that add in the rows are served
+      expect_gt(.a$env$nAdjSeeded, 0L, label = .cs[[1]])
+      next
+    }
+    expect_true(any(grepl(.cs[[3]], .msg, fixed = TRUE)), label = .cs[[1]])
     expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L, label = .cs[[1]])
   }
 })
@@ -504,20 +469,6 @@ test_that("the linCmt() sweep declines every dose-history function rxode2 treats
   }
 })
 
-test_that("the linCmt() sweep declines the kernels without the first-order carry and the same-time seeds", {
-  skip_on_cran()
-  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the linCmt() costate entry points")
-  skip_if_not(isTRUE(.foceiLinCmtDriverOk()), "rxode2 without the linCmt() driver seed sets")
-  for (.caps in list(character(0), "sameTimeObs", "etaOrder1")) {
-    withr::local_options(nlmixr2est.lincmtKernelCaps = .caps)
-    .ok <- .foceiLinCmtAdjOk()
-    expect_false(isTRUE(.ok))
-    expect_match(attr(.ok, "reason"), "first-order eta carry or the seeding of observations at dose times")
-  }
-  withr::local_options(nlmixr2est.lincmtKernelCaps = c("etaOrder1", "sameTimeObs"))
-  expect_true(isTRUE(.foceiLinCmtAdjOk()))
-})
-
 test_that("adjointGrad declines peripheral doses and steady-state doses, and serves observations at dose times", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
@@ -609,17 +560,13 @@ test_that("adjointGrad declines peripheral doses and steady-state doses, and ser
     )
     .l <- paste("obs at bolus time", .when)
     expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .l)
-    # which path ran: the sweep for the first and intermediate times; after a terminal bolus every subject is refused
-    if (.when < 24) {
-      expect_gt(.a$env$nAdjSeeded, 0L, label = .l)
-      expect_false(any(grepl("declined", .msg, fixed = TRUE)), label = .l)
-    } else {
-      expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L, label = .l)
-    }
+    # (the value comes from the solve and a fixed dose has no derivative: a terminal bolus is served too)
+    expect_gt(.a$env$nAdjSeeded, 0L, label = .l)
+    expect_false(any(grepl("declined", .msg, fixed = TRUE)), label = .l)
   }
 })
 
-test_that("a bolus at the last observation time up to rounding is not swept", {
+test_that("a bolus at the last observation time up to rounding is served", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
   .iv1 <- function() {
@@ -643,7 +590,7 @@ test_that("a bolus at the last observation time up to rounding is not swept", {
   .f <- .gr(.iv1, .d, FALSE)
   .a <- .gr(.iv1, .d, TRUE)
   expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8)
-  expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
+  expect_gt(.a$env$nAdjSeeded, 0L)
 })
 
 test_that("the linCmt() sweep declines NEWIND in a slot, in both spellings", {

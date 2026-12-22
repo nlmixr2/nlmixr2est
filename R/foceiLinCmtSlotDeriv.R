@@ -1,21 +1,20 @@
 #' The `linCmt()` slot derivatives the costate driver needs, as lines of the forward outer model
 #'
-#' rxode2's driver of rxode2lincmt's costate sweep (`rxode2LinCmtAdjGrad()`) takes, per subject, the kernel
-#' slot values, their first and second derivatives along the eta directions (`dslot`, `d2slot`) and the
-#' first-order lane value `g = dA_c/dslot` of every observation (A-level: the central amount, so
-#' `C = A / v1` stays with the caller).  The forward outer model only holds these inside symbolic `linCmtB()`
-#' reads, so they are written out as extra lhs columns.  Only a model whose swept thetas are all
-#' mu-referenced (`cs = etas`) is served: the slot's theta derivative then is its eta derivative.
+#' rxode2lincmt's costate sweep (`linCmtAdjObs`) works in the space of the kernel's slots; what turns its result into
+#' the etas' derivatives are the slots' values and their first and second eta derivatives, and `R`'s derivatives in
+#' the prediction.  They are extra lhs columns of the forward outer model, whose own first-order columns are 0
+#' ([.foceiLinCmtZeroFirst()]).  Only a model whose swept thetas are all mu-referenced (`cs = etas`) is served: the
+#' slot's theta derivative then is its eta derivative.
 #'
 #' Slot k is the kernel's order (p1, v1, p2, p3, p4, p5, ka); a slot that is the constant 0 is left out.
-#' Columns: `rx_lcSl<k>_` (value), `rx_lcD<k>_<i>_` (d/deta_i), `rx_lcDD<k>_<i>_<j>_` (i <= j) and
-#' `rx_lcG<k>_` (g).  g comes from the direction carry with one unit lane per slot (`which1 = -30`, read
-#' back with `-33`) and is turned from the concentration to the amount by `A = v1 C`.
+#' Columns: `rx_lcSl<k>_` (value), `rx_lcD<k>_<i>_` (d/deta_i), `rx_lcDD<k>_<i>_<j>_` (i <= j), `rx_lcRf_`, `rx_lcRff_`
+#' (dR/df, d2R/df2) and `rx_lcRfs<n>_` (d2R/df dsigma_n).
 #' @param ui rxode2 ui
 #' @param s pruned symengine env of the build
 #' @param eta eta symbol names (`ETA_<i>_`) of the directions
+#' @param sigTh theta numbers of the residual parameters
 #' @return a reason (character) when the model is out of scope, else list(lines, cols) with `cols` the column
-#'   names (`slot`, `d`, `d2`, `g`: for the used slots k in `used`; `d` is slot-major then eta, `d2` slot-major
+#'   names (`slot`, `d`, `d2`: for the used slots k in `used`; `rf`, `rff`, `rfs`; `d` is slot-major then eta, `d2` slot-major
 #'   then the pair (i <= j) in column order), `used`, `nEta`
 #' @noRd
 .foceiLinCmtSlotLines <- function(ui, s, eta, sigTh = integer(0)) {

@@ -23,10 +23,10 @@
     "liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL))
 }
 
-#' Does the installed rxode2lincmt register the costate entry points rxode2's linCmt() driver calls?
+#' Does the installed rxode2lincmt register the entry points of the linCmt() costate sweep?
 #'
-#' rxode2 resolves `linCmtAdjTape`, `linCmtAdjTapeRows` and `linCmtAdjSweep` from rxode2lincmt when the sweep
-#' runs; an older rxode2lincmt lacks them and the resolution is an error, so the capability check asks first.
+#' rxode2 resolves the tape's entries (and `linCmtAdjSweep`) from rxode2lincmt when the callback is armed, nlmixr2est
+#' resolves the sweep itself (`linCmtAdjObs`); an older rxode2lincmt lacks them and the resolution is an error, so the capability check asks first.
 #' `options(nlmixr2est.lincmtEntries)` (a logical) overrides the answer, for tests.
 #' @return logical; FALSE carries the reason in `attr(, "reason")`
 #' @noRd
@@ -39,7 +39,7 @@
       {
         loadNamespace("rxode2lincmt")
         all(vapply(
-          c("linCmtAdjTape", "linCmtAdjTapeRows", "linCmtAdjSweep"),
+          c("linCmtAdjTape", "linCmtAdjTapeRows", "linCmtAdjSweep", "linCmtAdjObs"),
           function(.n) isTRUE(.Call(`_nlmixr2est_lincmtEntry`, .n, PACKAGE = "nlmixr2est")),
           logical(1)
         ))
@@ -59,101 +59,20 @@
   )
 }
 
-#' Does the installed rxode2lincmt kernel have the fixes the linCmt() sweep relies on?
-#'
-#' Two kernel behaviours are not visible from its entry points: the first-order carry selector (`which1 = -29`,
-#' which an older kernel sends into the ordinary row solve) and the seeding of an observation that has no tape row
-#' of its own (at a dose record or an infusion stop; an older kernel drops its seed).  rxode2lincmt reports them in
-#' `.linCmtCapabilities()`; a kernel without the function (or without a name) is declined.
-#' `options(nlmixr2est.lincmtKernelCaps)` (a character vector) overrides the answer, for tests.
-#' @return logical; FALSE carries the reason in `attr(, "reason")`
-#' @noRd
-.foceiLinCmtKernelOk <- function() {
-  .o <- getOption("nlmixr2est.lincmtKernelCaps")
-  .caps <- if (is.character(.o)) {
-    .o
-  } else {
-    tryCatch(
-      get0(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), mode = "function", inherits = FALSE)(),
-      error = function(e) character(0)
-    )
-  }
-  if ("adjObs" %in% .caps) {
-    return(TRUE)
-  }
-  structure(
-    FALSE,
-    reason = paste0(
-      "the installed rxode2lincmt lacks the first-order eta carry or the seeding of observations at dose times ",
-      "(it needs rxode2lincmt PR 60 at 516713e or later)"
-    )
-  )
-}
-
-#' Does the installed rxode2's linCmt() driver serve seed sets and the second-order slot terms?
-#'
-#' An rxode2 with the driver slots 149/150 but without `nSet` / `aSeed` / `g` / `d2slot` in `rxLcAdjReq` would
-#' read the request struct with another layout and fall back to the forward gradient without a word.  Older drivers
-#' also bind rxode2lincmt's entry points inside the parallel subject loop, or drop the volume term of an observation
-#' at the first record.  The driver's test hook reports what it gets right (`caps` of the result); an rxode2 that does
-#' not report `nSet`, `d2slot`, `mainBind` and `firstObs` is declined here.
-#' `options(nlmixr2est.lincmtDriverCaps)` (a character vector) overrides the answer, for tests.
-#' @return logical; FALSE carries the reason in `attr(, "reason")`
-#' @noRd
-.foceiLinCmtDriverOk <- function() {
-  .o <- getOption("nlmixr2est.lincmtDriverCaps")
-  .caps <- if (is.character(.o)) {
-    .o
-  } else {
-    tryCatch(
-      {
-        # rxode2's registered routines, taken from its namespace (no foreign-package .Call by string)
-        .arm <- get0("_rxTestLinCmtAdjArm", envir = asNamespace("rxode2"), inherits = FALSE)
-        .res <- get0("_rxTestLinCmtAdjResult", envir = asNamespace("rxode2"), inherits = FALSE)
-        .Call(
-          .arm,
-          list(th = 1, wPred = 0, wLane = 0, lane = integer(0), geo = c(1, 0, 1, 1, 0, 2, 0))
-        )
-        .Call(.res)$caps
-      },
-      error = function(e) character(0)
-    )
-  }
-  if (all(c("nSet", "d2slot", "mainBind", "firstObs") %in% .caps)) {
-    return(TRUE)
-  }
-  structure(
-    FALSE,
-    reason = paste0(
-      "the installed rxode2's linCmt() driver lacks seed sets, the second-order slot terms, the main-thread bind ",
-      "or the first-record observation term (it needs rxode2 PRs 2674, 2694 and 2695)"
-    )
-  )
-}
-
 #' Does the installed rxode2 carry the linCmt() costate sweep (first step of serving linCmt() models)?
 #'
-#' rxode2's driver of rxode2lincmt's costate sweep (`rxode2LinCmtAdjSet()` / `rxode2LinCmtAdjGrad()`, pointer slots
-#' 149 and 150) with seed sets and the second-order slot terms (`nSet`, `aSeed`, `g`, `d2slot` of `rxLcAdjReq`).
+#' rxode2 arms the callback that runs after a subject's solve (`rxode2LinCmtAdjSet()`, pointer slot 149) and
+#' rxode2lincmt sweeps the tape of that solve (`linCmtAdjObs`).
 #' @param ui optional rxode2 ui: also asks whether this model's slots are served (a pure `linCmt()` model,
 #'   constant slots, every theta in them mu-referenced), see [.foceiLinCmtSlotLines()]
 #' @return logical; FALSE carries the reason in `attr(, "reason")`
 #' @noRd
 .foceiLinCmtAdjOk <- function(ui = NULL) {
-  .ok <- all(.rxode2Optional()[c("linCmtAdjSet", "linCmtAdjGrad")]) &&
-    !is.null(.nmRxFun(".rxLinCmtAdjGrad"))
+  .ok <- isTRUE(unname(.rxode2Optional()["linCmtAdjSet"]))
   if (!.ok) {
     return(structure(FALSE, reason = "the installed rxode2 has no linCmt() costate sweep"))
   }
   .e <- .foceiLinCmtEntriesOk()
-  if (!isTRUE(.e)) {
-    return(.e)
-  }
-  .e <- .foceiLinCmtDriverOk()
-  if (!isTRUE(.e)) {
-    return(.e)
-  }
-  .e <- .foceiLinCmtKernelOk()
   if (!isTRUE(.e)) {
     return(.e)
   }
