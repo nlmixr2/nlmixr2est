@@ -367,7 +367,8 @@ static void adjZeroR(arma::mat& seed, const arma::uvec& rows, int q, bool all) {
 }
 bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arma::ivec& censv,
                 const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
-                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live) {
+                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live,
+                bool rows) {
   const int n = (int)a.n_rows, q = (int)a.n_cols;
   const mat aR = foce ? mat(n, q, fill::zeros) : aR0;
   foceiRhoPartials(fv, yv, Rv, K.rf, K.rR, K.rff, K.rfR, K.rRR);
@@ -395,6 +396,10 @@ bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
   K.seedA.col(0) += 2.0 * K.rf;
   if (!foce || live) K.seedA.col(1) += 2.0 * K.rR;
   adjZeroR(K.seedA, floored, q, foce && !live);
+  if (!rows) {
+    K.seedS.reset();
+    return K.seedLd.is_finite() && K.seedA.is_finite();
+  }
   K.seedS.zeros(n, 2 + 2 * q, q);
   for (int l = 0; l < q; l++) {
     mat S(n, 2 + 2 * q, fill::zeros);
@@ -411,11 +416,21 @@ bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
 }
 
 bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arma::mat& H,
-                const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live) {
+                const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live,
+                arma::vec *extra) {
   const int n = (int)a.n_rows, q = (int)a.n_cols;
   const mat aR = foce ? mat(n, q, fill::zeros) : aR0;
   // foce+: the truncated score's Jacobian H is not symmetric: mu' H = dF/deta
-  if (!(live ? arma::solve(K.mu, H.t(), rhs) : arma::solve(K.mu, H, rhs)) || !K.mu.is_finite()) return false;
+  if (extra != nullptr && !live) {   // one factorization for both
+    mat x;
+    if (!arma::solve(x, H, mat(arma::join_rows(rhs, *extra)))) return false;
+    K.mu = x.col(0); *extra = x.col(1);
+  } else if (!(live ? arma::solve(K.mu, H.t(), rhs) : arma::solve(K.mu, H, rhs))) {
+    return false;
+  } else if (extra != nullptr && !arma::solve(*extra, H, vec(*extra))) {
+    extra->fill(arma::datum::nan);
+  }
+  if (!K.mu.is_finite()) return false;
   vec ma = a * K.mu, maR = aR * K.mu;
   K.seedB.set_size(n, 2 + 2 * q);
   K.seedB.col(0) = 2.0 * K.rf + K.seedLd.col(0) - (K.rff % ma + K.rfR % maR);
