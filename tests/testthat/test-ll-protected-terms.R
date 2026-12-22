@@ -115,7 +115,7 @@ nmTest({
   # the same log-density with the frozen log() written as the constant it is
   .ref <- function(m) {
     .t <- paste(deparse(m), collapse = "\n")
-    .r <- sub("DV * log(haz)", "DV * (log(haz + FZ) - 36.04365338911715 * FZ)", .t, fixed = TRUE)
+    .r <- sub("DV * log(haz)", "DV * (log(haz * (1 - FZ) + FZ) - 36.04365338911715 * FZ)", .t, fixed = TRUE)
     stopifnot(!identical(.r, .t))
     eval(parse(text = .r))
   }
@@ -257,13 +257,14 @@ nmTest({
         eta.l ~ 0.2
       })
       model({
-        haz <- exp(tl + eta.l) * ON
+        haz <- exp(tl + eta.l) - 5 * FZ
         lp <- DV * log(haz)
         haz <- 2 * haz + eta.l
         ll(err) ~ lp - exp(tl + eta.l) - 0.1 * lag0(haz, 1)
       })
     }
     .d <- .dat[.dat$EVID == 0, ]
+    # the operand is negative on these rows: it moves, its log() does not
     .d$FZ <- 1L - .d$ON
     .f <- .fit(.m, .d)
     .f0 <- .fit(.ref(.m), .d)
