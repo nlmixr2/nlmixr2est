@@ -510,28 +510,62 @@ nmTest({
     expect_match(.msg, "analytical outer Hessian unavailable (status -4): ", fixed = TRUE)
   })
 
-  test_that("the trust curvature supplier warns with the reason and keeps BFGS for the rest of the fit", {
-    .n <- 0L
-    .ctl <- list(
-      outerTrustHessian = "auto",
+  .refusingCtl <- function(method, env) {
+    list(
+      outerTrustHessian = method,
       fast = TRUE,
       outerRecord = NULL,
       hessian = function(x, relStep) {
-        .n <<- .n + 1L
+        env$n <- env$n + 1L
         stop(
           "analytical outer Hessian unavailable (status -4): the engine refused subject 3 in the backward sweep",
           call. = FALSE
         )
       }
     )
-    .cur <- .trustOuterCurvature(.ctl, function(x) sum(x^2), function(x) 2 * x, 1e-3, c(-1, -1), c(1, 1))
+  }
+
+  test_that("the trust curvature supplier warns with the reason and keeps BFGS for the rest of the fit", {
+    .env <- new.env()
+    .env$n <- 0L
+    .cur <- .trustOuterCurvature(
+      .refusingCtl("analytic", .env),
+      function(x) sum(x^2),
+      function(x) 2 * x,
+      1e-3,
+      c(-1, -1),
+      c(1, 1)
+    )
     expect_warning(
       .cur$hessian(c(0.1, 0.2), c(0.2, 0.4)),
       "the engine refused subject 3 in the backward sweep; trust continues with BFGS for the rest of the fit",
       fixed = TRUE
     )
+    expect_true(.cur$fallback)
+    expect_equal(.cur$method, "bfgs")
     expect_silent(.cur$hessian(c(0.1, 0.2), c(0.2, 0.4)))
-    expect_equal(.n, 1L)
+    expect_equal(.env$n, 1L)
+  })
+
+  test_that("the trust curvature supplier falls back quietly when \"auto\" picked the exact Hessian", {
+    .env <- new.env()
+    .env$n <- 0L
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      .cur <- .trustOuterCurvature(
+        .refusingCtl("auto", .env),
+        function(x) sum(x^2),
+        function(x) 2 * x,
+        1e-3,
+        c(-1, -1),
+        c(1, 1)
+      )
+    })
+    expect_equal(.cur$method, "analytic")
+    expect_silent(.cur$hessian(c(0.1, 0.2), c(0.2, 0.4)))
+    expect_true(.cur$fallback)
+    expect_equal(.cur$method, "bfgs")
+    expect_silent(.cur$hessian(c(0.1, 0.2), c(0.2, 0.4)))
+    expect_equal(.env$n, 1L)
   })
 
   .sweepModel <- function() {
