@@ -112,11 +112,13 @@
   why,
   keep = "the exact Hessian from finite-differenced third-order sensitivities"
 ) {
-  if (!isTRUE(rxode2::rxGetControl(ui, "hessianSweepSaid", FALSE))) {
-    rxode2::rxAssignControlValue(ui, "hessianSweepSaid", TRUE)
-    .minfo(sprintf("outer Hessian sweep: %s; keeping %s", why, keep))
-  }
-  invisible(NULL)
+  .foceiDecline(
+    ui,
+    "outerHessianSweep",
+    why,
+    sprintf("outer Hessian sweep: %s; keeping %s", why, keep),
+    fun = .minfo
+  )
 }
 
 #' The theta-curvature of the covariate directions' scales, as a function of the thetas
