@@ -1317,7 +1317,8 @@ public:
           double e = yt - ft;
           double loss = 0.5 * (e / g) * (e / g) + std::log(g);
           double cens, lim;
-          if (phi0CensRow(fMat, row, b, cens, lim)) {
+          // a failed solve (1e99) keeps the Gaussian loss: its censored one can be 0
+          if (fi < 1e99 && phi0CensRow(fMat, row, b, cens, lim)) {
             loss = -doCensNormal1(cens, yt, lim, -loss, ft, g * g);
           }
           v += loss;
