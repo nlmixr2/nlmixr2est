@@ -127,6 +127,14 @@ nmTest({
     }
     .again <- sum(grepl("the fit starts again", .a$msg))
     .fin <- all(is.finite(.a$g))
+    # a subject whose inner solve dies too is penalized: it gives no gradient on either route (and no difference), so
+    # the right gradient is then the forward one at the same maxsteps, not the one at ample steps
+    .pen <- as.integer(sum(.a$env$nPenalSubjGrad))
+    if (.pen > 0L) {
+      .fwd <- .one(method, FALSE, ms)
+      expect_equal(as.integer(sum(.fwd$env$nPenalSubjGrad)), .pen, info = paste0(method, ", maxsteps ", ms))
+      ref <- .fwd
+    }
     .err <- if (.fin) max(abs(.a$g - ref$g)) / max(abs(ref$g)) else Inf
     .n <- .a$env$nAdjCheck
     .chk <- .a$msg[grepl("reversal check ran on", .a$msg)]
@@ -160,7 +168,7 @@ nmTest({
         expect_length(.chk, 1L)
         expect_gt(length(.named), 0L, label = .info)
         expect_gte(.failed, length(.named), label = .info)
-        expect_gt(.a$env$nOuterFdInd, 0L, label = .info)
+        expect_gt(.a$env$nOuterFdInd + .pen, 0L, label = .info)
         # (the differenced subjects solve at the fit's own tolerance: the gradient is still the right one)
         expect_lt(.err, 2e-2, label = .info)
       }
