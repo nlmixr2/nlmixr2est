@@ -23172,8 +23172,8 @@ static rx_solving_options *innerEtaPolishGate(const FoceiGradPooledSetup &G, boo
 
 // The eta = 0 solve of every subject, FOCE's frozen R: its R and dR/deta.  A linCmt() model of the adjoint route has
 // 0 in its first-order columns, so it is solved with the callback armed, which fills them from the tape.
-static void foceE0Solve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &Oi, int cores,
-                        rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &E0s) {
+static void foceE0Solve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &Oi,
+                        int cores, rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &E0s) {
   const arma::mat zeroEta((unsigned int)nsub, (unsigned int)neta, arma::fill::zeros);
   E0s.resize((size_t)nsub);
   if (!G.lcOn) {
@@ -24951,7 +24951,10 @@ static void adjReadBackLcRow(const FoceiGradPooledSetup &G, int ko, int nobs, co
     for (size_t p = 0; p < G.lcD2.size(); ++p) S.lcD2[p] = l[G.lcD2[p]];
   }
   for (size_t p = 0; p < nSg; ++p) S.lcRfs[(size_t)ko * nSg + p] = l[G.lcRfs[p]];
-  if (!G.lcRf.empty()) { S.lcRf[(size_t)ko] = l[G.lcRf[0]]; S.lcRff[(size_t)ko] = l[G.lcRff[0]]; }
+  if (G.lcRf.empty()) return;
+  const bool flat = l[G.rvarf] < foceiRFloor;   // a floored R is constant (its d2R/df2 may be Inf at f = 0)
+  S.lcRf[(size_t)ko] = flat ? 0.0 : l[G.lcRf[0]];
+  S.lcRff[(size_t)ko] = flat ? 0.0 : l[G.lcRff[0]];
 }
 // A subject the engine refuses or fails keeps ok = 0.
 // The subject's read-back: E as outerSolveFill reads it, the covariate-scale columns, the raw R and the
@@ -24978,7 +24981,6 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
   if (nSl && S.lcRows != nobs) return false;   // the read-back and the record walk disagree on the observations
   S.floored = arma::find(S.rawR < foceiRFloor);
-  if (nSl) for (arma::uword o : S.floored) S.lcRf[o] = S.lcRff[o] = 0.0;   // a constant R (d2R/df2 may be Inf at f = 0)
   if (X.mode.kind == adjPop) { (*X.pre)[(size_t)cSub] = 1; return true; }
   GradPooledBlocks B;
   B.a.zeros(nobs, G.nd); B.y.zeros(nobs); B.hasLam = false;
