@@ -117,6 +117,8 @@
   "adjointDataFacts",
   # what the data say the sweep Hessian needs (.foceiHessianSweepFacts()), and whether its decline was said
   "hessianSweepFacts",
+  # whether trust's outerTrustHessian = "auto" reads the sweep's exact Hessian (.foceiHessianSweepPrepare())
+  "outerAutoExact",
   # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
   "adjointPassed",
   # TRUE when the data is censored: the ll() outer model then carries
@@ -323,8 +325,9 @@
 #'     stencil step is left out, so the stencil is not computed twice.  The stencil's
 #'     omega entries carry a bias of up to several percent that the exact route does not.
 #'     The recompute builds the analytic gradient model, a one-time compile.  A model
-#'     the exact route does not cover (\code{covFull = FALSE}, a model the gradient
-#'     model declines, Laplace, which the Laplace sweep Hessian will serve) keeps the
+#'     the exact route does not cover (\code{covFull = FALSE}, an explicit
+#'     \code{covGrad = FALSE}, a model the gradient model declines such as one with
+#'     priors, a mixture or, in some cases, fixed parameters, Laplace, which the Laplace sweep Hessian will serve) keeps the
 #'     stencil covariance and says why in one message.  \code{FALSE} keeps the stencil
 #'     covariance of the fit itself.
 #'     \code{fit$env$covExactNote} holds the reason when the exact route did not serve.

@@ -2323,7 +2323,8 @@
 #' rxode2 whose `.rxSens()` takes `share`.
 #'
 #' The adjoint gradient and the outer Hessian sweep drop the shared definitions from their companion models
-#' (nlmixr2/nlmixr2est#2217), so a fit asking for either keeps the unshared text.
+#' (nlmixr2/nlmixr2est#2217), so an adjoint fit, and a fit the sweep serves (by default one with `fast = TRUE`),
+#' keep the unshared text.
 #' @param ui model UI holding the fit's control
 #' @return logical
 #' @noRd
@@ -2331,6 +2332,7 @@
   isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE)) &&
     !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
     !isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
+    !.foceiHessianSweepServes(ui) &&
     "share" %in% names(formals(rxode2::.rxSens)) &&
     exists(".rxSeShare", envir = asNamespace("rxode2"), inherits = FALSE)
 }
