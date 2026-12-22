@@ -242,6 +242,9 @@ nmTest({
 
   test_that("a bioavailability that reads an eta on a steady-state bolus: the sweep serves it and equals main's", {
     .skip()
+    # the engine fix (rxode2#2692) reports itself as sweepSsPruned
+    .fx <- .nmRxFun(".rxAdjointDoseFixes")
+    skip_if_not(!is.null(.fx) && isTRUE(unname(.fx()["sweepSsPruned"])), "this rxode2 lacks rxode2#2692")
     # second-order steady-state rows for a dose modifier that reads a direction (rxode2: the zero-dynamics tangents
     # of the pruned grid stay out of the period's (I - M)^-1); this was refused (engine status -4)
     .src <- c(
