@@ -130,7 +130,7 @@ test_that("adjointGrad declines visibly for a non-mu-referenced theta of a linCm
   .d <- .dat(FALSE, FALSE)
   .d$CMT <- 1
   for (.cs in list(
-    list(.nonMu, "not mu-referenced")
+    list(.nonMu, "not mu-referenced", "adjointGrad: a linCmt\\(\\) model is not covered \\(.*not mu-referenced")
   )) {
     .m <- .cs[[1]]
     .ui <- rxode2::rxode2(.m)
@@ -147,7 +147,7 @@ test_that("adjointGrad declines visibly for a non-mu-referenced theta of a linCm
       }
     )
     .f <- .gr(.m, .d, FALSE)
-    expect_true(any(grepl(.cs[[2]], .msg)))
+    expect_true(any(grepl(.cs[[3]], .msg)))
     expect_equal(.a$g, .f$g, tolerance = 1e-12)
     expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
   }
