@@ -299,11 +299,14 @@ nmTest({
   })
 
   test_that("an estimated lambda the route does not cover is named", {
-    .why <- function(lam, ...) .foceiAdjointLambdaWhy(list(dir = list(lamNames = lam), facts = list(...)))
+    .ui <- new.env()
+    .why <- function(lam, ...) .foceiAdjointLambdaWhy(list(ui = .ui, dir = list(lamNames = lam), facts = list(...)))
     expect_null(.why(character(0), limit = FALSE))
     expect_null(.why("lam", limit = FALSE))
     expect_null(.why(c("lam1", "lam2"), limit = FALSE))
     expect_match(.why("lam", limit = TRUE), "LIMIT \\(M2/M4\\)")
     expect_match(.why(c("lam1", "lam2"), limit = TRUE), "LIMIT \\(M2/M4\\)")
+    .ui$control <- list(nAGQ = 3L)
+    expect_match(.why("lam", limit = FALSE), "nAGQ > 1", fixed = TRUE)
   })
 })

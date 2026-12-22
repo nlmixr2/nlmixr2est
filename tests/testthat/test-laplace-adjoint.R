@@ -704,11 +704,11 @@ nmTest({
     .x$facts$anySs2 <- FALSE
     .x$facts$cens <- TRUE
     .ini <- data.frame(name = c("add.sd", "nu"), err = c("add", "t"), fix = c(FALSE, FALSE))
-    .x$ui <- list(predDfFocei = data.frame(distribution = "t", transform = "untransformed"), iniDf = .ini)
+    .x$ui <- list2env(list(predDfFocei = data.frame(distribution = "t", transform = "untransformed"), iniDf = .ini))
     expect_match(.foceiLapAdjTable$control$censoring(.x), "estimated nu", fixed = TRUE)
     .x$ui$iniDf$fix[2] <- TRUE
     expect_null(.foceiLapAdjTable$control$censoring(.x))
-    .x$ui <- list(predDfFocei = data.frame(distribution = "dnorm", transform = "untransformed"))
+    .x$ui <- list2env(list(predDfFocei = data.frame(distribution = "dnorm", transform = "untransformed")))
     expect_null(.foceiLapAdjTable$control$censoring(.x))
     .x$ui <- list(predDfFocei = data.frame(distribution = c("dnorm", "pois"), transform = c("lnorm", "untransformed")))
     expect_null(.foceiLapAdjTable$control$censoring(.x))
