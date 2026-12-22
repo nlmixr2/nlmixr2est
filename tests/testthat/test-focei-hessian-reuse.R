@@ -58,3 +58,39 @@ nmTest({
     expect_equal(.d$c, .d$a, tolerance = 1e-6)
   })
 })
+
+nmTest({
+  test_that("the eta Hessian kept from the inner solve gives the objective of a fresh evaluation at the same etas", {
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .fit <- function(...) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        one,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(print = 0L, calcTables = FALSE, covMethod = "", maxOuterIterations = 0L, ...)
+      )))
+    }
+    # at the mode the inner solve's own H and factor are reused; with no inner iterations they are computed anew
+    .solved <- .fit()
+    .fresh <- .fit(maxInnerIterations = 0L, etaMat = as.matrix(.solved$eta[, c("eta.ka", "eta.cl")]))
+    expect_equal(.fresh$objective, .solved$objective, tolerance = 1e-10)
+  })
+})
