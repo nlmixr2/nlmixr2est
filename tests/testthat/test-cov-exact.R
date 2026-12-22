@@ -325,3 +325,43 @@ test_that("covExact: a fast = FALSE AGQ fit takes its covariance from the exact 
   expect_equal(fe$objf, ff$objf)
   expect_equal(unname(sqrt(diag(fe$cov))), unname(sqrt(diag(ff$cov))), tolerance = 0.06)
 })
+
+test_that("covExact: an agqCenter = \"start\" grid keeps the in-fit covariance step", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  one.cmt <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .fit <- function(.exact) {
+    suppressWarnings(suppressMessages(nlmixr2(
+      one.cmt,
+      nlmixr2data::theo_sd,
+      "agq",
+      agqControl(print = 0L, agqCenter = "start", covExact = .exact, rxControl = rxode2::rxControl(cores = 1L))
+    )))
+  }
+  fe <- .fit(TRUE)
+  ff <- .fit(FALSE)
+  # the grid is where the fit's first evaluation put it: only the fit's own step has it
+  expect_false(isTRUE(fe$env$covExactDeferred))
+  expect_match(fe$env$covExactNote, "agqCenter")
+  expect_equal(fe$objf, ff$objf)
+  expect_equal(fe$cov, ff$cov)
+})
