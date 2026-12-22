@@ -25091,6 +25091,8 @@ typedef struct {   // rxode2lincmt's linCmtAdjObsArgs (linCmtAdjApi.h)
 } lcAdjObsArgs;
 typedef int (*lcAdjObs_t)(rx_solving_options_ind *ind, lcAdjObsArgs *a);
 static lcAdjObs_t lcAdjObsFn = NULL;
+typedef void (*lcAdjValue_t)(int on);
+static lcAdjValue_t lcAdjValueFn = NULL;
 
 struct AdjLin {   // one subject's call
   const AdjCtx &X;
@@ -25269,9 +25271,12 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
     }
   } reg;
   if (G.lcOn) {   // pure linCmt(): the forward outer model is solved with the tape on, adjCbLin sweeps it
-    struct LcReg { ~LcReg() { nmLinCmtAdjSet(NULL, NULL); } } lcReg;
+    // (the model's first-order columns are 0, so the rows are solved for their amounts only)
+    lcAdjValueFn = (lcAdjValue_t)R_GetCCallable("rxode2lincmt", "linCmtAdjValueOnly");
+    struct LcReg { ~LcReg() { nmLinCmtAdjSet(NULL, NULL); lcAdjValueFn(0); } } lcReg;
     lcAdjObsFn = (lcAdjObs_t)R_GetCCallable("rxode2lincmt", "linCmtAdjObs");   // here: the main thread
     nmLinCmtAdjSet((void *)adjCbLin, &X);
+    lcAdjValueFn(1);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
     int nOk = 0;
     for (int i = 0; i < nsub; ++i) { if (ok[(size_t)i]) nOk++; else Es[(size_t)i].ok = false; }
@@ -25459,14 +25464,15 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
     if (frozen) d += S.Ra.t() * R0.aR.col(k);
     return d;
   };
-  arma::mat D(neta, np);   // dS/dp, every column; one factorization of H serves them all
+  arma::mat D(neta, np);   // dS/dp, every column; foceiAdjMu's inverse of H serves them all
   D.fill(arma::datum::nan);
   adjEtaPThetaCols(G, S, pop, frozen, muCol, D);
   adjDyLamDs(G, S, D);
   adjEtaPSigOmCols(G, S, E, R0, foce, frozen, ehat, dOiEst, sigCol, D);
-  arma::mat Hi;
-  if (!arma::inv(Hi, H) || !Hi.is_finite()) return;
-  etaP = -(Hi * D);   // (a column whose dS/dp is not finite stays non-finite: unavailable)
+  arma::mat Hi;   // foceiAdjMu's, else (the Laplace sets) from H
+  const bool kept = (int)S.K.Hi.n_rows == neta;
+  if (!kept && (!arma::inv(Hi, H) || !Hi.is_finite())) return;
+  etaP = -((kept ? S.K.Hi : Hi) * D);   // (a column whose dS/dp is not finite stays non-finite: unavailable)
 }
 
 // the adjoint route covers FOCEI and FOCE with the (f, R) kernel only, on the inner's own etas
