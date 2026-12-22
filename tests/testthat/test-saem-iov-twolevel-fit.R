@@ -224,6 +224,11 @@ test_that("iovMethod='collapsed' imposes both constraints exactly", {
     sqrt(exp(.f$omega$id["eta.cl", "eta.cl"]) - 1) * 100,
     ignore_attr = TRUE
   )
+  # and $shrink the restored etas
+  expect_equal(names(.f$env$shrink), c("id", "occ"))
+  expect_length(grep("^rx[.]", names(.f$env$shrink$id)), 0L)
+  expect_equal(names(.f$env$shrink$occ), "iov.cl")
+  expect_equal(.f$parFixedDf["tcl", "Shrink(SD)%"], .f$env$shrink$id["sd shrinkage (%)", "eta.cl"], ignore_attr = TRUE)
 
   # for K = 2 the deviations are exactly antisymmetric within a subject,
   # because b_i is defined as the subject's mean over occasions
