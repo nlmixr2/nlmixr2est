@@ -359,4 +359,22 @@ nmTest({
       expect_equal(sqrt(diag(.g$cov)), sqrt(diag(.s$cov)), tolerance = 0.05, info = .tr)
     }
   })
+
+  test_that("covGrad serves priors on theta and Omega", {
+    theo <- .covGradModels()$theo
+    .pr <- list(
+      theta = rxode2::rxode2(theo$model) |> rxode2::ini(prior(tka) ~ dnorm(0.4, 0.2), prior(tcl) ~ dnorm(1.1, 0.1)),
+      omega = rxode2::rxode2(theo$model) |> rxode2::ini(prior(eta.ka) ~ dhalfnorm(0.3))
+    )
+    for (.n in names(.pr)) {
+      .m <- theo
+      .m$model <- .pr[[.n]]
+      .g <- .covGradFit(.m, fast = TRUE, covGrad = TRUE)
+      .s <- .covGradFit(.m, fast = TRUE, covGrad = FALSE, covExact = FALSE)
+      expect_true(isTRUE(.g$env$covRGrad), info = .n)
+      expect_false(isTRUE(.s$env$covRGrad), info = .n)
+      expect_equal(.g$objective, .s$objective, info = .n)
+      expect_equal(sqrt(diag(.g$cov)), sqrt(diag(.s$cov)), tolerance = 0.05, info = .n)
+    }
+  })
 })
