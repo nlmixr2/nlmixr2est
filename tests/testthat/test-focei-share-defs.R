@@ -16,4 +16,90 @@ nmTest({
     expect_false(any(.foceiShareDefs(.l, "y=rx_expr_s1_1__b+rx_expr_s1_3__x")))
     expect_false(any(.foceiShareDefs(.l[5:6], .l[5])))
   })
+
+  test_that("the adjoint and the Hessian sweep read shared text and reproduce the unshared derivatives", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not("share" %in% names(formals(rxode2::.rxSens)))
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+        prop.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    # number of shared definitions each reverse route kept while the fit was set up and evaluated
+    .n <- 0L
+    .orig <- .foceiShareDefs
+    testthat::local_mocked_bindings(.foceiShareDefs = function(lines, roots) {
+      .r <- .orig(lines, roots)
+      .n <<- .n + sum(.r)
+      .r
+    })
+    .run <- function(share, adjoint, sweep) {
+      .n <<- 0L
+      .res <- NULL
+      .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        if (is.null(.res)) {
+          fn(par)
+          .res <<- list(g = gr(par), h = if (sweep) control$hessian(par))
+        }
+        list(x = par, convergence = 0L, message = "probe")
+      }
+      withr::local_options(list(nlmixr2est.outerHessianSweep = sweep))
+      .f <- suppressMessages(suppressWarnings(nlmixr2(
+        .mod,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = "",
+          sigdig = 8L,
+          fast = TRUE,
+          adjointGrad = adjoint,
+          outerShare = share,
+          outerOpt = .probe,
+          rxControl = rxode2::rxControl(
+            method = "liblsoda",
+            atol = 1e-11,
+            rtol = 1e-11,
+            atolSens = 1e-11,
+            rtolSens = 1e-11
+          )
+        )
+      )))
+      c(.res, list(n = .n, adj = .f$env$nAdjSeeded))
+    }
+    # adjoint gradient
+    .a <- .run(FALSE, TRUE, FALSE)
+    .b <- .run(TRUE, TRUE, FALSE)
+    expect_gt(.b$adj, 0L)
+    expect_equal(.a$n, 0L)
+    expect_gt(.b$n, 0L)
+    expect_equal(.b$g, .a$g, tolerance = 1e-8)
+    # one-sweep outer Hessian
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    .a <- .run(FALSE, FALSE, TRUE)
+    .b <- .run(TRUE, FALSE, TRUE)
+    expect_equal(.a$n, 0L)
+    expect_gt(.b$n, 0L)
+    expect_true(is.matrix(.b$h) && all(is.finite(.b$h)))
+    expect_equal(.b$g, .a$g, tolerance = 1e-8)
+    expect_equal(.b$h, .a$h, tolerance = 1e-7)
+  })
 })
