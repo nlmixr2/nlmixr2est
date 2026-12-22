@@ -321,7 +321,8 @@ nlmixr2Est0 <- function(env, ...) {
   .ui <- rxode2::rxUiDecompress(get("ui", env))
   assign("ui", .ui, envir = env)
   # likelihood penalties are on for this (outermost) estimation only
-  if (.likPenaltyActivate(env)) {
+  .penOuter <- .likPenaltyActivate(env)
+  if (.penOuter) {
     on.exit(.likPenaltyDeactivate(), add = TRUE)
   } else if (isTRUE(nlmixr2global$likPenaltyActive)) {
     .omMap <- .likPenaltyOmegaMapNest(env)
@@ -452,7 +453,8 @@ nlmixr2Est0 <- function(env, ...) {
   }
   .nlmixrEstUpdatesOrigModel(.ret, env)
   .likPenaltyStoreSpecs(.ret, env)
-  .penWarn <- .collectWarn(.likPenaltyFinalize(.ret), lst = TRUE)[[2]]
+  # a nested fit's objective keeps every penalty; the outermost fit reports them
+  .penWarn <- if (.penOuter) .collectWarn(.likPenaltyFinalize(.ret), lst = TRUE)[[2]]
   if (length(.penWarn) > 0L && inherits(.ret, "nlmixr2FitCore")) {
     .warnings <- c(.warnings, .penWarn)
     .nlmixr2EstSetRunInfo(.ret, .warnings)
