@@ -25296,9 +25296,12 @@ static int adjRefusedFlag(const FoceiGradPooledSetup &G, bool needE0, int nsub, 
   if (n * 4 > nsub || (n > 0 && G.adjRefuseAll)) { op_focei.adjRefusedSubjects = n; site = 33; }
   else if (n > 0 && !op_focei.warnedAdjRefused) {
     op_focei.warnedAdjRefused = 1;
+    // (at predicted modes the whole gradient is dropped and taken again at re-converged modes)
     Rcpp::message(Rcpp::CharacterVector::create(
-      std::to_string(n) + " subject(s) refused by rxode2's adjoint solve at run time: adjointGrad uses a "
-      "per-subject finite difference of the objective for them and the adjoint gradient for the others"));
+      std::to_string(n) + " subject(s) refused by rxode2's adjoint solve at run time" +
+      (gradAtPredicted ? " at predicted modes: the covariance step re-converges the modes there" :
+       ": adjointGrad uses a per-subject finite difference of the objective for them and the adjoint gradient "
+       "for the others")));
   }
   return site;
 }

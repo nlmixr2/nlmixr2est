@@ -1062,7 +1062,12 @@
     return(invisible(NULL))
   }
   .foceiAdjointWhy$noted <- .why
-  .m <- sprintf("adjointGrad: %s; the gradient runs without the adjoint", .why)
+  # (without a pooled setup the C++ has no analytic gradient at all; without the companion it has the forward one)
+  .m <- sprintf(
+    "adjointGrad: %s; the gradient runs without the adjoint%s",
+    .why,
+    if (is.null(setup)) " (finite differences)" else ""
+  )
   .minfo(.m)
   invisible(.m)
 }

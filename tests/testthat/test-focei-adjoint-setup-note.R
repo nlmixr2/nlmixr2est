@@ -60,7 +60,7 @@ nmTest({
     )
     .r <- .fit()
     expect_true(any(grepl(
-      "adjointGrad: the gradient setup failed \\(boom\\); the gradient runs without the adjoint",
+      "adjointGrad: the gradient setup failed \\(boom\\); the gradient runs without the adjoint \\(finite differences\\)",
       .r$msg
     )))
     # said once, not at every gradient call
