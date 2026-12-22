@@ -24,7 +24,8 @@ nmTest({
   .msaemSharedEtaData <- function(cl1, cl2, tt = c(0.5, 1, 2, 4, 8, 12, 24), sd = 0.1) {
     rxode2::rxWithSeed(42, {
       .n <- 40
-      .cl <- ifelse(rxode2::rxbinom(1, 0.5, n = .n) == 1, cl1, cl2) * exp(rxode2::rxnorm(0, 0.2, .n))
+      .z <- rxode2::rxbinom(1, 0.5, n = .n) == 1
+      .cl <- ifelse(.z, cl1, cl2) * exp(rxode2::rxnorm(0, 0.2, .n))
       .t <- tt
       .ret <- do.call(
         rbind,
@@ -42,6 +43,7 @@ nmTest({
         })
       )
       attr(.ret, "cl") <- .cl
+      attr(.ret, "z") <- .z
       .ret
     })
   }
@@ -76,7 +78,7 @@ nmTest({
     expect_true(all(abs(.m) < 0.05))
   })
 
-  test_that("msaem shared-eta thetas stay apart on overlapping components (#1977)", {
+  test_that("msaem shared-eta thetas stay apart on overlapping components (#1977, #2289)", {
     skip_on_cran()
     # dense data under the fixed (regress) assignment: recentering on the
     # assignment instead of msaem's posterior drove tcl2 to ~40.  Sparse, noisy
@@ -98,12 +100,19 @@ nmTest({
           calcTables = FALSE,
           covMethod = "",
           mixSampleMethod = "msaem",
-          mixProbMethod = .c$method
+          mixProbMethod = .c$method,
+          # keep several chains: with one, per-chain and pooled weights coincide
+          nmc = 3
         )
       )))
       .tcl <- sort(unname(.fit$theta[c("tcl1", "tcl2")]))
       expect_lt(max(abs(.tcl - log(.c$cl))), 0.3, label = .c$method)
       expect_gt(diff(.tcl), 0.2, label = .c$method)
+      # recentering on the pooled posterior throughout overstated the
+      # simulated groups' separation by ~0.23 in both cases (#2289)
+      .lcl <- log(attr(.d, "cl"))
+      .sep <- mean(.lcl[!attr(.d, "z")]) - mean(.lcl[attr(.d, "z")])
+      expect_lt(abs(diff(.tcl) - .sep), 0.15, label = .c$method)
     }
   })
   test_that("linFim gives shared-eta component thetas an SE under both samplers (#2280)", {

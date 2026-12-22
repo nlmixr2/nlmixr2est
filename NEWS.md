@@ -322,6 +322,10 @@
   components (e.g. `tcl1`/`tcl2` ended at 0.90/1.24 instead of 0.24/1.78): the
   component thetas now follow the eta's membership-weighted recentering, as
   they already did under `"parallel"` (#1977).
+- On overlapping components, `mixSampleMethod = "msaem"` no longer overstates
+  the separation of shared-eta component thetas (by ~0.2 on the log scale on
+  the test data).  After burn-in, each chain's eta is recentered by its own
+  membership posterior instead of the subject's pooled one (#2289).
 - The default `est = "saem"` linearized-FIM covariance (`covMethod = "linFim"`) of a
   `mix()` model now linearizes each subject under each component, weighted by its
   membership, at that component's own posterior under the parallel sampler.  It
