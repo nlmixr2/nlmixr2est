@@ -165,6 +165,14 @@
 
 ## Bug fixes
 
+- `foceiControl(adjointGrad = TRUE)` no longer serves a wrong gradient for an eta in
+  `rate()` or `dur()` that the doses do not use: a fixed rate or duration in the
+  data, or `RATE = -1` with the eta in `dur()` (`RATE = -2` with it in `rate()`);
+  such a fit runs on the forward gradient (#1880).
+- The observation count the VAE/VI data preps and `augPred()` take from data
+  not yet through `etTrans()` again matches it for an `EVID` 0 record with a
+  `NaN` `DV` and a dose amount (a dose) or a missing `DV` and a `NaN` amount (an
+  observation) (#2102).
 - `fast = TRUE` FOCE (`interaction = FALSE`, `foce = "nonmem"`) with a variance that does not
   depend on the prediction (e.g. additive error on a fixed `boxCox()` scale) now applies the
   objective-Lagrangian mode correction (forward and `adjointGrad = TRUE` routes), so its objective
@@ -278,6 +286,8 @@
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
+- A `npag`/`npb` Newton step-halving trial on the regressor thetas whose ODE solves fail no longer
+  loosens the solve tolerances for the rest of the fit either (#2114).
 - SAEM fits of a general-likelihood `mix()` model (e.g. `+ dt()`) now sample
   during burn-in.  The mixture chains scored the current state as a zero loss,
   so every proposal was rejected and the omegas and mixture probabilities did
@@ -439,6 +449,12 @@
   and so understated the standard errors of prior-informed parameters.  An
   explicit `covMethod = "r,s"` or `"s"` is kept and adds a note to
   `$runInfo`; `covMethod = "analytic"` now falls back to `"r"` (#1989).
+
+- Fast FOCE and FOCE+ (`est = "focef"`, `foceControl(fast = TRUE)`) now default
+  to `outerOpt = "trust"`, as fast FOCEi already did.  Gradient-only `nlminb`
+  stopped on relative convergence well short of the minimum on ill-conditioned
+  fits (6.7 OFV above it on the #1114 model).  AGQ and `adjointGrad` fits keep
+  `nlminb` (#2099).
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
   defaults to `getOption("nlmixr2est.etaPolish", "newton")`, so a FOCEi, FOCE,
