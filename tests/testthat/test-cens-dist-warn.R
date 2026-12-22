@@ -68,6 +68,14 @@ nmTest({
     expect_false(any(grepl("censoring ignored", fitFocei$runInfo, fixed = TRUE)))
   })
 
+  test_that("t() + CENS does not warn on the focei-family delegates", {
+    .ui <- rxode2::rxode2(one.cmt.t)
+    for (.e in c("foceif", "afoceif", "focef", "ifoceif", "mfoceif", "agqf")) {
+      expect_no_warning(.preProcessCensDistWarn(.ui, .e, .dat, NULL), message = "censoring ignored")
+    }
+    expect_warning(.preProcessCensDistWarn(.ui, "saem", .dat, NULL), "censoring ignored for 't'")
+  })
+
   test_that("pois() + CENS still warns on focei", {
     # only norm/dnorm/t/cauchy have an M2/M3/M4 correction; a generalized
     # endpoint on any kernel still scores a censored row uncensored
