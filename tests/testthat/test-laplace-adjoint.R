@@ -585,9 +585,9 @@ nmTest({
     }
     .x$facts$anySs2 <- FALSE
     .x$facts$cens <- TRUE
-    .x$ui <- list(predDfFocei = data.frame(distribution = "t", transform = "untransformed"))
+    .x$ui <- list2env(list(predDfFocei = data.frame(distribution = "t", transform = "untransformed")))
     expect_match(.foceiLapAdjTable$control$censoring(.x), "censored", fixed = TRUE)
-    .x$ui <- list(predDfFocei = data.frame(distribution = "dnorm", transform = "untransformed"))
+    .x$ui <- list2env(list(predDfFocei = data.frame(distribution = "dnorm", transform = "untransformed")))
     expect_null(.foceiLapAdjTable$control$censoring(.x))
     .x$facts$evBad <- TRUE
     expect_match(.foceiLapAdjTable$control$events(.x), "replace, multiply", fixed = TRUE)
