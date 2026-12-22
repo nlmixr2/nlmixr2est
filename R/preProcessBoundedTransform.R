@@ -14,6 +14,25 @@
 #
 # Author: Hajar Besbassi & Matt Fidler
 
+#' Methods that set a mixture proportion themselves, so do not use its bounds
+#'
+#' saem is one with `boundedTransform = FALSE` too.
+#' @noRd
+.mixBoundsUnusedEst <- c(
+  "saem",
+  "imp",
+  "impmap",
+  "its",
+  "qrpem",
+  "npag",
+  "mnpag",
+  "inpag",
+  "npb",
+  "mnpb",
+  "inpb",
+  "vae"
+)
+
 #' The mixture proportions, warning when a bound of one is not applied
 #'
 #' @param ui rxode2 ui object
@@ -454,6 +473,10 @@
   nlmixr2global$transformMu <- FALSE
 
   if (!.isUnboundedMethod(est, control)) {
+    # .getBoundedParams() warns for the unbounded methods
+    if (est %in% .mixBoundsUnusedEst) {
+      .boundedMixProbs(ui)
+    }
     return(NULL)
   }
 

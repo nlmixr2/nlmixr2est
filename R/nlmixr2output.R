@@ -1203,6 +1203,11 @@ vcov.nlmixr2FitCoreSilent <- vcov.nlmixr2FitCore
   for (.n in names(.thetas)) {
     .iniDf$est[.iniDf$name == .n] <- .thetas[.n]
   }
+  # A method that does not use the bounds of a mixture proportion can end
+  # outside them, and then the next evaluation of the model is refused
+  .w <- which(.iniDf$name %in% tryCatch(.ui$mixProbs, error = function(e) character(0)))
+  .iniDf$lower[.w] <- pmin(.iniDf$lower[.w], .iniDf$est[.w], na.rm = TRUE)
+  .iniDf$upper[.w] <- pmax(.iniDf$upper[.w], .iniDf$est[.w], na.rm = TRUE)
   # the omega rows are rebuilt from the estimated matrix
   .omega <- x$omega
   if (is.null(.omega)) {
