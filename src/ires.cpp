@@ -1,5 +1,6 @@
 #define STRICT_R_HEADER
 #include "ires.h"
+#include "residVar.h"
 
 extern "C" SEXP _nlmixr2est_iresCalc(SEXP ipredDfLstSXP, SEXP dvIn, SEXP evidIn, SEXP censIn, SEXP limitIn,
 				 SEXP relevantLHSSEXP, SEXP stateSXP, SEXP covSXP, SEXP IDlabelSEXP,
@@ -19,8 +20,6 @@ BEGIN_RCPP
   // caller's DV is shared (.calcTables() hands the same predictions to NPDE)
   arma::vec dv(REAL(dvIn), ncalc);
   arma::vec dvt(ncalc);
-
-  arma::vec riv(REAL(ipredL[getDfColIndex(ipredL, "rx_r_")]), ncalc, false, true);
 
 
   arma::Col<int> cens;
@@ -49,6 +48,7 @@ BEGIN_RCPP
 
   bool doSim = true;
   List opt = as<List>(iresOpt);
+  arma::vec riv = residVarTable(arma::vec(REAL(ipredL[getDfColIndex(ipredL, "rx_r_")]), ncalc, false, true), opt);
   if (opt.containsElementNamed("doSim")) {
     RObject tmp = opt["doSim"];
     if (TYPEOF(tmp) == LGLSXP) {

@@ -2360,6 +2360,11 @@
   transform; it used the first subject's rows for every subject.
 ### Tables
 
+- `IWRES`, `WRES`, `CWRES` and the imputed `DV` of a censored row now use the likelihood's residual
+  variance: a tiny one is floored and one of 0 is 1.  A near-zero prediction under a `prop()` error
+  gave huge weighted residuals, and a censored row predicted at 0 (a pre-dose BLQ sample) was
+  imputed as exactly 0 instead of drawn.  `propZero = "legacy"` keeps the earlier tables (#1794).
+
 - The `IWRES` column of `fit$shrink` reported a `p-value` above 1 for a
   positive mean; it is now the two-sided t-test, as for the ETAs (#1728).
 - `tidy()` fixed-effect `p.value`s are now two-sided t-test p-values; they
