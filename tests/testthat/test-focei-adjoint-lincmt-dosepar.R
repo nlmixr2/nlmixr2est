@@ -1,9 +1,12 @@
 # adjointGrad = TRUE on linCmt() models with an estimated f(), alag(), rate() or dur(): no decline, and the forward
 # gradient of the same model written as ODEs.  Both gradients are taken at the ODE model's etas (no inner iterations): the
 # inner problem of a linCmt() model has no sensitivity to rate() and dur() yet, so its own etas would differ.
-.dpModel <- function(ncmt, oral, pars, ode = FALSE, err = "add") {
+.dpModel <- function(ncmt, oral, pars, ode = FALSE, err = "add(add.sd)") {
   .val <- c(f = -0.3, alag = -0.9, rate = 3, dur = 0.6)
   .ini <- c("tcl <- 1", "tv <- 3.45", "eta.cl ~ 0.09", "eta.v ~ 0.05", "add.sd <- 0.7")
+  if (grepl("prop.sd", err, fixed = TRUE)) {
+    .ini <- c(.ini, "prop.sd <- 0.2")
+  }
   .mod <- c("cl <- exp(tcl + eta.cl)", "v <- exp(tv + eta.v)")
   .par <- c(if (oral) c(ka = 0.1), if (ncmt >= 2) c(q = 0.5, vp = 3.9), if (ncmt >= 3) c(q2 = 0.1, vp2 = 3.2))
   for (.n in names(.par)) {
@@ -38,7 +41,7 @@
     "function() {\n ini({\n",
     paste(.ini, collapse = "\n"),
     "\n })\n model({\n",
-    paste(c(.mod, .cp, paste0("cp ~ ", err, "(add.sd)")), collapse = "\n"),
+    paste(c(.mod, .cp, paste("cp ~", err)), collapse = "\n"),
     "\n })\n }"
   )))
 }
@@ -101,6 +104,7 @@
     g = .g,
     eta = as.matrix(.fit$eta[, -1]),
     n = .fit$env$nAdjSeeded,
+    newton = .fit$env$nGradDecline[["newton"]],
     declined = any(grepl("declin|does not apply|not covered", .msg))
   )
 }
@@ -145,18 +149,24 @@ test_that("adjointGrad serves an estimated f(), alag(), rate() and dur() of linC
   }
 })
 
-test_that("FOCE with a proportional error: the eta = 0 solve carries the dose parameters too", {
+test_that("FOCE with a variance that depends on f: the eta = 0 solve carries the dose parameters too", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
   skip_if_not(.foceiAdjointRxOk(), "rxode2 without the discrete adjoint")
   .cs <- .dpCases(1L)
-  for (.n in c("f", "alag", "rateAll", "durAll")) {
+  # with the proportional error alone FOCE's Newton step fails for the last two, for the ODE model too (the frozen
+  # variance is almost 0 right after the lag), and both gradients are finite differences
+  .prop <- "prop(add.sd)"
+  .comb <- "add(add.sd) + prop(prop.sd)"
+  .err <- c(f = .prop, alag = .prop, rate = .prop, dur = .prop, rateAll = .comb, durAll = .comb)
+  for (.n in names(.err)) {
     .d <- .dpData(1L, .cs[[.n]][[2]])
-    .o <- .dpModel(1L, 1L, .cs[[.n]][[1]], ode = TRUE, err = "prop")
+    .o <- .dpModel(1L, 1L, .cs[[.n]][[1]], ode = TRUE, err = .err[[.n]])
     .eta <- .dpGrad(.o, .d, FALSE, est = "foce")$eta
     .f <- .dpGrad(.o, .d, FALSE, eta = .eta, est = "foce")
-    .a <- .dpGrad(.dpModel(1L, 1L, .cs[[.n]][[1]], err = "prop"), .d, TRUE, eta = .eta, est = "foce")
-    expect_false(.a$declined, info = .n)
+    .a <- .dpGrad(.dpModel(1L, 1L, .cs[[.n]][[1]], err = .err[[.n]]), .d, TRUE, eta = .eta, est = "foce")
+    expect_equal(.f$newton, 0, label = .n)
+    expect_false(.a$declined, label = .n)
     expect_gt(.a$n, 0L, label = .n)
     expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .n)
   }
