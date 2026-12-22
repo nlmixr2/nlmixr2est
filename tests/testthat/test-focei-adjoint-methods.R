@@ -374,8 +374,12 @@ nmTest({
     .skipM("dop853")
     .ctl0 <- .nmRxFun(".rxOneStepCtl")
     .before <- .ctl0()
-    .f <- .fit(TRUE, "dop853")
-    expect_identical(.ctl0(), .before)
+    withr::defer(.ctl0(.before))
+    for (.on in c(0L, 1L)) {
+      .ctl0(.on)
+      .f <- .fit(TRUE, "dop853")
+      expect_identical(.ctl0(), .on)
+    }
   })
 
   test_that("a solver without an engine is declined by name, once, before anything is built", {

@@ -433,7 +433,7 @@
     return(NULL)
   }
   .old <- .f(1L)
-  function() invisible(.f(if (isTRUE(.old)) 1L else 0L))
+  function() invisible(.f(.old))
 }
 
 #' Does the model call a function, by its text?
@@ -925,17 +925,19 @@
   }
   .stiffF <- .nmRxFun(".rxAdjointMethodStiff")
   .stiff <- !is.null(.stiffF) && isTRUE(.stiffF(split$engine))
-  .x <- rxode2::.rxAdjointExpand(
+  # (the stiff engines read dJ/dy and dJ/dtheta as rows of the companion too: no dense lhs in the model; an rxode2
+  # without the argument has no stiff engine to ask for it)
+  .spArg <- if ("stiffSp" %in% names(formals(rxode2::.rxAdjointExpand))) list(stiffSp = .stiff)
+  .expArgs <- list(
     rxode2::rxModelVars(paste(.rev, collapse = "\n")),
     .cs,
     slots = FALSE,
     vjp = FALSE,
     jac = FALSE,
     stiff = .stiff,
-    # (the stiff engines read dJ/dy and dJ/dtheta as rows of the companion too: no dense lhs in the model)
-    stiffSp = .stiff,
     outputs1 = vapply(.outs, .outRhs, character(1))
   )
+  .x <- do.call(rxode2::.rxAdjointExpand, c(.expArgs, .spArg))
   if (!setequal(.x$st, .base)) {
     return("adjoint base-state layout mismatch")
   }
