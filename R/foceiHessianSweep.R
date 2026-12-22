@@ -26,9 +26,11 @@
   if (!identical(.n, "liblsoda")) {
     paste0("the '", .n, "' solver is not covered (liblsoda only)")
   } else if (.foceiUsesLinCmt(ui)) {
+    # by design (#1860): solving the ODE translation for the sweep was no faster for one- and
+    # two-compartment models, and the fit keeps the closed-form solution the model asks for
     paste0(
-      "a linCmt() model is not covered (its compartments are closed-form: ",
-      "the sweep reverses the recorded steps of an ODE solve)"
+      "a linCmt() model is not covered (the sweep reverses the steps of an ODE solve; ",
+      "the fit keeps the closed-form solution)"
     )
   } else if (is.null(.f)) {
     "the data could not be read"
@@ -85,11 +87,6 @@
       as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 0L
   ) {
     "AGQ without interaction is not covered"
-  } else if (
-    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
-      (is.finite(rxode2::rxGetControl(ui, "agqLow", -Inf)) || is.finite(rxode2::rxGetControl(ui, "agqHi", Inf)))
-  ) {
-    "AGQ with a clamped grid (agqLow/agqHi) is not covered"
   } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
     "the conditional determinant Hessian is not covered"
   } else {
