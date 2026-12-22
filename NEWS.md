@@ -1744,7 +1744,7 @@
 - `est = "imp"`/`"impmap"` (and the other methods using the theta-sensitivity score, such as
   `"advi"`) now score an observation whose residual variance is 0 or tiny as the likelihood does:
   a variance of 0 is 1 and a tiny one is floored.  Such a row was left out of the M-step, or used
-  unfloored.  `propZero = "legacy"` still leaves a zero-variance row out (#1794).
+  unfloored.  `propZero = "legacy"` keeps the earlier M-step (#1794).
 
 - The analytic (`fast = TRUE`) outer gradient of an `ll()` endpoint (also
   `est = "laplace"`) differenced the inner Hessian with 2 points, which
