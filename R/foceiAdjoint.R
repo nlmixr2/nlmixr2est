@@ -116,9 +116,10 @@
 
 #' The dose kinds of the data
 #'
-#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`); `infRate`: infusions of a
-#' fixed (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the
-#' translated start and stop of a split record do not pair again when the pooled solve translates them once more).
+#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`);
+#' `infRate`: infusions of a fixed (`RATE > 0`) or modeled (`RATE = -1`) rate
+#' or of a modeled duration (`RATE = -2`: the translated start and stop of a split record
+#' do not pair again when the pooled solve translates them once more).
 #' @param data the fit's data
 #' @return list(bolus, infDur, infRate, infFixed, infModel, infModelRate, infModelDur)
 #' @noRd
@@ -378,13 +379,16 @@
 #' Why an estimated boxCox/yeoJohnson lambda keeps the forward gradient
 #'
 #' The adjoint route carries each estimated lambda's derivative of the transformed DV on its own endpoint's rows,
-#' without M2/M4 bounds (`LIMIT`).
-#' @param x the control stage's input (`dir`, `facts`)
+#' without M2/M4 bounds (`LIMIT`); the AGQ route (`nAGQ > 1`) has no such term.
+#' @param x the control stage's input (`ui`, `dir`, `facts`)
 #' @return character(1) or `NULL`
 #' @noRd
 .foceiAdjointLambdaWhy <- function(x) {
   if (length(x$dir$lamNames) == 0L || is.null(x$facts)) {
     return(NULL)
+  }
+  if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 0L)) > 1L) {
+    return("an estimated lambda is not covered with nAGQ > 1")
   }
   if (isTRUE(x$facts$limit)) {
     return("an estimated lambda with LIMIT (M2/M4) data is not covered")
@@ -753,9 +757,20 @@
 #' @param split `.foceiAdjointSplit()`
 #' @param mtime the model's generated `mtime()` lines
 #' @param outs names of the seeded outputs (`NULL`: the kernel's f, R and their eta derivatives)
+#' @param plain `TRUE`: the plain node model, without the one-pass blocks
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0), outs = NULL) {
+.foceiAdjointBody <- function(
+  modTxt,
+  st,
+  mfDirs,
+  dose,
+  pastLines,
+  split,
+  mtime = character(0),
+  outs = NULL,
+  plain = FALSE
+) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
@@ -781,6 +796,11 @@
     return("unrecognized sensitivity states")
   }
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
+  # plain: the first-order node model of an AGQ gradient: the states alone (no eta tangents), the outputs f and R
+  # and their explicit sigma terms; every line that reads a tangent is dropped
+  if (plain) {
+    .lines <- .lines[!grepl("rx_as_", .lines, fixed = TRUE)]
+  }
   .isOde <- grepl("^\\s*d/dt\\(", .lines)
   # the base: the model states and their eta sensitivities (a pruned tangent has no state)
   .base <- sub("^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$", "\\1", .lines[.isOde])
@@ -825,7 +845,11 @@
   }
   .outs <- outs
   if (is.null(.outs)) {
-    .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+    .outs <- if (plain) {
+      c("rx_predf_", "rx_rvarf_")
+    } else {
+      c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+    }
   }
   .x <- rxode2::.rxAdjointExpand(
     rxode2::rxModelVars(paste(.rev, collapse = "\n")),
@@ -852,7 +876,7 @@
   # parameters
   .nE <- length(mfDirs)
   .chkTan <- rep(-1L, .nE * length(.x$st))
-  for (.c in which(.x$st %in% st)) {
+  for (.c in if (plain) integer(0) else which(.x$st %in% st)) {
     .t <- match(paste0("rx_as_", .x$st[.c], "_", mfDirs), .x$st) - 1L
     .chkTan[seq_len(.nE) + .nE * (.c - 1L)] <- ifelse(is.na(.t), -1L, .t)
   }
@@ -901,12 +925,13 @@
       h2 = as.integer(rbind(.h$row, .h$u, .h$r, .h$val)),
       h2dim = as.integer(c(.h$nb, .h$nh, .h$nOut))
     ),
-    chkTan = as.integer(.chkTan),
-    blk = as.integer(.blk),
-    chkPar = length(split$adjTheta) + seq_len(.nE) - 1L,
+    chkTan = if (plain) integer(0) else as.integer(.chkTan),
+    blk = if (plain) integer(0) else as.integer(.blk),
+    chkPar = if (plain) integer(0) else length(split$adjTheta) + seq_len(.nE) - 1L,
     type = split$type,
     src = split$src,
-    adjTheta = split$adjTheta
+    adjTheta = split$adjTheta,
+    plain = plain
   )
 }
 
