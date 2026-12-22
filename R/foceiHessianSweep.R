@@ -421,7 +421,7 @@
     hsH2 = .h$h2,
     hsDim = .h$dim,
     hsTan = as.integer(t(.tan)),
-    hsBlk = as.integer(t(.blk)),
+    hsBlk = if (isTRUE(getOption("nlmixr2est.adjointBlocks", TRUE))) as.integer(t(.blk)) else integer(0),
     hsNz = .nz,
     hsNeq = length(.fst),
     hsDirSrc = .h$dirSrc,

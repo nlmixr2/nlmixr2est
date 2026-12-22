@@ -45,16 +45,16 @@ nmTest({
   }
 
   # one fit with the adjoint gradient evaluated at fixed parameters; the options are set around the fit.  The block
-  # map handed to rxode2 (the expansion's `blk`) is read from .foceiAdjointBody().
+  # map handed to rxode2 is read from the fitted setup (.foceiAdjointSetup(), also reached on a model cache hit).
   .blkGrad <- function(blocks, mod = .blkMod, adjoint = TRUE, prune = TRUE, est = "focei") {
     .g <- NULL
     .map <- NULL
-    .orig <- nlmixr2est:::.foceiAdjointBody
+    .orig <- nlmixr2est:::.foceiAdjointSetup
     testthat::local_mocked_bindings(
-      .foceiAdjointBody = function(...) {
+      .foceiAdjointSetup = function(...) {
         .r <- .orig(...)
         if (is.list(.r)) {
-          .map <<- .r[c("blk", "nBase")]
+          .map <<- list(blk = .r$adjBlk, nBase = .r$adjNbase)
         }
         .r
       },
@@ -88,6 +88,7 @@ nmTest({
       g = .g,
       nBlock = .fit$env$nAdjBlock,
       nSeeded = .fit$env$nAdjSeeded,
+      declined = .fit$env$declines$adjointGrad,
       map = .map,
       nFd = .fit$env$nOuterFdInd,
       check = .fit$env$nAdjCheck
@@ -161,6 +162,27 @@ nmTest({
     .fwd <- .blkGrad(TRUE, .named, adjoint = FALSE)
     expect_gt(.on$nSeeded, 0L)
     expect_equal(.on$g, .fwd$g, tolerance = 1e-5)
+    # the same name for a tangent that survives (center gets eta1): the adjoint is declined visibly
+    .kept <- function() {
+      ini({
+        th <- 0.5
+        eta1 ~ 0.1
+        eta2 ~ 0.1
+        add.sd <- 0.2
+      })
+      model({
+        d/dt(depot) <- -th * exp(eta2) * depot
+        d/dt(center) <- th * depot - center + eta1
+        d/dt(rx_as_center_ETA_1_) <- th - 2 * rx_as_center_ETA_1_
+        cp <- center + rx_as_center_ETA_1_
+        cp ~ add(add.sd)
+      })
+    }
+    .on <- .blkGrad(TRUE, .kept)
+    .fwd <- .blkGrad(TRUE, .kept, adjoint = FALSE)
+    expect_equal(.on$declined, "a model state is named like an eta-sensitivity state")
+    expect_equal(sum(.on$nSeeded), 0L)
+    expect_equal(.on$g, .fwd$g, tolerance = 1e-5)
   })
 
   test_that("the Laplace adjoint declares its contracted states as a block and serves every subject", {
@@ -205,6 +227,97 @@ nmTest({
       expect_equal(.on$nFd, 0L)
       expect_equal(.on$g, .off$g, tolerance = 1e-10)
       expect_equal(.on$g, .fwd$g, tolerance = 1e-5)
+    }
+  })
+  # the one-sweep outer Hessian at the start: its value, the differences of the exact gradient and the block map
+  # handed to the engine
+  .blkHess <- function(blocks, est, ctl, ...) {
+    .fit <- NULL
+    .h <- NULL
+    .fd <- NULL
+    .map <- NULL
+    .msg <- character(0)
+    .orig <- nlmixr2est:::.foceiHessianSweepSetup
+    testthat::local_mocked_bindings(
+      .foceiHessianSweepSetup = function(...) {
+        .r <- .orig(...)
+        if (is.list(.r)) {
+          .map <<- .r$hsBlk
+        }
+        .r
+      },
+      .package = "nlmixr2est"
+    )
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      if (is.null(.h)) {
+        fn(par)
+        gr(par)
+        .h <<- control$hessian(par)
+        .d <- function(j) {
+          .e <- replace(numeric(length(par)), j, 1e-4)
+          fn(par + .e)
+          .up <- gr(par + .e)
+          fn(par - .e)
+          (.up - gr(par - .e)) / 2e-4
+        }
+        .fd <<- vapply(seq_along(par), .d, numeric(length(par)))
+      }
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    withr::local_options(list(nlmixr2est.adjointBlocks = blocks, nlmixr2est.outerHessianSweep = TRUE))
+    withCallingHandlers(
+      .fit <- suppressWarnings(nlmixr2(
+        .blkMod,
+        .blkData(),
+        est = est,
+        control = ctl(
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = "",
+          rxControl = rxode2::rxControl(
+            method = "liblsoda",
+            cores = 1L,
+            atol = 1e-11,
+            rtol = 1e-11,
+            atolSens = 1e-11,
+            rtolSens = 1e-11
+          ),
+          outerOpt = .hook,
+          fast = TRUE,
+          sigdig = 8L,
+          ...
+        )
+      )),
+      message = function(m) {
+        .msg <<- c(.msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    # (nBlock: the sweeps that registered the blocks with rxode2)
+    list(h = .h, fd = .fd, map = .map, msg = .msg, nBlock = .fit$env$nAdjBlock)
+  }
+
+  test_that("the sweep Hessian's block declaration keeps its value, and the option switches it off", {
+    skip_if_not(.rxode2Optional()[["adjXComb"]], "this rxode2 has no rxode2AdjXComb slot")
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    # the sweep still calls a removed function on main (#1824, fixed by #2419): it does not run there
+    skip_if(
+      any(grepl(".foceiHessianSweepScaleCurv", deparse(nlmixr2est:::.foceiAnalyticAugModelDirs), fixed = TRUE)) &&
+        !exists(".foceiHessianSweepScaleCurv", asNamespace("nlmixr2est")),
+      "the outer Hessian sweep needs #2419"
+    )
+    # FOCEi sweeps the whole data set, AGQ one subject at a time
+    for (.case in list(list("focei", foceiControl), list("agq", agqControl, nAGQ = 3L))) {
+      .on <- do.call(.blkHess, c(list(TRUE), .case))
+      .off <- do.call(.blkHess, c(list(FALSE), .case))
+      expect_gt(sum(.on$map >= 0L), 0L)
+      expect_equal(length(.off$map), 0L)
+      expect_gt(.on$nBlock, 0L)
+      expect_equal(.off$nBlock, 0L)
+      expect_false(any(grepl("sweep|Hessian", c(.on$msg, .off$msg))))
+      expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+      expect_equal(.on$h, .off$h, tolerance = 1e-8)
+      expect_lt(max(abs(.on$h - .on$fd)) / max(abs(.on$fd)), 1e-3)
     }
   })
 })
