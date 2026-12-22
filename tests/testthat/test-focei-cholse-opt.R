@@ -67,6 +67,8 @@ nmTest({
     .chk(diag(c(5, 0.4, 1, 5)), 0.1)
     .chk(diag(c(20, 5, 5)), 0.5)
     .chk(diag(2), 1.5)
+    # an off-diagonal at zero in the column norm
+    .chk(matrix(c(1, 3, 0, 3, 10, 0, 0, 0, 20), 3), 0.1)
     # nothing added: no derivative to carry
     .r <- cholSEderiv_(diag(3), 1e-5)
     expect_true(.r$ok)
