@@ -4948,9 +4948,9 @@ public:
         }
 
         // Not while the average cannot tell the components apart: there only the
-        // noise separates them.  Nor while eta-less thetas
-        // are sampled: the noise also ties a draw's weight to its phi0 columns,
-        // and averaging biased those thetas more.
+        // noise separates them.  Nor while eta-less thetas are sampled: the noise
+        // also ties a draw's weight to its phi0 columns, and averaging biased those
+        // thetas more.
         if (mphi0.nphi == 0) {
           mat L_avg = L_ji;
           mixSmoothLoss(L_avg);
