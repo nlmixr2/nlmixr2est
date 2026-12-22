@@ -285,3 +285,43 @@ test_that("covExact: a theta at its bound gives no covariance, as covExact = FAL
     }
   }
 })
+
+test_that("covExact: a fast = FALSE AGQ fit takes its covariance from the exact route", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  one.cmt <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .fit <- function(...) {
+    suppressWarnings(suppressMessages(nlmixr2(
+      one.cmt,
+      nlmixr2data::theo_sd,
+      "agq",
+      agqControl(print = 0L, rxControl = rxode2::rxControl(cores = 1L), ...)
+    )))
+  }
+  fe <- .fit()
+  expect_true(isTRUE(fe$env$covRGrad))
+  expect_null(fe$env$covExactNote)
+  ff <- .fit(covExact = FALSE)
+  expect_false(isTRUE(ff$env$covRGrad))
+  expect_equal(fe$objf, ff$objf)
+  expect_equal(unname(sqrt(diag(fe$cov))), unname(sqrt(diag(ff$cov))), tolerance = 0.06)
+})

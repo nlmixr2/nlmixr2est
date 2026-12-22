@@ -13,7 +13,7 @@
   stencil step is left out; after the fit the covariance is computed at the converged estimates on the analytic
   gradient model (the exact sweep Hessian where it serves, else the central difference of the exact gradient).  A
   model it does not cover (`covFull = FALSE`, a model the gradient model declines, Laplace until its sweep Hessian
-  serves it) gets the stencil afterwards and says why in one message (`fit$env$covExactNote`).  `foceiControl(covExact
+  serves it) gets the stencil afterwards and says why in one message (`fit$env$covExactNote`).  AGQ fits (`est = "agq"`) take the same route.  `foceiControl(covExact
   = FALSE)` restores the previous behaviour.  The gradient model is compiled once per model, which adds a few seconds
   to a small model and saves the stencil time (warfarin fit 26 to 22 s).
 
