@@ -969,6 +969,10 @@ test_that("the newton step does not run away along a direction the data do not i
   .h <- .fit$parHistData
   .h <- .h[.h$iter > 10, ]
   expect_lt(mean(abs(diff(.h$tkint)) > 0.7), 0.1)
+  expect_lt(mean(abs(diff(.h$tkdeg)) > 0.7), 0.1)
   expect_lt(abs(fixef(.fit)[["tkint"]] - log(0.3)), 3)
   expect_lt(abs(fixef(.fit)[["tkdeg"]] - log(7)), 3)
+  # the informed thetas still move from their starts to the optimum
+  expect_equal(fixef(.fit)[["tv2"]], 3.4, tolerance = 0.15)
+  expect_equal(fixef(.fit)[["tQ"]], -5.6, tolerance = 0.05)
 })

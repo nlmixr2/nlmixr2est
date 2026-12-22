@@ -1723,14 +1723,16 @@ public:
   // Largest move of a solve-driving phi0 theta in one iteration.
   static constexpr double phi0TrustRadius = 0.75;
 
-  // Newton step, re-solved with a ridge relative to diag(H) when it leaves the
-  // trust radius: along a direction the data do not inform, the raw step is MCMC
-  // noise over a near-zero curvature, and clipping it random-walks the thetas.
+  // Newton step, re-solved with a ridge when it leaves the trust radius: along a
+  // combination the data do not inform, the raw step is MCMC noise over a near-zero
+  // curvature, and clipping it random-walks the thetas.  The ridge is relative to
+  // diag(H), capped at the information of a standard error equal to the radius (H
+  // sums nmc chains) so a combination known better than that keeps its step.
   bool phi0NewtonDirection(const mat &H, const vec &grad, double radius, vec &step) {
     if (!newtonRidgeSolveSaem(H, grad, step)) return false;
     if (max(abs(step)) <= radius) return true;
     mat Hd = H;
-    Hd.diag() *= 1.0 + 1e-2;
+    Hd.diag() += arma::min(1e-2 * H.diag(), vec(H.n_rows, fill::value(nmc / (radius * radius))));
     vec damped;
     if (newtonRidgeSolveSaem(Hd, grad, damped)) {
       step = damped;

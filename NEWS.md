@@ -216,7 +216,8 @@
 - `est = "saem"` with the default `nonMuThetaOpt = "newton"` no longer runs away when the data do not
   inform a combination of non-mu-referenced thetas.  The nimotuzumab TMDD example ended with `kint`
   and `kdeg` several thousand times too large, since each Newton step along their flat direction was
-  MCMC noise clipped at the trust radius.  A step that leaves the trust radius is now damped.
+  MCMC noise clipped at the trust radius.  A step that leaves the trust radius is now damped along
+  combinations the data do not inform; other steps are unchanged.
 - `est = "saem"` with the default `nonMuTheta = "regress"` estimated a
   covariate effect on a theta without an eta as 0: in
   `f <- exp(tf + f.cov * COV)` with no eta on `tf`, `f.cov` went to about
