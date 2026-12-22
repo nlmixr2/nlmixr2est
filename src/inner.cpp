@@ -2718,6 +2718,14 @@ static inline bool indHasBadSolve(rx_solving_options *op,
   return odeSwapIndBadSolve(op, ind);
 }
 
+// Set while etaRidgeSearch() evaluates its trial etas: a failure there, or their Hessian, is not the subject's.
+static thread_local bool _etaRidgeTrial = false;
+
+// An eta whose finite differences solved on neither side took slope 0.
+static inline void etaFdNoSlopeNote() {
+  if (!_etaRidgeTrial) op_focei.nEtaFdNoSlope.fetch_add(1, std::memory_order_relaxed);
+}
+
 // Latches shared by both FOCEi retry loops: "tolerances were reduced" and
 // "the budget was exhausted so the loosening is permanent".
 struct FoceiRetryHooks {
@@ -2732,6 +2740,7 @@ struct FoceiRetryHooks {
 // never reported as permanent.
 struct DensityRetryHooks {
   void onRetry() {
+    if (_etaRidgeTrial) return;
     op_focei.reducedTol.store(1, std::memory_order_relaxed);
     op_focei.reducedTol2.store(1, std::memory_order_relaxed);
   }
@@ -3447,8 +3456,6 @@ static std::atomic<int> _likDensityOnlyN(0);
 int likDensityOnlyN() { return _likDensityOnlyN.load(std::memory_order_relaxed); }
 
 static std::atomic<int> _likInner0TrialDepth(0);
-// Set while etaRidgeSearch() evaluates its trial etas: a failure there, or their Hessian, is not the subject's.
-static thread_local bool _etaRidgeTrial = false;
 static std::atomic<int> _likTrialRelaxN(0);
 static std::atomic<int> _likTrialScopeN(0);
 void likInner0TrialBegin() {
@@ -3828,7 +3835,7 @@ double likInner0(double *eta, int id) {
           bool noR = op_focei.interaction == 1 && !etaGradR.col(ii).is_finite();
           if (noF) etaGradF.col(ii).zeros();
           if (noR) etaGradR.col(ii).zeros();
-          if (noF || noR) op_focei.nEtaFdNoSlope.fetch_add(1, std::memory_order_relaxed);
+          if (noF || noR) etaFdNoSlopeNote();
         }
       }
       if (op_focei.fo == 1){
@@ -4632,7 +4639,7 @@ static void calcEtaHessianFd(double *eta, int id, focei_ind *fInd,
     // leave.  Here, not after trustHessian(), so a quasi-Newton seed is finite.
     if (!Hfd.is_finite()) {
       Hfd.elem(arma::find_nonfinite(Hfd)).zeros();
-      op_focei.nEtaFdNoSlope.fetch_add(1, std::memory_order_relaxed);
+      etaFdNoSlopeNote();
     }
     return Hfd;
   });
@@ -5196,6 +5203,23 @@ static bool etaRidgeDescend(int id, int likId, focei_ind *fInd, rx_solving_optio
   return R_FINITE(f);
 }
 
+// Moves the subject to the mode `best`; false (nothing changed) when it does not evaluate.
+static bool etaRidgeKeep(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind, int likId,
+                         arma::vec &best, mat &H, mat &H0, double &lik) {
+  const int neta = op_focei.neta;
+  mat Hn(neta, neta, fill::zeros), Hn0(neta, neta, fill::zeros);
+  // the final objective's difference steps are searched at the eta it reports
+  if (_finalObfCalc) {
+    for (double *h : {fInd->etahf, fInd->etahr, fInd->etahh}) if (h != NULL) std::fill_n(h, neta, 0.0);
+  }
+  const double f = likInner0(best.memptr(), id);
+  if (!R_FINITE(f) || !calcEtaHessian(best.memptr(), likId, id, fInd, ind, Hn, Hn0)) return false;
+  std::copy(best.begin(), best.end(), eta);
+  H = Hn; H0 = Hn0; lik = -f;
+  op_focei.nEtaRidgeMoved.fetch_add(1, std::memory_order_relaxed);
+  return true;
+}
+
 // Looks for a lower inner mode on both sides of the flat direction of one subject's Hessian, so the mode the
 // objective is taken at does not depend on where the inner search started.  eta, H, H0, lik and the score lagLp (when
 // taken) follow the lower one.
@@ -5223,18 +5247,7 @@ static void etaRidgeSearch(double *eta, int id, focei_ind *fInd, rx_solving_opti
       }
     }
   }
-  if (moved) {
-    mat Hn(neta, neta, fill::zeros), Hn0(neta, neta, fill::zeros);
-    // the final objective's difference steps are searched at the eta it reports
-    if (_finalObfCalc && fInd->etahh != NULL) std::fill_n(&fInd->etahh[0], neta, 0.0);
-    const double f = likInner0(best.memptr(), id);
-    moved = R_FINITE(f) && calcEtaHessian(best.memptr(), likId, id, fInd, ind, Hn, Hn0);
-    if (moved) {
-      std::copy(best.begin(), best.end(), eta);
-      H = Hn; H0 = Hn0; lik = -f;
-      op_focei.nEtaRidgeMoved.fetch_add(1, std::memory_order_relaxed);
-    }
-  }
+  moved = moved && etaRidgeKeep(eta, id, fInd, ind, likId, best, H, H0, lik);
   // the solve state (lp, a, c, ...) back at the eta kept
   likInner0(eta, id);
   if (moved && !lagLp.is_empty()) lagLp = arma::vec(fInd->lp, neta);
