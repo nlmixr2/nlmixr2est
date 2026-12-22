@@ -24391,6 +24391,12 @@ static arma::mat subjectRowsOrEmpty(const arma::mat &M, int o0, int o1) {
   return M.rows(o0, o1);
 }
 
+// Kernel (theta-block) position of lambda q: the theta whose direction is lamDir[q].  The direction index is not a
+// theta position once an eta has no mu-referenced theta (it adds a direction and no theta).
+static int lamThetaPos(const FoceiGradPooledSetup &G, size_t q) {
+  for (size_t p = 0; p < G.dirTh.size(); ++p) if (G.dirTh[p] == G.lamDir[q]) return (int)p;
+  return -1;
+}
 static bool gradPooledCore(const FoceiGradPooledSetup &G,
                            const std::vector<double> &thVals, const arma::mat &ebes,
                            const arma::mat &Oi, const arma::cube &dOiEst,
@@ -24680,7 +24686,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   _gradIndKer = gmat;
   if (G.nLam > 0) {                       // per-subject share of the caller's jacSum term
     for (size_t q = 0; q < G.lamDir.size(); ++q) {
-      int d = G.lamDir[q] - 1;
+      int d = lamThetaPos(G, q);
       if (d >= 0 && d < (int)gmat.n_rows) _gradIndKer.row(d) -= 2.0 * B.jacInd.t();
     }
   }
@@ -24773,8 +24779,8 @@ static bool gradDirectOmega(const FoceiGradPooledSetup &G, int neta, arma::mat &
 }
 
 // gradPooledCore plus the transform Jacobian term.  gv comes back in KERNEL space
-// (nth + nsg + nom), which is not npars -- see G.gMap -- and lamDir indexes the theta
-// directions, so the Jacobian term is applied there, before the gather.
+// (nth + nsg + nom), which is not npars -- see G.gMap -- so the Jacobian term goes on
+// the lambda's theta (lamThetaPos), before the gather.
 static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<double> &thv,
                              const arma::mat &ebes, const arma::mat &Oi,
                              const arma::cube &dOiEst, const arma::vec &tr28,
@@ -24791,7 +24797,7 @@ static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<do
   if (!okc || (int)gv.n_elem != nKer) return declineHere(110);
   if (G.nLam > 0) {
     for (size_t q = 0; q < G.lamDir.size(); ++q) {
-      int d = G.lamDir[q] - 1;
+      int d = lamThetaPos(G, q);
       if (d >= 0 && d < nKer) gv[d] -= 2.0 * jacSum;
     }
   }
@@ -25230,7 +25236,7 @@ static bool gpdCore(const FoceiGradPooledSetup &G, const std::vector<double> &th
 static void gpdLamJac(const FoceiGradPooledSetup &G, double jacSum, int np, arma::vec &gv) {
   if (G.nLam <= 0) return;
   for (size_t q = 0; q < G.lamDir.size(); ++q) {
-    int d = G.lamDir[q] - 1;
+    int d = lamThetaPos(G, q);
     if (d >= 0 && d < np) gv[d] -= 2.0 * jacSum;
   }
 }
