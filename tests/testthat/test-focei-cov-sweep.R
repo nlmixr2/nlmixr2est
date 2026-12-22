@@ -197,8 +197,9 @@ nmTest({
         ))
       })
     }
-    .sw <- .agq(TRUE)
     .gr <- .agq(FALSE, covGrad = TRUE)
+    # at one point: the clamp makes the objective jump, and two fits can stop in different optima
+    .sw <- .covSweepAt(.gr, nlmixr2, agqControl, "agq", nAGQ = 2L, agqLow = -9)
     # the clamp is active at the estimates
     expect_gt(abs(.sw$objf - .free$objf), 1)
     expect_true(isTRUE(.sw$env$covRSweep))
