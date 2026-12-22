@@ -118,16 +118,17 @@
 rxUiGet.impmapThetaSens <- function(x, ...) {
   .ui <- x[[1]]
   .idx <- .impmapEstTheta(.ui)
-  if (length(.idx$all) == 0L) {
+  # a linCmt() lag without a derivative would leave its theta where it starts
+  if (length(.idx$all) == 0L || !is.null(.foceiLinCmtLag(.ui)$why)) {
     return(NULL)
   }
   # The M-step scores a dnorm()/t()/cauchy() endpoint from rx_pred_ as its
   # log-density, as the fused (combSens) inner model emits it; the plain build
   # gives f there, so those thetas never moved (#1713).
   .s <- if (.impmapThetaSensLlik(.ui)) {
-    .foceiWithLlik(rxUiGet.loadPruneSens(x, ...))
+    .foceiWithLlik(.foceiLoadPruneSens(x, linCmtLag = TRUE))
   } else {
-    rxUiGet.loadPruneSens(x, ...)
+    .foceiLoadPruneSens(x, linCmtLag = TRUE)
   }
   if (!exists("..maxTheta", .s)) {
     return(NULL)

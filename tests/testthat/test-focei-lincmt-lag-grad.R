@@ -306,20 +306,135 @@ nmTest({
       }", .l, .r))))
     }
     # the estimated lag is analytic once rxode2 carries it as a linCmtB() argument
-    expect_equal(.foceiLinCmtTimingTheta(.m(FALSE, FALSE)), !.foceiLinCmtHasLagChain())
-    expect_true(.foceiLinCmtTimingTheta(.m(FALSE, TRUE)))
-    expect_false(.foceiLinCmtTimingTheta(.m(TRUE, FALSE)))
-    expect_false(.foceiLinCmtTimingTheta(.m(TRUE, TRUE)))
+    expect_equal(is.null(.foceiLinCmtTimingWhy(.m(FALSE, FALSE))), .foceiLinCmtHasLagChain())
+    expect_match(.foceiLinCmtTimingWhy(.m(FALSE, TRUE)), 'rate')
+    expect_null(.foceiLinCmtTimingWhy(.m(TRUE, FALSE)))
+    expect_null(.foceiLinCmtTimingWhy(.m(TRUE, TRUE)))
   })
 
-  test_that("an estimated lag on the central compartment of an oral linCmt() model is out of the analytic scope", {
-    .m <- function(oral) {
-      rxode2::rxode2(eval(parse(text = sprintf("function() {
-        ini({ tcl <- 0.5; tv <- 2; %s tlag <- -1; add.sd <- 0.2; eta.cl ~ 0.1 })
-        model({ cl <- exp(tcl + eta.cl); v <- exp(tv); %s alag(central) <- exp(tlag); cp <- linCmt(); cp ~ add(add.sd) })
-      }", if (oral) "tka <- 0;" else "", if (oral) "ka <- exp(tka);" else ""))))
+  # one lag per subject is what the lag argument of linCmtB() stands for
+  .covMod <- function(lag, eta = "") {
+    eval(parse(
+      text = sprintf(
+        "function() {
+        ini({ tcl <- 0.5; tv <- 2; tka <- 0; tlag <- -1; add.sd <- 0.2; eta.cl ~ 0.1; eta.v ~ 0.1 %s })
+        model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); ka <- exp(tka); %s; cp <- linCmt(); cp ~ add(add.sd) })
+      }",
+        eta,
+        lag
+      )
+    ))
+  }
+  .lagTv <- "alag(depot) <- exp(tlag) * (WT / 70)"
+
+  .covData <- function(vary, cmt = "depot") {
+    .ev <- rxode2::et(amt = 100, cmt = cmt, time = 0) |>
+      rxode2::et(amt = 100, cmt = cmt, time = 8) |>
+      rxode2::et(c(1, 2, 4, 7, 9, 10, 12, 15, 20)) |>
+      rxode2::et(id = 1:12)
+    .d <- as.data.frame(.ev)
+    .d$WT <- if (vary) ifelse(.d$time < 8, 60, 110) else 60 + 4 * .d$id
+    .mod <- .covMod(sub("depot", cmt, .lagTv, fixed = TRUE))
+    .s <- rxode2::rxWithSeed(3, rxode2::rxSolve(.mod, .d, addDosing = TRUE, returnType = "data.frame"))
+    data.frame(
+      ID = .d$id,
+      time = .d$time,
+      amt = ifelse(is.na(.d$amt), 0, .d$amt),
+      evid = .d$evid,
+      cmt = ifelse(.d$evid == 1, cmt, "central"),
+      DV = ifelse(.d$evid == 1, NA_real_, .s$sim),
+      WT = .d$WT
+    )
+  }
+
+  .covFit <- function(lag, data, ..., est = "focei", control = foceiControl) {
+    suppressWarnings(suppressMessages(nlmixr2(
+      .covMod(lag),
+      data,
+      est = est,
+      control = control(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = TRUE,
+        etaPolish = "none",
+        outerOpt = "nlminb",
+        maxOuterIterations = 2L,
+        maxInnerIterations = 1000L,
+        rxControl = rxode2::rxControl(method = "dop853", atol = 1e-12, rtol = 1e-12, cores = 1L),
+        ...
+      )
+    )))
+  }
+
+  test_that("which estimated linCmt() lags have a derivative", {
+    skip_if_not(.foceiLinCmtHasLagChain(), "rxode2 without the linCmt() lag derivative")
+    .lag <- function(lag, const = NULL, eta = "") {
+      .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.covMod(lag, eta)))
+      if (!is.null(const)) {
+        rxode2::rxAssignControlValue(.ui, "foceiConstCovs", const)
+      }
+      .foceiLinCmtLag(.ui)
     }
-    expect_true(.foceiLinCmtTimingTheta(.m(TRUE)))
-    expect_equal(.foceiLinCmtTimingTheta(.m(FALSE)), !.foceiLinCmtHasLagChain())
+    expect_equal(.lag("alag(depot) <- 0.3 * (WT / 70); cl <- cl * exp(tlag)"), list(est = FALSE))
+    expect_equal(.lag("alag(depot) <- exp(tlag)"), list(est = TRUE, why = NULL))
+    expect_match(.lag(.lagTv)$why, "'WT'")
+    expect_null(.lag(.lagTv, const = "WT")$why)
+    # through another variable, a condition, time, an eta
+    expect_match(.lag("w <- WT / 70; l <- exp(tlag) * w; alag(depot) <- l")$why, "'WT'")
+    expect_match(.lag("if (WT > 70) { l <- exp(tlag) } else { l <- 0.2 }; alag(depot) <- l")$why, "'WT'")
+    expect_match(.lag("alag(depot) <- exp(tlag) * (1 + (t > 5))")$why, "'t'")
+    expect_match(.lag("alag(depot) <- exp(eta.lag) * WT", eta = "; eta.lag ~ 0.1")$why, "'WT'")
+    expect_match(.lag("alag(depot) <- exp(tlag); alag(central) <- 0.1")$why, "both")
+    expect_null(.lag("alag(central) <- exp(tlag)")$why)
+  })
+
+  test_that("an estimated linCmt() lag that changes within a subject declines the analytic gradient", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
+    .f <- .covFit(.lagTv, .covData(TRUE))
+    # (or solved as ODEs, which have the derivative)
+    expect_true(!isTRUE(.f$control$fast) || !.foceiUsesLinCmt(.f$ui))
+  })
+
+  for (.cmt in c("depot", "central")) {
+    test_that(paste0("a constant covariate on the lag of the ", .cmt, ": gradient matches central differences"), {
+      skip_on_cran()
+      skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
+      skip_if_not(.foceiLinCmtHasLagChain(), "rxode2 without the linCmt() lag derivative")
+      .f <- .covFit(sub("depot", .cmt, .lagTv, fixed = TRUE), .covData(FALSE, .cmt))
+      expect_true(isTRUE(.f$control$fast))
+      .r <- nlmixr2ObjGrad(.f, theta = .f$theta, omega = .f$omega, scale = "untransformed")
+      .fd <- .cd(.f, .f$theta, .f$omega)
+      expect_gt(abs(.r$gradient[["tlag"]]), 1e-3)
+      .rel <- abs(unname(.r$gradient[names(.f$theta)]) - unname(.fd$theta)) / pmax(abs(unname(.fd$theta)), 1)
+      # doses into central do not identify ka
+      expect_lt(max(.rel), 1e-4)
+    })
+  }
+
+  # the lines of a model that hold the derivative of the prediction by the lag
+  .lagReads <- function(txt) grepl("linCmtB\\([^)]*,-3,-3,", gsub(" ", "", paste(txt, collapse = "\n")))
+
+  test_that("the theta sensitivity models of saem, impmap and nlm differentiate an estimated lag", {
+    skip_if_not(.foceiLinCmtHasLagChain(), "rxode2 without the linCmt() lag derivative")
+    .ui <- rxode2::rxode2(.covMod("alag(depot) <- exp(tlag)"))
+    .tv <- rxode2::rxode2(.covMod(.lagTv))
+    expect_true(.lagReads(.saemModelText(list(.ui), sensPars = c("tka", "tlag"))))
+    expect_null(.saemModelText(list(.tv), sensPars = c("tka", "tlag")))
+    expect_true(.lagReads(rxUiGet.impmapThetaSens(list(.ui))$thetaSens))
+    expect_null(rxUiGet.impmapThetaSens(list(.tv)))
+    .s <- suppressMessages(.nlmFamilyThetaS(list(.ui), "nlm"))
+    expect_true(grepl("tlag|THETA_4_", paste(.s$rx_pred_)))
+  })
+
+  test_that("the loaded model with the lag argument is not the one without it", {
+    skip_if_not(.foceiLinCmtHasLagChain(), "rxode2 without the linCmt() lag derivative")
+    .x <- list(rxode2::rxode2(.covMod("alag(depot) <- exp(tlag)")))
+    .has <- function(s) grepl("THETA_4_", paste(s$rx_pred_), fixed = TRUE)
+    # in either order
+    expect_false(.has(.foceiLoadPruneSens(.x)))
+    expect_true(.has(.foceiLoadPruneSens(.x, linCmtLag = TRUE)))
+    expect_false(.has(.foceiLoadPruneSens(.x)))
   })
 })

@@ -2538,12 +2538,22 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 #' @param timeSwitch when `TRUE` (a sensitivity load), a comparison of time
 #'   with an expression of the parameters is declared a moving `mtime()` in
 #'   the generated models (needs an rxode2 whose `rxS()` takes `timeSwitch`)
+#' @param linCmtLag when `TRUE`, the lag of the `linCmt()` doses is an argument
+#'   of `linCmtB()`, so its derivatives exist (needs an rxode2 whose `rxS()`
+#'   takes `linCmtLag`).  Not for the inner eta gradient, which adds the lag
+#'   itself and would count it twice.
 #' @return symengine environment from `rxode2::rxS()` with `rx_r_` coerced to
 #'   a symengine object when needed
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.loadSymengine <- function(newmod, promoteLinSens = TRUE, fullModel = FALSE, timeSwitch = promoteLinSens) {
+.loadSymengine <- function(
+  newmod,
+  promoteLinSens = TRUE,
+  fullModel = FALSE,
+  timeSwitch = promoteLinSens,
+  linCmtLag = FALSE
+) {
   if (.getRxPredLlikOption()) {
     if (fullModel) {
       .malert("loading full llik model into {.pkg symengine} environment...")
@@ -2578,11 +2588,8 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   if (.tsw) {
     .args$timeSwitch <- TRUE
   }
-  # only the outer gradient model differentiates the lag of a linCmt() dose
-  # itself; every other model gets it from the alag() correction
-  # (foceiLinCmtAlagSens.R), which the lag argument would count twice
-  if (.foceiLinCmtHasLagChain() && !isTRUE(.foceiLagState$chain)) {
-    .args$linCmtLag <- FALSE
+  if (isTRUE(linCmtLag)) {
+    .args$linCmtLag <- TRUE
   }
   .ret <- do.call(rxode2::rxS, .args)
   if (inherits(.ret$rx_r_, "numeric")) {
@@ -2669,7 +2676,17 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 
 #' @export
 rxUiGet.loadPruneSens <- function(x, ...) {
-  .s <- .foceiPruneLoadCached(x)
+  .foceiLoadPruneSens(x)
+}
+
+#' The loaded sensitivity model of a fit
+#' @param x list of (ui, exact)
+#' @param linCmtLag carry an estimated `linCmt()` lag that has a derivative
+#'   as a `linCmtB()` argument (see `.loadSymengine()`)
+#' @return a new symengine environment
+#' @noRd
+.foceiLoadPruneSens <- function(x, linCmtLag = FALSE) {
+  .s <- .foceiPruneLoadCached(x, linCmtLag && .foceiLinCmtLagServed(x[[1]]))
   # one pruning decision per fit: every inner/outer build starts from this env
   .s$..nmSensPrune <- .foceiSensPrune(x[[1]])
   .s
@@ -2681,15 +2698,17 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' It is memoised for the session (not on the ui, which is saved with the fit) and every caller gets its own
 #' shallow copy: the callers assign into the environment, and the symengine values in it are immutable.
 #' @param x list of (ui, exact)
+#' @param linCmtLag see `.loadSymengine()`
 #' @return a new symengine environment
 #' @noRd
-.foceiPruneLoadCached <- function(x) {
+.foceiPruneLoadCached <- function(x, linCmtLag = FALSE) {
   .ui <- x[[1]]
   .id <- .nmUiId(.ui)
   .key <- if (!is.null(.id)) {
     tryCatch(
       digest::digest(list(
         .id,
+        linCmtLag,
         .ui$lstExpr,
         .ui$iniDf,
         # the residual zero guard of foceiModel0 (.foceiZeroGuard)
@@ -2708,7 +2727,7 @@ rxUiGet.loadPruneSens <- function(x, ...) {
     )
   }
   .hit <- .nmSessionMemo("pruneCache", .key, 4L, function() {
-    .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE)
+    .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE, linCmtLag = linCmtLag)
   })
   .ret <- list2env(as.list.environment(.hit, all.names = TRUE), parent = parent.env(.hit))
   attributes(.ret) <- attributes(.hit)
@@ -3900,12 +3919,6 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       .foceiLinCmtIniModeled(ui) ||
       !is.null(.foceiLinCmtTimingWhy(ui)))
 }
-
-#' Is the lag of a `linCmt()` dose being differentiated by the model that is built?
-#'
-#' Set by `rxUiGet.foceiOuter` while it builds the outer gradient model.
-#' @noRd
-.foceiLagState <- new.env(parent = emptyenv())
 
 #' Does the installed rxode2 differentiate the lag of a `linCmt()` dose?
 #'
@@ -7960,6 +7973,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # linCmt() has no symbolic state sensitivities, so the augmented `..outer` model
   # cannot be built -- downgrade fast once here (plain focei gradient) instead of
   # re-attempting the symengine build on every outer-gradient call.
+  # (a lag with a covariate stays only when the data keeps it constant)
+  if (isTRUE(.control$fast) && .foceiUsesLinCmt(.ui)) {
+    .foceiNoteConstCovs(.ui, env$data)
+  }
   if (isTRUE(.control$fast) && .foceiLinCmtNoOuter(.ui, .control$adjointGrad)) {
     .why <- .foceiLinCmtTimingWhy(.ui)
     .minfo(
@@ -8268,6 +8285,35 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   invisible()
 }
 
+#' Record the covariates that are constant within every subject
+#' @param ui rxode2 ui
+#' @param data the fit's data
+#' @return invisibly NULL; sets the internal control `foceiConstCovs`
+#' @noRd
+.foceiNoteConstCovs <- function(ui, data) {
+  .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  if (!is.null(.rd)) {
+    colnames(.rd) <- .nmUpcaseNonCov(names(.rd), ui$covariates)
+    .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
+    .cv <- .cv[.cv %in% names(.rd)]
+    if (length(.cv) > 0L && "ID" %in% names(.rd)) {
+      .const <- .cv[vapply(
+        .cv,
+        function(.c) {
+          all(tapply(
+            .rd[[.c]],
+            .rd$ID,
+            function(.v) length(unique(.v[!is.na(.v)])) <= 1L
+          ))
+        },
+        logical(1)
+      )]
+      rxode2::rxAssignControlValue(ui, "foceiConstCovs", .const)
+    }
+  }
+  invisible(NULL)
+}
+
 .foceiFamilyReturn <- function(env, ui, ..., method = NULL, est = "none", addFoceiObjf = NA, restart = FALSE) {
   .control <- ui$control
   .control$est <- est
@@ -8281,28 +8327,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # Computed from the raw dataset: etTrans only drops whole no-observation subjects and
   # carries covariates forward, so raw-constant => dataSav-constant (safe/conservative:
   # being wrong can only *drop* reuse, never wrongly enable it on a time-varying covariate).
-  local({
-    .rd <- tryCatch(as.data.frame(env$data), error = function(e) NULL)
-    if (!is.null(.rd)) {
-      colnames(.rd) <- .nmUpcaseNonCov(names(.rd), ui$covariates)
-      .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
-      .cv <- .cv[.cv %in% names(.rd)]
-      if (length(.cv) > 0L && "ID" %in% names(.rd)) {
-        .const <- .cv[vapply(
-          .cv,
-          function(.c) {
-            all(tapply(
-              .rd[[.c]],
-              .rd$ID,
-              function(.v) length(unique(.v[!is.na(.v)])) <= 1L
-            ))
-          },
-          logical(1)
-        )]
-        rxode2::rxAssignControlValue(ui, "foceiConstCovs", .const)
-      }
-    }
-  })
+  .foceiNoteConstCovs(ui, env$data)
   # censored rows get their own arguments in the ll() outer model, built before the data is processed
   rxode2::rxAssignControlValue(ui, "foceiOuterCens", .nlmixrDataHasCens(env$data))
   # every fit says its declines once: a ui from an earlier fit (a refit) starts again; a restart of this
