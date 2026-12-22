@@ -613,8 +613,8 @@ nmTest({
   })
 
   # rxode2's reversal check, per subject (the FOCEI route's mechanism, test-focei-adjoint-check.R): a subject that needs it is
-  # verified or solved again at a tighter tolerance; the Laplace route has no per-subject finite difference, so only a subject
-  # that still fails after the ladder makes the fit start again on the forward gradient.
+  # verified or solved again at a tighter tolerance; a subject that still fails after the
+  # ladder takes its finite difference, more than a quarter of them make the fit start again on the forward gradient.
   .skipChk <- function() {
     .skipAdj()
     skip_if_not(all(.rxode2Optional()[c("adjCheckSet", "adjCheckStat")]), "this rxode2 has no reversal check slots")
@@ -742,6 +742,23 @@ nmTest({
     expect_equal(sum(grepl("the fit starts again", .r$msg)), 0L)
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
     expect_gt(.r$fit$env$nOuterFdInd, 0L)
+    # said once, with the count, and kept in the fit
+    expect_equal(sum(grepl("1 subject(s) refused by rxode2's adjoint solve at run time", .r$msg, fixed = TRUE)), 1L)
+    expect_match(.r$fit$env$declines$adjointGrad, "per-subject finite differences", fixed = TRUE)
+  })
+
+  test_that("more than a quarter of the subjects refused: the Laplace fit says so and starts again forward", {
+    .skipChk()
+    on.exit(.setForce(NULL), add = TRUE)
+    .d <- nlmixr2data::theo_sd
+    .setForce(paste0(0:11, ":99", collapse = ","))
+    .r <- .fitMsg(.gaussMod, .d, .ctl(TRUE))
+    .setForce(NULL)
+    expect_true(.again(.r))
+    expect_true(any(grepl("rxode2 declined 12 subject(s) at run time", .r$msg, fixed = TRUE)))
+    expect_match(.r$fit$env$declines$adjointGrad, "rxode2 declined 12 subject(s)", fixed = TRUE)
+    expect_equal(.r$fit$env$nOuterFdInd, 0L)
+    expect_equal(.r$fit$objf, .fit(.gaussMod, .d, FALSE)$objf, tolerance = 1e-8)
   })
 
   test_that("adjointGrad = TRUE never changes the objective: every error distribution, FOCEI and Laplace", {

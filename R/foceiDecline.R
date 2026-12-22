@@ -73,6 +73,16 @@
     .foceiDecline(ret, "covMethod", .why, say = FALSE)
   }
   .foceiEtaPolishDecline(ret, control)
+  # subjects rxode2's adjoint refused at run time and no analytic gradient served (the count was said at run time)
+  .nFd <- get0("nOuterFdInd", envir = ret, inherits = FALSE, ifnotfound = 0L)
+  if (isTRUE(get0("nAdjSeeded", envir = ret, inherits = FALSE) > 0L) && isTRUE(.nFd > 0L)) {
+    .foceiDecline(
+      ret,
+      "adjointGrad",
+      sprintf("refused by rxode2 at run time: %d subject gradient(s) by per-subject finite differences", .nFd),
+      say = FALSE
+    )
+  }
   invisible(get("declines", envir = ret))
 }
 

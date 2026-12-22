@@ -24041,6 +24041,22 @@ static bool lapAdjSubjects(const FoceiGradPooledSetup &G, const arma::mat &ebes,
   }
   return true;
 }
+static bool adjRefusedTooMany(const FoceiGradPooledSetup &G, int n, int nsub);
+static void adjRefusedSay(int n);
+// The subjects without a gradient from the adjoint, flagged for the per-subject finite difference and said once with
+// their count; false (declined: the fit starts again on the forward gradient) when they are too many for that
+static bool lapAdjFlagRefused(const FoceiGradPooledSetup &G, const std::vector<VaeOuterE> &Es, int nsub) {
+  op_focei.outerFdIds.clear();
+  for (int i = 0; i < nsub; ++i) if (!Es[(size_t)i].ok && !lapPenalized(i)) op_focei.outerFdIds.push_back(i);
+  const int n = (int)op_focei.outerFdIds.size();
+  if (adjRefusedTooMany(G, n, nsub)) {
+    op_focei.adjRefusedSubjects = n;
+    op_focei.adjRefusedSite = 33;
+    return declineHere(33);
+  }
+  adjRefusedSay(n);
+  return true;
+}
 static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                        const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28, int cores,
                        rx_solving_options *op, int nsub, arma::vec &gOut, arma::cube &etaPOut) {
@@ -24056,10 +24072,9 @@ static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> 
     return declineHere(site);
   }
   // a subject the engine refused (after the check and its tolerance ladder) or whose solve failed takes the
-  // per-subject finite difference of the objective, as on the FOCEI route (folded in by analyticOuterGradDirect)
+  // per-subject finite difference of the objective (folded in by analyticOuterGradDirect)
   // (not a subject the objective penalized: a constant, zero gradient)
-  op_focei.outerFdIds.clear();
-  for (int i = 0; i < nsub; ++i) if (!Es[(size_t)i].ok && !lapPenalized(i)) op_focei.outerFdIds.push_back(i);
+  if (!lapAdjFlagRefused(G, Es, nsub)) return false;
   op_focei.nAdjSeeded++;
   arma::mat gInd((unsigned int)(nth + nom), (unsigned int)nsub, arma::fill::zeros);
   arma::cube etaPCov;
@@ -25345,6 +25360,15 @@ static void adjEvalStart(const FoceiGradPooledSetup &G) {
   op_focei.adjChkEvalStart = op_focei.adjChkFailedIds.size();
   op_focei.adjNewtonRefused.clear();
 }
+// n subjects refused at run time and what serves them, said once per fit
+static void adjRefusedSay(int n) {
+  if (n <= 0 || op_focei.warnedAdjRefused) return;
+  op_focei.warnedAdjRefused = 1;
+  Rcpp::message(Rcpp::CharacterVector::create(
+    std::to_string(n) + " subject(s) refused by rxode2's adjoint solve at run time: adjointGrad uses " +
+    (_gradPooledFwd.ok ? "the forward analytic gradient" : "a per-subject finite difference of the objective") +
+    " for them and the adjoint gradient for the others"));
+}
 // a subject the engine refused (in any of the solves) has no adjoint pieces: it is flagged and takes the
 // per-subject finite difference of a failed subject below, the other subjects keep the adjoint gradient.  The site
 // to decline at (0: none)
@@ -25359,13 +25383,7 @@ static int adjRefusedFlag(const FoceiGradPooledSetup &G, bool needE0, int nsub, 
   // (the finite difference of its subject is not exact either)
   site = adjRefusedNoFwd(G, n, nsub);
   if (site != 0) op_focei.adjRefusedSubjects = n;
-  else if (n > 0 && !op_focei.warnedAdjRefused) {
-    op_focei.warnedAdjRefused = 1;
-    Rcpp::message(Rcpp::CharacterVector::create(
-      std::to_string(n) + " subject(s) refused by rxode2's adjoint solve at run time: adjointGrad uses " +
-      (_gradPooledFwd.ok ? "the forward analytic gradient" : "a per-subject finite difference of the objective") +
-      " for them and the adjoint gradient for the others"));
-  }
+  else adjRefusedSay(n);
   return site;
 }
 // the solves of every subject at the kernels' etas.  On the adjoint route one that seeds the sweeps; false: that

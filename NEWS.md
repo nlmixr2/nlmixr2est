@@ -712,8 +712,9 @@
   Hessian the objective evaluation at the same parameters computed), and one solve and one backward sweep give the
   log-determinant derivative and the gradient of every structural parameter (residual and distribution parameters
   included).  The eta predictor of the warm start is the true `d eta-hat / d theta`.  The per-subject reversal check
-  and its tolerance ladder are those of the FOCEI route (one implementation); a subject that still fails sends the fit
-  to the forward gradient.  An observation at a zero prediction under a proportional error is a constant of the
+  and its tolerance ladder are those of the FOCEI route (one implementation); a subject that still fails takes the
+  per-subject finite difference, said once with the count and kept in `fit$env$declines`, and more than a quarter of
+  the subjects send the fit to the forward gradient.  An observation at a zero prediction under a proportional error is a constant of the
   objective and is left out of the gradient.  Censored observations (CENS / LIMIT) of a Gaussian endpoint are covered (the
   censored normal density is seeded with its partials up to the third order).  An eta in a modeled bioavailability,
   lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy` or transformed
