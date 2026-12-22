@@ -63,6 +63,9 @@ extern "C" void nelder_fn_abs(fn_ptr func, int n, double *start, double *step,
 double *_saemYptr;
 double *_saemFptr;
 int _saemLen;
+// raw LIMIT of the M2 rows (CENS = 0 with a LIMIT) and NaN for the others, or
+// nullptr when no row has one
+static double *_saemLimPtr = nullptr;
 int _saemYj;
 int _saemAddProp;
 double _saemLambda;
@@ -239,10 +242,18 @@ static inline double saemTbsJac2(int i, double lambda) {
   return 2.0*_powerL(_saemYptr[i], lambda, _saemYj, _saemLow, _saemHi);
 }
 
-// -2 log-likelihood of observation i for the lambda objectives, on the DV's scale
+// -2 log-likelihood of observation i, conditioned on its M2 limit when it has
+// one, on the scale transformed by lambda
+static inline double saemRowTerm(int i, double ytr, double ft, double g, double lambda) {
+  const double cur = (ytr - ft)/g, m2 = cur*cur + 2*log(g);
+  if (_saemLimPtr == nullptr || !R_FINITE(_saemLimPtr[i])) return m2;
+  const double lim = _powerD(_saemLimPtr[i], lambda, _saemYj, _saemLow, _saemHi);
+  return -2.0*doCensNormal1(0.0, ytr, lim, -0.5*m2, ft, g*g);
+}
+
+// saemRowTerm() for the lambda objectives, on the DV's scale
 static inline double saemLamTerm(int i, double ytr, double ft, double g, double lambda) {
-  double cur = (ytr - ft)/g;
-  return cur*cur + 2*log(g) - saemTbsJac2(i, lambda);
+  return saemRowTerm(i, ytr, ft, g, lambda) - saemTbsJac2(i, lambda);
 }
 
 #define toLambda(x) _powerDi(x, 1.0, 4, -_saemLambdaR, _saemLambdaR)
@@ -255,7 +266,7 @@ static inline double saemLamTerm(int i, double ytr, double ft, double g, double 
 void obj(double *ab, double *fx) {
   ensureSaemFixedTransformCache();
   int i;
-  double g, sum, cur, fa;
+  double g, sum, fa;
   double xmin = 1.0e-200, xmax=1e300, ft, ytr;
   double ab02;
   double ab12;
@@ -284,8 +295,7 @@ void obj(double *ab, double *fx) {
     g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
-    cur = (ytr-ft)/g;
-    sum += cur*cur + 2*log(g);
+    sum += saemRowTerm(i, ytr, ft, g, _saemLambda);
   }
   *fx = sum;
 }
@@ -294,7 +304,7 @@ void obj(double *ab, double *fx) {
 void objC(double *ab, double *fx) {
   ensureSaemFixedTransformCache();
   int i;
-  double g, sum, cur, ft, ytr, fa=1.0;
+  double g, sum, ft, ytr, fa=1.0;
   double xmin = 1.0e-200, xmax = 1e300;
   double ab02, ab12, ab22;
   int curi = 0;
@@ -328,8 +338,7 @@ void objC(double *ab, double *fx) {
     g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
-    cur = (ytr-ft)/g;
-    sum += cur * cur + 2*log(g);
+    sum += saemRowTerm(i, ytr, ft, g, _saemLambda);
   }
   *fx = sum;
 }
@@ -338,7 +347,7 @@ void objC(double *ab, double *fx) {
 void objD(double *ab, double *fx) {
   ensureSaemFixedTransformCache();
   int i;
-  double g, sum, cur, ft, ytr;
+  double g, sum, ft, ytr;
   double xmin = 1.0e-200, xmax = 1e300;
   double ab02, ab12;
   int curi = 0;
@@ -362,8 +371,7 @@ void objD(double *ab, double *fx) {
     g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
-    cur = (ytr-ft)/g;
-    sum += cur * cur + 2*log(g);
+    sum += saemRowTerm(i, ytr, ft, g, _saemLambda);
   }
   *fx = sum;
 }
@@ -6920,6 +6928,7 @@ private:
   // M2 (CENS = 0 with a LIMIT) rows in the residual M-step
   vec censS, limitS;    // CENS and raw LIMIT, sorted by endpoint
   uvec hasM2;           // per endpoint
+  vec limitB;           // M2 limits of buildFsbYsb()'s rows
   mat resyCurv;         // resyCurv(b, k): M2 part of the log-sigma2 curvature
   double _m2Curv = 0.0; // its running sum for the current endpoint and chain
   double arFirstSSR[MAXENDPNT];
@@ -7075,7 +7084,7 @@ private:
   // Build fsb (predictions across all nmc chains) and ysb (observations
   // replicated nmc times) for a single endpoint b, used by the residual
   // parameter estimation switch cases.
-  void buildFsbYsb(const uvec &idx, const vec &fsM, vec &fsb, vec &ysb) const {
+  void buildFsbYsb(const uvec &idx, const vec &fsM, vec &fsb, vec &ysb) {
     int nb_b = (int)idx.n_elem;
     uvec fsb_idx((arma::uword)(nmc * nb_b));
     for (int k = 0; k < nmc; k++) {
@@ -7084,6 +7093,13 @@ private:
     }
     fsb = fsM(fsb_idx);
     ysb = arma::repmat(ys(idx), (arma::uword)nmc, 1);
+    _saemLimPtr = nullptr;
+    if (any(hasM2)) {
+      vec lim = limitS(idx);
+      lim.elem(find(censS(idx) != 0.0)).fill(NA_REAL);
+      limitB = arma::repmat(lim, (arma::uword)nmc, 1);
+      _saemLimPtr = limitB.memptr();
+    }
   }
 
   // Invert a symmetric covariance (omega) matrix.  If it is not positive
