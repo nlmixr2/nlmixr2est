@@ -150,6 +150,22 @@ test_that("saem's nested focei reads the right pooled occasion variance", {
   expect_equal(.f$likPenalty$population, 1000 * (.v - 0.3)^2, tolerance = 1e-6)
 })
 
+test_that("setOfv() on an IOV fit reads the occasion variance", {
+  skip_on_cran()
+  .mp <- nlmixr2LikPenaltyAdd(
+    .likPenFoceiIovMod,
+    nlmixr2LikPenaltySpec("omegaL2", par = c(1000, 0.3, 4), inObjf = TRUE)
+  )
+  .foce <- function(mod) {
+    .ctl <- foceiControl(print = 0L, covMethod = "", maxOuterIterations = 0L)
+    .f <- suppressWarnings(nlmixr2(mod, .likPenIovData(), est = "focei", control = .ctl))
+    suppressWarnings(setOfv(.f, "foce"))
+    .f$objDf["FOCE", "OBJF"]
+  }
+  expect_equal(.foce(.mp) - .foce(.likPenFoceiIovMod), 1000 * (0.1 - 0.3)^2, tolerance = 1e-4)
+  expect_null(nlmixr2global$likPenaltyOmMap)
+})
+
 test_that("the analytic gradient of the occasion variance includes the penalty", {
   skip_on_cran()
   .d <- .likPenIovData()

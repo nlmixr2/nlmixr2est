@@ -1691,6 +1691,8 @@ nlmixr2iovVarSd <- function(val) {
       omega = .env$omega,
       models = .models,
       mu2Models = .mu2Models,
+      # how a likelihood penalty reads this ui's omega
+      penMap = nlmixr2global$likPenaltyOmMap,
       # the columns the finalizers drop from, and rename in, the fit's table
       drop = .uiIovEnv$iovDrop,
       dropRx = !is.null(.uiIovEnv$iovCollapsed),
