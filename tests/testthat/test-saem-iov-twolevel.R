@@ -473,6 +473,37 @@ test_that(".saemIovObsLevels reads occasions as locf() carries them", {
   expect_equal(sort(.saemIovObsLevels(.d, "occ")), c(1, 2))
 })
 
+test_that("the collapsed copies keep the theta's bounds for the M-step (#2006)", {
+  .old <- as.list(.uiIovEnv, all.names = TRUE)
+  withr::defer(.uiIovEnvRestore(.old))
+  .ui <- rxode2::rxUiDecompress(.twoLevelModel() |> rxode2::ini(tcl = c(0.6, 0.8, 0.9)))
+  .i <- .saemIovInfo(.ui, .twoLevelData())
+  .exp <- .saemIovExpandUiCollapsed(.ui, .i)
+  .ini <- .exp$iniDf
+  .w <- match(c("rx.tcl.1", "rx.tcl.2"), .ini$name)
+  expect_equal(.ini$lower[.w], c(0.6, 0.6))
+  expect_equal(.ini$upper[.w], c(0.9, 0.9))
+
+  # the M-step clamps them, so the bounded transform leaves them mu-referenced
+  expect_setequal(.saemLambda1BoundNames(.exp), c("rx.tcl.1", "rx.tcl.2"))
+  .tr <- vapply(.getBoundedParams(.exp, "saem", saemControl()), function(t) t$name, character(1))
+  expect_false(any(c("rx.tcl.1", "rx.tcl.2") %in% .tr))
+
+  # an unbounded theta gives unbounded copies and nothing to clamp
+  .ui0 <- rxode2::rxUiDecompress(.twoLevelModel())
+  .exp0 <- .saemIovExpandUiCollapsed(.ui0, .saemIovInfo(.ui0, .twoLevelData()))
+  expect_length(.saemIovCollapsedBoundCopies(.exp0), 0L)
+
+  # a one-sided bound is carried and clamped too
+  .ui1 <- rxode2::rxUiDecompress(.twoLevelModel() |> rxode2::ini(tcl = c(0.6, 0.8)))
+  .exp1 <- .saemIovExpandUiCollapsed(.ui1, .saemIovInfo(.ui1, .twoLevelData()))
+  .ini1 <- .exp1$iniDf
+  .w1 <- match(c("rx.tcl.1", "rx.tcl.2"), .ini1$name)
+  expect_equal(.ini1$lower[.w1], c(0.6, 0.6))
+  expect_equal(.ini1$upper[.w1], c(Inf, Inf))
+  expect_setequal(.saemLambda1BoundNames(.exp1), c("rx.tcl.1", "rx.tcl.2"))
+})
+
 test_that(".saemIovCollapsedSe is the SE of the mean over K copies, per theta (#2007)", {
   .nm <- c("rx.tcl.1", "rx.tcl.2", "rx.tcl.3", "rx.tv.1", "rx.tv.2", "rx.tv.3")
   .cov <- matrix(0.001, 6, 6, dimnames = list(.nm, .nm))
@@ -544,6 +575,7 @@ test_that(".saemIovRestoreParFixed reports the copies as the user's theta (#2007
     origIniDf = .ui$iniDf,
     pars = data.frame(iov = "iov.cl", theta = "tcl", eta = "eta.cl", stringsAsFactors = FALSE)
   )
+  .env$shrink <- list(id = data.frame(eta.cl = c(0, 12.5), row.names = c("var", "sd shrinkage (%)")))
   .parts <- list(theta = c(iov.cl = 1.05))
   .saemIovRestoreParFixed(.env, .info, .parts)
 
@@ -561,7 +593,8 @@ test_that(".saemIovRestoreParFixed reports the copies as the user's theta (#2007
   expect_equal(.df["tcl", "CI Upper"], exp(1.05 + stats::qnorm(0.975) * .se))
   # BSV from the restored between-subject eta, not an occasion copy's
   expect_equal(.df["tcl", "BSV(CV%)"], sqrt(exp(0.04) - 1) * 100)
-  expect_true(is.na(.df["tcl", "Shrink(SD)%"]))
+  # shrinkage of the restored eta, from the restored $shrink
+  expect_equal(.df["tcl", "Shrink(SD)%"], 12.5)
   # the other rows are untouched
   expect_equal(.df[c("tka", "tv", "add.sd"), ], .pf[c("tka", "tv", "add.sd"), ])
   # a later setCov() refresh reaches the restored row too
@@ -611,6 +644,65 @@ test_that(".saemIovRestoreParFixed keeps the label and FIXED marks, and skips a 
   .env <- .mk()
   .saemIovRestoreParFixed(.env, .info, list(theta = c(iov.cl = NA_real_)))
   expect_equal(rownames(.env$parFixedDf), .rows)
+})
+
+test_that(".saemIovRestoreShrink reports the restored etas, not the copies (#2007)", {
+  .ui <- rxode2::rxUiDecompress(.twoLevelModel())
+  .re <- data.frame(
+    ID = 1:6,
+    eta.ka = c(0.1, -0.2, 0.3, 0, -0.1, 0.2),
+    eta.v = c(0.05, -0.05, 0.02, 0, 0.01, -0.03),
+    eta.cl = c(0.2, -0.1, 0.05, -0.15, 0.1, -0.05)
+  )
+  .dev <- c(0.02, -0.03, 0.01, 0.04, -0.02, 0)
+  .iov <- data.frame(ID = rep(1:6, 2), occ = rep(1:2, each = 6), iov.cl = c(.dev, -.dev))
+  .rows <- c("mean", "var", "sd", "skewness", "kurtosis", "var shrinkage (%)", "sd shrinkage (%)")
+  .sh <- data.frame(
+    eta.ka = 1:7,
+    eta.v = 1:7,
+    rx.eta.cl.1 = 1:7,
+    rx.eta.cl.2 = 1:7,
+    IWRES = 7:1,
+    row.names = .rows
+  )
+  .env <- new.env(parent = emptyenv())
+  .env$ui <- .ui
+  .env$ranef <- .re
+  .env$shrink <- .sh
+  .env$iov <- list(occ = .iov)
+  .info <- list(
+    levels = c(1, 2),
+    occVar = "occ",
+    etaOrder = c("eta.ka", "eta.cl", "eta.v"),
+    pars = data.frame(iov = "iov.cl", theta = "tcl", eta = "eta.cl", stringsAsFactors = FALSE)
+  )
+  .saemIovRestoreShrink(.env, .info, list(psi = c(iov.cl = 0.1)))
+
+  .s <- .env$shrink
+  expect_equal(names(.s), c("id", "occ"))
+  expect_equal(names(.s$id), c("eta.ka", "eta.cl", "eta.v", "IWRES"))
+  expect_equal(rownames(.s$id), .rows)
+  # untouched columns carried over
+  expect_equal(.s$id$eta.ka, 1:7)
+  expect_equal(.s$id$IWRES, 7:1)
+  # the restored eta against the user's own variance
+  expect_equal(.s$id["sd shrinkage (%)", "eta.cl"], (1 - stats::sd(.re$eta.cl) / sqrt(0.3)) * 100)
+  # the occasion deviations against the restored occasion variance
+  expect_equal(names(.s$occ), "iov.cl")
+  expect_equal(.s$occ["sd shrinkage (%)", "iov.cl"], (1 - stats::sd(.iov$iov.cl) / sqrt(0.1)) * 100)
+})
+
+test_that("temporary etas are dropped from an IOV fit's per-level $shrink (#2007)", {
+  .env <- new.env(parent = emptyenv())
+  .env$shrink <- list(
+    id = data.frame(eta.cl = 1, rx.eta.lam = 2, IWRES = 3),
+    occ = data.frame(iov.cl = 4)
+  )
+  .env$ranef <- data.frame(ID = 1, eta.cl = 0, rx.eta.lam = 0)
+  .saemPseudoEtaDropSlots(.env, "rx.eta.lam")
+  expect_equal(names(.env$shrink$id), c("eta.cl", "IWRES"))
+  expect_equal(names(.env$shrink$occ), "iov.cl")
+  expect_equal(names(.env$ranef), c("ID", "eta.cl"))
 })
 
 test_that(".saemIovInfo takes the occasion level from the base condition", {

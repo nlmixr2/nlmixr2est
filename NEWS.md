@@ -146,6 +146,9 @@
 
 ## Bug fixes
 
+- `setOfv(fit, "fo")` and `setOfv(fit, "foce")` no longer replace a fit's own
+  `phiC`/`phiH` (`fit$etaC`, `fit$etaH`) with those of the objective pass
+  (for `"fo"`, evaluated at eta = 0).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
@@ -208,6 +211,24 @@
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
+- SAEM fits of a general-likelihood `mix()` model (e.g. `+ dt()`) now sample
+  during burn-in.  The mixture chains scored the current state as a zero loss,
+  so every proposal was rejected and the omegas and mixture probabilities did
+  not move until the numerical refinement began (#1924).
+- A residual-error theta of a general-likelihood `mix()` SAEM fit (e.g.
+  `add.sd` with `+ dt()`) is now estimated instead of staying at its `ini()`
+  value.  The mixture probe for uninformative etas scored the mean prediction
+  rather than the log-likelihood, so it never sampled that theta's temporary
+  eta (#1924).
+- With an rxode2 that has `rxPeerSolvable()` (rxode2#2300), the shared solve pool
+  asks it whether each peer model can be solved with the installed model's
+  `linCmt()` layout.  A peer it refuses is declined, and the analytic gradient
+  and post-fit tables take their unpooled route, instead of being solved wrong
+  without an error (#1936).  At fit setup a refused `pred` model turns off the
+  FOCEi finite-difference fallback (an eta that needs finite differences then
+  stops the fit), a refused `hess2` or theta-sensitivity model leaves their
+  finite-difference routes, and nlm or SAEM stop when the `pred` model they solve
+  is refused.
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
@@ -264,6 +285,9 @@
 - `saemControl(iovMethod = "collapsed")` with only one observed occasion level
   now fits with `iovMethod = "twoLevel"` and a warning; it failed with
   "lotri syntax errors" (#2005).
+- `saemControl(iovMethod = "collapsed")` now keeps a bounded theta of an
+  occasion parameter inside its `ini()` bounds.  The per-occasion copies were
+  unbounded, so the estimate could leave the declared range (#2006).
 
 - `est = "saem"` general-likelihood `mix()` fits now refine their non-mu
   thetas from each mixture component's current chain state, weighted by the
@@ -704,9 +728,9 @@
   own MCMC chains over the last half of the `nEm` iterations (the draws
   `addCondDist()` reuses; not IOV fits).  The rows are `NA` for fits with
   neither, mixture models and occasion (IOV) etas; the existing rows are
-  unchanged (#1734).
-  of the EBEs.  They are `NA` for fits without `phiC`, mixture models and
-  occasion (IOV) etas; the existing rows are unchanged (#1734).
+  unchanged (#1734).  After `addCwres()` or `setOfv(fit, "focei")`, a SAEM fit
+  also has `ebv focei var/sd shrinkage (%)` rows (`foce` for
+  `setOfv(fit, "foce")`) from that pass's `phiC`.
 - `agqControl(agqCheck = TRUE)` re-evaluates an `est = "agq"` objective at
   the final estimates with `nAGQ` and `nAGQ + 2` nodes, without
   re-optimizing, and notes in `$runInfo` a change above `agqCheckTol`.  The
@@ -2280,6 +2304,9 @@
 - After a saem fit with `iovMethod = "collapsed"`, `$parFixed` and
   `$parFixedDf` now report the user's theta (e.g. `tcl`), with the SE of the
   copies' shared mean and the BSV of the restored eta, instead of the internal
+  per-occasion copies `rx.tcl.<k>` (#2007).  `$shrink` likewise reports the
+  restored etas (`id`) and occasion deviations (`occ`) rather than the copies
+  `rx.eta.cl.<k>`, so the theta's `Shrink(SD)%` cell is filled.
   per-occasion copies `rx.tcl.<k>` (#2007).
 - Under saem's `iovMethod = "collapsed"`, a theta likelihood penalty (e.g.
   `thetaL2`) on a theta the rewrite splits per occasion (`tcl` ->
