@@ -176,6 +176,13 @@
   estimates replaces the likelihood by a clamped objective, which can drive a residual
   error to its boundary even from the unclamped fit's estimates, and recommends the
   default bounds (#2089).
+- `fast = TRUE` Laplace (`nAGQ = 1`) with a clamp (`llikLow`/`llikHi`) that binds
+  used the gradient of the unclamped objective, and `covMethod = "analytic"` its
+  covariance; both now use finite differences (#1835).
+- The inner-mode Newton polish of an `ll()`/Laplace subject is skipped when its eta Hessian is singular to
+  its own finite-difference noise (`lambda_min <= 1e-6 lambda_max`), instead of running for every subject (#2235).
+- The outer Hessian sweep's message for a theta-dependent extended mu-referenced scale now names that reason
+  instead of blaming dosing modifiers or unclosed tangent states (#2237).
 - `foceiControl(adjointGrad = TRUE)` no longer serves a wrong gradient for an eta in
   `rate()` or `dur()` that the doses do not use: a fixed rate or duration in the
   data, or `RATE = -1` with the eta in `dur()` (`RATE = -2` with it in `rate()`);

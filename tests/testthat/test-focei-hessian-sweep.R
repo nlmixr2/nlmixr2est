@@ -510,28 +510,62 @@ nmTest({
     expect_match(.msg, "analytical outer Hessian unavailable (status -4): ", fixed = TRUE)
   })
 
-  test_that("the trust curvature supplier warns with the reason and keeps BFGS for the rest of the fit", {
-    .n <- 0L
-    .ctl <- list(
-      outerTrustHessian = "auto",
+  .refusingCtl <- function(method, env) {
+    list(
+      outerTrustHessian = method,
       fast = TRUE,
       outerRecord = NULL,
       hessian = function(x, relStep) {
-        .n <<- .n + 1L
+        env$n <- env$n + 1L
         stop(
           "analytical outer Hessian unavailable (status -4): the engine refused subject 3 in the backward sweep",
           call. = FALSE
         )
       }
     )
-    .cur <- .trustOuterCurvature(.ctl, function(x) sum(x^2), function(x) 2 * x, 1e-3, c(-1, -1), c(1, 1))
+  }
+
+  test_that("the trust curvature supplier warns with the reason and keeps BFGS for the rest of the fit", {
+    .env <- new.env()
+    .env$n <- 0L
+    .cur <- .trustOuterCurvature(
+      .refusingCtl("analytic", .env),
+      function(x) sum(x^2),
+      function(x) 2 * x,
+      1e-3,
+      c(-1, -1),
+      c(1, 1)
+    )
     expect_warning(
       .cur$hessian(c(0.1, 0.2), c(0.2, 0.4)),
       "the engine refused subject 3 in the backward sweep; trust continues with BFGS for the rest of the fit",
       fixed = TRUE
     )
+    expect_true(.cur$fallback)
+    expect_equal(.cur$method, "bfgs")
     expect_silent(.cur$hessian(c(0.1, 0.2), c(0.2, 0.4)))
-    expect_equal(.n, 1L)
+    expect_equal(.env$n, 1L)
+  })
+
+  test_that("the trust curvature supplier falls back quietly when \"auto\" picked the exact Hessian", {
+    .env <- new.env()
+    .env$n <- 0L
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      .cur <- .trustOuterCurvature(
+        .refusingCtl("auto", .env),
+        function(x) sum(x^2),
+        function(x) 2 * x,
+        1e-3,
+        c(-1, -1),
+        c(1, 1)
+      )
+    })
+    expect_equal(.cur$method, "analytic")
+    expect_silent(.cur$hessian(c(0.1, 0.2), c(0.2, 0.4)))
+    expect_true(.cur$fallback)
+    expect_equal(.cur$method, "bfgs")
+    expect_silent(.cur$hessian(c(0.1, 0.2), c(0.2, 0.4)))
+    expect_equal(.env$n, 1L)
   })
 
   .sweepModel <- function() {
@@ -656,7 +690,9 @@ nmTest({
             sigdig = 3L,
             fast = TRUE,
             nAGQ = 2L,
-            outerOpt = "trust"
+            outerOpt = "trust",
+            # "auto" is the BFGS update when the sweep is off; pin the exact Hessian on both routes
+            outerTrustHessian = "analytic"
           )
         )))
       })
@@ -822,6 +858,57 @@ nmTest({
     })
     expect_equal(sum(grepl("outer Hessian sweep: a linCmt() model is not covered", .m, fixed = TRUE)), 1L)
     expect_false(any(grepl("a dosing modifier that reads a direction", .m, fixed = TRUE)))
+  })
+
+  test_that("a theta-dependent extended mu-reference decline names that reason, not the dosing one", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    skip_on_cran()
+    .m <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 2.7
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- tcl * exp(eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .msg <- character(0)
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          .m,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            fast = TRUE,
+            outerOpt = "trust",
+            maxOuterIterations = 2L
+          )
+        )),
+        message = function(m) {
+          .msg <<- c(.msg, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+    })
+    expect_equal(
+      sum(grepl("outer Hessian sweep: a theta-dependent extended mu-referenced scale", .msg, fixed = TRUE)),
+      1L
+    )
+    expect_false(any(grepl("a dosing modifier that reads a direction", .msg, fixed = TRUE)))
   })
 
   test_that("the persisted focei model key follows the data's dose kinds when the sweep is asked for", {
