@@ -844,7 +844,7 @@ struct focei_options {
   double newtonWorstS = 0;  // largest |S| left on the table by a maxit failure
   int nNewtonBacktrack = 0; // damped (halved) Newton steps taken
   int nNewtonIter = 0;      // polish Newton iterations (population solves)
-  int nNewtonWarm[3] = {0, 0, 0};   // warm Newton: subjects tried, converged, all
+  int nNewtonWarm[3] = {0, 0, 0}; // warm Newton: subjects tried, converged, all
   int nNewtonStall = 0;     // subjects accepted at the solve's noise floor (#843)
   int nNewtonTr = 0;        // foceEbeNewton trust-region steps (Hf not PD, "nonmem")
   double newtonStallS = 0;  // largest |S| accepted that way
@@ -7734,9 +7734,16 @@ static void fillEtaRestartSamples(rx_solve *rx) {
 static std::vector<double> _foceiLik0Theta;
 
 static void innerEtaNewtonWarm();   // defined with the polish
-static std::vector<double> _nwEta0;   // the etas innerOpt1 would have started from
+static std::vector<double> _nwEta0;   // the incoming etas (restored for the full inner)
+static std::vector<double> _nwStart;  // the starts innerOpt1 picked, where the warm Newton began
+static std::atomic<int> _nwWorse{0};  // warm Newton results rejected: objective above the start's
+// an inner objective (likInner0, minimized) that did not get worse, to the solve's noise
+static inline bool etaNotWorse(double l0, double l1) {
+  return l1 <= l0 + 1e-7 * (1.0 + std::fabs(l0));
+}
 // A subject the warm Newton converged: its objective at eta-hat (as innerEval), with
-// innerOpt1's bookkeeping; a failed evaluation falls back to the full inner solve.
+// innerOpt1's bookkeeping.  A failed evaluation, or an objective above the one at the Newton's
+// start (another, higher mode), falls back to the full inner solve.
 static inline void innerNewtonEval(int id) {
   focei_ind *fInd = &(inds_focei[id]);
   fInd->parWarnBadHess = 0;
@@ -7746,8 +7753,11 @@ static inline void innerNewtonEval(int id) {
     if (fInd->etahr != NULL) std::fill_n(&fInd->etahr[0], op_focei.neta, 0.0);
     if (fInd->etahh != NULL) std::fill_n(&fInd->etahh[0], op_focei.neta, 0.0);
   }
+  const double f0 = likInner0(&_nwStart[(size_t)id * op_focei.neta], id);
   double f = likInner0(fInd->eta, id);
-  if (ISNAN(f) || ISNAN(LikInner2(fInd->eta, 0, id))) {
+  const bool worse = !ISNAN(f) && !ISNAN(f0) && !etaNotWorse(f0, f);
+  if (worse) _nwWorse.fetch_add(1, std::memory_order_relaxed);
+  if (worse || ISNAN(f) || ISNAN(f0) || ISNAN(LikInner2(fInd->eta, 0, id))) {
     _nwDone[(size_t)id] = 0;
     std::copy(&_nwEta0[(size_t)id * op_focei.neta], &_nwEta0[(size_t)id * op_focei.neta] + op_focei.neta,
               &fInd->eta[0]);
@@ -17671,7 +17681,8 @@ void foceiFinalizeTables(Environment e){
         if (_etaPolish == 2) e["nEtaPolishRevert"] = IntegerVector::create(_etaPolishRevert);
         if (_etaPolish != 0) {
           e["nNewtonIter"] = IntegerVector::create(op_focei.nNewtonIter);
-          e["nNewtonWarm"] = IntegerVector::create(op_focei.nNewtonWarm[0], op_focei.nNewtonWarm[1], op_focei.nNewtonWarm[2]);
+          e["nNewtonWarm"] = IntegerVector::create(op_focei.nNewtonWarm[0], op_focei.nNewtonWarm[1],
+                                                   op_focei.nNewtonWarm[2], _nwWorse.load());
           e["nAgqNodesDeferred"] = NumericVector::create((double)_agqDeferN.load());
         }
         e["nNewtonTr"] = IntegerVector::create(op_focei.nNewtonTr);
@@ -19049,6 +19060,8 @@ Environment foceiFitCpp_(Environment e){
     }
   }
   _agqDeferN = 0;
+  _nwWorse = 0;
+  _nwStartOnly = false;
   // no analytic-gradient setup (and so no in-inner eta polish) carried over from another fit
   if (_etaPolish != 0) _gradPooled.clear();
   struct EtaPolishScope {
@@ -22459,13 +22472,13 @@ static void obsFromInd(rx_solving_options_ind *ind, const VaeOuterE &E,
 // (lam2 <= ebeTol), so a tighter foceEbeTol still asks for the confirming solve.
 static const double polishStepRound = 1e-13, polishStepTrust = 1e-7;
 // The warm Newton's basin test for one exact Newton step: H positive definite, decrement
-// lam2 <= 1 and |step|_inf <= 1.
+// lam2 <= 1 and a step of at most one prior SD (step' Omega^-1 step <= 1).
 static inline bool symPd(const arma::mat &H) {
   arma::mat Lc;
   return arma::chol(Lc, arma::mat(0.5 * (H + H.t())));
 }
-static inline bool nwStepOk(const arma::mat &H, double lam2, const arma::vec &step) {
-  return lam2 >= 0.0 && lam2 <= 1.0 && arma::abs(step).max() <= 1.0 && symPd(H);
+static inline bool nwStepOk(const arma::mat &H, double lam2, const arma::vec &step, const arma::mat &Oi) {
+  return lam2 >= 0.0 && lam2 <= 1.0 && arma::dot(step, Oi * step) <= 1.0 && symPd(H);
 }
 
 // FOCE EBE re-solve at the FROZEN residual variance R0 -- the C++ port of
@@ -22727,7 +22740,7 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
   // convTol asks for 1e-9.  No step control can close that gap; only a tighter solve
   // (sigdig >= 4) or a convergence test that respects the achievable precision can.
   // warm (the inner's warm Newton): a subject that needs a backtrack, a step of a non-PD Hf,
-  // a step with |step| > 1 or more than 6 points is not in the Newton basin and is skipped
+  // a step of more than one prior SD or more than 6 points is not in the Newton basin and is skipped
   // (it then runs the full inner)
   const int maxit = warm ? 6 : 100;   // total iterations; backtracks consume them too
   const int maxBack = 8;        // halvings per step, i.e. down to alpha = 1/256
@@ -22973,7 +22986,7 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
         continue;
       }
       const double lam2 = arma::dot(S, step);
-      if (warm && !nwStepOk(Hf, lam2, step)) { skipSub(i); continue; }
+      if (warm && !nwStepOk(Hf, lam2, step, Oi)) { skipSub(i); continue; }
       // polish modes: a Newton step within the stops (polishStepRound / polishStepTrust) ends
       // the subject; a trust-region step is not at a minimum, so it never does
       const double sStep = pol && !modified && lam2 >= 0.0 && lam2 <= convTol ?
@@ -23094,7 +23107,7 @@ enum EtaPolishStep { etaStepDrop = 0, etaStepMore = 1, etaStepDone = 2 };
 // a lag time, another basin): the subject keeps its best eta (etaStepDrop).  etaStepDone: the
 // subject is at its mode (or newton1's one step is taken); etaStepMore: another solve confirms.
 static EtaPolishStep etaPolishStep(int i, const arma::vec &S, const arma::mat &H, bool one,
-                                   bool warm, double polishLam2, double convTol,
+                                   const arma::mat *warmOi, double polishLam2, double convTol,
                                    arma::mat &etaOut, arma::mat &bestEta, double &lam2Out) {
   arma::mat Hs = 0.5 * (H + H.t()), Lc;
   arma::vec step;
@@ -23106,7 +23119,7 @@ static EtaPolishStep etaPolishStep(int i, const arma::vec &S, const arma::mat &H
     return etaStepDone;
   }
   const double lam2 = arma::dot(S, step);
-  if (warm ? !nwStepOk(Hs, lam2, step) : !(lam2 >= 0.0 && lam2 <= polishLam2)) return etaStepDrop;
+  if (warmOi != nullptr ? !nwStepOk(Hs, lam2, step, *warmOi) : !(lam2 >= 0.0 && lam2 <= polishLam2)) return etaStepDrop;
   const double sStep = lam2 <= convTol ? arma::abs(step).max() : R_PosInf;
   if (sStep <= polishStepRound) return etaStepDone;
   lam2Out = lam2;
@@ -23135,14 +23148,14 @@ static bool etaPolishJudge(double sMax, int it, int maxit, double convTol, doubl
 }
 
 // One Newton step for every subject still polishing; conv (warm mode) marks those done
-static void etaPolishStepAll(int nsub, const std::vector<arma::vec> &Sv,
+static void etaPolishStepAll(const arma::mat &Oi, int nsub, const std::vector<arma::vec> &Sv,
                              const std::vector<arma::mat> &Hv, bool one, double polishLam2,
                              double convTol, arma::mat &etaOut, arma::mat &bestEta,
                              std::vector<double> &lastLam2, std::vector<char> &active,
                              std::vector<char> *conv) {
   for (int i = 0; i < nsub; ++i) {
     if (!active[(size_t)i] || Sv[(size_t)i].n_elem == 0) continue;
-    const EtaPolishStep r = etaPolishStep(i, Sv[(size_t)i], Hv[(size_t)i], one, conv != nullptr,
+    const EtaPolishStep r = etaPolishStep(i, Sv[(size_t)i], Hv[(size_t)i], one, conv != nullptr ? &Oi : nullptr,
                                           polishLam2, convTol, etaOut, bestEta, lastLam2[(size_t)i]);
     if (r != etaStepMore) active[(size_t)i] = 0;
     if (r == etaStepDone && conv != nullptr) (*conv)[(size_t)i] = 1;
@@ -23223,7 +23236,7 @@ static void etaModePolish(const FoceiGradPooledSetup &G, const std::vector<doubl
     std::vector<arma::mat> Hv((size_t)nsub);
     if (!etaPolishScoreAll(G, Oi, Es, nsub, neta, isLL, hasCens, hasLimit, it, maxit, convTol,
                            bestS, lastLam2, etaOut, bestEta, active, conv, Sv, Hv)) break;
-    etaPolishStepAll(nsub, Sv, Hv, one, polishLam2, convTol, etaOut, bestEta, lastLam2, active, conv);
+    etaPolishStepAll(Oi, nsub, Sv, Hv, one, polishLam2, convTol, etaOut, bestEta, lastLam2, active, conv);
     if (one) break;
   }
   for (int i = 0; i < nsub; ++i) etaOut.row(i) = bestEta.row(i);
@@ -23380,7 +23393,7 @@ static char innerEtaPolishEvalOne(int id, int neta, bool isFoce, const arma::mat
   for (int j = 0; j < neta; ++j) fInd->eta[j] = etaHat(id, j);
   if (guard) {
     const double l1 = likInner0(fInd->eta, id);
-    if (!(l1 <= l0 + 1e-7 * (1.0 + std::fabs(l0)))) return 2;
+    if (!etaNotWorse(l0, l1)) return 2;
   }
   return innerEval(id) ? 0 : 1;
 }
@@ -23436,9 +23449,13 @@ static void innerEtaNewtonStart(rx_solving_options *op, int nsub, int neta, int 
   _nwDone.assign((size_t)nsub, 0);
   const bool par = (cores > 1) && solveMethodThreadSafe(op);
   if (par) { sortIds(rx, 2); _innerParallel.store(1, std::memory_order_release); }
-  _nwStartOnly = true;
-  nmForEachSubject(rx, nsub, cores, par, [&](int id) { innerOpt1(id, 0); });
-  _nwStartOnly = false;
+  {
+    struct StartOnly {
+      StartOnly() { _nwStartOnly = true; }
+      ~StartOnly() { _nwStartOnly = false; }
+    } startOnly;
+    nmForEachSubject(rx, nsub, cores, par, [&](int id) { innerOpt1(id, 0); });
+  }
   _innerParallel.store(0, std::memory_order_release);
   if (par) sortIds(rx, 0);
 }
@@ -23475,7 +23492,7 @@ static int innerEtaNewtonApply(int nsub, int neta, const std::vector<char> &conv
 // Warm exact Newton: the inner's end game (etaPolish = "newton").  innerOpt1 picks each
 // subject's start (the Eq-48 warm start from the last eta-hat, its reset checks), then exact
 // Newton runs from there (etaModePolish / foceEbeNewton in warm mode: exact H at every point,
-// steps of a PD H with |step| <= 1 that contract |S|).  A converged subject skips n1qn1
+// steps of a PD H within one prior SD that contract |S|).  A converged subject skips n1qn1
 // (innerNewtonEval); any other runs the full inner from the same start, and then the polish.
 static void innerEtaNewtonWarm() {
   _nwE0Ok = false;
@@ -23491,6 +23508,9 @@ static void innerEtaNewtonWarm() {
   arma::mat eta0((unsigned int)nsub, (unsigned int)neta), etaHat;
   for (int i = 0; i < nsub; ++i)
     for (int j = 0; j < neta; ++j) eta0(i, j) = inds_focei[i].eta[j];
+  _nwStart.resize((size_t)nsub * neta);
+  for (int i = 0; i < nsub; ++i)
+    std::copy(&inds_focei[i].eta[0], &inds_focei[i].eta[0] + neta, &_nwStart[(size_t)i * neta]);
   std::vector<char> conv((size_t)nsub, 0);
   int nTry = 0;
   for (char c : _nwDone) nTry += c;

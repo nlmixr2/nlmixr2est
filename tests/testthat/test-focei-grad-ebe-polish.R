@@ -184,7 +184,7 @@ nmTest({
       f0 <- suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, dat, .case$est, ctl0)))
       # subjects whose n1qn1 the warm Newton replaced
       expect_gt(f0$env$nNewtonWarm[2], 0)
-      expect_equal(length(f0$env$nNewtonWarm), 3L)
+      expect_equal(length(f0$env$nNewtonWarm), 4L)
       tight <- list(
         maxOuterIterations = 0L,
         innerOpt = "trust",
