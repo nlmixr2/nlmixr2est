@@ -204,6 +204,11 @@
   parameters were inflated, e.g. a proportional error of 1.0 instead of 0.1): the exact-Newton model of
   `nonMuThetaOpt = "newton"` put its sensitivity states ahead of the `linCmt()` compartments, so the dose went
   to a sensitivity state.  That model now solves the linear part as ODEs, numbered as in the saem model.
+- A fast (`fast = TRUE`) gradient-only `outerOpt = "nlminb"` fit that stops on
+  relative convergence is re-entered at a 1000 times tighter `rel.tol`; when that
+  lowers the objective by more than `rel.tol`, the fit keeps the lower result and
+  `$runInfo` says so.  It used to stop 6.7 OFV short of the minimum without a
+  warning on the #1114 model (#2099).
 - FOCEI/FOCE with a log-scale DV transform (`lnorm()`, `boxCox()`): an observation whose
   prediction is 0 (e.g. a sample at the dose time) gave a 0/0 eta sensitivity, which left
   every eta at 0.  The floored prediction is now constant in eta, so the inner problem finds
