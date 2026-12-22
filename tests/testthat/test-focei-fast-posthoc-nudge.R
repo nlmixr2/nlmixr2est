@@ -97,6 +97,7 @@ nmTest({
           calcTables = FALSE,
           maxOuterIterations = 0L,
           etaMat = .etaMat,
+          rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12),
           ...
         )
       )))
@@ -105,8 +106,9 @@ nmTest({
     # (the default for fast = TRUE with etaPolish = "none") does not, so compare the plain one
     withr::local_options(nlmixr2est.objLagrangian = FALSE)
     .plain <- .fit()
-    # sensPrune = FALSE keeps the state layout of the plain fit: a pruned layout integrates fewer states, so the
-    # solver takes other steps and the two fits agree only to the solver tolerance (1e-6 here)
+    # at the default solver tolerance the two routes stop at different etas: the pruned layout takes other
+    # solver steps, so the tight 1e-12 tolerance is what makes them agree; sensPrune = FALSE keeps the state
+    # layout of the plain fit
     .fast <- .fit(fast = TRUE, etaPolish = "none", sensPrune = FALSE) # the polish moves fast etas to the mode
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
     expect_equal(.fast$objf, .plain$objf, tolerance = 1e-8)
