@@ -215,6 +215,14 @@
 
 ## Bug fixes
 
+- `adjointGrad = TRUE`, the sweep Hessian and the Laplace adjoint read classic `EVID`
+  flags 11, 12 and 13 (`SS = 3`) as the steady-state doses they are.  Before, an eta in
+  `alag()` of a lagged `SS = 3` infusion written that way gave a silently wrong adjoint
+  gradient.  The adjoint also counts an `SS = 3` constant infusion (`AMT = 0`) as a dose.
+- The outer Hessian sweep declines lagged steady-state doses written with an `SS` column, as it
+  already did their classic `EVID` form.  rxode2's pair rows ignore the lag in the steady-state
+  period (nlmixr2/rxode2#2224), so with a constant `alag()` the Hessian was wrong by up to 28%.
+  The fit keeps the other exact Hessian.
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
