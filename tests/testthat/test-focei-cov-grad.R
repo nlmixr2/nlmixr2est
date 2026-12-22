@@ -212,6 +212,13 @@ nmTest({
     expect_true(isTRUE(.re$env$covRGrad))
     # the record of the modes goes with a stored R too
     expect_identical(.re$env$covRGradModes, "predicted")
+    # a recompute installed on the fit brings its own record, and clears it for the stencil
+    suppressMessages(nlme::getVarCov(.on, force = TRUE, covGrad = FALSE))
+    expect_null(.on$env$covRGrad)
+    expect_null(.on$env$covRGradModes)
+    suppressMessages(nlme::getVarCov(.on, force = TRUE, covGrad = TRUE))
+    expect_true(isTRUE(.on$env$covRGrad))
+    expect_identical(.on$env$covRGradModes, "predicted")
   })
 
   test_that("covGrad: a prior and a penalty fall back to the stencil", {
