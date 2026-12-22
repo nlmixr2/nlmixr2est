@@ -321,13 +321,17 @@ nlmixr2Est0 <- function(env, ...) {
   .ui <- rxode2::rxUiDecompress(get("ui", env))
   assign("ui", .ui, envir = env)
   # likelihood penalties are on for this (outermost) estimation only
-  .penOuter <- .likPenaltyActivate(env)
-  if (.penOuter) {
+  if (.likPenaltyActivate(env)) {
     on.exit(.likPenaltyDeactivate(), add = TRUE)
   } else if (isTRUE(nlmixr2global$likPenaltyActive)) {
     .omMap <- .likPenaltyOmegaMapNest(env)
     on.exit(.likPenaltyOmegaMapSet(.omMap), add = TRUE)
   }
+  # a fit a method runs for its objective is nested; one run after the
+  # estimation (.agqRefine(), .odeSettleCheck()) stands on its own
+  .penNested <- isTRUE(nlmixr2global$likPenaltyInMethod)
+  nlmixr2global$likPenaltyInMethod <- TRUE
+  on.exit(nlmixr2global$likPenaltyInMethod <- .penNested, add = TRUE)
   if (!exists("missingTable", envir = env)) {
     assign("missingTable", FALSE, envir = env)
   }
@@ -453,8 +457,9 @@ nlmixr2Est0 <- function(env, ...) {
   }
   .nlmixrEstUpdatesOrigModel(.ret, env)
   .likPenaltyStoreSpecs(.ret, env)
-  # a nested fit's objective keeps every penalty; the outermost fit reports them
-  .penWarn <- if (.penOuter) .collectWarn(.likPenaltyFinalize(.ret), lst = TRUE)[[2]]
+  nlmixr2global$likPenaltyInMethod <- .penNested
+  # a nested fit's objective keeps every penalty; the fit it serves reports them
+  .penWarn <- if (!.penNested) .collectWarn(.likPenaltyFinalize(.ret), lst = TRUE)[[2]]
   if (length(.penWarn) > 0L && inherits(.ret, "nlmixr2FitCore")) {
     .warnings <- c(.warnings, .penWarn)
     .nlmixr2EstSetRunInfo(.ret, .warnings)
