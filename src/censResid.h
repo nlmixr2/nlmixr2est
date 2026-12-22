@@ -34,6 +34,24 @@ bool censTruncatedMvnReturnInterestingLimits(arma::vec& dv, arma::vec& dvt,
                                              arma::uvec &normRelated, arma::uvec &normIdx,
                                              arma::uvec &nonNormIdx, int seed);
 
+// The rows' CENS or EVID; 0 for every row when the data has none
+static inline arma::Col<int> residRowCodes(SEXP in, int ncalc) {
+  if (Rf_isNull(in)) return arma::Col<int>(ncalc, arma::fill::zeros);
+  return Rcpp::as<arma::Col<int>>(in);
+}
+
+// tableControl()'s doSim and censMethod from a residual calculation's options
+static inline bool residOptDoSim(Rcpp::List &opt) {
+  if (!opt.containsElementNamed("doSim")) return true;
+  Rcpp::RObject tmp = opt["doSim"];
+  return TYPEOF(tmp) == LGLSXP ? Rcpp::as<bool>(tmp) : true;
+}
+static inline int residOptCensMethod(Rcpp::List &opt) {
+  if (!opt.containsElementNamed("censMethod")) return CENS_TNORM;
+  Rcpp::RObject tmp = opt["censMethod"];
+  return TYPEOF(tmp) == INTSXP ? Rcpp::as<int>(tmp) : CENS_TNORM;
+}
+
 // tableControl(seed=) from a residual calculation's options
 static inline int censResidSeed(Rcpp::List &opt) {
   if (opt.containsElementNamed("seed")) {
