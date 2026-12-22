@@ -7785,7 +7785,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (.likPenaltyPriorActive()) {
     .priorMethod <- "none"
   }
-  .control["priorSpec"] <- list(.nlmixr2BuildPriorSpec(.ui, method = .priorMethod))
+  # (an output pass runs on a fresh env; its caller recorded the model as written)
+  .written <- if (inherits(env, "output")) nlmixr2global$nlmixr2EstEnv else env
+  .control["priorSpec"] <- list(.nlmixr2BuildPriorSpec(.ui, method = .priorMethod, fit = .written))
   if (!is.null(.control$priorSpec)) {
     # FOCEi's shared C++ kernel evaluates a prior on a population parameter
     # AND on an omega element (any of the "general"/"nwpri"/"tnpri"

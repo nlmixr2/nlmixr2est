@@ -208,6 +208,10 @@
 
 ## Bug fixes
 
+- A covariance computed after the fit (`setCov()`, the recompute of a mu-referenced fit) and an
+  objective added later (`setOfv()`, `addCwres()`) took the final omega estimates as the scale of an
+  `invWishart()` prior instead of the values in `ini()`, giving wrong standard errors and objectives.
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong

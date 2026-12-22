@@ -92,7 +92,8 @@
           est = est,
           control = control,
           likPenalty = .likPenaltyRefitSpecs(fit)
-        )
+        ),
+        fit
       )
     )),
     silent = TRUE

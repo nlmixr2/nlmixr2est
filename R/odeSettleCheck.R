@@ -58,7 +58,8 @@
   .newFit <- tryCatch(
     suppressMessages(suppressWarnings(
       .nlmixr2PriorGateBypass(
-        nlmixr2(fit, nlme::getData(fit), "focei", control = .ctl)
+        nlmixr2(fit, nlme::getData(fit), "focei", control = .ctl),
+        fit
       )
     )),
     error = function(e) NULL

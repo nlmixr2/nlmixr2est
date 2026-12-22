@@ -220,9 +220,10 @@ nlmixr2ObjGrad <- function(
       # the nested re-fit resets mu-referencing global state (.muRefTrans$cur); restore it
       .savedMuRef <- .muRefTrans$cur
       on.exit(.muRefTrans$cur <- .savedMuRef, add = TRUE)
-      .f2 <- suppressMessages(suppressWarnings(
-        nlmixr2(ui, data = getData(fit), est = .est, control = .control)
-      ))
+      .f2 <- suppressMessages(suppressWarnings(.nlmixr2PriorAsWritten(
+        nlmixr2(ui, data = getData(fit), est = .est, control = .control),
+        fit
+      )))
       .src <- tryCatch(.f2$env, error = function(.) NULL)
       if (is.null(.src)) {
         return(NULL)
