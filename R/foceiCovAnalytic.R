@@ -3421,7 +3421,7 @@
           },
           if (!is.null(.lapCols)) list(lap = .lapCols),
           if (!is.null(.lch)) {
-            list(lch = .lch$cols)
+            list(thirdLc = .lch$cols)
           },
           if (!is.null(.lcs)) {
             list(lc = c(.lcs$cols, list(used = .lcs$used, nEta = .lcs$nEta, ncmt = .lcs$ncmt, oral = .lcs$oral)))

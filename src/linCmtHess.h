@@ -172,7 +172,8 @@ static int lhCbRun(rx_solving_options_ind *ind, int cSub, const LhCtx &X) {
   w += be.cols(0, ne - 1).each_col() % S.r.col(0);
   const int len = 1 + m + m * (m + 1) / 2 + m * (m + 1) * (m + 2) / 6;
   std::vector<double> out((size_t)len * ne);
-  lcThirdArgs a = {G.lhNcmt, G.lhOral, 1, th.data(), m, lane.data(), E.nobs, obsRow.data(), ne, w.memptr(), out.data(), 0};
+  lcThirdArgs a = {G.lhNcmt, G.lhOral, 1, th.data(), m, lane.data(), E.nobs, obsRow.data(), ne, w.memptr(),
+                   out.data(), 0};
   if (!lcThirdFn(ind, &a)) return 0;
   arma::mat &T = X.corr[(size_t)cSub];
   T.zeros(G.nd + G.nsg, G.nd + G.nsg);

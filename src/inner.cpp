@@ -9802,8 +9802,8 @@ static void colsFromList(List cols, OuterCols &C) {
   }
   if (C.hasT) C.tr = _ivFrom(cols["trans"]);
   if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
-  if (cols.containsElementNamed("lch")) {
-    List l = as<List>(cols["lch"]);
+  if (cols.containsElementNamed("thirdLc")) {
+    List l = as<List>(cols["thirdLc"]);
     C.lhSlot = _ivFrom(l["slot"]); C.lhD = _ivFrom(l["d"]); C.lhR = _ivFrom(l["r"]); C.lhAt = _ivFrom(l["at"]);
     C.lhUsed = _ivFrom(l["used"]); C.lhNcmt = as<int>(l["ncmt"]); C.lhOral = as<int>(l["oral"]);
   }

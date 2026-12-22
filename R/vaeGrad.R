@@ -133,12 +133,12 @@
     )
   }
   # the linCmt() outer Hessian's columns
-  if (!is.null(.cm$lch)) {
-    .lch <- lapply(.cm$lch[c("slot", "d", "r")], .ix)
+  if (!is.null(.cm$thirdLc)) {
+    .lch <- lapply(.cm$thirdLc[c("slot", "d", "r")], .ix)
     if (any(vapply(.lch, is.null, logical(1)))) {
       return(NULL)
     }
-    .o$lch <- c(.lch, .cm$lch[c("at", "used", "ncmt", "oral")])
+    .o$thirdLc <- c(.lch, .cm$thirdLc[c("at", "used", "ncmt", "oral")])
   }
   .o$cs <- .ix(.cm$cs)
   if (length(.cm$cs) && is.null(.o$cs)) {
