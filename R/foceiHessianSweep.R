@@ -36,7 +36,7 @@
     "the data could not be read"
   } else if (isTRUE(.f$ss)) {
     if (isTRUE(.f$evPairs)) {
-      "lagged steady-state doses in classic EVID form are not covered"
+      "lagged steady-state doses are not covered"
     } else {
       "steady-state doses are not covered"
     }
@@ -371,9 +371,10 @@
 #'
 #' `evBad`: records the sweep does not transpose; `ss`: steady-state doses it does not cover.  With an
 #' rxode2 whose pair rows cross event records (`evPairs`, nlmixr2/rxode2#2180) these are compartment-off
-#' and EVID 7 records (and lagged steady-state doses in classic EVID form); EVID 2, missing-DV, MDV = 1,
-#' replace and multiply records and steady-state doses (ss = 1 and ss = 2) are covered.  With an older
-#' rxode2 all of them are refused.
+#' and EVID 7 records, and lagged steady-state doses (`.foceiLaggedSsDose()`: rxode2's pair rows ignore the
+#' lag in the steady-state period, unless it reports `sweepLagSs`); EVID 2, missing-DV, MDV = 1, replace and
+#' multiply records and the other steady-state doses (ss = 1 and ss = 2) are covered.  With an older rxode2
+#' all of them are refused.
 #' @param ui model UI
 #' @param data the fit's data
 #' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, multCmt, anySs2), or NULL when the data cannot be read
@@ -403,8 +404,7 @@
   .rm <- any(.evid %in% c(5, 6)) || any(.whI %in% c(4, 5))
   .evPairs <- .foceiHessianSweepEvents()
   if (.evPairs && .ss) {
-    # (the classic EVIDs of a lagged steady-state dose: not looked at)
-    .ss <- any(.wh0 %in% c(9, 19))
+    .ss <- !.foceiAdjointDoseCaps()[["sweepLagSs"]] && .foceiLaggedSsDose(.rd, ui)
   }
   list(
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,

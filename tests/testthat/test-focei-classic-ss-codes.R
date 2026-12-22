@@ -39,6 +39,66 @@ nmTest({
     )
   })
 
+  test_that("a lagged steady-state dose is the same to the sweep with an SS column and as classic records", {
+    .ui <- rxode2::rxode2(function() {
+      ini({
+        tka <- 0.3
+        add.sd <- 0.5
+      })
+      model({
+        ka <- exp(tka)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - 0.1 * center
+        alag(depot) <- 0.5
+        cp <- center
+        cp ~ add(add.sd)
+      })
+    })
+    .lagged <- function(ss = 1, cmt = "depot", amt = 100, rate = 0, ui = .ui) {
+      .d <- data.frame(
+        ID = 1,
+        TIME = c(0, 1),
+        EVID = c(1, 0),
+        AMT = c(amt, 0),
+        RATE = c(rate, 0),
+        II = c(12, 0),
+        SS = c(ss, 0),
+        CMT = cmt,
+        DV = c(NA, 1)
+      )
+      .foceiLaggedSsDose(.foceiEventFrame(.d), ui)
+    }
+    for (.ss in 1:3) {
+      expect_true(.lagged(.ss))
+      expect_true(.lagged(.ss, cmt = 1))
+      expect_true(.lagged(.ss, rate = 25))
+    }
+    # not lagged: no steady state, another compartment, a constant infusion (the lag does not move it)
+    expect_false(.lagged(0))
+    expect_false(.lagged(cmt = "center"))
+    expect_false(.lagged(cmt = 2))
+    expect_false(.lagged(amt = 0, rate = 5))
+    # without a model only the classic records say it
+    expect_false(.lagged(ui = NULL))
+    for (.evid in c(109, 119, 112, 10109, 10112)) {
+      expect_true(.foceiLaggedSsDose(data.frame(EVID = .evid, AMT = 100), NULL), info = .evid)
+    }
+    expect_false(.foceiLaggedSsDose(data.frame(EVID = c(101, 110, 111, 10140), AMT = 100), .ui))
+  })
+
+  test_that("the sweep facts decline a lagged steady-state dose unless rxode2 reports its pair rows fixed", {
+    skip_if_not(.foceiHessianSweepEvents(), "this rxode2 has no pair rows across event records")
+    .d <- data.frame(ID = 1, TIME = c(0, 1), EVID = c(109, 0), AMT = c(100, 0), II = c(12, 0), CMT = 1, DV = c(NA, 1))
+    .ss <- function(cap) {
+      withr::with_options(
+        list(nlmixr2est.adjointDoseCaps = c(sweepLagSs = cap)),
+        .foceiHessianSweepFacts(NULL, .d)$ss
+      )
+    }
+    expect_true(.ss(FALSE))
+    expect_false(.ss(TRUE))
+  })
+
   test_that("adjointGrad declines an eta in f() or alag() of a classic SS = 3 infusion", {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
