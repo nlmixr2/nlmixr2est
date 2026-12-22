@@ -2751,6 +2751,8 @@
               .m <- .covMap[[.cd]]
               .sc <- if (!is.null(.m$scaleSE)) .m$scaleSE else symengine::S(.m$scale)
               for (.nd in .sp$nodes) {
+                # the map is proven where nothing is frozen
+                .nd <- .foceiLlMaskOff(.nd, .mask$nodes)
                 .dd <- symengine::expand(.Dn(.nd, .cd) - .sc * .Dn(.nd, .m$etaDir))
                 if (!.rxFoceiCarryIsZero(.dd)) {
                   .sp <- NULL
