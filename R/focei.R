@@ -5424,8 +5424,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## text; it depends on the control, on whether the loaded rxode2 has the
   ## carry sentinels and on how many carry columns it has (the pairs past
   ## them keep the standard gradient), so all three key the cache, as do
-  ## whether rxode2lincmt takes the eta-carry stride sentinel and how many
-  ## directions that carry takes.
+  ## whether rxode2lincmt takes the eta-carry stride sentinel, how many
+  ## directions that carry takes and whether it reads a steady state's own part
+  ## (which1 = -15, a line of the model text).  Steady-state data without a
+  ## direction carry for it has no outer model.
   ## covsInterpolation gates the substitution ("linear" skips it), so it must
   ## key the cache too, else a locf build would be reused for a linear fit
   .linCmtCarry <- paste0(
@@ -5438,6 +5440,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .foceiEcStrideCapable(),
     ",",
     .foceiEcDirMax(),
+    ",",
+    .rxFoceiLinCmtCarrySsPartCapable(),
+    ",",
+    isTRUE(rxode2::rxGetControl(.ui, "foceiLinCmtSsNoGrad", FALSE)),
     ",",
     paste(rxode2::rxGetControl(.ui, "rxControl", NULL)$covsInterpolation, collapse = ",")
   )
@@ -5482,7 +5488,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 26: an mtime() declared after its use is hoisted above it, so the switch moves with it (#2290).
   ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
-  .cacheFormat <- 28L
+  ## Version 33 (29-32: other open pull requests): the linCmt() carry reads a steady state's own part.
+  .cacheFormat <- 33L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -8115,7 +8122,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .why <- if (.bad) {
       "evid=2 rows"
     } else if (.ssBad) {
-      "steady-state rows (needs a newer rxode2 or rxode2lincmt)"
+      "steady-state rows need a newer rxode2 or rxode2lincmt, so the objective is approximate"
     }
     if (is.null(.why)) {
       # a jump (f()/alag()) channel needs every dose in the modified
@@ -8126,7 +8133,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       if (is.null(.oral0)) {
         .oral0 <- .rxFoceiLinCmtCarryShape(ui$foceiEtaS)$oral0
       }
-      .why <- .rxFoceiCarryJumpDataProblem(.pairs, .rd, .oral0)
+      .why <- .rxFoceiCarryJumpDataProblem(.pairs, .rd, .oral0, rxode2::rxGetControl(ui, "foceiConstCovs", NULL))
     }
     if (!is.null(.why)) {
       rxode2::rxAssignControlValue(ui, "linCmtSensCarry", "none")

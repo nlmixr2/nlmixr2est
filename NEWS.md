@@ -214,9 +214,11 @@
   - Records coded with an `SS` column switched the sensitivity carry off, so the objective was
     only approximate.  It now equals the ODE model's (for example 77.65 is corrected to 76.80),
     so such fits give different results than before.
-  - The analytic outer gradient needs an rxode2lincmt whose direction carry follows steady-state
-    records (nlmixr2/rxode2lincmt#42); with an older one the fit says so and uses the
-    finite-difference gradient.
+  - This needs an rxode2lincmt with nlmixr2/rxode2lincmt#67, and for `ss = 2` an rxode2 with
+    nlmixr2/rxode2#2923.  With an older one the carry is off for such data, classic event ids
+    included, and the fit says that its objective is approximate.
+  - An estimated `alag()` with `ss = 2` doses and a time-varying covariate is not followed: the fit
+    says that the carry is off.
 
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its

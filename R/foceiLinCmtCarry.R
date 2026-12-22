@@ -46,7 +46,7 @@
 # -5 advance restarts there, and the part of J_i the steady state brought
 # (which1=-15) takes the row's own g_i instead of the interval's.  The
 # objective equals the ODE model's.  The outer gradient through the direction
-# carry needs rxode2lincmt#42 (.rxFoceiLinCmtCarrySsCapable()); without it
+# carry needs rxode2lincmt#67 (.rxFoceiLinCmtCarrySsCapable()); without it
 # that gradient is declined.
 #
 # Known limitations (documented, all bias to the status quo):

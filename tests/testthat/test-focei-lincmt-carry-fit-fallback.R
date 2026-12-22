@@ -180,6 +180,111 @@ test_that("a steady state after other records, weight on CL and V: ODE objective
   }
 })
 
+test_that("a steady state as the first record, weight changing at the next: ODE objective", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  mod <- function(lin) {
+    eval(parse(
+      text = paste(
+        "function() {",
+        "  ini({ tcl <- -0.1; tv <- 2.3; wcl <- 0.75; wv <- 0.9; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.7 })",
+        "  model({",
+        "    cl <- exp(tcl + eta.cl + wcl * log(wt / 70))",
+        "    v <- exp(tv + eta.v + wv * log(wt / 70))",
+        if (lin) "    cp <- linCmt()" else "    d/dt(central) <- -cl / v * central\n    cp <- central / v",
+        "    cp ~ add(add.sd)",
+        "  })",
+        "}",
+        sep = "\n"
+      )
+    ))
+  }
+  tobs <- c(1, 3, 5, 7.3, 9, 13, 16, 24)
+  # weight up after the dose record, and one that is back at the last records:
+  # under midpoint the intervals around the later steady state have one mean
+  dat <- function(second) {
+    do.call(
+      rbind,
+      lapply(1:4, function(i) {
+        x <- data.frame(
+          id = i,
+          time = c(0, tobs),
+          evid = c(1, 0 * tobs),
+          amt = c(100, 0 * tobs),
+          ii = c(12, 0 * tobs),
+          ss = c(1, 0 * tobs),
+          dv = c(0, 12 * exp(-0.09 * tobs) * (1 + 0.05 * i))
+        )
+        x$wt <- (60 + 3 * i) * ifelse(x$time > 0, 1.25, 1)
+        if (second) {
+          x$wt <- 60 + 3 * i
+          y <- x[1, ]
+          y$time <- 4
+          y$wt <- 1.5 * y$wt
+          x <- rbind(x, y)
+        }
+        x[order(x$time), ]
+      })
+    )
+  }
+  fit <- function(lin, d, interp) {
+    suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
+      mod(lin),
+      d,
+      est = "focei",
+      control = nlmixr2est::foceiControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = TRUE,
+        outerOpt = "nlminb",
+        sigdig = 8,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 500L,
+        rxControl = rxode2::rxControl(
+          atol = 1e-12,
+          rtol = 1e-12,
+          ssAtol = 1e-12,
+          ssRtol = 1e-12,
+          covsInterpolation = interp
+        )
+      )
+    )))
+  }
+  for (second in c(FALSE, TRUE)) {
+    d <- dat(second)
+    for (interp in c("locf", "nocb", "midpoint")) {
+      f <- fit(TRUE, d, interp)
+      if (!.rxFoceiLinCmtCarrySsPartCapable()) {
+        expect_identical(f$foceiControl$linCmtSensCarry, "none")
+        expect_true(any(grepl("objective is approximate", unlist(f$runInfo))))
+        next
+      }
+      expect_equal(f$objective, fit(FALSE, d, interp)$objective, tolerance = 1e-7, label = paste(interp, second))
+    }
+    expect_error(fit(TRUE, d, "linear"), "linear")
+  }
+})
+
+test_that("alag() with an added steady state and a changing covariate is declined", {
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  p <- .foceiLinCmtCarryPairs(.carryUiJump())
+  d <- data.frame(id = 1, time = c(0, 4, 8), evid = c(1, 1, 0), amt = c(60, 100, 0), cmt = 1)
+  d$ii <- c(0, 12, 0)
+  d$ss <- c(0, 2, 0)
+  why <- "ss=2 doses with alag() and a time-varying covariate"
+  expect_identical(.rxFoceiCarryJumpDataProblem(p, d, 1L), why)
+  # constant within every subject: the lag's two terms cancel
+  expect_null(.rxFoceiCarryJumpDataProblem(p, d, 1L, "wt"))
+  # the classic event id of the same dose
+  cls <- d[, names(d) != "ss"]
+  cls$evid <- c(101, 120, 0)
+  expect_identical(.rxFoceiCarryJumpDataProblem(p, cls, 1L), why)
+  # a replacing steady state is followed, and so is ss = 2 without a lag
+  expect_null(.rxFoceiCarryJumpDataProblem(p, transform(d, ss = c(0, 1, 0)), 1L))
+  expect_null(.rxFoceiCarryJumpDataProblem(p[is.na(p$lagD), ], d, 1L))
+})
+
 test_that("evid=2 rows fall back to the standard gradient with a runInfo note", {
   skip_on_cran()
   skip_if_not(.rxFoceiLinCmtCarryCapable())

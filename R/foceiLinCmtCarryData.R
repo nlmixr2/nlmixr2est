@@ -196,12 +196,21 @@
 
 #' Fit-time data check for jump pairs: every dose must enter the modified
 #' compartment, and a lag pair or a covariate-driven F pair needs a
-#' bolus-only regimen.  Returns NULL when fine, else a short reason.
+#' bolus-only regimen.  A lag pair also needs linCmt() parameters that stay
+#' constant when a steady state is added (ss = 2): that record moves the
+#' amounts but not with the lag, and the two terms the jump adds for it only
+#' cancel without a parameter change.  Returns NULL when fine, else a short
+#' reason.
+#' @param constCovs covariates constant within every subject of the data
 #' @noRd
-.rxFoceiCarryJumpDataProblem <- function(pairs, data, oral0) {
+.rxFoceiCarryJumpDataProblem <- function(pairs, data, oral0, constCovs = NULL) {
   .jump <- pairs[!is.na(pairs$fD) | !is.na(pairs$lagD), , drop = FALSE]
   if (nrow(.jump) == 0L) {
     return(NULL)
+  }
+  .lagCovs <- unlist(strsplit(.jump$covs[!is.na(.jump$lagD)], ",", fixed = TRUE))
+  if (length(setdiff(.lagCovs, constCovs)) > 0L && .rxFoceiLinCmtHasSs2(data)) {
+    return("ss=2 doses with alag() and a time-varying covariate")
   }
   .dose <- .rxFoceiCarryDoseRows(data)
   if (is.null(.dose)) {

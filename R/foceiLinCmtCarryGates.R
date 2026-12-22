@@ -13,7 +13,7 @@
 }
 
 #' Does the loaded rxode2lincmt's direction carry (which1 = -30 .. -34) follow
-#' steady-state records (nlmixr2/rxode2lincmt#42)?  Detected by the
+#' steady-state records (nlmixr2/rxode2lincmt#67)?  Detected by the
 #' steady-state argument its test driver gained with it.
 #' @noRd
 .rxFoceiLinCmtCarrySsCapable <- function() {
