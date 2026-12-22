@@ -94,6 +94,10 @@
   .f$states <- tryCatch(rxode2::rxModelVars(ui)$state, error = function(e) character(0))
   .f$doseCmt <- .foceiAdjointDoseKindsByCmt(data, .f$states)
   .f$nEndpoints <- tryCatch(nrow(ui$predDf), error = function(e) NA_integer_)
+  # M2/M4 bounds (a finite LIMIT on an observation, whatever its CENS), which an estimated lambda also moves
+  .f$limit <- !is.null(.rd) &&
+    "LIMIT" %in% names(.rd) &&
+    any(is.finite(suppressWarnings(as.numeric(.rd[["LIMIT"]]))) & .foceiAdjointObsRows(.rd))
   # replace / multiply records set a state, not its tangents (rx_as_*, base states of the adjoint model): declined
   # even where rxode2's pair rows cross them for the sweep
   if (!is.null(.rd) && "EVID" %in% names(.rd)) {
@@ -354,6 +358,34 @@
   any(grepl(.re, .txt))
 }
 
+#' The observation records of the data (no EVID column: every record with a DV)
+#' @param rd data frame with upper-case names
+#' @return logical, one per record
+#' @noRd
+.foceiAdjointObsRows <- function(rd) {
+  if ("EVID" %in% names(rd)) {
+    return(suppressWarnings(as.numeric(rd[["EVID"]])) %in% 0)
+  }
+  rep(TRUE, nrow(rd))
+}
+
+#' Why an estimated boxCox/yeoJohnson lambda keeps the forward gradient
+#'
+#' The adjoint route carries each estimated lambda's derivative of the transformed DV on its own endpoint's rows,
+#' without M2/M4 bounds (`LIMIT`).
+#' @param x the control stage's input (`dir`, `facts`)
+#' @return character(1) or `NULL`
+#' @noRd
+.foceiAdjointLambdaWhy <- function(x) {
+  if (length(x$dir$lamNames) == 0L || is.null(x$facts)) {
+    return(NULL)
+  }
+  if (isTRUE(x$facts$limit)) {
+    return("an estimated lambda with LIMIT (M2/M4) data is not covered")
+  }
+  NULL
+}
+
 #' The decline table: every reason `adjointGrad = TRUE` keeps the forward gradient
 #'
 #' One list of named checks, each `function(x)` returning the reason or `NULL`.  `control` is evaluated
@@ -394,7 +426,7 @@
       }
     },
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
-    lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
+    lambda = function(x) .foceiAdjointLambdaWhy(x),
     ss2 = function(x) {
       if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
     },
@@ -620,7 +652,52 @@
   if (!is.null(.r$why)) {
     return(paste0(.r$why, " (an eta in a bioavailability or lag)"))
   }
-  .r
+  .foceiAdjointTangentConst(.r, dose, .kind, facts$dose)
+}
+
+#' Give each tangent copy the constant lag and duration of the dose it differentiates
+#'
+#' `.rxAdjointDoseTangents()` writes a copy's `alag()` and `dur()` only when the modifier is a symbolic
+#' expression, so a constant one left the copy dosed at the wrong time or over the wrong window (a silently
+#' wrong gradient).  The infusion forms rxode2 itself declines for a symbolic modifier are declined here too.
+#' @param jump `.rxAdjointDoseTangents()` result
+#' @param dose dosing-modifier lines
+#' @param kind `"bolus"` or `"infusion"`
+#' @param kinds `.foceiAdjointDoseKinds()` of the data
+#' @return `jump` with the missing lines, or the reason this model is not covered
+#' @noRd
+.foceiAdjointTangentConst <- function(jump, dose, kind, kinds) {
+  .sp <- regmatches(jump$lines[1L], regexec("^\\s*split[A-Za-z]+\\(([^)]*)\\)", jump$lines[1L]))[[1]]
+  if (length(.sp) < 2L) {
+    return(jump)
+  }
+  .args <- trimws(strsplit(.sp[2L], ",", fixed = TRUE)[[1]])
+  .re <- function(.fn, .s) {
+    paste0("^\\s*", .fn, "\\(\\s*", gsub("([.\\\\|()^$*+?{}\\[\\]])", "\\\\\\1", .s, perl = TRUE), "\\s*\\)\\s*=")
+  }
+  .rhs <- function(.fn) sub("^[^=]*=\\s*", "", grep(.re(.fn, .args[1L]), dose, value = TRUE))
+  .tg <- .args[-(1:2)]
+  .lacks <- function(.fn) .tg[!vapply(.tg, function(.t) any(grepl(.re(.fn, .t), jump$lines)), logical(1))]
+  .lag <- .rhs("(alag|lag)")
+  .dur <- .rhs("dur")
+  .add <- character(0)
+  .mLag <- if (length(.lag)) .lacks("alag") else character(0)
+  if (length(.mLag)) {
+    # (only a modeled-duration infusion carries the copy's window; checked against the forward gradient)
+    if (kind != "bolus" && (!length(.dur) || !isFALSE(kinds$infFixed) || !isFALSE(kinds$infDur))) {
+      return("an eta in the bioavailability of a lagged infusion without a modeled duration is not covered")
+    }
+    .add <- c(.add, sprintf("alag(%s)=%s", .mLag, .lag[1L]))
+  }
+  .mDur <- if (kind != "bolus" && length(.dur)) .lacks("dur") else character(0)
+  if (length(.mDur)) {
+    if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .lag))) {
+      return("an eta in the lag of an infusion with a modeled duration is not covered")
+    }
+    .add <- c(.add, sprintf("dur(%s)=%s", .mDur, .dur[1L]))
+  }
+  jump$lines <- c(jump$lines, .add)
+  jump
 }
 
 #' Write each fixed `mtime()` variable as its value in the text the adjoint expands
