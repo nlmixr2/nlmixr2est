@@ -7,8 +7,8 @@ nmTest({
     force(.l)
     rxode2::rxFromSE(.l)
   }
-  # evaluate rx text in R
-  evalRx <- function(txt, theta, u1, dv = 1.3) {
+  # evaluate rx text in R, after the lines of the shared temporaries it reads
+  evalRx <- function(txt, theta, u1, dv = 1.3, defs = character(0)) {
     .e <- list2env(list(
       THETA = theta,
       rx_u1_ = u1,
@@ -17,6 +17,9 @@ nmTest({
       Rx_pow = function(a, b) a^b,
       M_LN_SQRT_2PI = 0.5 * log(2 * pi)
     ))
+    for (.d in defs) {
+      eval(parse(text = sub("~", "<-", .d, fixed = TRUE)), .e)
+    }
     eval(parse(text = txt), .e)
   }
   # the guards rxode2 writes around a combined additive + proportional standard deviation
@@ -62,7 +65,11 @@ nmTest({
 
   test_that("the piecewise partials equal symengine's derivatives with the step derivatives dropped", {
     .lp <- .foceiLapPartials(sp, 3L, toRx)
-    expect_false(any(grepl("Subs|Derivative", .lp)))
+    expect_false(any(grepl("Subs|Derivative", c(.lp, attr(.lp, "defs")))))
+    if (.rxHasSeShare()) {
+      # the pieces are written on the shared graph
+      expect_true(any(grepl("ifelse(", .lp, fixed = TRUE) & grepl("rx_expr_L", .lp, fixed = TRUE)))
+    }
     .D <- function(.e, .s) symengine::D(.e, S(.s))
     .ref <- function(.nm) {
       .i <- as.integer(strsplit(sub("^rx_Lp[123]_(.*)_$", "\\1", .nm), "_")[[1]])
@@ -81,7 +88,7 @@ nmTest({
     for (.nm in c("rx_Lp1_1_", "rx_Lp2_1_2_", "rx_Lp3_1_2_3_", "rx_Lp3_1_1_1_", "rx_Lp3_3_3_3_")) {
       .r <- .ref(.nm)
       for (.pt in .pts) {
-        .a <- evalRx(.lp[[.nm]], .pt[[1]], .pt[[2]])
+        .a <- evalRx(.lp[[.nm]], .pt[[1]], .pt[[2]], defs = attr(.lp, "defs"))
         .b <- evalRx(.r, .pt[[1]], .pt[[2]])
         expect_equal(.a, .b, tolerance = 1e-10, info = .nm)
       }
