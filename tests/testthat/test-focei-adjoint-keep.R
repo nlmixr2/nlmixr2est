@@ -70,4 +70,65 @@ nmTest({
     expect_gt(unlist(.on$env$nAdjKeep)[3], 0)
     expect_identical(.on$objf, .off$objf)
   })
+  # the gradients of an optimizer's calls in an unusual order: twice at one point, after a trial at another point
+  .grads <- function(keep, cores, d) {
+    withr::local_options(list(nlmixr2est.adjKeepLast = keep))
+    .g <- list()
+    .opt <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      .x <- par + 0.02 * rep_len(c(1, -1), length(par))
+      .y <- par - 0.03 * rep_len(c(1, -1), length(par))
+      .add <- function(v) .g[[length(.g) + 1L]] <<- v
+      fn(par)
+      .add(gr(par))
+      fn(.x)
+      .add(gr(.x))
+      .add(gr(.x))
+      fn(.y)
+      .add(gr(.x))
+      .add(fn(.y))
+      .add(gr(.y))
+      list(x = par, convergence = 0L, message = "")
+    }
+    .f <- suppressMessages(suppressWarnings(nlmixr2(
+      .mod(),
+      d,
+      "focei",
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = TRUE,
+        adjointGrad = TRUE,
+        etaPolish = "none",
+        outerOpt = .opt,
+        sigdig = 6,
+        rxControl = rxode2::rxControl(method = "liblsoda", cores = cores)
+      )
+    )))
+    list(g = .g, keep = unlist(.f$env$nAdjKeep), seeded = unlist(.f$env$nAdjSeeded))
+  }
+  test_that("replayed gradients are the solved-again ones for every call order, subject and thread count", {
+    .skipAdj()
+    .d <- nlmixr2data::theo_sd
+    .d$EVID[.d$EVID == 101] <- 1L
+    .d$CMT <- ifelse(.d$EVID == 1L, 1L, 2L)
+    .d$SS <- 0L
+    .d$II <- 0
+    # (two subjects at steady state: rxode2 keeps no record of them, the gradient solves them again)
+    .ss <- .d$ID %in% c(3, 7) & .d$EVID == 1L
+    .d$SS[.ss] <- 1L
+    .d$II[.ss] <- 24
+    for (.c in c(1L, 4L)) {
+      .on <- .grads(TRUE, .c, .d)
+      .off <- .grads(FALSE, .c, .d)
+      expect_gt(.on$seeded[1], 0)
+      expect_equal(.on$seeded, .off$seeded)
+      expect_true(all(vapply(.on$g, function(x) all(is.finite(x)), NA)))
+      expect_identical(.on$g, .off$g)
+      # some subjects replayed, and never the steady-state ones (at most 10 of 12 in each of the 5 gradients)
+      expect_gt(.on$keep[3], 0)
+      expect_lte(.on$keep[3], 50)
+      expect_equal(.off$keep[3], 0)
+    }
+  })
 })

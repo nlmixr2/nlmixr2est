@@ -25188,7 +25188,8 @@ static void adjKeepCount(int nsub) {
   if ((int)_akl.allow.size() != nsub) return;
   for (int i = 0; i < nsub; ++i)
     if (_akl.allow[(size_t)i] && nmAdjKeepCtl(7, i, NULL) == 1) _akl.nReplay.fetch_add(1);
-}// THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at
+}
+// THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at
 // (theta, ebes) with the user's solver, and between each forward solve and its backward sweep adjCb, which reads
 // the outputs, hands the engine its seed sets and takes the quadratures of every set.
 // 0, or the decline site (a subject rxode2 refused is counted in adjRefusedSubjects).
