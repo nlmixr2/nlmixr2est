@@ -25323,7 +25323,7 @@ typedef struct {   // rxode2lincmt's linCmtAdjObsArgs (linCmtAdjApi.h)
   const double *laneVal;
 } lcAdjObsArgs;
 // rxode2lincmt's LINCMT_ADJ_OBS_LAYOUT for this struct; its entry linCmtAdjObsLayout gives the installed one
-static const int lcAdjObsLayout = 1000 + (int)sizeof(lcAdjObsArgs);
+static const int lcAdjObsLayout = 2000 + (int)sizeof(lcAdjObsArgs);
 static int lcAdjObsLayoutInstalled(void) {
   return ((int (*)(void))R_GetCCallable("rxode2lincmt", "linCmtAdjObsLayout"))();
 }

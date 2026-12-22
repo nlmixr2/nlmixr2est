@@ -1,7 +1,7 @@
 # adjointGrad = TRUE on linCmt() models with an estimated f(), alag(), rate() or dur(): no decline, and the forward
 # gradient of the same model written as ODEs.  Both gradients are taken at the ODE model's etas (no inner iterations): the
 # inner problem of a linCmt() model has no sensitivity to rate() and dur() yet, so its own etas would differ.
-.dpModel <- function(ncmt, oral, pars, ode = FALSE) {
+.dpModel <- function(ncmt, oral, pars, ode = FALSE, err = "add") {
   .val <- c(f = -0.3, alag = -0.9, rate = 3, dur = 0.6)
   .ini <- c("tcl <- 1", "tv <- 3.45", "eta.cl ~ 0.09", "eta.v ~ 0.05", "add.sd <- 0.7")
   .mod <- c("cl <- exp(tcl + eta.cl)", "v <- exp(tv + eta.v)")
@@ -38,7 +38,7 @@
     "function() {\n ini({\n",
     paste(.ini, collapse = "\n"),
     "\n })\n model({\n",
-    paste(c(.mod, .cp, "cp ~ add(add.sd)"), collapse = "\n"),
+    paste(c(.mod, .cp, paste0("cp ~ ", err, "(add.sd)")), collapse = "\n"),
     "\n })\n }"
   )))
 }
@@ -64,7 +64,7 @@
   )
 }
 
-.dpGrad <- function(f, dat, adj, cores = 1L, eta = NULL) {
+.dpGrad <- function(f, dat, adj, cores = 1L, eta = NULL, est = "focei") {
   .g <- NULL
   .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
     fn(par)
@@ -76,7 +76,7 @@
     suppressWarnings(nlmixr2(
       f,
       dat,
-      "focei",
+      est,
       foceiControl(
         print = 0L,
         covMethod = "",
@@ -128,8 +128,7 @@
 
 test_that("adjointGrad serves an estimated f(), alag(), rate() and dur() of linCmt() models", {
   skip_on_cran()
-  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
-  skip_if_not(.foceiLinCmtEntry("linCmtAdjObsLanes"), "rxode2lincmt without the dose lanes")
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
   for (.s in list(c(1, 0, 2), c(1, 1, 1), c(2, 0, 1), c(2, 1, 2), c(3, 0, 2), c(3, 1, 1))) {
     .cs <- .dpCases(.s[2])
     for (.n in names(.cs)) {
@@ -143,5 +142,22 @@ test_that("adjointGrad serves an estimated f(), alag(), rate() and dur() of linC
       expect_gt(.a$n, 0L, label = .l)
       expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .l)
     }
+  }
+})
+
+test_that("FOCE with a proportional error: the eta = 0 solve carries the dose parameters too", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  skip_if_not(.foceiAdjointRxOk(), "rxode2 without the discrete adjoint")
+  .cs <- .dpCases(1L)
+  for (.n in c("f", "alag", "rateAll", "durAll")) {
+    .d <- .dpData(1L, .cs[[.n]][[2]])
+    .o <- .dpModel(1L, 1L, .cs[[.n]][[1]], ode = TRUE, err = "prop")
+    .eta <- .dpGrad(.o, .d, FALSE, est = "foce")$eta
+    .f <- .dpGrad(.o, .d, FALSE, eta = .eta, est = "foce")
+    .a <- .dpGrad(.dpModel(1L, 1L, .cs[[.n]][[1]], err = "prop"), .d, TRUE, eta = .eta, est = "foce")
+    expect_false(.a$declined, info = .n)
+    expect_gt(.a$n, 0L, label = .n)
+    expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .n)
   }
 })
