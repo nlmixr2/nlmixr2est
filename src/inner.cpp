@@ -3447,6 +3447,8 @@ static std::atomic<int> _likDensityOnlyN(0);
 int likDensityOnlyN() { return _likDensityOnlyN.load(std::memory_order_relaxed); }
 
 static std::atomic<int> _likInner0TrialDepth(0);
+// Set while etaRidgeSearch() evaluates its trial etas: a failure there, or their Hessian, is not the subject's.
+static thread_local bool _etaRidgeTrial = false;
 static std::atomic<int> _likTrialRelaxN(0);
 static std::atomic<int> _likTrialScopeN(0);
 void likInner0TrialBegin() {
@@ -3483,7 +3485,7 @@ static inline int likInner0ScopedRetry(rx_solving_options *op, rx_solving_option
 // the rest of the fit solves at (#1940), so it is scoped to the subject.
 static inline int likInner0InnerSolve(rx_solving_options *op, rx_solving_options_ind *ind,
                                       focei_ind *fInd, int rxId) {
-  if (_likInner0TrialDepth.load(std::memory_order_relaxed) > 0) {
+  if (_etaRidgeTrial || _likInner0TrialDepth.load(std::memory_order_relaxed) > 0) {
     int j = likInner0ScopedRetry(op, ind, odeSlotInner, rxId);
     if (j > 0) _likTrialRelaxN.fetch_add(1, std::memory_order_relaxed);
     return j;
@@ -4517,6 +4519,7 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
     if (evaluation) *evaluation = std::move(result);
     return 1;
   }
+  if (_etaRidgeTrial) return -1;
   if (op_focei.detHessFd) {
     fInd->hess2Fail = 1;
     return 0;
@@ -4678,9 +4681,6 @@ static std::vector<double> _hessLamMin, _hessLamMax;
 // Relative cutoff for "near singular": sqrt(machine epsilon), below which the
 // eigenvalue is no better than the noise of an ODE-based Hessian.
 static const double kHessSingTol = 1e-8;
-
-// Set while etaRidgeSearch() evaluates its trial etas: their Hessians are not the subject's reported one.
-static thread_local bool _etaRidgeTrial = false;
 
 // Records only the final objective's conditional (log-determinant) Hessian.
 static void hessEigNote(int id, const mat &H, bool conditional, bool forOptimization) {
@@ -5138,12 +5138,21 @@ static const double kEtaRidgeCurv = 0.1;
 // inner objective decrease that counts as a better mode, above the noise of the solves
 static const double kEtaRidgeGain = 1e-6;
 
-// Whether H is the exact inner Hessian (a Gauss-Newton one is never flatter than the prior) of an objective at a
-// searched mode.  A derivative leg stays in the mode of its base point.
+// Whether calcEtaHessian() gives the subject's exact inner Hessian: not a Gauss-Newton one (never flatter than the
+// prior), nor a running quasi-Newton one, which the trials would also update.
+static bool etaRidgeExactHess(const focei_ind *fInd) {
+  const bool conditional = etaHessConditional(false);
+  if (!op_focei.needOptimHess && (op_focei.interaction == 0 || !(conditional || op_focei.detHessFd))) return false;
+  const bool model = !fInd->hess2Fail && (conditional || op_focei.predHess2Offset >= 0);
+  return model || op_focei.hessianMethod == trustHessFd || (op_focei.innerOpt != 3 && op_focei.innerOpt != 6);
+}
+
+// Whether eta is a searched mode to check.  A derivative leg stays in the mode of its base point, where it starts;
+// with mceta = 0 it starts at eta = 0 as the base did, so it needs the same search.
 static bool etaRidgeApplies(const double *eta, int likId, const focei_ind *fInd) {
-  const bool exact = op_focei.needOptimHess || (op_focei.interaction != 0 && etaHessConditional(false));
-  return exact && _aqn <= 1 && likId == 0 && eta == fInd->eta && op_focei.maxInnerIterations > 0 &&
-    !op_focei.calcGrad && !_covEtaStartOn && !op_focei.freezeOde;
+  const bool leg = likId != 0 || op_focei.calcGrad;
+  return _aqn <= 1 && eta == fInd->eta && op_focei.maxInnerIterations > 0 && !_covEtaStartOn &&
+    !op_focei.freezeOde && (!leg || op_focei.mceta == 0) && etaRidgeExactHess(fInd);
 }
 
 // The flattest direction of H as a move of one prior sd (v' Omega^-1 v = 1); false when none is under the cutoff.
@@ -5188,9 +5197,10 @@ static bool etaRidgeDescend(int id, int likId, focei_ind *fInd, rx_solving_optio
 }
 
 // Looks for a lower inner mode on both sides of the flat direction of one subject's Hessian, so the mode the
-// objective is taken at does not depend on where the inner search started.  eta, H, H0 and lik follow the lower one.
+// objective is taken at does not depend on where the inner search started.  eta, H, H0, lik and the score lagLp (when
+// taken) follow the lower one.
 static void etaRidgeSearch(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind, int likId,
-                           mat &H, mat &H0, double &lik) {
+                           mat &H, mat &H0, double &lik, arma::vec &lagLp) {
   if (!etaRidgeApplies(eta, likId, fInd)) return;
   const int neta = op_focei.neta;
   const mat &Oi = curOmegaInv();
@@ -5215,8 +5225,11 @@ static void etaRidgeSearch(double *eta, int id, focei_ind *fInd, rx_solving_opti
   }
   if (moved) {
     mat Hn(neta, neta, fill::zeros), Hn0(neta, neta, fill::zeros);
+    // the final objective's difference steps are searched at the eta it reports
+    if (_finalObfCalc && fInd->etahh != NULL) std::fill_n(&fInd->etahh[0], neta, 0.0);
     const double f = likInner0(best.memptr(), id);
-    if (R_FINITE(f) && calcEtaHessian(best.memptr(), likId, id, fInd, ind, Hn, Hn0)) {
+    moved = R_FINITE(f) && calcEtaHessian(best.memptr(), likId, id, fInd, ind, Hn, Hn0);
+    if (moved) {
       std::copy(best.begin(), best.end(), eta);
       H = Hn; H0 = Hn0; lik = -f;
       op_focei.nEtaRidgeMoved.fetch_add(1, std::memory_order_relaxed);
@@ -5224,6 +5237,7 @@ static void etaRidgeSearch(double *eta, int id, focei_ind *fInd, rx_solving_opti
   }
   // the solve state (lp, a, c, ...) back at the eta kept
   likInner0(eta, id);
+  if (moved && !lagLp.is_empty()) lagLp = arma::vec(fInd->lp, neta);
 }
 
 double LikInner2(double *eta, int likId, int id) {
@@ -5261,7 +5275,7 @@ double LikInner2(double *eta, int likId, int id) {
     if (!calcEtaHessian(eta, likId, id, fInd, ind, H, H0)) {
       return NA_REAL;
     }
-    etaRidgeSearch(eta, id, fInd, ind, likId, H, H0, lik);
+    etaRidgeSearch(eta, id, fInd, ind, likId, H, H0, lik, lagLp);
     // A subject whose inner Hessian is nearly singular carries an objective error of about
     // |H^-1 g| / lambda_min (log det H moves with the mode as 1/lambda), however small the
     // inner optimizer's own stopping test was.
