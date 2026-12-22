@@ -80,6 +80,10 @@ void foceiHessianSweepSeedsFoce(const arma::mat& a, const arma::cube& A,
 // inner.cpp can call it directly: that driver already holds the per-subject sensitivity
 // structures in C++, and routing them out to R only to have R stack them and hand them
 // back was the round trip Phase 8E removes.
+// The ETAs are held (maxInnerIterations = 0): they are not modes, so d eta-hat / d p = 0 in the outer gradient
+extern bool foceiEtasHeld;
+inline void foceiHoldEtaP(arma::mat& etaP) { if (foceiEtasHeld) etaP.zeros(); }
+
 void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::mat& aR, const arma::cube& AR,
                          const arma::mat& Rsig, const arma::cube& RsigDir,
@@ -96,6 +100,7 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
 // adjointGrad = TRUE (see foceiGrad.cpp): one subject's FOCEI / FOCE seeds and gradient entries
 struct FoceiAdj {
   arma::vec rf, rR, rff, rfR, rRR, mu, R0bar;
+  arma::vec heldRhs;   // held ETAs: the mu solve's right-hand side
   // seeds: nobs x (2 + 2 neta) on (f, R, df/deta, dR/deta): seedA the objective's and log-determinant's,
   // seedS (one slice per inner-score row) the Hessian's, seedLd / seedB the closed-form pieces
   arma::mat Hti, seedLd, seedA, seedB;

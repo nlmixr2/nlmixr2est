@@ -10264,14 +10264,8 @@ static bool analyticOuterGradObjective(double *theta) {
   return objReused;
 }
 
-// An outer search with the ETAs held (maxInnerIterations = 0) does not evaluate at the modes, while the analytic
-// gradient carries d eta-hat / d theta: the difference of the objective is its gradient (FO holds them by design)
-static inline bool outerEtasHeld() {
-  return op_focei.maxInnerIterations <= 0 && op_focei.maxOuterIterations > 0 && op_focei.neta > 0 && !op_focei.fo;
-}
-
 static bool analyticOuterGrad(double *theta, double *g) {
-  if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet || outerEtasHeld()) return false;
+  if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.firstDeclineSite = 0;
   foceiBestEvalStart(theta);
   op_focei.calcGrad = 1;
@@ -12964,6 +12958,10 @@ NumericVector foceiSetup_(const RObject &obj,
   op_focei.cholSECov=as<double>(foceiO["cholSECov"]);
   op_focei.fo=as<int>(foceiO["fo"]);
   if (op_focei.neta == 0) op_focei.fo = 0;
+  // ETAs given and kept (maxInnerIterations = 0; a refit that only reports a fit's modes says so with
+  // covMaxInnerIterations, see .foceiEtasHeld()).  FO holds them by design
+  foceiEtasHeld = !op_focei.fo && op_focei.maxInnerIterations <= 0 &&
+    !foceiO.containsElementNamed("covMaxInnerIterations");
   if (op_focei.fo) op_focei.maxInnerIterations=0;
 
   op_focei.covTryHarder=as<int>(foceiO["covTryHarder"]);
@@ -21350,7 +21348,7 @@ static NumericMatrix foceiOuterFdIndCore(IntegerVector ids0, NumericMatrix analy
   struct InnerItGuard {
     int saved;
     InnerItGuard() : saved(op_focei.maxInnerIterations) {
-      int want = 100;
+      int want = foceiEtasHeld ? 0 : 100;
       const char *e_ = getenv("NLMIXR2EST_OUTER_FD_MAXINNER");
       if (e_ != NULL && e_[0] != '\0') want = atoi(e_);
       if (want >= 0 && op_focei.maxInnerIterations < want) op_focei.maxInnerIterations = want;
@@ -23901,10 +23899,13 @@ static void lapAdjSubject(const FoceiGradPooledSetup &G, const AdjSub &Si, const
   else sc.zeros();
   arma::vec dpi(neta);
   for (int l = 0; l < neta; ++l) dpi[l] = Si.Q(neta + 1, nAdj + l);
-  const arma::vec lam = Si.Hi * (sc - dpi);
+  // held ETAs do not move: no multiplier, and the mu scores take the score itself
+  arma::vec lam = Si.Hi * (sc - dpi);
+  if (foceiEtasHeld) lam.zeros();
   // objective-Lagrangian multiplier u = Hf^-1 (d log det H / d eta)^T: lam = Hf^-1 (G + u'/2) with G = sc
   if (uOut != nullptr) *uOut = 2.0 * (lam - Si.Hi * sc);
-  const arma::vec mu = -2.0 * (Oi * (eta - lam));   // the mu-referenced thetas' scores
+  arma::vec mu = -2.0 * (Oi * (eta - lam));   // the mu-referenced thetas' scores
+  if (foceiEtasHeld) mu += 2.0 * (sc - dpi);
   gi.zeros(nth + nom);
   eP.zeros(neta, nth + nom);
   int rank = 0;
@@ -23928,6 +23929,7 @@ static void lapAdjSubject(const FoceiGradPooledSetup &G, const AdjSub &Si, const
       2.0 * arma::dot(lam, dOi * eta);
     if (gradWantEtaP) eP.col(nth + k) = Si.Hi * (-(dOi * eta));
   }
+  foceiHoldEtaP(eP);
 }
 // One round of the Laplace adjoint's solves: the inner Hessians the objective did not leave, then the sweep
 static int lapSolveRound(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
@@ -24188,6 +24190,7 @@ static void llGradThetaSubject(LlGradCtx &c, int p, int s, bool isMu, int i,
   arma::vec d2((unsigned int)c.neta);
   for (int l = 0; l < c.neta; ++l) d2[l] = arma::accu(E.A.slice(s).col(l));
   arma::vec sh = c.Hi[(size_t)i] * d2;          // dEta/dX
+  if (foceiEtasHeld) sh.zeros();
   if (gradWantEtaP) c.etaPCov.slice(i).col(p) = sh;
   c.gInd(p, i) += 2.0 * arma::dot(c.Sres.col(i), sh);
   if (isMu) sh[s] += 1.0;
@@ -24225,6 +24228,7 @@ static void llGradOmegas(LlGradCtx &c) {
       arma::vec eta = c.ebes.row(i).t();
       c.gInd(p, i) = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * c.tr28[k];
       arma::vec etaP = c.Hi[(size_t)i] * (-(dOi * eta));   // dEta/dOmega_k
+      if (foceiEtasHeld) etaP.zeros();
       if (gradWantEtaP) c.etaPCov.slice(i).col(p) = etaP;
       c.gInd(p, i) += 2.0 * arma::dot(c.Sres.col(i), etaP);
       if (c.eta3) {
@@ -25215,6 +25219,7 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
   arma::mat Hi;
   if (!arma::inv(Hi, H) || !Hi.is_finite()) return;
   etaP = -(Hi * D);   // (a column whose dS/dp is not finite stays non-finite: unavailable)
+  foceiHoldEtaP(etaP);
 }
 
 // the adjoint route covers FOCEI and FOCE with the (f, R) kernel only, on the inner's own etas
@@ -25419,7 +25424,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       for (int i = 0; i < nsub; ++i)
         if (!E0s[(size_t)i].ok) { op_focei.nDeclineE0++; foceSkip[(size_t)i] = 1; }
     }
-    if (isFoce && gradAtPredicted) {
+    if (isFoce && (gradAtPredicted || foceiEtasHeld)) {
       foceEta = ebes;   // etas predicted from the mode: the kernel's score term carries the rest
     } else if (isFoce && !foceEbeNewton(G, thVals, ebes, Oi, needE0 ? &E0s : NULL,
                                         cores, op, nsub, neta, foceEta, foceSkip, adjKeepPtr(G, adjKeep),
@@ -26173,8 +26178,9 @@ static bool gpdCore(const FoceiGradPooledSetup &G, const std::vector<double> &th
   // The VAE's encoder etas are not inner modes: the finite-tolerance score
   // correction would extrapolate far from them, so take the plain gradient.
   struct InnerScoreOff {
-    InnerScoreOff() { gradInnerScore = false; }
-    ~InnerScoreOff() { gradInnerScore = true; }
+    const bool held = foceiEtasHeld;
+    InnerScoreOff() { gradInnerScore = false; foceiEtasHeld = false; }
+    ~InnerScoreOff() { gradInnerScore = true; foceiEtasHeld = held; }
   };
   try {
     InnerScoreOff _noScore;
