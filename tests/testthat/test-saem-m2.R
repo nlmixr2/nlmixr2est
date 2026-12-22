@@ -182,3 +182,21 @@ test_that("the non-centered eta steps condition on M2 limits (#2406)", {
   # exact SD 1.29; scored as ordinary observations it collapsed to 0
   expect_gt(sqrt(.f$omega[1, 1]), 0.9)
 })
+
+test_that("optimized residual models score M3 rows as censored (#2406)", {
+  skip_on_cran()
+  .d <- .m2Data(add = 0.2, prop = 0.1, m2 = FALSE)
+  .d$CENS <- as.integer(.d$DV <= 1.5)
+  .d$DV <- pmax(.d$DV, 1.5)
+  .f <- .m2Fit(.m2Mod("add(add.sd) + prop(prop.sd)", "add.sd <- 0.2; prop.sd <- 0.1"), .d)
+  # read as observations at the limit: add.sd 0.64, prop.sd 0
+  expect_lt(fixef(.f)[["add.sd"]], 0.1)
+  expect_lt(abs(fixef(.f)[["prop.sd"]] - 0.111), 0.02)
+  .d <- .m2Data(add = 0.3, m2 = FALSE)
+  .d$CENS <- as.integer(.d$DV <= 1.5)
+  .d$DV <- pmax(.d$DV, 1.5)
+  .f <- .m2Fit(.m2Mod("add(add.sd) + boxCox(lam)", "add.sd <- 0.3; lam <- 0.8"), .d)
+  # read as observations at the limit: add.sd 1.1, lam 2.5
+  expect_lt(abs(fixef(.f)[["add.sd"]] - 0.148), 0.05)
+  expect_lt(abs(fixef(.f)[["lam"]] - 0.399), 0.15)
+})
