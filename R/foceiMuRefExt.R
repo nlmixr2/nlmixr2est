@@ -132,7 +132,7 @@
         .proven <- all(vapply(
           .diff,
           function(.d) {
-            .d <- tryCatch(symengine::expand(.d), error = function(e) NULL)
+            .d <- tryCatch(symengine::expand(.foceiMuRefExpandDeep(.d)), error = function(e) NULL)
             !is.null(.d) && .isZero(.d)
           },
           logical(1)
@@ -145,11 +145,35 @@
       if (is.null(.c)) {
         next
       }
+      # a cancelled exponent (a^(t - t)) would keep a theta in the scale that is not there
+      .c <- .foceiMuRefExpandDeep(.c)
       .res[[.th]] <- list(etaDir = .eta, scale = rxode2::rxFromSE(.c), scaleSE = .c)
       break
     }
   }
   .res
+}
+
+#' `symengine::expand()` that also expands inside exp(), log() and powers
+#'
+#' `expand()` leaves `exp(2 * a + 2 * b - (a + b))` as it is, so two equal terms written with different
+#' exponent sums do not cancel; the arguments are rebuilt from expanded parts first.
+#' @param x symengine expression
+#' @return symengine expression
+#' @noRd
+.foceiMuRefExpandDeep <- function(x) {
+  .t <- symengine::get_type(x)
+  if (!(.t %in% c("Add", "Mul", "Pow", "Log"))) {
+    return(x)
+  }
+  .a <- lapply(symengine::get_args(x), .foceiMuRefExpandDeep)
+  switch(
+    .t,
+    Add = Reduce(`+`, .a),
+    Mul = Reduce(`*`, .a),
+    Pow = .a[[1]]^symengine::expand(.a[[2]]),
+    log(symengine::expand(.a[[1]]))
+  )
 }
 
 #' The model expressions a direction-reuse proof covers

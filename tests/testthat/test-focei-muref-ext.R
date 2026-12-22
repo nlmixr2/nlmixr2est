@@ -179,6 +179,85 @@ nmTest({
     .extCompare(.extMod(.dual, "b <- c(-0.5, 0.2, 2)"), .d)
   })
 
+  # Michaelis-Menten elimination with a weight exponent on vmax and km: D(E, theta) and c * D(E, eta) carry the same
+  # exponent written as different sums, which cancel only once expanded inside the powers
+  .mmMod <- function() {
+    function() {
+      ini({
+        tka <- 0.45
+        tvmax <- 1.2
+        tkm <- 2.1
+        wt.km <- 0.75
+        wt.vmax <- 0.5
+        eta.ka ~ 0.3
+        eta.vmax ~ 0.2
+        eta.km ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        vmax <- exp(tvmax + eta.vmax) * (WT / 70)^wt.vmax
+        km <- exp(tkm + eta.km) * (WT / 70)^wt.km
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - vmax * center / (km + center)
+        cp <- center
+        cp ~ add(add.sd)
+      })
+    }
+  }
+
+  test_that("covariate exponents on both Michaelis-Menten parameters reuse their etas", {
+    .m <- .extMap(.extUi(.mmMod()))
+    expect_setequal(names(.m), c("THETA_4_", "THETA_5_"))
+    expect_equal(.m$THETA_4_$etaDir, "ETA_3_")
+    expect_equal(.m$THETA_5_$etaDir, "ETA_2_")
+    expect_false(any(grepl("THETA", vapply(.m, function(x) x$scale, ""))))
+    expect_length(.extMap(.extUi(.mmMod(), constCovs = character(0))), 0L)
+    skip_if_not_installed("nlmixr2data")
+    .d <- nlmixr2data::theo_sd
+    .d$WT <- 70 + 10 * sin(.d$ID)
+    .extCompare(.mmMod(), .d)
+  })
+
+  test_that("the gradient with a reused nonlinear-elimination theta matches central differences", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .res <- new.env()
+    # an outer "optimizer" that only compares the gradient with central differences of the objective
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      .x <- par + 0.01 * rep_len(c(1, -1), length(par))
+      fn(.x)
+      .res$g <- gr(.x)
+      .res$fd <- vapply(
+        seq_along(.x),
+        function(i) {
+          .h <- replace(0 * .x, i, 1e-4)
+          (fn(.x + .h) - fn(.x - .h)) / 2e-4
+        },
+        numeric(1)
+      )
+      list(x = par, convergence = 0L, message = "hook")
+    }
+    .d <- nlmixr2data::theo_sd
+    .d$WT <- 70 + 10 * sin(.d$ID)
+    suppressMessages(suppressWarnings(nlmixr2(
+      .mmMod(),
+      .d,
+      "focei",
+      foceiControl(
+        print = 0L,
+        calcTables = FALSE,
+        covMethod = "",
+        fast = TRUE,
+        etaPolish = "none",
+        sigdig = 10L,
+        outerOpt = .hook,
+        rxControl = rxode2::rxControl(cores = 1L, atol = 1e-10, rtol = 1e-10)
+      )
+    )))
+    expect_equal(as.numeric(.res$g), .res$fd, tolerance = 1e-4)
+  })
+
   test_that("reused sensitivity columns equal the full symbolic build", {
     skip_if_not_installed("nlmixr2data")
     .d <- nlmixr2data::theo_sd
