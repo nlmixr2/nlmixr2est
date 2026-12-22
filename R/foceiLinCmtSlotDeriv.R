@@ -165,6 +165,47 @@
   list(used = unname(8L + 4L * (.cmt - 1L) + .kind), expr = .e)
 }
 
+#' Does the inner problem differentiate every dose parameter of a `linCmt()` model?
+#'
+#' Not yet: see [.foceiLinCmtInnerDoseWhy()], which goes away with it.
+#' @return logical
+#' @noRd
+.foceiLinCmtInnerDoses <- function() FALSE
+
+#' Why the inner problem cannot find the etas of a `linCmt()` model with an eta in a dose parameter
+#'
+#' The forward `linCmt()` sensitivities of the inner problem read 0 for `rate()` and `dur()`, and are wrong for the
+#' `f()` of an infusion with a given or modeled rate (its length moves, not its height).  The etas then are not the
+#' mode, which the adjoint gradient assumes, so such a fit is declined although the sweep itself is exact.
+#' @param ui rxode2 ui
+#' @param facts `.foceiAdjointFacts()`
+#' @return `NULL` or a reason (character)
+#' @noRd
+.foceiLinCmtInnerDoseWhy <- function(ui, facts) {
+  if (.foceiLinCmtInnerDoses() || !.foceiLinCmtDoseModeled(ui, c("f", "rate", "dur"))) {
+    return(NULL)
+  }
+  .s <- ui$loadPruneSens
+  .v <- .foceiAnalyticDoseVars(.s)
+  .v <- .v[vapply(
+    .v,
+    function(.n) any(grepl("^ETA_", all.vars(str2lang(.foceiEcSe(symengine::S(get(.n, envir = .s))))))),
+    logical(1)
+  )]
+  # the dose kinds each parameter is wrong for
+  .bad <- list(f = c("infFixed", "infModelRate"), rate = "infModelRate", dur = "infModelDur")
+  for (.n in names(.bad)) {
+    .re <- paste0("^rx_", .n, "_(.+)_$")
+    for (.cmt in sub(.re, "\\1", grep(.re, .v, value = TRUE))) {
+      .k <- facts$doseCmt[intersect(c(.cmt, ".unknown"), names(facts$doseCmt))]
+      if (is.null(facts$doseCmt) || any(unlist(lapply(.k, `[`, .bad[[.n]])))) {
+        return(paste0("the inner problem has no correct linCmt() sensitivity to the eta in ", .n, "(", .cmt, ")"))
+      }
+    }
+  }
+  NULL
+}
+
 #' Is every theta the `linCmt()` slots read mu-referenced to an eta they move with?
 #'
 #' The costate sweep's cs are the etas, so for each theta in a slot `d slot/d theta = d slot/d eta` must hold.
