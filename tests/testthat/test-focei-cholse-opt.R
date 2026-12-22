@@ -44,21 +44,87 @@ nmTest({
     # a positive definite Hessian needs no correction at the default tolerance
     expect_equal(.objf(cholSEOpt = TRUE), .o0, tolerance = 1e-8)
   })
-  test_that("a corrected Hessian declines the analytic gradient", {
-    .refit <- function(est, ctl, ...) {
-      .f <- suppressMessages(suppressWarnings(nlmixr2(
-        .cholSEMod,
-        nlmixr2data::theo_sd,
-        est,
-        ctl(fast = TRUE, maxOuterIterations = 0L, covMethod = "", calcTables = FALSE, print = 0L, ...)
-      )))
-      .r <- .foceiObjGradRefit(.f, .f$ui, forceFast = TRUE)
-      expect_equal(.r$objective, .f$objf, tolerance = 1e-5)
-      .r$nAnalyticGradDirect
+  test_that("cholSEderiv_ is the derivative of the diagonal cholSE0 adds", {
+    # one matrix per rule for the added diagonal: the 2x2 eigenvalues, the column norm, the largest diagonal
+    # and the previous step's value
+    .chk <- function(a, tol) {
+      .r <- cholSEderiv_(a, tol)
+      expect_true(.r$ok)
+      expect_true(any(.r$E > 0))
+      .n <- nrow(a)
+      .b <- outer(seq_len(.n), seq_len(.n), function(i, j) cos(i + j))
+      .h <- 1e-6
+      .fd <- (cholSEpd_(a + .h * .b, tol)$E - cholSEpd_(a - .h * .b, tol)$E) / (2 * .h)
+      expect_equal(apply(.r$dE, 3, function(w) sum(w * .b)), as.vector(.fd), tolerance = 1e-6)
     }
-    for (.m in list(list("focei", foceiControl), list("foce", foceControl), list("laplace", laplaceControl))) {
-      expect_gt(.refit(.m[[1]], .m[[2]], cholSEOpt = TRUE), 0)
-      expect_equal(.refit(.m[[1]], .m[[2]], cholSEOpt = TRUE, cholSEtol = 0.9), 0L)
-    }
+    .chk(matrix(c(4, 1, 1, 0.5), 2), 0.5)
+    .chk(matrix(c(4, 0.1, 0.1, 3.9), 2), 0.95)
+    .chk(matrix(c(1, 0.9, -0.8, 0.9, 2, 0.1, -0.8, 0.1, 3), 3), 0.1)
+    .chk(matrix(c(1, 0.1, 0.1, 0.1, 9, 0.2, 0.1, 0.2, 8), 3), 0.5)
+    .chk(diag(c(0.1, 5, 6, 20)) + 0.05, 0.5)
+    .chk(matrix(2, 1, 1), 1.5)
+    # nothing added: no derivative to carry
+    .r <- cholSEderiv_(diag(3), 1e-5)
+    expect_true(.r$ok)
+    expect_null(.r$dE)
+    expect_false(cholSEderiv_(matrix(NA_real_, 2, 2), 0.5)$ok)
+  })
+
+  # the analytic gradient of a fit whose eta Hessians were corrected, against central differences
+  .cholSEGrad <- function(est, ctl, ...) {
+    .f <- suppressMessages(suppressWarnings(nlmixr2(
+      .cholSEMod,
+      nlmixr2data::theo_sd,
+      est,
+      ctl(
+        fast = TRUE,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 500L,
+        covMethod = "",
+        calcTables = FALSE,
+        print = 0L,
+        sigdig = 7,
+        cholSEOpt = TRUE,
+        cholSEtol = 0.9,
+        ...
+      )
+    )))
+    .g <- nlmixr2ObjGrad(.f)
+    expect_gt(attr(.g, "nAnalyticGradDirect"), 0)
+    expect_equal(.g$objective, .f$objf, tolerance = 1e-5)
+    .h <- 2e-3
+    .fd <- vapply(
+      names(.g$gradient),
+      function(nm) {
+        .at <- function(d) {
+          .th <- .f$theta
+          .om <- .f$omega
+          if (nm %in% names(.th)) {
+            .th[[nm]] <- .th[[nm]] + d
+          } else {
+            .om[nm, nm] <- .om[nm, nm] + d
+          }
+          nlmixr2ObjGrad(.f, theta = .th, omega = .om)$objective
+        }
+        (.at(.h) - .at(-.h)) / (2 * .h)
+      },
+      numeric(1)
+    )
+    expect_equal(.g$gradient, .fd, tolerance = 0.01)
+    .f
+  }
+
+  test_that("a corrected Hessian keeps the analytic gradient", {
+    skip_on_cran()
+    .cholSEGrad("focei", foceiControl)
+    .cholSEGrad("foce", foceControl)
+    .cholSEGrad("laplace", laplaceControl)
+    .cholSEGrad("focei", foceiControl, detHessian = "conditional")
+  })
+
+  test_that("a corrected Hessian keeps the adjoint gradient", {
+    skip_on_cran()
+    .f <- .cholSEGrad("focei", foceiControl, adjointGrad = TRUE)
+    expect_gt(.f$env$nAdjSeeded, 0)
   })
 })

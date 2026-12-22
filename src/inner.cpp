@@ -10207,7 +10207,7 @@ static inline void foceiBestEvalStart(const double *theta) {
 static bool declineIsTransient(int site) {
   switch (site) {
   case 10: case 11:                                   // eta Newton failed; AGQ subject flagged
-  case 34:                                            // cholSEOpt corrected an eta Hessian
+  case 34:                                            // no derivative of a corrected eta Hessian
   case 17: case 18: case 19: case 20: case 22:        // AGQ Hessian / node subject not usable
   case 23:                                            // non-finite gradient
   case 27: case 28: case 29: case 30:                 // conditional-Hessian flagged / non-finite
@@ -24135,7 +24135,7 @@ struct LlGradCtx {
   double hFD;
   bool eta3;
   std::vector<VaeOuterE> Es;
-  std::vector<arma::mat> Hi;
+  std::vector<arma::mat> Hi, Hw;                // H^-1, and the weight of dH in d log|H|
   arma::mat gInd;                               // per-subject terms, for the per-subject split
   std::vector<arma::mat> ebP, ebM;              // perturbation etas, (+,-) per parameter
   arma::mat Sres;                               // s_i of the eta-stationarity term
@@ -24149,7 +24149,7 @@ struct LlGradCtx {
             const arma::vec &tr28, int nsub, int cores, rx_solving_options *op)
     : G(G), thVals(thVals), ebes(ebes), Oi(Oi), dOiEst(dOiEst), tr28(tr28),
       neta(G.neta), nth(G.nth), nom(G.nom), nsub(nsub), cores(cores), op(op),
-      hFD(1e-4), eta3(false), Es((size_t)nsub), Hi((size_t)nsub),
+      hFD(1e-4), eta3(false), Es((size_t)nsub), Hi((size_t)nsub), Hw((size_t)nsub),
       gInd((unsigned int)(G.nth + G.nom), (unsigned int)nsub, arma::fill::zeros),
       ebP((size_t)(G.nth + G.nom)), ebM((size_t)(G.nth + G.nom)),
       Sres((unsigned int)G.neta, (unsigned int)nsub, arma::fill::zeros),
@@ -24159,7 +24159,7 @@ struct LlGradCtx {
   }
 };
 
-// tr(Hi dH) along the eta shift sh plus (s >= 0) the direction s itself:
+// tr(Hw dH) along the eta shift sh plus (s >= 0) the direction s itself:
 // dH_lm = -sum_o [A3(l,m,s) + sum_r A3(l,m,r) sh_r]
 static double llGradTrDH(const LlGradCtx &c, int i, const arma::vec &sh, int s) {
   const arma::mat &A3 = c.Es[(size_t)i].A3;
@@ -24171,9 +24171,14 @@ static double llGradTrDH(const LlGradCtx &c, int i, const arma::vec &sh, int s) 
       for (int r = 0; r < neta; ++r)
         if (sh[r] != 0.0) acc += sh[r] * arma::accu(A3.col(l + neta * (m + neta * r)));
       if (s >= 0) acc += arma::accu(A3.col(l + neta * (m + neta * s)));
-      tr -= c.Hi[(size_t)i](l, m) * acc;
+      tr -= c.Hw[(size_t)i](l, m) * acc;
     }
   return tr;
+}
+
+// The tolerance of the generalized Cholesky the objective factors subject i's eta Hessian with; negative: chol()
+static inline double cholSETolOf(int i) {
+  return inds_focei[i].doChol ? -1.0 : op_focei.cholSEtol;
 }
 
 // Each subject's Hi and score from the outer solve; eta3 drops when a subject's 3rd-order
@@ -24182,8 +24187,11 @@ static bool llGradSubjects(LlGradCtx &c) {
   for (int i = 0; i < c.nsub; ++i) {
     const VaeOuterE &E = c.Es[(size_t)i];
     if (!gradInnerScore && llSubjectPenalizedAt(E, c.Oi, c.neta)) c.pen[(size_t)i] = 1;
-    if (c.pen[(size_t)i]) { c.Hi[(size_t)i].zeros(c.neta, c.neta); continue; }   // a constant of the objective
+    if (c.pen[(size_t)i]) { c.Hi[(size_t)i].zeros(c.neta, c.neta); c.Hw[(size_t)i] = c.Hi[(size_t)i]; continue; }   // a constant of the objective
+    const double tol = cholSETolOf(i);
     if (!llSubjectHiScore(E, c.Oi, c.ebes, i, c.neta, c.Hi[(size_t)i], c.Sres)) return declineHere(129);
+    c.Hw[(size_t)i] = c.Hi[(size_t)i];
+    if (tol >= 0 && !foceiLogDetWeight(llSubjectH(E, c.Oi, c.neta), tol, c.Hw[(size_t)i])) return declineHere(34);
     if (c.eta3) c.eta3 = (int)E.A3.n_cols == c.neta * c.neta * c.G.nd && E.A3.is_finite();
   }
   return true;
@@ -24238,7 +24246,7 @@ static void llGradOmegas(LlGradCtx &c) {
       if (gradWantEtaP) c.etaPCov.slice(i).col(p) = etaP;
       c.gInd(p, i) += 2.0 * arma::dot(c.Sres.col(i), etaP);
       if (c.eta3) {
-        c.gInd(p, i) += llGradTrDH(c, i, etaP, -1) + arma::accu(c.Hi[(size_t)i] % dOi);
+        c.gInd(p, i) += llGradTrDH(c, i, etaP, -1) + arma::accu(c.Hw[(size_t)i] % dOi);
         continue;
       }
       ep.row(i) = c.ebes.row(i) + c.hFD * etaP.t();
@@ -24296,7 +24304,7 @@ static bool llHdiffFill(bool useHess2, const FoceiGradPooledSetup &G,
   return true;
 }
 
-// tr(Hi dH/dX) by central difference of the 2nd-order block, for every parameter the
+// tr(Hw dH/dX) by central difference of the 2nd-order block, for every parameter the
 // 3rd-order block did not cover.
 static bool llGradFd(LlGradCtx &c, bool useHess2) {
   std::vector<arma::mat> dHs;
@@ -24313,7 +24321,7 @@ static bool llGradFd(LlGradCtx &c, bool useHess2) {
       arma::mat dH = dHs[(size_t)i];
       if (p >= c.nth) dH += c.dOiEst.slice(p - c.nth);
       if (!dH.is_finite()) return declineHere(135);
-      c.gInd(p, i) += arma::accu(c.Hi[(size_t)i] % dH);
+      c.gInd(p, i) += arma::accu(c.Hw[(size_t)i] % dH);
     }
   }
   return true;
@@ -24984,7 +24992,8 @@ static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, con
     S.floored = arma::find(f0);
   }
   if ((int)R0.n_elem != nobs ||
-      !foceiAdjLd(S.K, E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, R0, S.floored, *X.Oi, M.foce, M.live)) return -1;
+      !foceiAdjLd(S.K, E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, R0, S.floored, *X.Oi, M.foce, M.live,
+                  cholSETolOf(cSub))) return -1;
   for (int l = 0; l <= neta; ++l)   // the q Hessian-row sets, then A'
     adjSeeds(l < neta ? arma::mat(S.K.seedS.slice(l)) : S.K.seedA, nOut, outSeed + (size_t)l * nobs * nOut);
   return neta + 1;
@@ -25398,7 +25407,7 @@ static int lamThetaPos(const FoceiGradPooledSetup &G, size_t q) {
 }
 
 // cholSEOpt: whether the objective's log|Ht| (or its adaptive grid) used a corrected Ht, which the
-// kernels do not differentiate.
+// adaptive grid's kernel and the outer Hessian do not differentiate.
 static bool cholSECorrectedAny() {
   if (_aqn > 1 && op_focei.aqCenter != 0) return false;   // a fixed grid does not use Ht
   const int nind = (int)getRxNsubAndMix(getRxSolve_());
@@ -25414,7 +25423,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                            arma::vec &gOut, arma::cube &etaPOut, arma::vec &jacLam) {
   _gradIndKer.reset();
   if (!G.ok) return declineHere(1);
-  if (cholSECorrectedAny()) return declineHere(34);
+  if (G.nAGQ > 1 && cholSECorrectedAny()) return declineHere(34);
   // Shape gate.  .foceiGradPooledSetup reports interaction = 0 for an ll() fit as well as
   // for FOCE, so isLL is tested FIRST -- an ll() endpoint has no variance model and its
   // rx_pred_ is the log-density, so assembling it with the (f,R) kernel would be silently
@@ -25629,21 +25638,21 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                                 B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                                 ebesUse.row(i).t(), Oi, dOiEst, tr28,
                                 neta, nth, nsg, nom, dirThV, sigColV, B.fp, gi, etaPi, G.censOpt,
-                                lagLamPtr(lagFoce, lagLamF));
+                                lagLamPtr(lagFoce, lagLamF), cholSETolOf(i));
         lagStoreFoce(lagFoce, i, lagLamF, neta);
       } else if (fullDet) {
         const VaeOuterE &E = Es[(size_t)i];
         foceiGradSubjectFullFR_(E.a, E.A, Ath[(size_t)i], E.aR, E.AR, AthR[(size_t)i],
                                 censi, limi, B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                                 ebesKer.row(i).t(), Oi, dOiEst, tr28,
-                                neta, nd + nsg, nth + nsg, nom, dirP, gi, etaPi, gradInnerScore);
+                                neta, nd + nsg, nth + nsg, nom, dirP, gi, etaPi, gradInnerScore, cholSETolOf(i));
       } else {
         arma::vec lagLam;
         foceiGradSubjectFR_(ai, Ai, aRi, ARi, Rsigi, RsigDiri, dvi, limSi, censi, limi, G.censOpt,
                             B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),
                             ebesKer.row(i).t(), Oi, dOiEst, tr28,
                             neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, gradInnerScore,
-                            lagLamPtr(lagOn, lagLam));
+                            lagLamPtr(lagOn, lagLam), cholSETolOf(i));
         lagStoreIf(lagOn, i, lagLam);
       }
       for (size_t q = 0; q + 1 < G.gFold.size(); q += 2) {
