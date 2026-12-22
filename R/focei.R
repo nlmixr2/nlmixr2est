@@ -4957,21 +4957,16 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   }
   # an adjoint fit compiles ONE model for the objective's inner solves and the gradient's recorded forward solve: the
   # inner model stays text until the adjoint model is built (it then carries the inner outputs as aliases)
-  .unifyInner <- is.null(innerModel) &&
-    is.null(plainOuter) &&
+  .unifyInner <- is.null(plainOuter) &&
     !("outer" %in% skip) &&
     !is.null(s$..inner) &&
     .foceiUnifyInnerOn(ui, .compileEventSens)
-  inner <- if (!is.null(innerModel)) {
-    innerModel
-  } else if (.unifyInner) {
+  inner <- if (.unifyInner) {
     .nlmixr2estParamDv(paste(nlmixr2global$toRxParam, s$..inner, nlmixr2global$toRxDvidCmt))
   } else {
     .compileInner()
   }
-  if (is.null(innerModel)) {
-    .foceiNoteLinCmtCarryN(ui, inner)
-  }
+  .foceiNoteLinCmtCarryN(ui, inner)
   # fast=TRUE ll(): the separate 2nd-order inner model (exact-Hessian re-solve at eta*).
   innerHess2 <- if (!is.null(s$..innerHess2) && !("innerHess2" %in% skip)) {
     .toRx(s$..innerHess2, "compiling inner Hessian model...", eventSens = .compileEventSens, role = "rxHess2", ui = ui)
