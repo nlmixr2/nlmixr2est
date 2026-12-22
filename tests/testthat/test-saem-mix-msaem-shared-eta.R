@@ -83,13 +83,18 @@ nmTest({
     # dense data under the fixed (regress) assignment: recentering on the
     # assignment instead of msaem's posterior drove tcl2 to ~40.  Sparse, noisy
     # data under soft EM: a cross-component eta offset merged them (0.98/0.98).
+    # Samples at 4 and 24 h do not identify ka, so it is fixed there, and the
+    # reference is the exact marginal optimum (quadrature), not the truth (#2385).
     .cases <- list(
       list(cl = c(2, 3), tt = c(0.5, 1, 2, 4, 8, 12, 24), sd = 0.1, method = "regress"),
-      list(cl = c(2, 3.5), tt = c(4, 24), sd = 0.3, method = "regularized")
+      list(cl = c(2, 3.5), tt = c(4, 24), sd = 0.3, method = "regularized", opt = c(0.884, 1.541))
     )
     for (.c in .cases) {
       .d <- .msaemSharedEtaData(.c$cl[1], .c$cl[2], .c$tt, .c$sd)
       .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = .c$sd)
+      if (!is.null(.c$opt)) {
+        .mod <- rxode2::ini(.mod, tka = fix(log(1.5)))
+      }
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
         .d,
@@ -106,12 +111,13 @@ nmTest({
         )
       )))
       .tcl <- sort(unname(.fit$theta[c("tcl1", "tcl2")]))
-      expect_lt(max(abs(.tcl - log(.c$cl))), 0.3, label = .c$method)
+      .ref <- if (is.null(.c$opt)) log(.c$cl) else .c$opt
+      expect_lt(max(abs(.tcl - .ref)), 0.3, label = .c$method)
       expect_gt(diff(.tcl), 0.2, label = .c$method)
       # recentering on the pooled posterior throughout overstated the
       # simulated groups' separation by ~0.23 in both cases (#2289)
       .lcl <- log(attr(.d, "cl"))
-      .sep <- mean(.lcl[!attr(.d, "z")]) - mean(.lcl[attr(.d, "z")])
+      .sep <- if (is.null(.c$opt)) mean(.lcl[!attr(.d, "z")]) - mean(.lcl[attr(.d, "z")]) else diff(.c$opt)
       expect_lt(abs(diff(.tcl) - .sep), 0.15, label = .c$method)
     }
   })
