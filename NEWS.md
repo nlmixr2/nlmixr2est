@@ -153,6 +153,15 @@
   differences.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures, and
   `prop()`/`pow()`-only endpoints under `propZero = "legacy"`, keep the log-density form.
 
+- Fits of `ll()` / generalized endpoints (`dpois()`, `t()`, `+ dnorm()`, ...) with `fast = FALSE` take the exact inner
+  Hessian of the objective from one solve of the second-order model, as `fast = TRUE` does, instead of two solves per
+  eta.  An objective evaluation is about twice as fast, and the finite-difference error is gone from the objective.
+  The set-up compiles one more model (about 2 seconds for a small one).  Where that model is not available (censored
+  data, `nAGQ > 1`, mixtures, `tte()`, `lag()` of a calculated variable, `ar()`, `delay()`, `matExp()`) the fit says so
+  and keeps the finite differences.
+- The exact inner Hessian of an `ll()` endpoint now includes a subject likelihood penalty on the etas
+  (`nlmixr2LikPenaltySpec()`), which `fast = TRUE` left out.
+
 - Fewer solves per objective evaluation when the inner optimizer is `n1qn1` (the default Laplace route and FOCEi
   alike).  The inner optimization starts from the Hessian at the subject's last mode instead of one computed at the
   starting eta (its solve and finite-difference legs).  The steps of the covariance start from the Hessian at the estimates and end with one Newton step, which takes

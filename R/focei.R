@@ -4051,6 +4051,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .why <- .foceiLlHess2Why(ui, .ctl, data)
   if (is.null(.why)) {
     rxode2::rxAssignControlValue(ui, "llHess2", TRUE)
+    # its states grow with the square of the etas: pruned as under fast, unless the user chose
+    if (isTRUE(.ctl$sensPruneDefault) && is.null(getOption("nlmixr2est.sensPrune"))) {
+      rxode2::rxAssignControlValue(ui, "sensPrune", TRUE)
+    }
   } else {
     .foceiDecline(
       ui,
