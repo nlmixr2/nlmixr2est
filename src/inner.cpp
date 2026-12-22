@@ -22037,9 +22037,8 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
                               const std::vector<int> &failIds, const arma::mat *privPar);
 // The subject at loop index i of outerSolveFill, or -1 when a re-solve leaves it out.
 static inline int outerSolveFillId(int i, int subject, int nsub, const std::vector<char> *only) {
-  if (subject >= 0) return subject;
-  const int id = nmOrdId(rx, i, nsub) - 1;
-  return (only != nullptr && !(*only)[(size_t)id]) ? -1 : id;
+  const int id = subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
+  return (subject < 0 && only != nullptr && !(*only)[(size_t)id]) ? -1 : id;
 }
 // Unpack the augmented model's lhs column map and solve every subject in the shared
 // pool, filling Es.  Split out of vaeOuterSolve_ so the gradient assembly can consume
