@@ -5029,7 +5029,10 @@ static void lagCorrReset(int likId, int id) {
 // whether this evaluation takes the correction; if so lagLp is the inner score at eta, before the Hessian's finite
 // differences move lp
 static bool lagScoreTake(int likId, const focei_ind *fInd, arma::vec &lagLp) {
-  const bool lagUse = _lagMode > 0 && likId == 0 && _aqn <= 1 && op_focei.fo == 0 && op_focei.neta > 0;
+  // maxInnerIterations = 0 evaluates at the etas given: they are not a computed mode, so the first-order
+  // mode-error correction has nothing to remove (and its u'lp would move the objective off those etas)
+  const bool lagUse = _lagMode > 0 && likId == 0 && _aqn <= 1 && op_focei.fo == 0 && op_focei.neta > 0 &&
+    op_focei.maxInnerIterations > 0;
   if (lagUse) lagLp = arma::vec(fInd->lp, op_focei.neta);
   return lagUse;
 }
