@@ -41,6 +41,9 @@ nmTest({
     for (.fun in c("nlmControl", "nlminbControl", "nlmeControl", "vaeControl")) {
       expect_error(get(.fun, mode = "function")(llikLow = -5), "unused argument", info = .fun)
     }
+    # these covariances run an engine without the clamp
+    expect_error(agqControl(llikLow = -5, covMethod = "imp"), "covMethod=\"imp\"")
+    expect_error(laplaceControl(llikLow = -5, covMethod = "sa"), "covMethod=\"sa\"")
     # another method's control may be replaced by the defaults of est
     .ctl <- agqControl(llikLow = -5)
     for (.est in c("focei", "foce", "fo", "mfocei", "saem", "nlm", "bobyqa", "nlme", "imp", "npag", "vae")) {
@@ -89,6 +92,7 @@ nmTest({
     expect_error(nlmixr2ObjGrad(.clamped), "no analytic gradient")
     expect_match(.free$covMethod, "analytic")
     expect_no_match(.clamped$covMethod, "analytic")
+    expect_error(setCov(.clamped, "imp"), .clampMsg)
     # the FOCEi objective is evaluated without nodes, so without the clamp
     suppressMessages(suppressWarnings({
       setOfv(.free, "focei")
