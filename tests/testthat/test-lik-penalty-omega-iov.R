@@ -1,0 +1,100 @@
+## Omega penalties on an IOV occasion variance under the shared rewrite, which
+## estimates it as a magnitude theta or a repeated omega block (#1809).
+
+# nolint start: object_usage_linter. ini()/model() are rxode2 NSE blocks.
+.likPenFoceiIovMod <- function() {
+  ini({
+    tka <- 0.45
+    tcl <- 1
+    tv <- 3.45
+    add.sd <- 0.7
+    eta.ka ~ 0.6
+    eta.cl ~ 0.3
+    eta.v ~ 0.1
+    iov.cl ~ 0.1 | occ
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl + iov.cl)
+    v <- exp(tv + eta.v)
+    linCmt() ~ add(add.sd)
+  })
+}
+# nolint end
+
+.likPenIovData <- function() {
+  .d <- nlmixr2data::theo_md
+  .d$occ <- 1
+  .d$occ[.d$TIME >= 144] <- 2
+  .d
+}
+
+test_that("the penalty omega map gives the user's omega and its theta gradient", {
+  .ptr <- .nlmixr2LikPenaltyBuiltin("omegaL2")
+  on.exit(.likPenaltyDeactivate())
+  # user etas: eta.a, iov.a; estimated: eta.a, rx.iov.a.1, rx.iov.a.2
+  .om <- diag(c(0.4, 1, 1))
+  .val <- c(sd = 0.5, var = 0.25, logsd = log(0.5), logvar = log(0.25))
+  for (.i in seq_along(.val)) {
+    .Call(`_nlmixr2est_likPenaltyActivate`, list(.ptr), list(integer(0)), list(c(10, 0.05, 2)), list(NULL), NA_integer_)
+    .Call(`_nlmixr2est_likPenaltyOmegaMap`, 3L, c(0L, 1L), c(-1L, 1L), c(0L, .i - 1L), c(1, 1))
+    .pop <- function(x) .Call(`_nlmixr2est_likPenaltyPop`, c(1, x), .om, 10L)
+    expect_equal(.pop(.val[[.i]]), 10 * 0.2^2, label = names(.val)[.i])
+    # an omega that is not the estimated one is read as it is
+    expect_equal(.Call(`_nlmixr2est_likPenaltyPop`, c(1, 9), diag(c(0.4, 0.1)), 10L), 10 * 0.05^2)
+    # the occasion etas' own unit variances carry no estimated parameter, but
+    # the between-subject one maps through unchanged
+    .g <- .Call(`_nlmixr2est_likPenaltyPopOmegaGrad`, c(1, .val[[.i]]), .om, 10L)
+    expect_equal(.g[1, 1], 0)
+  }
+  # no theta left (a fixed magnitude): the constant applies
+  .Call(`_nlmixr2est_likPenaltyOmegaMap`, 3L, c(0L, 1L), c(-1L, -1L), c(0L, 0L), c(1, 0.25))
+  expect_equal(.Call(`_nlmixr2est_likPenaltyPop`, 1, .om, 10L), 10 * 0.2^2)
+  .likPenaltyDeactivate()
+  expect_null(.likPenaltyOmegaMap(rxode2::rxode2(.likPenFoceiIovMod), "tka"))
+})
+
+test_that("a focei omega penalty moves the occasion variance", {
+  skip_on_cran()
+  .d <- .likPenIovData()
+  # iov.cl is ini() eta 4
+  .pen <- list(nlmixr2LikPenaltySpec("omegaL2", par = c(1000, 0.3, 4)))
+  .fit <- function(..., pen = .pen) {
+    .ctl <- foceiControl(print = 0L, covMethod = "", ...)
+    suppressWarnings(nlmixr2(.likPenFoceiIovMod, .d, est = "focei", control = .ctl, likPenalty = pen))
+  }
+  .f0 <- .fit(pen = NULL)
+  expect_lt(.f0$omega$occ[1, 1], 0.05)
+  .ctls <- list(
+    sd = list(fast = FALSE),
+    logvar = list(fast = FALSE, iovXform = "logvar"),
+    omega = list(fast = FALSE, iovMethod = "omega"),
+    fast = list(fast = TRUE)
+  )
+  for (.n in names(.ctls)) {
+    .f1 <- do.call(.fit, .ctls[[.n]])
+    expect_gt(.f1$omega$occ[1, 1], 0.2, label = .n)
+    expect_equal(.f1$likPenalty$population, 1000 * (.f1$omega$occ[1, 1] - 0.3)^2, tolerance = 1e-6, label = .n)
+    if (.n == "fast") expect_gt(.f1$env$nAnalyticGradDirect, 0)
+  }
+})
+
+test_that("the analytic gradient of the occasion variance includes the penalty", {
+  skip_on_cran()
+  .d <- .likPenIovData()
+  .mp <- nlmixr2LikPenaltyAdd(
+    .likPenFoceiIovMod,
+    nlmixr2LikPenaltySpec("omegaL2", par = c(1000, 0.3, 4), inObjf = TRUE)
+  )
+  # d(variance)/d(magnitude theta) at the ini() variance of 0.1
+  .dv <- c(sd = 2 * sqrt(0.1), var = 1, logsd = 2 * 0.1, logvar = 0.1)
+  for (.x in names(.dv)) {
+    .grad <- function(mod) {
+      .ctl <- foceiControl(print = 0L, covMethod = "", fast = TRUE, maxOuterIterations = 0L, iovXform = .x)
+      .foceiGradDirect(suppressWarnings(nlmixr2(mod, .d, est = "focei", control = .ctl)))
+    }
+    .g <- .grad(.mp) - .grad(.likPenFoceiIovMod)
+    expect_equal(.g[["iov.cl"]], 2 * 1000 * (0.1 - 0.3) * .dv[[.x]], tolerance = 1e-3, label = .x)
+    expect_lt(max(abs(.g[names(.g) != "iov.cl"])), 0.05, label = .x)
+  }
+})

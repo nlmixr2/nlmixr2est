@@ -69,6 +69,52 @@ static const double *penTrTheta(int ntheta, const double *theta, std::vector<dou
   return nat.data();
 }
 
+// IOV rewrite: per ini() eta, its slot in the estimated omega and the theta
+// carrying its magnitude (-1 for none, then the constant fac applies).
+struct nlmixrPenOmMap {
+  int nEst = 0;             // dimension of the estimated omega (0: no map)
+  std::vector<int> slot;    // -1: the eta was dropped, its variance is 0
+  std::vector<int> theta;
+  std::vector<int> xform;   // 0 sd, 1 var, 2 logsd, 3 logvar
+  std::vector<double> fac;
+};
+static nlmixrPenOmMap _penOmMap;
+
+// variance multiplier of a magnitude theta t (and its derivative in d)
+static inline double penOmFactor(int xform, double t, double *d) {
+  switch (xform) {
+  case 1: if (d != NULL) *d = t < 0.0 ? -1.0 : 1.0; return std::fabs(t);
+  case 2: if (d != NULL) *d = 2.0 * exp(2.0 * t); return exp(2.0 * t);
+  case 3: if (d != NULL) *d = exp(t); return exp(t);
+  default: if (d != NULL) *d = 2.0 * t; return t * t;
+  }
+}
+
+static inline bool penOmMapOn(int ntheta, const double *theta, int neta, const double *omega) {
+  if (_penOmMap.nEst == 0 || neta != _penOmMap.nEst || omega == NULL) return false;
+  for (int t : _penOmMap.theta) if (t >= 0 && (theta == NULL || t >= ntheta)) return false;
+  return true;
+}
+
+// the estimated omega as the user's omega, in ini() eta order
+static void penOmUser(const double *theta, int neta, const double *omega,
+                      std::vector<double> &om) {
+  const nlmixrPenOmMap &m = _penOmMap;
+  const size_t n = m.slot.size();
+  std::vector<double> f(n);
+  for (size_t k = 0; k < n; ++k) {
+    f[k] = m.theta[k] < 0 ? m.fac[k] : penOmFactor(m.xform[k], theta[m.theta[k]], NULL);
+  }
+  om.assign(n * n, 0.0);
+  for (size_t j = 0; j < n; ++j) {
+    for (size_t i = 0; i < n; ++i) {
+      if (m.slot[i] < 0 || m.slot[j] < 0) continue;
+      double w = i == j ? f[i] : std::sqrt(f[i] * f[j]);
+      om[i + j * n] = w * omega[(size_t)m.slot[i] + (size_t)m.slot[j] * neta];
+    }
+  }
+}
+
 static void penBindCtx(nlmixrPenEntry &e) {
   e.ctx.nsel = (int)e.sel.size();
   e.ctx.sel = e.sel.empty() ? NULL : e.sel.data();
@@ -165,6 +211,43 @@ static inline double penPopOne(const nlmixrPenEntry &e, int ntheta, const double
   return e.pen->population(&p, &e.ctx);
 }
 
+// Every population term at natural-scale thetas and the omega the user wrote.
+static double penPopSum(int ntheta, const double *theta, int neta, const double *omega,
+                        int nsub, double *grad, int *gradOk) {
+  double ret = 0.0;
+  for (size_t i = 0; i < _penTable.size(); ++i) {
+    const nlmixrPenEntry &e = _penTable[i];
+    if (e.pen->population == NULL) continue;
+    if (grad != NULL && (e.pen->flags & NLMIXR_PEN_NO_GRAD) && gradOk != NULL) *gradOk = 0;
+    ret += penPopOne(e, ntheta, theta, neta, omega, nsub, grad);
+  }
+  return ret;
+}
+
+// d(population terms)/d(theta) through the occasion variances the thetas carry;
+// om is the user's omega and is restored on return.
+static void penOmThetaGrad(int ntheta, const double *theta, const double *omega,
+                           std::vector<double> &om, int nsub, double *grad) {
+  const nlmixrPenOmMap &m = _penOmMap;
+  const int n = (int)m.slot.size();
+  for (int k = 0; k < n; ++k) {
+    if (m.theta[k] < 0 || m.slot[k] < 0) continue;
+    double dv = 0.0;
+    penOmFactor(m.xform[k], theta[m.theta[k]], &dv);
+    dv *= omega[(size_t)m.slot[k] * (m.nEst + 1)];
+    if (dv == 0.0) continue;
+    double &v = om[(size_t)k * (n + 1)];
+    const double v0 = v, h = 1e-5 * std::max(v0, 1e-4);
+    const double lo = std::max(v0 - h, 0.0);   // one-sided near a zero variance
+    v = v0 + h;
+    const double pp = penPopSum(ntheta, theta, n, om.data(), nsub, NULL, NULL);
+    v = lo;
+    const double pm = penPopSum(ntheta, theta, n, om.data(), nsub, NULL, NULL);
+    v = v0;
+    grad[m.theta[k]] += dv * (pp - pm) / (v0 + h - lo);
+  }
+}
+
 extern "C" double nlmixrPenPopAll(int ntheta, const double *theta, int neta,
                                   const double *omega, int nsub, double *grad, int *gradOk) {
   if (gradOk != NULL) *gradOk = 1;
@@ -177,13 +260,16 @@ extern "C" double nlmixrPenPopAll(int ntheta, const double *theta, int neta,
     gNat.assign((size_t)ntheta, 0.0);
     g = gNat.data();
   }
-  double ret = 0.0;
-  for (size_t i = 0; i < _penTable.size(); ++i) {
-    const nlmixrPenEntry &e = _penTable[i];
-    if (e.pen->population == NULL) continue;
-    if (grad != NULL && (e.pen->flags & NLMIXR_PEN_NO_GRAD) && gradOk != NULL) *gradOk = 0;
-    ret += penPopOne(e, ntheta, th, neta, omega, nsub, g);
+  std::vector<double> om;
+  const double *omEst = omega;
+  const bool mapped = penOmMapOn(ntheta, th, neta, omega);
+  if (mapped) {
+    penOmUser(th, neta, omega, om);
+    omega = om.data();
+    neta = (int)_penOmMap.slot.size();
   }
+  double ret = penPopSum(ntheta, th, neta, omega, nsub, g, gradOk);
+  if (mapped && grad != NULL) penOmThetaGrad(ntheta, th, omEst, om, nsub, g);
   if (tr && grad != NULL) {
     for (int t = 0; t < ntheta; ++t) grad[t] += gNat[(size_t)t] * dd[(size_t)t];
   }
@@ -348,7 +434,27 @@ extern "C" SEXP _nlmixr2est_likPenaltyThetaTr(SEXP type, SEXP lo, SEXP hi) {
   return R_NilValue;
 }
 
+// slot, theta: 0-based (-1 for none), xform and fac per ini() eta; nEst the
+// estimated omega's dimension.  nEst = 0 clears the map.
+extern "C" SEXP _nlmixr2est_likPenaltyOmegaMap(SEXP nEst, SEXP slot, SEXP theta,
+                                               SEXP xform, SEXP fac) {
+  const int n = Rf_length(slot), ne = Rf_asInteger(nEst);
+  if (Rf_length(theta) != n || Rf_length(xform) != n || Rf_length(fac) != n) {
+    Rf_error("penalty omega map lengths differ");
+  }
+  for (int k = 0; k < n; ++k) {
+    if (INTEGER(slot)[k] >= ne) Rf_error("penalty omega map slot out of range");
+  }
+  _penOmMap.nEst = ne;
+  _penOmMap.slot.assign(INTEGER(slot), INTEGER(slot) + n);
+  _penOmMap.theta.assign(INTEGER(theta), INTEGER(theta) + n);
+  _penOmMap.xform.assign(INTEGER(xform), INTEGER(xform) + n);
+  _penOmMap.fac.assign(REAL(fac), REAL(fac) + n);
+  return R_NilValue;
+}
+
 extern "C" SEXP _nlmixr2est_likPenaltyDeactivate(void) {
+  _penOmMap = nlmixrPenOmMap();
   _penTrType.clear(); _penTrLo.clear(); _penTrHi.clear();
   _penFit.clear();
   penRebuild();
