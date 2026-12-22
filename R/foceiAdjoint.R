@@ -140,17 +140,17 @@
   .rate <- .col("RATE")
   .rate[is.na(.rate)] <- 0
   .ss <- .col("SS")
-  # (a steady-state constant infusion: AMT = 0 with a rate)
+  # (a steady-state constant infusion, SS = 1 or 3: AMT = 0 with a rate)
   .dose <- !is.na(.evid) &
     (.evid == 1 | .evid == 4 | .evid > 100) &
-    (.col("AMT") != 0 | (.rate > 0 & !is.na(.ss) & .ss == 1))
+    (.col("AMT") != 0 | (.rate > 0 & .ss %in% c(1, 3)))
   .dur <- .col("DUR")
   .dur[is.na(.dur)] <- 0
   # classic EVIDs (> 100) carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
   # and a steady-state constant infusion (last two digits 40) its rate in AMT
   .cls <- .dose & .evid > 100
   .whI <- ifelse(.cls, (.evid %/% 10000) %% 10, 0)
-  .wh0 <- ifelse(.cls, .evid %% 100, 0)
+  .wh0 <- ifelse(.cls, .foceiClassicDoseFlag(.evid), 0)
   .cFixed <- .cls & (.whI == 1 | .wh0 == 40)
   .cDur <- .cls & .whI == 2
   .cModel <- .cls & .whI %in% 6:9
