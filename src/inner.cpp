@@ -19988,6 +19988,7 @@ struct VaeOuterE {
   arma::uvec rFloored;          // [no] 1 where R was floored (outerReadRowRFloored)
   int nobs = 0;
   bool ok = false;
+  bool fNegInf = false;         // a complete, otherwise finite read whose only non-finite values are f = -Inf
 };
 
 // Defensive only: used when outerStickyRecalcN2Per was not sized for this id.
@@ -21676,14 +21677,28 @@ static void outerReadRow(const OuterCols &C, int neta, int ko, const double *lhs
   if (C.hasT) for (size_t c = 0; c < C.tr.size(); ++c) E.trans(ko, c) = lhs[C.tr[c]];
 }
 
-// Every block of E that outerReadE filled is finite.
-static bool outerEFinite(const OuterCols &C, const VaeOuterE &E) {
-  if (!(E.f.is_finite() && E.a.is_finite() && E.A.is_finite())) return false;
+// Every block of E that outerReadE filled is finite (E.f only when checkF).
+static bool outerEFinite(const OuterCols &C, const VaeOuterE &E, bool checkF = true) {
+  if (checkF && !E.f.is_finite()) return false;
+  if (!(E.a.is_finite() && E.A.is_finite())) return false;
   if (C.hasR) {
     if (!(E.R.is_finite() && E.aR.is_finite() && E.AR.is_finite())) return false;
     if (C.nsig > 0 && !(E.Rsig.is_finite() && E.RsigDir.is_finite() && E.Rsig2.is_finite())) return false;
   }
   return !C.hasT || E.trans.is_finite();
+}
+
+// For ll() f is the log-density: a record with likelihood 0 (f = -Inf) on an otherwise
+// finite read is a subject without a finite likelihood, not a failed solve.
+static bool outerEFNegInf(const OuterCols &C, const VaeOuterE &E) {
+  bool any = false;
+  for (arma::uword k = 0; k < E.f.n_elem; ++k) {
+    const double v = E.f[k];
+    if (std::isfinite(v)) continue;
+    if (!(std::isinf(v) && v < 0.0)) return false;
+    any = true;
+  }
+  return any && outerEFinite(C, E, false);
 }
 
 // A log/boxCox transform floors a non-positive UNtransformed prediction at
@@ -21759,6 +21774,7 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
   // memory.  The result would still be correct -- ok is false either way -- but the read
   // itself is undefined, and it is exactly what a sanitizer build is for.
   bool fin = (ko == nobs) && outerEFinite(C, E);
+  E.fNegInf = (ko == nobs) && !fin && outerEFNegInf(C, E);
   if (fin && C.hasT && outerETransClamped(E, nobs)) fin = false;
   return fin;
 }
@@ -21989,7 +22005,8 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     // iniSubjectE/calc_lhs, which perturbs which subjects are retried on solves that are
     // fine today and measurably degraded the analytic gradient.  This form cannot touch a
     // subject that already reads finite.
-    if (!fin) fin = outerRescueNonFinite(slot, fns, op, ind, id, _rxId, fillFromSolve);
+    // a record with likelihood 0 is the data, not the solve: re-solving cannot help
+    if (!fin && !E.fNegInf) fin = outerRescueNonFinite(slot, fns, op, ind, id, _rxId, fillFromSolve);
     E.ok = fin;
     // Test hook: force this subject's augmented solve to count as failed, so the
     // per-subject fallback can be exercised deterministically.  It needs a hook because
@@ -23143,10 +23160,11 @@ static bool llHPd(const arma::mat &H) {
   return H.is_finite() && arma::eig_sym(ev, arma::symmatu(H)) && ev.min() > 0.0;
 }
 // At a caller-supplied point there is no objective value to read, so the penalty is decided
-// there: a solved subject whose inner Hessian is not positive definite has no finite Laplace
-// likelihood.  A failed solve (E.ok false, which covers a non-finite log-density) still declines.
+// there: a subject with a record of likelihood 0, or whose inner Hessian is not positive definite,
+// has no finite Laplace likelihood.  Any other failed solve still declines.
 static bool llSubjectPenalizedAt(const VaeOuterE &E, const arma::mat &Oi, int neta) {
-  return E.ok && !llHPd(llSubjectH(E, Oi, neta));
+  if (!E.ok) return E.fNegInf;
+  return !llHPd(llSubjectH(E, Oi, neta));
 }
 static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma::mat &ebes,
                              int i, int neta, arma::mat &hi, arma::mat &Sres) {
