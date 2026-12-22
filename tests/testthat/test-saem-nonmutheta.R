@@ -634,7 +634,7 @@ test_that("the newton score of M2 rows matches finite differences (#2406)", {
   .low <- .m2(function(dv) dv > 2, 2)
   .up <- .m2(function(dv) dv > 0 & dv < 8, 8)
   # a limit on the transform's bound does not truncate
-  .bound <- .m2(function(dv) dv > 0, 0)
+  .bound <- .m2(function(dv) dv > 0 & .theo$TIME > 0, 0)
   .cases <- list(
     list("cp ~ add(add.sd)", .low),
     list("cp ~ prop(add.sd)", .low),
