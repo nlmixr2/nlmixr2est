@@ -33,6 +33,7 @@
   "inpb",
   "inpag",
   "foceif",
+  "afoceif",
   "focef",
   "focepf",
   "mfoceif",
