@@ -195,7 +195,20 @@ nmTest({
       rxode2::model(.stiffMod, ke0 <- 20000),
       .dStiff,
       "agq",
-      .ctl(TRUE, etaPolish = "none")
+      # (the etas of this fit are ones where the flag was seen)
+      agqControl(
+        nAGQ = 3L,
+        adjointGrad = TRUE,
+        etaPolish = "none",
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = TRUE,
+        sigdig = 3,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 300L,
+        rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-6, rtol = 1e-6, cores = 1L)
+      )
     )))
     .ui <- .uiPinTheta(.f$ui, .f)
     .g <- function(adj, tol) {
