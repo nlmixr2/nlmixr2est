@@ -294,7 +294,7 @@ static inline CensTay censTayM4(const CensKern &K, const CensTay &z1, const Cens
   const CensTay m = censTayScale(censTayAdd(z1, z2), 0.5);
   const double mid = m.c[0][0], w0 = w.c[0][0], size = fmax(1.0, fabs(mid));
   if (w0 == 0.0) return censTayAdd(CensTay(log(DBL_MIN)), tail, -1.0);
-  const bool narrow = K.nu > 0.0 ? w0 < 1e-6 * size && w0 * fabs(K.q(mid)) < 1e-6 : w0 * size < CENS_M4_NARROW;
+  const bool narrow = K.nu > 0.0 ? censNarrowT(w0, mid, K.q(mid)) : w0 * size < CENS_M4_NARROW;
   if (narrow || z1.c[0][0] == z2.c[0][0]) {
     return censTayAdd(censTayLogNarrow(K, m, w), tail, -1.0);
   }
