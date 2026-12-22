@@ -2726,7 +2726,7 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 
 #' Drop `dropZeroSens` for data the pruned builds cannot take, and keep the reason of a model or data decline
 #'
-#' Said once when `dropZeroSens` was asked for; a `dropZeroSens` that followed `fast` only records the reason.
+#' Said once when `dropZeroSens` was asked for; a defaulted one only records the reason, and only for `fast = TRUE`.
 #' @param ui rxode2 ui
 #' @param data fit data
 #' @return invisibly NULL
@@ -2739,7 +2739,10 @@ rxUiGet.loadPruneSens <- function(x, ...) {
   }
   if (!is.null(.why)) {
     .say <- !isTRUE(rxode2::rxGetControl(ui, "dropZeroSensDefault", FALSE))
-    .foceiDecline(ui, "dropZeroSens", .why, paste0("dropZeroSens: ", .why, "; fitting unpruned"), say = .say)
+    # the default is kept as a decline only for a fast fit: a plain fit asked for no speed route
+    if (.say || isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))) {
+      .foceiDecline(ui, "dropZeroSens", .why, paste0("dropZeroSens: ", .why, "; fitting unpruned"), say = .say)
+    }
   }
   invisible(NULL)
 }
