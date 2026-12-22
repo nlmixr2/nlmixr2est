@@ -243,11 +243,39 @@ nmTest({
       .cov_one_cmt,
       nlmixr2data::theo_sd,
       "focei",
-      foceiControl(sigdig = 4, print = 0L, covMethod = "r,s", covFull = TRUE, covSolveTol = 1e-9)
+      foceiControl(
+        sigdig = 4,
+        print = 0L,
+        covMethod = "r,s",
+        covFull = TRUE,
+        covSolveTol = 1e-9,
+        covInnerTol = 1e-10
+      )
     ))
     .nm <- c("tka", "tcl", "tv", "add.sd", "om.eta.ka", "om.eta.cl", "om.eta.v")
-    # full theta+sigma+Omega cov, and covR/covS/covRS carry the same full shape
-    expect_identical(ff$covMethod, "r,s (full)")
+    # full theta+sigma+Omega cov, and covR/covS/covRS carry the same full shape.  On a
+    # fallback to "s (full)" the message carries R's eigenvalues and the FD steps, so a
+    # failure says whether R is indefinite or the steps are noisy.  The full R is only
+    # stashed when it inverted, so guard it: eigen() errors on NULL or non-finite input
+    expect_equal(ff$control$covInnerTol, 1e-10)
+    .fullR <- get0(".fdFullR", ff$env, inherits = FALSE)
+    .why <- paste(
+      "covMethod:",
+      ff$covMethod,
+      "; full R eigenvalues:",
+      if (is.matrix(.fullR) && all(is.finite(.fullR))) {
+        paste(format(eigen(.fullR, symmetric = TRUE, only.values = TRUE)$values, digits = 4), collapse = " ")
+      } else {
+        "<no full R>"
+      },
+      "; R repair:",
+      format(get0(".fdFullRepair", ff$env, inherits = FALSE)$type),
+      "; FD steps:",
+      paste(format(get0(".fdFullH", ff$env, inherits = FALSE), digits = 3), collapse = " "),
+      "; runInfo:",
+      paste(ff$runInfo, collapse = "; ")
+    )
+    expect_identical(ff$covMethod, "r,s (full)", info = .why)
     expect_setequal(rownames(ff$cov), .nm)
     expect_setequal(rownames(ff$covRS), .nm)
     expect_setequal(rownames(ff$covR), .nm)
@@ -735,6 +763,45 @@ nmTest({
     chk("focei")
     chk("foce")
     chk("foce", list(foce = "foce+")) # focep: residual at the posthoc eta
+  })
+
+  test_that("two lambda-transformed endpoints: each lambda's chain stays on its own rows (#2054)", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    d <- nlmixr2data::theo_sd
+    d <- d[d$EVID != 0 | d$TIME > 0, ]
+    .o <- d[d$EVID == 0, ]
+    .o$CMT <- "ef"
+    .o$DV <- 2 * .o$DV * exp(0.05 * sin(seq_len(nrow(.o))))
+    d <- rbind(transform(d, CMT = ifelse(d$EVID == 0, "cp", "depot")), .o)
+    d <- d[order(d$ID, d$TIME, -d$EVID), ]
+    mTwo <- function() {
+      ini({ tka <- log(1.5); tcl <- log(2.7); tv <- log(31.5); eta.cl ~ 0.3; eta.v ~ 0.1
+            add.sd <- 0.7; add.sd2 <- 0.5; lam <- 0.5; lam2 <- 0.3 })
+      model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+              d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center
+              cp <- center / v; ef <- 2 * cp
+              cp ~ add(add.sd) + boxCox(lam); ef ~ add(add.sd2) + boxCox(lam2) })
+    }
+    chk <- function(m, nm) {
+      .fit <- function(cm) {
+        suppressWarnings(suppressMessages(nlmixr2(
+          m,
+          d,
+          "focei",
+          foceiControl(print = 0L, covMethod = cm, covFull = TRUE, fast = TRUE, sigdig = 6)
+        )))
+      }
+      fitA <- .fit("analytic")
+      expect_identical(.covBaseName(fitA$covMethod), "analytic")
+      seA <- sqrt(diag(fitA$cov))[nm]
+      seR <- sqrt(diag(.fit("r")$cov))[nm]
+      expect_true(all(is.finite(seA)) && all(seA > 0))
+      expect_equal(unname(seA), unname(seR), tolerance = 0.05)
+    }
+    # a fixed second lambda: its rows used to be charged to the estimated one
+    chk(suppressMessages(rxode2::assertRxUi(mTwo) |> ini(lam2 <- fix(0.3))), c("tcl", "tv", "add.sd", "add.sd2", "lam"))
+    chk(mTwo, c("tcl", "tv", "add.sd", "add.sd2", "lam", "lam2"))
   })
 
   test_that("lnorm and logitNorm transforms run the analytic cov (FOCEI and FOCE)", {
