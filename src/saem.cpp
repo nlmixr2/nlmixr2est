@@ -793,6 +793,8 @@ static std::vector<int> gPhi1FreeIx;
 // the mechanism executed rather than infer it from matching estimates alone
 // (evaluation criterion #2 in the plan).
 static long _saemPhi1RefineN = 0;
+// Diagnostic: refinements scored with the analytic innerHess2 (odeSlotHess2).
+static long _saemPhi1AnalyticHessN = 0;
 // Diagnostic: cached-prediction refreshes after a phi0 change (cumulative), and
 // the largest stale-vs-fresh prediction difference they replaced (last fit).
 static long _saemFsaveRefreshN = 0;
@@ -1693,6 +1695,31 @@ public:
     }
   }
 
+  // Objective, gradient and Gauss-Newton Hessian (before penalty) at par0;
+  // false when the solve or the mixture likelihood fails.
+  bool phi0NewtonModel(const Rcpp::NumericVector &par0, bool doFreeze,
+                       vec &grad, mat &H, double &f0) {
+    if (distribution == 4 && nMix > 1) {
+      f0 = phi0NewtonLikMix(par0, grad, H);
+      return !ISNA(f0);
+    }
+    mat phiCur = phiM;
+    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
+    _saemFreezeOde = false;
+    vec f = user_fn(phiCur, evt, optM).col(0);
+    mat S = _saemPhi0SensG;
+    _saemFreezeOde = doFreeze;
+    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return false;
+    if (distribution == 4) {
+      phi0NewtonLik(S, grad, H);
+      f0 = -accu(f);
+    } else {
+      phi0NewtonNormal(f, S, grad, H);
+      f0 = phi0NormalSSR(f);
+    }
+    return true;
+  }
+
   // nonMuThetaOpt="newton": one Newton step on the free phi0 coordinates from
   // the exact sensitivities of the solve at the current phi0, projected into
   // [lo, hi] and step-halved until the objective decreases (at most
@@ -1717,31 +1744,6 @@ public:
     }
     if (!newtonRidgeSolveSaem(H, grad, step)) return;
     phi0NewtonLineSearch(par0, lo, hi, step, f0, p, xmin);
-  }
-
-  // The unpenalized objective, gradient and Hessian at par0 from one solve's
-  // exact sensitivities; false when the solve or the mixture objective fails.
-  bool phi0NewtonModel(const Rcpp::NumericVector &par0, bool doFreeze,
-                       vec &grad, mat &H, double &f0) {
-    if (distribution == 4 && nMix > 1) {
-      f0 = phi0NewtonLikMix(par0, grad, H);
-      return !ISNA(f0);
-    }
-    mat phiCur = phiM;
-    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
-    _saemFreezeOde = false;
-    vec f = user_fn(phiCur, evt, optM).col(0);
-    mat S = _saemPhi0SensG;
-    _saemFreezeOde = doFreeze;
-    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return false;
-    if (distribution == 4) {
-      phi0NewtonLik(S, grad, H);
-      f0 = -accu(f);
-    } else {
-      phi0NewtonNormal(f, S, grad, H);
-      f0 = phi0NormalSSR(f);
-    }
-    return true;
   }
 
   // Projected step-halving: accept the first step that lowers the objective.
@@ -2431,6 +2433,7 @@ public:
     }
     phi1BackSolveMCOV();
     _saemPhi1RefineN++;
+    if (_saemPhi1WantHessian && _saemPhi1UseAnalyticHess) _saemPhi1AnalyticHessN++;
   }
 
   void set_fn(user_funct f) {
@@ -3340,6 +3343,15 @@ public:
     return ret;
   }
 
+  // each component's posterior mean phi; empty unless each component has its own
+  // chains (msaem has one eta per subject)
+  List get_mpostPhiMix() {
+    const bool own = mixSampleMethod != 1 && phiM_mix.n_elem == mpost_phi_mix.n_elem;
+    List ret(own ? mpost_phi_mix.n_elem : 0);
+    for (int j = 0; j < ret.size(); j++) ret[j] = wrap(mpost_phi_mix(j));
+    return ret;
+  }
+
   void inits(List x) {
     _saemItmax = as<int>(x["itmax"]);
     _saemTol = as<double>(x["tol"]);
@@ -3847,7 +3859,8 @@ public:
       _saemPhi1DvColHess2 = opt.containsElementNamed("saemPhi1DvColHess2") ?
         as<int>(opt["saemPhi1DvColHess2"]) : -1;
       _saemPhi1PredOffset = odeSwapLhsIndex(odeSlotPred, "rx_pred_");
-      bool haveHess2 = odeSwapLoaded(odeSlotHess2);
+      // a refused hess2 peer leaves the finite-difference Hessian over pred
+      bool haveHess2 = odeSwapLoaded(odeSlotHess2) && odeSwapPeerOk(odeSlotHess2);
       _saemPhi1H2PredOffset = haveHess2 ? odeSwapLhsIndex(odeSlotHess2, "rx_pred_") : -1;
       _saemPhi1H2HessOffset = haveHess2 ? odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__") : -1;
       _saemPhi1UseAnalyticHess = haveHess2 && _saemPhi1H2PredOffset >= 0 &&
@@ -3943,9 +3956,9 @@ public:
     setVecRes();
   }
 
-  // Resolve the shared-eta component thetas (#1296) to local indices.  Only the
-  // per-component ("parallel") sampler with an intercept-only phi0 column whose
-  // partner is a phi1 column qualifies; everything else keeps the phi0 search.
+  // Resolve the shared-eta component thetas (#1296) to local indices.  Only an
+  // intercept-only phi0 column whose partner is a phi1 column qualifies;
+  // everything else keeps the phi0 search.
   // Whether phi0 column c0 is owned by a mixture component's shift; if so,
   // fills its 0-based component, phi1 eta column and theta (LCOV0 row).
   bool mixShiftOwns(int c0, unsigned int &j0, unsigned int &e1Out, unsigned int &l0Out) {
@@ -3964,7 +3977,7 @@ public:
 
   void mixShiftResolve() {
     std::vector<unsigned int> own0, comp, eta1, free0, lam0;
-    bool use = nMix > 1 && mixSampleMethod == 0 && (int)mixShiftComp.n_elem == nphi &&
+    bool use = nMix > 1 && (int)mixShiftComp.n_elem == nphi &&
       (int)mixShiftEta.n_elem == nphi;
     for (int c0 = 0; c0 < nphi0; c0++) {
       unsigned int cj = 0, ej = 0, lj = 0;
@@ -3983,6 +3996,7 @@ public:
     mixFree0 = conv_to<uvec>::from(free0);
     mixOwnLam0 = conv_to<uvec>::from(lam0);
     mixOwnTheta.set_size(mixOwn0.n_elem);
+    mixPostW.zeros(N, std::max(nMix, 1));
     // the initial phiM draws carry the phi0 search variance; an owned column is
     // never resampled, so start it at the population value
     for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
@@ -3998,6 +4012,10 @@ public:
   // The theta column moves in every chain (only component j reads it), and the
   // M-step takes the theta from mixOwnTheta, so state and estimate agree.
   void mixShiftRecenter(double gain) {
+    if (mixSampleMethod == 1) {
+      mixShiftRecenterMsaem(gain);
+      return;
+    }
     for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
       unsigned int j = mixOwnComp(o);
       unsigned int col0 = i0(mixOwn0(o)), colE = i1(mixOwnEta1(o));
@@ -4030,6 +4048,96 @@ public:
         cj.col(col0) += m;
       }
       mixOwnTheta(o) = mprior_phi0(0, mixOwn0(o)) + m;
+    }
+  }
+
+  // msaem E-step from the per-row (subject x chain) observation losses: the
+  // pooled per-subject posterior (losses averaged over chains) and each row's own
+  void mixPostFromRows(const mat &LyRow) {
+    mixPostWRow.set_size(N * nmc, nMix);
+    for (int row = 0; row < N * nmc; row++) mixPostWRow.row(row) = mixPostRow(LyRow.row(row));
+    for (int i = 0; i < N; i++) {
+      rowvec l(nMix, fill::zeros);
+      for (int k = 0; k < nmc; k++) l += LyRow.row(i + k * N);
+      mixPostW.row(i) = mixPostRow(l / nmc);
+      if (!mixProbRegress) mixWeights.row(i) = mixPostW.row(i);
+    }
+  }
+
+  // p(z | eta, y) from one row of per-component losses; the prior when degenerate
+  rowvec mixPostRow(const rowvec &l) {
+    double minL = l.min();
+    rowvec w(nMix);
+    for (int j = 0; j < nMix; j++) w(j) = mixProb(j) * exp(minL - l(j));
+    double sumW = accu(w);
+    return sumW > 0.0 ? rowvec(w / sumW) : rowvec(mixProb.t());
+  }
+
+  // Recentering weight of phiM row `row` for component j (#2289).  During
+  // burn-in the pooled per-subject posterior keeps overlapping components
+  // apart; it credits an ambiguous subject's eta to both components and
+  // overstates their separation, so the SA phase uses each row's own posterior.
+  double mixRecenterW(int row, unsigned int j, double gain) {
+    return gain < 1.0 ? mixPostWRow(row, j) : mixPostW(row % N, j);
+  }
+
+  // msaem reads its own posterior, the weights its eta draw follows (#1977)
+  double mixShiftW(int i, unsigned int j) {
+    return mixSampleMethod == 1 ? mixPostW(i, j) : mixWeights(i, j);
+  }
+
+  // msaem: one eta per subject serves every component, so each row gives back
+  // its weight (mixRecenterW) of component j's shift; predictions are unchanged for a subject
+  // classified with certainty.  All shifts come from the same state.
+  void mixShiftRecenterMsaem(double gain) {
+    vec m(mixOwn0.n_elem, fill::zeros);
+    const mat p1 = phiM.cols(i1);
+    for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
+      unsigned int j = mixOwnComp(o), e = mixOwnEta1(o);
+      double sw = 0.0;
+      rowvec dbar(nphi1, fill::zeros);
+      for (int row = 0; row < N * nmc; row++) {
+        double w = mixRecenterW(row, j, gain);
+        if (w <= 0.0) continue;
+        sw += w;
+        dbar += w * (p1.row(row) - mprior_phi1.row(row % N));
+      }
+      if (sw > 0.0 && IGamma2_phi1(e, e) > 0.0) {
+        m(o) = gain * dot(IGamma2_phi1.row(e), dbar / sw) / IGamma2_phi1(e, e);
+      }
+      if (!std::isfinite(m(o))) m(o) = 0.0;
+    }
+    for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
+      unsigned int j = mixOwnComp(o);
+      unsigned int col0 = i0(mixOwn0(o)), colE = i1(mixOwnEta1(o));
+      for (int row = 0; row < N * nmc; row++) {
+        phiM(row, colE) -= mixRecenterW(row, j, gain) * m(o);
+      }
+      phiM.col(col0) += m(o);
+      mixOwnTheta(o) = mprior_phi0(0, mixOwn0(o)) + m(o);
+    }
+  }
+
+  // A shared-eta component theta is the mean of its eta over the component's
+  // subjects, so its score is the weighted eta score.  phi1Of(j) gives chain k's
+  // phi1 rows that component j reads.
+  template <typename F>
+  void mixShiftScore(int k, F phi1Of, vec &d1logk, mat &d2logk) {
+    for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
+      unsigned int j = mixOwnComp(o), e = mixOwnEta1(o);
+      unsigned int l0 = nlambda1 + mixOwnLam0(o);
+      const mat &p1 = phi1Of(j);
+      double sc = 0.0, de = 0.0;
+      for (int i = 0; i < N; i++) {
+        double w = mixShiftW(i, j);
+        if (w <= 0.0) continue;
+        rowvec d = p1.row(i + k * N) - mprior_phi1.row(i);
+        sc += w * dot(IGamma2_phi1.row(e), d);
+        de += w * d(e);
+      }
+      d1logk(l0) = sc;
+      d2logk(l0, nlambda + e) = -de / gamma2_phi1(e);
+      d2logk(nlambda + e, l0) = -de / gamma2_phi1(e);
     }
   }
 
@@ -4232,11 +4340,15 @@ public:
     if (nSaCov > 0) {
       HaSa = zeros<mat>(nb_param, nb_param); HaSaG = HaSa; covD1 = zeros<vec>(nb_param); covCount = 0;
     }
-    // the stop window only sees the EM phase, after the phi0 variance starts
-    // annealing and (msaem) the split-ETA separation phase ends
+    // the stop window only sees the EM phase, after the sampled phi0 variance
+    // starts annealing, the phi1 refinement starts and (msaem) the split-ETA
+    // separation phase ends; a phi0 refined from the first iteration is never
+    // sampled, so it need not wait
     autoStopIter = -1;
     int autoStopStart = std::max(nPhase1, 0);
-    if (nphi0 > 0) autoStopStart = std::max(autoStopStart, niter_phi0);
+    if (nphi0 > 0 && (!phi0Refined(0) || _saemPhi1PoolReady)) {
+      autoStopStart = std::max(autoStopStart, niter_phi0);
+    }
     if (nMix > 1 && mixSampleMethod == 1) autoStopStart = std::max(autoStopStart, (int)(0.8 * niter));
     if (autoStopOn) {
       _autoStop.init(autoStopWindow, autoStopConsec, autoStopRtol, autoStopAtol,
@@ -4366,14 +4478,13 @@ public:
           do_mcmc_msaem(3, nu3, mx, mphi0, phiM, U_y, U_phi, (int)kiter);
         }
         if (DEBUG > 0) Rcout << "mcmc successful (msaem)\n";
-        if (kiter < (unsigned int)niter) savePhiM(kiter, phiM);
 
         // E-step: posterior responsibility gamma_{i,m} (softmax, see mixWeights below) from
         // the one simulated phi, plus per-hypothesis predictions for the residual term below.
         field<vec> fsave_hyp(nMix);
         field<vec> cens_hyp(nMix);
         field<vec> limit_hyp(nMix);
-        mat Ly(N, nMix, fill::zeros);
+        mat LyRow(N * nmc, nMix, fill::zeros);
         for (int mHyp = 0; mHyp < nMix; mHyp++) {
           current_saem_state->_saemMixest = mHyp + 1;
           mat hypMat = user_fn(phiM, evt, optM);
@@ -4429,36 +4540,12 @@ public:
               DYFhyp(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
             }
           } else if (distribution == 4) {
-            genLikDYF(DYFhyp, fHyp);
+            genLikDYF(fHyp, indio, DYFhyp);
           }
-          vec U_y_hyp = sum(DYFhyp, 0).t();
-          for (int i = 0; i < N; i++) {
-            double sumL = 0.0;
-            for (int k = 0; k < nmc; k++) sumL += U_y_hyp(i + k * N);
-            Ly(i, mHyp) = sumL / nmc;
-          }
+          LyRow.col(mHyp) = sum(DYFhyp, 0).t();
         }
         current_saem_state->_saemMixest = 0;
-
-        for (int i = 0; i < N; i++) {
-          double minL = Ly(i, 0);
-          for (int j = 1; j < nMix; j++) {
-            if (Ly(i, j) < minL) minL = Ly(i, j);
-          }
-          rowvec w_i(nMix);
-          double sumW = 0.0;
-          for (int j = 0; j < nMix; j++) {
-            w_i(j) = mixProb(j) * exp(minL - Ly(i, j));
-            sumW += w_i(j);
-          }
-          if (!mixProbRegress) {
-            if (sumW > 0.0) {
-              mixWeights.row(i) = w_i / sumW;
-            } else {
-              mixWeights.row(i) = mixProb.t();
-            }
-          }
-        }
+        mixPostFromRows(LyRow);
 
         // Leaspy-style prior-only responsibility (cf. mixWeights' joint obs+prior NLL): weights
         // the variance update by prior-deviation alone, since an unmatched column stays near its prior.
@@ -4502,6 +4589,11 @@ public:
             }
           }
         }
+
+        // on this iteration's weights, so each eta is credited to the component
+        // it now serves.
+        if (mixOwn0.n_elem > 0) mixShiftRecenter(gainSa);
+        if (kiter < (unsigned int)niter) savePhiM(kiter, phiM);
 
         // AE-step: unweighted accumulation (phi doesn't vary by hypothesis, so
         // sum_m(gamma_{i,m}*phi_i) collapses to phi_i); only the residual term needs gamma weighting.
@@ -4555,6 +4647,8 @@ public:
           vec d1_logsigma2(nResidEp);
           fillResidLogSigma2(k, resy, d1_logsigma2, d2logk);
           vec d1logk = join_cols(d1_mu_phi1, join_cols(d1_mu_phi0, join_cols(d1_loggamma2_phi1, d1_logsigma2)));
+          // msaem: every component reads the one trajectory (rows of chain k only)
+          mixShiftScore(0, [&](unsigned int) -> const mat & { return phi1k; }, d1logk, d2logk);
           D1 = D1 + d1logk;
           D11 = D11 + d1logk * d1logk.t();
 
@@ -4649,7 +4743,7 @@ public:
               cur_DYF(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
             }
           } else if (distribution == 4) {
-            genLikDYF(cur_DYF, f);
+            genLikDYF(f, indio, cur_DYF);
           }
 
           vec U_y = sum(cur_DYF, 0).t();
@@ -4888,23 +4982,8 @@ public:
           vec d1_logsigma2(nResidEp);
           fillResidLogSigma2(k, resy, d1_logsigma2, d2logk);
           vec d1logk = join_cols(d1_mu_phi1, join_cols(d1_mu_phi0, join_cols(d1_loggamma2_phi1, d1_logsigma2)));
-          // a shared-eta component theta is the mean of its eta over the
-          // component's subjects, so its score is the weighted eta score
-          for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
-            unsigned int j = mixOwnComp(o), e = mixOwnEta1(o);
-            unsigned int l0 = nlambda1 + mixOwnLam0(o);
-            double sc = 0.0, de = 0.0;
-            for (int i = 0; i < N; i++) {
-              double w = mixWeights(i, j);
-              if (w <= 0.0) continue;
-              rowvec d = phi1_mix(j).row(i + k * N) - mprior_phi1.row(i);
-              sc += w * dot(IGamma2_phi1.row(e), d);
-              de += w * d(e);
-            }
-            d1logk(l0) = sc;
-            d2logk(l0, nlambda + e) = -de / gamma2_phi1(e);
-            d2logk(nlambda + e, l0) = -de / gamma2_phi1(e);
-          }
+          mixShiftScore(k, [&](unsigned int j) -> const mat & { return phi1_mix(j); },
+                        d1logk, d2logk);
           D1 = D1 + d1logk;
           D11 = D11 + d1logk * d1logk.t();
 
@@ -4996,7 +5075,7 @@ public:
           // either traps the chain there or makes every subsequent acceptance
           // test's deltu meaningless (both sides dominated by the same
           // ~-1e99 sentinel).
-          genLikDYF(DYF, f);
+          genLikDYF(f, indio, DYF);
         }
         else {
           RSprintf("unknown distribution (id=%d)\n", distribution);
@@ -6154,7 +6233,8 @@ public:
         // component's (weighted) subjects, not the phi0 search variance's
         for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
           unsigned int l0 = nl1 + mixOwnLam0(o), e = mixOwnEta1(o);
-          const vec w = mixWeights.col(mixOwnComp(o));
+          vec w(N);
+          for (int i = 0; i < N; i++) w(i) = mixShiftW(i, mixOwnComp(o));
           DDa(l0, l0) += accu(w) * IGamma2_phi1(e, e) - CGamma20(mixOwnLam0(o), mixOwnLam0(o));
           // cross-information with the mu-referenced thetas, through Omega's
           // correlations with the shared eta
@@ -6676,6 +6756,11 @@ private:
   // columns the MCMC still samples (also excluding fix()ed holdIx0)
   uvec mixOwn0, mixOwnComp, mixOwnEta1, mixFree0, mixOwnLam0;
   vec mixOwnTheta;
+  // msaem's last per-subject posterior; its single eta follows it even when
+  // mixProbMethod="regress" holds mixWeights fixed (#1977)
+  mat mixPostW;
+  // msaem's per-row (subject x chain) posterior, the SA-phase recentering weights
+  mat mixPostWRow;
   // Two-level (IOV) models: phi1 columns sharing a non-zero group id are one
   // occasion parameter observed at different levels, so they estimate ONE
   // variance (Psi).  0 means the column has its own.  See R/saemIov.R.
@@ -6938,15 +7023,15 @@ private:
   static constexpr double _saemGenLikCeiling = 700.0;
   static constexpr double _saemGenLikBadSolvePenalty = -1.0e10;
 
-  // General-likelihood observation loss (-ll per observation) of every chain,
-  // with do_mcmc's case-4 sentinel/ceiling clamp.
-  void genLikDYF(mat &DYF, const vec &f) {
+  // General likelihood: the prediction column is the per-observation loglik,
+  // so the loss is -ll, clamped as above.
+  void genLikDYF(const vec &f, const uvec &indioBase, mat &DYF) {
+    const arma::uword stride = (arma::uword)N * (arma::uword)mlen;
     for (int k = 0; k < nmc; k++) {
       vec fk = f.subvec(k * ntotal, (k + 1) * ntotal - 1);
       fk.elem(find(fk >= 1.0e99)).fill(_saemGenLikBadSolvePenalty);
       fk.elem(find(fk > _saemGenLikCeiling)).fill(_saemGenLikCeiling);
-      uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-      DYF(indio_k) = -fk;
+      DYF(indioBase + (arma::uword)k * stride) = -fk;
     }
   }
 
@@ -7558,39 +7643,8 @@ private:
           break;
         case 4:
           {
-            // general log-likelihood: model prediction is the per-obs loglik
-            const arma::uword stride = (arma::uword)N * (arma::uword)mlen;
-            // Case 1 (closed-form normal/etc.) clamps its own scale (g) to
-            // [double_xmin, xmax] before scoring, specifically so a candidate
-            // that collapses the residual scale toward zero cannot blow up
-            // that observation's contribution -- log N(x;mu,sigma) -> +Inf as
-            // sigma -> 0.  A general-likelihood fck IS the log-likelihood
-            // already (no separate scale to clamp), so it needs the same kind
-            // of finite ceiling directly, or a scale-collapsing candidate
-            // (e.g. driving Vc, and hence cp=centr/Vc, toward 0 in a
-            // proportional-error MM model) gets an unboundedly large reward
-            // and the acceptance test (deltu < -log(accU)) takes it almost
-            // unconditionally.  (Checked directly for the U009 MM corpus
-            // model's own divergence: this clamp never actually fires there,
-            // so it is not what drives that specific case -- it is still a
-            // real, principled gap for models where a candidate genuinely
-            // does collapse the residual scale, and mirrors case 1's own
-            // clamp on structural grounds, not as an attempted fix for U009.)
-            // saemReadRowsPooled also flags a failed/NaN solve with the
-            // shared +1e99 sentinel (see its own comment): for every OTHER
-            // distribution fc is a predicted VALUE compared against data, so
-            // a huge fc naturally penalizes a bad solve via the residual --
-            // here fc IS the log-likelihood, so left unrecognized the
-            // sentinel flows into DYF=-fck as an unboundedly NEGATIVE (i.e.
-            // rewarded) contribution, exactly backwards. Detect and invert it
-            // to a strongly penalized value before applying the ceiling.
-            for (int k = 0; k < nmc; k++) {
-              vec fck = fc.subvec(k * ntotal, (k + 1) * ntotal - 1);
-              fck.elem(find(fck >= 1.0e99)).fill(_saemGenLikBadSolvePenalty);
-              fck.elem(find(fck > _saemGenLikCeiling)).fill(_saemGenLikCeiling);
-              _scratch_indio = mx.indio + (arma::uword)k * stride;
-              DYF(_scratch_indio) = -fck;
-            }
+            // clamped so a scale collapse or a failed solve cannot win (see genLikDYF)
+            genLikDYF(fc, mx.indio, DYF);
           }
           break;
         }
@@ -7803,13 +7857,7 @@ private:
         break;
       case 4:
         {
-          // general log-likelihood: model prediction is the per-obs loglik
-          const arma::uword stride = (arma::uword)N * (arma::uword)mlen;
-          for (int k = 0; k < nmc; k++) {
-            vec fck = fc.subvec(k * ntotal, (k + 1) * ntotal - 1);
-            _scratch_indio = mx.indio + (arma::uword)k * stride;
-            DYFm(_scratch_indio) = -fck;
-          }
+          genLikDYF(fc, mx.indio, DYFm);
         }
         break;
       }
@@ -8164,6 +8212,9 @@ static double gPhi1Obj(const double *p) {
 
 //[[Rcpp::export]]
 long saemPhi1RefineN_() { return _saemPhi1RefineN; }
+
+//[[Rcpp::export]]
+long saemPhi1AnalyticHessN_() { return _saemPhi1AnalyticHessN; }
 
 //[[Rcpp::export]]
 Rcpp::NumericVector saemFsaveRefresh_() {
@@ -8782,6 +8833,10 @@ static void setupRxPhi1Pool(List &opt, RObject &evt, int nmc, int N) {
   // globals and corrupts the solve (see odeSwap.h).
   if (haveHess2) odeSwapRegister(odeSlotHess2, "hess2", opt["saemPhi1Hess2"], &rxHess2);
   odeSwapRegister(odeSlotPred, "pred", opt["saemPhi1Pred"], &rxPred);
+  // phi1's objective solves pred as a peer of the pool (rxPeerSolvable())
+  if (!odeSwapPeerOk(odeSlotPred)) {
+    stop(_("the 'predNoLhs' model cannot share the solve pool"));
+  }
 }
 
 // Standard setup: solve SAEM's own model with its .pars layout.
@@ -8936,6 +8991,7 @@ SEXP saem_fit(SEXP xSEXP) {
     // per-subject informative-eta mask that get_eta() applies (1 = sampled)
     Named("etaUe") = saem.get_etaUe(),
     Named("etaMix") = saem.get_etaMix(),
+    Named("mpostPhiMix") = saem.get_mpostPhiMix(),
     Named("par_hist") = saem.get_par_hist(),
     Named("burnInfo") = saem.get_burnInfo(),
     Named("autoStop") = saem.get_autoStop(),
