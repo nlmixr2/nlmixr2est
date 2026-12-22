@@ -248,18 +248,8 @@ extern "C" SEXP _nlmixr2est_resCalc(SEXP ipredPredListSEXP, SEXP omegaMatSEXP,
   arma::vec dvt(ncalc);
 
 
-  arma::Col<int> cens;
-  if (Rf_isNull(censIn)) {
-    cens = arma::Col<int>(ncalc, fill::zeros);
-  } else {
-    cens = as<arma::Col<int>>(censIn);
-  }
-  arma::Col<int> evid;
-  if (Rf_isNull(evidIn)) {
-    evid = arma::Col<int>(ncalc, fill::zeros);
-  } else {
-    evid = as<arma::Col<int>>(evidIn);
-  }
+  arma::Col<int> cens = residRowCodes(censIn, ncalc);
+  arma::Col<int> evid = residRowCodes(evidIn, ncalc);
   arma::vec limit;
   int hasLimit=0;
   getLimitFromInput(limitIn, ncalc, limit, hasLimit);
@@ -274,22 +264,10 @@ extern "C" SEXP _nlmixr2est_resCalc(SEXP ipredPredListSEXP, SEXP omegaMatSEXP,
   arma::mat omegaMat = as<arma::mat>(omegaMatSEXP);
   unsigned int neta = omegaMat.n_rows;
 
-  bool doSim = true;
   List opt = as<List>(resOpt);
+  bool doSim = residOptDoSim(opt);
+  int censMethod = residOptCensMethod(opt);
   arma::vec riv = residVarTable(arma::vec(REAL(ipredL[nr]), ncalc, false, true), opt);
-  if (opt.containsElementNamed("doSim")) {
-    RObject tmp = opt["doSim"];
-    if (TYPEOF(tmp) == LGLSXP) {
-      doSim = as<bool>(tmp);
-    }
-  }
-  int censMethod = CENS_TNORM;
-  if (opt.containsElementNamed("censMethod")) {
-    RObject tmp = opt["censMethod"];
-    if (TYPEOF(tmp) == INTSXP) {
-      censMethod = as<int>(opt["censMethod"]);
-    }
-  }
 
   arma::uvec normRelated(dv.size());
   arma::uvec normIdx;
