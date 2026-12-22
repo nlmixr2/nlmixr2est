@@ -19988,6 +19988,7 @@ struct VaeOuterE {
   arma::uvec rFloored;          // [no] 1 where R was floored (outerReadRowRFloored)
   int nobs = 0;
   bool ok = false;
+  bool fNegInf = false;         // a complete, otherwise finite read whose only non-finite values are f = -Inf
 };
 
 // Defensive only: used when outerStickyRecalcN2Per was not sized for this id.
@@ -21676,14 +21677,28 @@ static void outerReadRow(const OuterCols &C, int neta, int ko, const double *lhs
   if (C.hasT) for (size_t c = 0; c < C.tr.size(); ++c) E.trans(ko, c) = lhs[C.tr[c]];
 }
 
-// Every block of E that outerReadE filled is finite.
-static bool outerEFinite(const OuterCols &C, const VaeOuterE &E) {
-  if (!(E.f.is_finite() && E.a.is_finite() && E.A.is_finite())) return false;
+// Every block of E that outerReadE filled is finite (E.f only when checkF).
+static bool outerEFinite(const OuterCols &C, const VaeOuterE &E, bool checkF = true) {
+  if (checkF && !E.f.is_finite()) return false;
+  if (!(E.a.is_finite() && E.A.is_finite())) return false;
   if (C.hasR) {
     if (!(E.R.is_finite() && E.aR.is_finite() && E.AR.is_finite())) return false;
     if (C.nsig > 0 && !(E.Rsig.is_finite() && E.RsigDir.is_finite() && E.Rsig2.is_finite())) return false;
   }
   return !C.hasT || E.trans.is_finite();
+}
+
+// For ll() f is the log-density: a record with likelihood 0 (f = -Inf) on an otherwise
+// finite read is a subject without a finite likelihood, not a failed solve.
+static bool outerEFNegInf(const OuterCols &C, const VaeOuterE &E) {
+  bool any = false;
+  for (arma::uword k = 0; k < E.f.n_elem; ++k) {
+    const double v = E.f[k];
+    if (std::isfinite(v)) continue;
+    if (!(std::isinf(v) && v < 0.0)) return false;
+    any = true;
+  }
+  return any && outerEFinite(C, E, false);
 }
 
 // A log/boxCox transform floors a non-positive UNtransformed prediction at
@@ -21759,6 +21774,7 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
   // memory.  The result would still be correct -- ok is false either way -- but the read
   // itself is undefined, and it is exactly what a sanitizer build is for.
   bool fin = (ko == nobs) && outerEFinite(C, E);
+  E.fNegInf = (ko == nobs) && !fin && outerEFNegInf(C, E);
   if (fin && C.hasT && outerETransClamped(E, nobs)) fin = false;
   return fin;
 }
@@ -21989,7 +22005,8 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     // iniSubjectE/calc_lhs, which perturbs which subjects are retried on solves that are
     // fine today and measurably degraded the analytic gradient.  This form cannot touch a
     // subject that already reads finite.
-    if (!fin) fin = outerRescueNonFinite(slot, fns, op, ind, id, _rxId, fillFromSolve);
+    // a record with likelihood 0 is the data, not the solve: re-solving cannot help
+    if (!fin && !E.fNegInf) fin = outerRescueNonFinite(slot, fns, op, ind, id, _rxId, fillFromSolve);
     E.ok = fin;
     // Test hook: force this subject's augmented solve to count as failed, so the
     // per-subject fallback can be exercised deterministically.  It needs a hook because
@@ -23143,10 +23160,11 @@ static bool llHPd(const arma::mat &H) {
   return H.is_finite() && arma::eig_sym(ev, arma::symmatu(H)) && ev.min() > 0.0;
 }
 // At a caller-supplied point there is no objective value to read, so the penalty is decided
-// there: a solved subject whose inner Hessian is not positive definite has no finite Laplace
-// likelihood.  A failed solve (E.ok false, which covers a non-finite log-density) still declines.
+// there: a subject with a record of likelihood 0, or whose inner Hessian is not positive definite,
+// has no finite Laplace likelihood.  Any other failed solve still declines.
 static bool llSubjectPenalizedAt(const VaeOuterE &E, const arma::mat &Oi, int neta) {
-  return E.ok && !llHPd(llSubjectH(E, Oi, neta));
+  if (!E.ok) return E.fNegInf;
+  return !llHPd(llSubjectH(E, Oi, neta));
 }
 static bool llSubjectHiScore(const VaeOuterE &E, const arma::mat &Oi, const arma::mat &ebes,
                              int i, int neta, arma::mat &hi, arma::mat &Sres) {
@@ -33177,6 +33195,7 @@ struct FoceiHessianSubjects {
   const std::vector<arma::mat> *corr = nullptr;   // the sweep's contractions (then third / thirdR are zero)
   const std::vector<arma::mat> *corr0 = nullptr;  // FOCE: the same along the trajectory at eta = 0
   bool sweepAgq = false;   // AGQ with the sweep: a seeded sweep per node and one at the mode (third / thirdR are zero)
+  std::vector<arma::mat> *modeSens = nullptr;   // each subject's d(eta-hat)/d(parameter), for the mu profile
 
   bool setupQuadrature(int id, std::vector<VaeOuterE> &node, FoceiHessianQuadrature &quadrature) {
     if (_aqn <= 0 || !op_focei.aqx || !op_focei.aqw) return false;
@@ -33220,7 +33239,8 @@ struct FoceiHessianSubjects {
     information += foceiRSubjectFoceFR_(e.a,e.A,third[id],etaR,p.aR,etaR2,p.AR,noDv,noDv,
       obs.cens,obs.lim,e.f,obs.y,p.R,d.eta.row(id).t(),op_focei.omegaInv,
       doi,d2oi,d2ld,ne,nd,g.nth+g.nsg,g.nom,dirs,
-      corr != nullptr ? &(*corr)[id] : nullptr,corr0 != nullptr ? &(*corr0)[id] : nullptr);
+      corr != nullptr ? &(*corr)[id] : nullptr,corr0 != nullptr ? &(*corr0)[id] : nullptr,
+      modeSens != nullptr ? &(*modeSens)[id] : nullptr);
   }
 
   bool add(int id, arma::mat &information) {
@@ -33239,7 +33259,7 @@ struct FoceiHessianSubjects {
       information += foceiRSubjectFR_(e.a,e.A,third[id],e.aR,e.AR,thirdR[id],noDv,noDv,
         obs.cens,obs.lim,e.f,obs.y,e.R,d.eta.row(id).t(),op_focei.omegaInv,
         doi,d2oi,d2ld,ne,nd,g.nth+g.nsg,g.nom,dirs,agq ? &quadrature : nullptr,
-        corr != nullptr ? &(*corr)[id] : nullptr);
+        corr != nullptr ? &(*corr)[id] : nullptr,modeSens != nullptr ? &(*modeSens)[id] : nullptr);
     }
     return true;
   }
@@ -33606,10 +33626,75 @@ static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup
   if (frozen && !sweep && !model.population(population)) return false;
   return sweepOn || foceiHessianThird(d.step,d.eta,g,base,foce,solve,third,thirdR);
 }
+// One fixed-point condition of the mu regression M-step: sum_i x_i w_i eta-hat_i(eta) = 0 moves theta `th`
+struct FoceiMuCondition { int th, eta, col; };   // col: -1 the intercept, else muGroupCovData's column
+// The conditions the M-step solves at this estimate: a user-fixed or clamped column is held, not regressed
+static std::vector<FoceiMuCondition> foceiHessianMuConditions() {
+  std::vector<FoceiMuCondition> out;
+  auto free = [](int th, const double *lo, const double *hi, unsigned int k) {
+    const double v = op_focei.fullTheta[th];
+    return lo == NULL || (v != lo[k] && v != hi[k]);
+  };
+  for (unsigned int g = 0; g < op_focei.muGroupN; ++g) {
+    const int eta = op_focei.muGroupEta[g], th = op_focei.muGroupTheta[g];
+    if (free(th, op_focei.muGroupThetaLower, op_focei.muGroupThetaUpper, g)) out.push_back({th, eta, -1});
+    const unsigned int c0 = (unsigned int)op_focei.muGroupCovStart[g];
+    for (unsigned int c = c0; c < c0 + (unsigned int)op_focei.muGroupCovCount[g]; ++c) {
+      if (op_focei.muGroupCovUserFixed != NULL && op_focei.muGroupCovUserFixed[c] != 0) continue;
+      const int cth = op_focei.muGroupCovTheta[c];
+      if (free(cth, op_focei.muGroupCovLower, op_focei.muGroupCovUpper, c)) out.push_back({cth, eta, (int)c});
+    }
+  }
+  return out;
+}
+// The mu-referenced families profile the regressed thetas b out of the outer problem through the M-step's
+// fixed point M(p, b) = 0, so the outer gradient's Jacobian is I_pp + I_pb db/dp with db/dp = -M_b^-1 M_p.  It
+// is the Schur complement when M is the objective's own b-score.  The irls weights are n1qn1's per-eta scales,
+// not a function of the parameters, so they are held.
+static bool foceiHessianMuProfile(const FoceiGradPooledSetup &g, const std::vector<arma::mat> &modeSens,
+                                  arma::mat &information) {
+  const std::vector<FoceiMuCondition> cond = foceiHessianMuConditions();
+  if (cond.empty()) return true;
+  const int ns = (int)modeSens.size(), np = (int)information.n_cols, nb = (int)cond.size();
+  std::vector<arma::uword> b(nb);
+  const auto thEnd = g.thPos.begin() + std::min(g.nth, (int)g.thPos.size());
+  for (int k = 0; k < nb; ++k) {
+    auto at = std::find(g.thPos.begin(), thEnd, cond[k].th + 1);   // thPos is 1-based
+    if (at == thEnd) {
+      foceiHessianWhy = "a mu-referenced theta has no direction in the outer model";
+      return false;
+    }
+    b[k] = (arma::uword)(at - g.thPos.begin());
+  }
+  arma::mat M(nb, np, arma::fill::zeros);
+  for (int id = 0; id < ns; ++id) {
+    const arma::mat &e = modeSens[id];
+    if ((int)e.n_cols != np) { foceiHessianWhy = "a subject's eta sensitivities were not formed"; return false; }
+    const int rid = getRxId(id);
+    for (int k = 0; k < nb; ++k) {
+      double w = cond[k].col < 0 ? 1.0 : op_focei.muGroupCovData(rid, cond[k].col);
+      if (op_focei.muModel == 2) {
+        const double v = inds_focei[id].var[cond[k].eta];
+        if (v > 0 && R_FINITE(v)) w /= v;
+      }
+      M.row(k) += w * e.row(cond[k].eta);
+    }
+  }
+  const arma::uvec bi(b);
+  arma::mat db;
+  if (!M.is_finite() || !arma::solve(db, M.cols(bi), -M, arma::solve_opts::no_approx) || !db.is_finite()) {
+    foceiHessianWhy = "the mu regression's fixed point is singular in its thetas";
+    return false;
+  }
+  arma::mat jac = information + information.cols(bi) * db;
+  information = 0.5 * (jac + jac.t());
+  return true;
+}
 // The solves and per-subject information sum of foceiHessianAssemble
 static bool foceiHessianInformation(FoceiHessianCall &d, const FoceiGradPooledSetup &g, int ns, bool foce,
                                     bool frozen, const arma::cube &doi, const arma::cube &d2oi,
-                                    const arma::mat &d2ld, arma::mat &information) {
+                                    const arma::mat &d2ld, arma::mat &information,
+                                    std::vector<arma::mat> *modeSens) {
   std::vector<double> theta(op_focei.fullTheta,op_focei.fullTheta+op_focei.ntheta);
   FoceiHessianModel model{*d.probes,g,theta,frozen,getOpCores(getSolvingOptions(rx))};
   std::vector<VaeOuterE> base(ns);
@@ -33627,6 +33712,8 @@ static bool foceiHessianInformation(FoceiHessianCall &d, const FoceiGradPooledSe
   FoceiHessianSubjects subjects{d,g,base,population,third,thirdR,doi,d2oi,d2ld,dirs,theta,
                                 sweep ? &corr : nullptr,sweep && frozen ? &corr0 : nullptr};
   subjects.sweepAgq = sweepAgq;
+  if (modeSens != nullptr) modeSens->assign(ns, arma::mat());
+  subjects.modeSens = modeSens;
   for (int id = 0; id < ns; ++id) if (!subjects.add(id,information)) return false;
   return true;
 }
@@ -33643,7 +33730,10 @@ static void foceiHessianAssemble(void *ptr) {
     arma::mat d2ld;
     if (!(d.nat ? foceiHessianOmegaNat(*d.nat,doi,d2oi,d2ld) : foceiHessianOmega(doi,d2oi,d2ld))) return;
     arma::mat information(np,np,arma::fill::zeros);
-    if (!foceiHessianInformation(d,g,ns,foce,frozen,doi,d2oi,d2ld,information)) return;
+    std::vector<arma::mat> modeSens;
+    const bool mu = d.nat == nullptr && op_focei.muModel != 0 && op_focei.muGroupN > 0;
+    if (!foceiHessianInformation(d,g,ns,foce,frozen,doi,d2oi,d2ld,information,mu ? &modeSens : nullptr)) return;
+    if (mu && !foceiHessianMuProfile(g,modeSens,information)) return;
     foceiHessianFinish(d,g,information);
   } catch (...) { d.status = -3; }
 }
@@ -33663,7 +33753,8 @@ static bool foceiHessianSensitivitySupport(int n) {
 
 // covStep: the full covariance stage holds covFdDirect
 static bool foceiHessianObjectiveSupport(bool covStep = false) {
-  return !op_focei.fo && !op_focei.conditionalDetRequested && !op_focei.mixIdxN && !op_focei.muGroupN && !op_focei.freezeOde &&
+  return !op_focei.fo && !op_focei.conditionalDetRequested && !op_focei.mixIdxN && (!covStep || !op_focei.muGroupN) &&
+    !op_focei.freezeOde &&
     (covStep || !op_focei.covFdDirect) && op_focei.priorSpec == NULL && op_focei.npResidScale == 1 &&
     nlmixrPenNPop() == 0 && nlmixrPenNSubject() == 0 &&
     odeSwapCanPool(odeSlotOuter) == odeDenyNone;
