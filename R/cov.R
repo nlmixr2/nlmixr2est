@@ -1105,7 +1105,7 @@
   if (!isTRUE(control$covFull)) {
     return("covFull = FALSE has no exact route")
   }
-  if (identical(est, "agq") && identical(control$agqCenter, "start") && isTRUE(control$nAGQ > 1)) {
+  if (est == "agq" && identical(control$agqCenter, "start") && isTRUE(control$nAGQ > 1)) {
     # that grid stays where the run's first evaluation put it: a second run would place it at
     # the estimates and take the covariance of another objective
     return("agqCenter = \"start\" has no exact route")
