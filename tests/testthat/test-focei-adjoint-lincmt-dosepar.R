@@ -104,7 +104,7 @@
     g = .g,
     eta = as.matrix(.fit$eta[, -1]),
     n = .fit$env$nAdjSeeded,
-    newton = .fit$env$nGradDecline[["newton"]],
+    newton = .fit$env$nNewtonFail[["maxit"]],
     declined = any(grepl("declin|does not apply|not covered", .msg))
   )
 }
@@ -154,13 +154,13 @@ test_that("FOCE with a variance that depends on f: the eta = 0 solve carries the
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
   skip_if_not(.foceiAdjointRxOk(), "rxode2 without the discrete adjoint")
   .cs <- .dpCases(1L)
-  # with the proportional error alone FOCE's Newton step fails for the last two, for the ODE model too (the frozen
-  # variance is almost 0 right after the lag), and both gradients are finite differences
+  # a subject that FOCE's Newton step gives up on is differenced on every route (also for the ODE model), so it is no
+  # reference: the last two need the combined error, and rateAll the first subject only
   .prop <- "prop(add.sd)"
   .comb <- "add(add.sd) + prop(prop.sd)"
   .err <- c(f = .prop, alag = .prop, rate = .prop, dur = .prop, rateAll = .comb, durAll = .comb)
   for (.n in names(.err)) {
-    .d <- .dpData(1L, .cs[[.n]][[2]])
+    .d <- .dpData(1L, .cs[[.n]][[2]], n = if (.n == "rateAll") 1L else 2L)
     .o <- .dpModel(1L, 1L, .cs[[.n]][[1]], ode = TRUE, err = .err[[.n]])
     .eta <- .dpGrad(.o, .d, FALSE, est = "foce")$eta
     .f <- .dpGrad(.o, .d, FALSE, eta = .eta, est = "foce")
