@@ -91,6 +91,43 @@ nmTest({
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-3)
   })
 
+  test_that("with a stiff mode at rtol 6e-6 the gradient is the forward one, no subject differenced", {
+    .skipAdj()
+    # the second-order quadratures of a stiff mode can be wrong where the first-order check passes (one subject's Hessian
+    # off-diagonal 25.7 against 2.33 at rtol 1e-5 on an earlier layout of this model; at rtol 6e-6 the gradient was
+    # 3.8e-4 off); the asymmetry of H flags it.  With rxode2 db7ebd32b this model no longer produces such a subject (no
+    # subject flagged at rtol 3e-5 to 3e-6, gradient 1e-5 off a 1e-11 solve), so only the accuracy is asserted
+    .f <- .fitMsg(.ctl(TRUE, iter = 3L))$fit
+    .ui <- .uiPinTheta(.f$ui, .f)
+    .rc <- rxode2::rxControl(method = "liblsoda", atol = 6e-6, rtol = 6e-6, cores = 1L)
+    .g <- function(adj) .foceiObjGradRefit(.f, .ui, update = list(adjointGrad = adj, rxControl = .rc))
+    .g0 <- .g(FALSE)$gradient
+    .r1 <- .g(TRUE)
+    .g1 <- .r1$gradient
+    # no subject left to the finite difference, which would match the forward gradient anyway
+    expect_equal(.r1$nAdjCheck[["failed"]], 0L)
+    expect_equal(.r1$nOuterFdInd, 0L)
+    expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1.5e-4)
+  })
+
+  test_that("a subject whose second-order H is asymmetric is solved again tighter and the gradient is right", {
+    .skipAdj()
+    # ke0 = 2e4 at rtol 1e-3 gives such subjects where the first-order check passes (without the re-solve the gradient
+    # is 6e-3 off a 1e-11 solve, with it 2e-5)
+    .f <- .fitMsg(.ctl(TRUE), rxode2::model(.stiff, ke0 <- 20000))$fit
+    .ui <- .uiPinTheta(.f$ui, .f)
+    .g <- function(adj, tol) {
+      .rc <- rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, cores = 1L)
+      .foceiObjGradRefit(.f, .ui, update = list(adjointGrad = adj, rxControl = .rc))
+    }
+    .ref <- .g(FALSE, 1e-11)$gradient
+    .r <- .g(TRUE, 1e-3)
+    expect_gt(.r$nAdjCheck[["hess"]], 0L)
+    expect_equal(.r$nAdjCheck[["failed"]], 0L)
+    expect_equal(.r$nOuterFdInd, 0L)
+    expect_lt(max(abs(.r$gradient - .ref)) / max(abs(.ref)), 5e-4)
+  })
+
   test_that("the objective at fixed etas is the same solve with the adjoint on and off", {
     .skipAdj()
     skip_if(
