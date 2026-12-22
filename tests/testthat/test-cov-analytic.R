@@ -735,6 +735,45 @@ nmTest({
     chk("foce", list(foce = "foce+")) # focep: residual at the posthoc eta
   })
 
+  test_that("two lambda-transformed endpoints: each lambda's chain stays on its own rows (#2054)", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    d <- nlmixr2data::theo_sd
+    d <- d[d$EVID != 0 | d$TIME > 0, ]
+    .o <- d[d$EVID == 0, ]
+    .o$CMT <- "ef"
+    .o$DV <- 2 * .o$DV * exp(0.05 * sin(seq_len(nrow(.o))))
+    d <- rbind(transform(d, CMT = ifelse(d$EVID == 0, "cp", "depot")), .o)
+    d <- d[order(d$ID, d$TIME, -d$EVID), ]
+    mTwo <- function() {
+      ini({ tka <- log(1.5); tcl <- log(2.7); tv <- log(31.5); eta.cl ~ 0.3; eta.v ~ 0.1
+            add.sd <- 0.7; add.sd2 <- 0.5; lam <- 0.5; lam2 <- 0.3 })
+      model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+              d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center
+              cp <- center / v; ef <- 2 * cp
+              cp ~ add(add.sd) + boxCox(lam); ef ~ add(add.sd2) + boxCox(lam2) })
+    }
+    chk <- function(m, nm) {
+      .fit <- function(cm) {
+        suppressWarnings(suppressMessages(nlmixr2(
+          m,
+          d,
+          "focei",
+          foceiControl(print = 0L, covMethod = cm, covFull = TRUE, fast = TRUE, sigdig = 6)
+        )))
+      }
+      fitA <- .fit("analytic")
+      expect_identical(.covBaseName(fitA$covMethod), "analytic")
+      seA <- sqrt(diag(fitA$cov))[nm]
+      seR <- sqrt(diag(.fit("r")$cov))[nm]
+      expect_true(all(is.finite(seA)) && all(seA > 0))
+      expect_equal(unname(seA), unname(seR), tolerance = 0.05)
+    }
+    # a fixed second lambda: its rows used to be charged to the estimated one
+    chk(suppressMessages(rxode2::assertRxUi(mTwo) |> ini(lam2 <- fix(0.3))), c("tcl", "tv", "add.sd", "add.sd2", "lam"))
+    chk(mTwo, c("tcl", "tv", "add.sd", "add.sd2", "lam", "lam2"))
+  })
+
   test_that("lnorm and logitNorm transforms run the analytic cov (FOCEI and FOCE)", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")

@@ -30,8 +30,10 @@
 #'
 #' @param autoStop Boolean (default `FALSE`); stop the EM phase early once the
 #'   parameter trajectory is stationary.  The window only sees EM iterations
-#'   (after `nBurn`, and after the non-mu variance annealing starts at half of
-#'   `nBurn + nEm`), so `nEm` becomes a maximum.  A `covMethod="sa"` covariance
+#'   (after `nBurn`; when the non-mu thetas are sampled, as with
+#'   `nonMuTheta = "eta"` or `nonMuThetaStart = "half"`, also after their
+#'   variance annealing starts at half of `nBurn + nEm`), so `nEm` becomes a
+#'   maximum.  A `covMethod="sa"` covariance
 #'   phase still runs at the stopped estimate.  The stop is recorded in
 #'   `fit$saemAutoStop`.
 #'
@@ -566,8 +568,9 @@
 #'   sampler: one parameter per occasion carrying \code{mu + b_i + c_ik}
 #'   together, with a compound-symmetric prior, instead of sampling \code{b_i}
 #'   and \code{c_ik} separately.  It targets the same estimates and differs only
-#'   in how well the chain mixes.  A model the newer handling does not cover
-#'   falls back to \code{"theta"} on its own.
+#'   in how well the chain mixes; with only one observed occasion level it
+#'   falls back to \code{"twoLevel"}.  A model the newer handling does not
+#'   cover falls back to \code{"theta"} on its own.
 #' @return List of options to be used in \code{\link{nlmixr2}} fit for
 #'     SAEM.
 #' @author Wenping Wang & Matthew L. Fidler
