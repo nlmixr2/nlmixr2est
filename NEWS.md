@@ -161,6 +161,10 @@
 
 ## Bug fixes
 
+- `foceiControl(adjointGrad = TRUE)` no longer serves a wrong gradient for an eta in
+  `rate()` or `dur()` that the doses do not use: a fixed rate or duration in the
+  data, or `RATE = -1` with the eta in `dur()` (`RATE = -2` with it in `rate()`);
+  such a fit runs on the forward gradient (#1880).
 - The observation count the VAE/VI data preps and `augPred()` take from data
   not yet through `etTrans()` again matches it for an `EVID` 0 record with a
   `NaN` `DV` and a dose amount (a dose) or a missing `DV` and a `NaN` amount (an
