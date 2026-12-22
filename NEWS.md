@@ -282,6 +282,10 @@
   mu5/mu6/mu7 rewrites mu-reference (#1724); it fell back to
   `iovMethod = "theta"` because the IOV step read the model before the rewrite.
 
+- `saemControl(iovMethod = "collapsed")` now keeps a bounded theta of an
+  occasion parameter inside its `ini()` bounds.  The per-occasion copies were
+  unbounded, so the estimate could leave the declared range (#2006).
+
 - `est = "saem"` general-likelihood `mix()` fits now refine their non-mu
   thetas from each mixture component's current chain state, weighted by the
   subject's membership.  The refinement had solved the initial chain state
