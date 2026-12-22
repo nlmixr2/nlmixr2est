@@ -205,11 +205,26 @@
   }
   .rhsSE <- lapply(.rhsSE, .subsHist)
   .lines <- unlist(lapply(seq_along(.defRhs), function(d) {
-    vapply(
-      pars,
-      function(p) paste0(.lsens(match(.defVar[d], .vars), p), "=", .unsub(.chain(.rhsSE[[d]], p), p)),
-      character(1),
-      USE.NAMES = FALSE
+    .rhs <- .rhsSE[[d]]
+    .ml <- character(0)
+    if (isTRUE(s$..llMaskOn)) {
+      # a log-density reads the variable: its frozen operands are constants too (#2253)
+      .m <- .foceiLlMask(
+        .rhs,
+        c(stateVars, .vars, sprintf("rx_hist_%d_", seq_along(.histSE))),
+        paste0("rx_llv", d, "_")
+      )
+      .rhs <- .m$pred
+      .ml <- .foceiLlMaskLines(.m$nodes, function(e) .unsub(e, ""))
+    }
+    c(
+      .ml,
+      vapply(
+        pars,
+        function(p) paste0(.lsens(match(.defVar[d], .vars), p), "=", .unsub(.chain(.rhs, p), p)),
+        character(1),
+        USE.NAMES = FALSE
+      )
     )
   }))
   list(

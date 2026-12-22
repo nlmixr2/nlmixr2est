@@ -2602,6 +2602,15 @@
       # literal symbol `.l` into the model text (#1115).  `S()` is idempotent on
       # a Basic, so this is a no-op for every expression that already worked.
       .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::S(.v))
+      # a log-density's operands frozen by rxode2's protected arithmetic are constants to the derivatives
+      # (#2253); a Gaussian endpoint built without llik has its prediction here, the (f,R) and covariance models
+      .llOn <- isTRUE(llik) || .foceiLlFlatOn(ui, FALSE, c("norm", "dnorm"))
+      .predRaw <- .pred
+      .mask <- NULL
+      if (.llOn && !.foceiUsesLagVar(ui)) {
+        .mask <- .foceiLlMask(.pred, c(.st, .lcc$conc))
+        .pred <- .mask$pred
+      }
       # Name of a sensitivity state.  A direction that moves no state has none (zero).  In the symmetric
       # layout (.symL) each unordered set of directions is one state: a direction that is not an eta first,
       # then the etas in order (a theta-theta pair has no state and is never asked for).
@@ -3232,7 +3241,7 @@
       if (is.null(.pastLines)) {
         .pastLines <- character(0)
       }
-      .predfL <- paste0("rx_predf_=", .toRxS(.pred))
+      .predfL <- paste0("rx_predf_=", .toRxS(.predRaw))
       .fDefs <- character(0)
       if (.shr && length(.shBox$expr) > 0L) {
         # write every collected right-hand side from one graph, then put the text in place of the tokens
@@ -3254,13 +3263,9 @@
         .sigL <- .resTok(.sigL)
       }
       # a log-density row frozen by rxode2's protected arithmetic, per model direction (#2228)
-      # (none with a linCmt() carry, like the inner model, or a lag()ged value, which this model declines;
-      # nor for a Gaussian endpoint built without llik, whose rx_predf_ is the prediction: the (f,R) and
-      # covariance models)
-      .llFlat <- if (
-        is.null(.lcc) && !.foceiUsesLagVar(ui) && (isTRUE(llik) || .foceiLlFlatOn(ui, FALSE, c("norm", "dnorm")))
-      ) {
-        .foceiLlFlatLines(.pred, "rx_predf_", .mfDirs, .st, .sn1, .toRx)
+      # (none with a linCmt() carry, like the inner model, or a lag()ged value, which this model declines)
+      .llFlat <- if (is.null(.lcc) && !.foceiUsesLagVar(ui) && .llOn) {
+        .foceiLlFlatLines(.predRaw, "rx_predf_", .mfDirs, .st, .sn1, .toRx)
       }
       # a covariate-reuse direction's columns are its eta's, scaled: so is its guard
       if (length(.llFlat)) {
@@ -3282,6 +3287,7 @@
           .foceiLinCmtCarryPad(ui, .s),
           .fDefs,
           .predfL,
+          .foceiLlMaskLines(.mask$nodes, .toRx),
           .fL1,
           .fL2,
           .f3L,

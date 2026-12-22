@@ -3322,6 +3322,8 @@ rxUiGet.foceiHdEta <- function(x, ...) {
   } else {
     .malert("calculate d(f)/d(eta)")
   }
+  # the operands rxode2's protected arithmetic freezes are constants to the derivatives (#2253)
+  .foceiLlMaskInner(.s, x[[1]])
   # history functions of a variable (#1176): chain the derivatives through them
   .lag <- .foceiLagEtaSens(x, .s, .stateVars)
   # AR(1) exact eta-gradient: all symbolic work BEFORE the main apply (which
@@ -3477,7 +3479,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .etaVars <- paste0("ETA_", seq_len(.neta), "_")
   .st <- rxode2::rxStateOde(.s)
   .s2 <- .nmRxSens(.s, .etaVars, .etaVars) # 2nd-order state-sensitivity ODEs (rx__sens_<st>_BY_ETA_i__BY_ETA_j__)
-  .pred <- if (is.null(pred)) get("rx_pred_", .s) else pred
+  # `rx_pred_` is masked already (.foceiLlMaskInner())
+  .mask <- if (!is.null(pred)) .foceiLlMask(pred, .st, "rxh_ll")
+  .pred <- if (is.null(pred)) get("rx_pred_", .s) else .mask$pred
   .Dn <- function(.e, .v) symengine::D(.e, symengine::S(.v))
   .sn1 <- function(.j, ...) .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
   .toRx <- function(.l) rxode2::rxFromSE(.l)
@@ -3511,7 +3515,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       }
     }
   }
-  .s$..HdEta2 <- .lines
+  .s$..HdEta2 <- c(.foceiLlMaskLines(.mask$nodes), .lines)
   if (conditional) {
     .variance <- get("rx_r_", .s)
     .lines <- character()
@@ -4135,7 +4139,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     sum.prod <- FALSE
     optExpression <- FALSE
   }
-  .prd <- get("rx_pred_", envir = .s)
+  .prd <- if (is.null(.s$..llPredRaw)) get("rx_pred_", envir = .s) else .s$..llPredRaw
   .prd <- paste0("rx_pred_=", rxode2::rxFromSE(.prd))
   .r <- get("rx_r_", envir = .s)
   .r <- paste0("rx_r_=", rxode2::rxFromSE(.r))
@@ -4259,7 +4263,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   # through rx__sens_rx_r__BY_ETA_<neta>___; inner.cpp resolves these by name.
   .censCols <- c(.foceiCensLlikCols(.s), .s$..predFEtaSens, .s$..censREta)
   # a log-density row that hits rxode2's protected arithmetic is a constant (#2228); read by name
+  .foceiLlUnmaskInner(.s)
   .llFlat <- .foceiLlFlatInner(.s)
+  .prd <- c(.prd, .foceiLlMaskLines(.s$..llMask))
   .s$..inner <- paste(
     c(
       .preLhs,
@@ -5490,7 +5496,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
   ## Version 29: ll() inner, 2nd-order and outer models carry the rx_llflat_<dir>_ guards (#2228).
   ## Version 30: so does the inner model of a lag() or tte() model (#2256).
-  .cacheFormat <- 30L
+  ## Version 31: the derivatives of an ll() model mask its protected operands (#2253).
+  .cacheFormat <- 31L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
