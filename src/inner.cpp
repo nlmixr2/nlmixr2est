@@ -23896,13 +23896,13 @@ static void lapAdjScaled(const FoceiGradPooledSetup &G, const AdjSub &Si, const 
           (s > 0 ? arma::vec(Si.Hi * arma::vec(Si.Q.col(nAdj + s - 1).head(neta))) : arma::vec(eP.col(-s - 1)));
     }
 }
-// One subject's Laplace adjoint gradient gi (and d eta-hat / d p in eP when gradWantEtaP)
 // The mu-referenced thetas' scores.  Held ETAs do not move: the multiplier lam is zero and the scores take w itself
 static arma::vec lapAdjMu(const arma::mat &Oi, const arma::vec &eta, const arma::vec &w, arma::vec &lam) {
   if (!foceiEtasHeld) return -2.0 * (Oi * (eta - lam));
   lam.zeros();
   return -2.0 * (Oi * eta) + 2.0 * w;
 }
+// One subject's Laplace adjoint gradient gi (and d eta-hat / d p in eP when gradWantEtaP)
 static void lapAdjSubject(const FoceiGradPooledSetup &G, const AdjSub &Si, const VaeOuterE &E, const arma::vec &eta,
                           const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28,
                           arma::vec &gi, arma::mat &eP, arma::vec *uOut = nullptr) {
