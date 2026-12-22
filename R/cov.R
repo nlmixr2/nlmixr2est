@@ -1041,7 +1041,7 @@
 #'   said, or `NULL` when the route applies
 #' @noRd
 .foceiExactCovControlSkip <- function(est, control) {
-  if (!est %in% c("focei", "foce", "laplace") || !is.list(control)) {
+  if (!est %in% c("focei", "foce", "laplace", "agq") || !is.list(control)) {
     return("")
   }
   if (!isTRUE(control$covExact) || isTRUE(control$fast)) {
@@ -1094,7 +1094,7 @@
 #' @return `control`, possibly with `covMethod = 0L` and `covExactSlot`
 #' @noRd
 .foceiExactCovDefer <- function(control, type, noOuter = FALSE) {
-  .est <- c(foceiControl = "focei", foceControl = "foce")[type]
+  .est <- c(foceiControl = "focei", foceControl = "foce", agqControl = "agq")[type]
   if (isTRUE(noOuter) || is.na(.est)) {
     return(control)
   }
