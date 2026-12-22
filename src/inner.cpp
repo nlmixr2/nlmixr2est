@@ -10219,8 +10219,9 @@ static void adjRefusedStop() {
   if (_gradPooled.ok && _gradPooled.lapOn && op_focei.adjRefusedSite == 0)
     stop("adjointGrad: the adjoint gradient was refused at run time (site #%d)", op_focei.lastDeclineSite);
   if (!_gradPooled.ok || !_gradPooled.adjOn || op_focei.adjRefusedSite == 0) return;
-  if (op_focei.adjRefusedSite == 38 && !_gradPooled.lapOn)
-    stop("adjointGrad: rxode2 declined the sweep Hessian's own solve at run time (site #38)");
+  // site 39: the sweep Hessian's own solve (site 38 is the Laplace adjoint's second-order check)
+  if (op_focei.adjRefusedSite == 39)
+    stop("adjointGrad: rxode2 declined the sweep Hessian's own solve at run time (site #39)");
   if (op_focei.adjRefusedSite == 38)
     stop("adjointGrad: the second-order sensitivities of the adjoint solve are inconsistent (an observation at a zero "
          "prediction under an error variance that depends on the prediction, for one)");
@@ -25497,8 +25498,8 @@ static bool gradPooledSolveFwd(const FoceiGradPooledSetup &G, const std::vector<
   if (&G == &_gradPooledHs && !isFoce) {
     // the sweep's own solve was refused at run time (a failed solve, another theta): an adjointGrad fit is run
     // again as adjointGrad = FALSE (adjRefusedStop), as for any other refusal of the adjoint route
-    if (_gradPooled.adjOn) op_focei.adjRefusedSite = 38;
-    return declineHere(38);
+    if (_gradPooled.adjOn) op_focei.adjRefusedSite = 39;
+    return declineHere(39);
   }
   outerSolveFill(gradSlotOf(G), gradFnsOf(G), thVals, ebesUse, G, cores, op, nsub, neta, Es);
   return true;
