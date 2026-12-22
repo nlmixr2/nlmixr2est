@@ -108,7 +108,7 @@ nmTest({
     expect_identical(.a$fit$env$nAdjSolve, 0L)
     expect_identical(.a$fit$env$nAdjSeeded, 0L)
   })
-  test_that("a linCmt() model, an estimated boxCox lambda and a model with ll() are declined and named", {
+  test_that("a linCmt() model, an estimated boxCox lambda with M4 data and a model with ll() are declined and named", {
     .skipDisc()
     .d <- .theo()
     .lin <- .mk(
@@ -126,7 +126,10 @@ nmTest({
         sep = "\n"
       )
     )
-    .decline(.lam, .d, "an estimated boxCox/yeoJohnson lambda is not covered")
+    .dm4 <- .d
+    .dm4$CENS <- ifelse(.dm4$EVID == 0 & .dm4$DV < 1, 1L, 0L)
+    .dm4$LIMIT <- ifelse(.dm4$CENS == 1L, 0.01, NA_real_)
+    .decline(.lam, .dm4, "an estimated lambda with LIMIT (M2/M4) data is not covered")
     .ll <- .mk(
       "tka <- log(1.5); tcl <- log(2.7); tv <- log(31.5); eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7",
       paste(
