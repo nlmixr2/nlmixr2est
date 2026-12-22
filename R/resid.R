@@ -50,8 +50,38 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
 #' @return solved tataset
 #' @author Matthew Fidler
 #' @noRd
-.foceiSolveWithId <- function(...) {
-  .residIdDv(.rxSolveNonmem(..., warnIdSort = FALSE))
+.foceiSolveWithId <- function(model, pars, ...) {
+  .residIdDv(.rxSolveNonmem(model, .foceiParsForModel(model, pars), ..., warnIdSort = FALSE))
+}
+
+#' The table solve's parameters named as the model spells them
+#'
+#' The inner model of an adjoint fit is the adjoint model (`THETA_1_`, `ETA_1_`), the tables' parameters are named as
+#' the inner model of any other fit (`THETA[1]`, `ETA[1]`).
+#' @param model compiled model
+#' @param pars named parameters (vector, list, data frame or matrix)
+#' @return `pars` with the names the model declares
+#' @noRd
+.foceiParsForModel <- function(model, pars) {
+  .mat <- is.matrix(pars)
+  .n <- if (.mat) colnames(pars) else names(pars)
+  if (is.null(.n) || !inherits(model, "rxode2")) {
+    return(pars)
+  }
+  .p <- rxode2::rxModelVars(model)$params
+  .u <- grepl("^(THETA|ETA)_[0-9]+_$", .p)
+  if (!any(.u)) {
+    return(pars)
+  }
+  .b <- sub("^(THETA|ETA)_([0-9]+)_$", "\\1[\\2]", .p[.u])
+  .w <- match(.n, .b)
+  .n[!is.na(.w)] <- .p[.u][.w[!is.na(.w)]]
+  if (.mat) {
+    colnames(pars) <- .n
+  } else {
+    names(pars) <- .n
+  }
+  pars
 }
 
 #' The ID and dv columns of a table solve
