@@ -630,6 +630,39 @@ struct FoceiAgqHessianWork {
     }
   }
 
+  // a node the agqLow/agqHi clamp holds constant: only the log|Omega| term the objective adds outside the clamp
+  void clampedNode(vec &totalScore, mat &nodeHessian) const {
+    totalScore.zeros(np);
+    nodeHessian.zeros(np,np);
+    for (int p = ndirP; p < np; ++p) {
+      totalScore[p] = -0.5*trace(omega*dOi.slice(omc(p)));
+      for (int q = ndirP; q < np; ++q) nodeHessian(p,q) = 0.5*d2LD(omc(p),omc(q));
+    }
+  }
+
+  // Node k: its (clamped) log-weight, total score and Hessian, and the eta score the mode correction reads
+  double nodeTerms(unsigned int k, vec &totalScore, mat &nodeHessian, vec &etaScore) const {
+    vec node = quadrature->points.row(k).t(), eta = ehat+M_SQRT2*inverseChol*node;
+    FoceiHessianNode e;
+    if (!quadrature->evaluate(eta,e)) throw std::runtime_error("AGQ sensitivity solve failed");
+    vec score;
+    mat partial;
+    double phi = density(eta,e,score,partial);
+    double logWeight = accu(log(quadrature->weights.row(k)))+dot(node,node)-phi;
+    const double clamped = std::min(std::max(logWeight,quadrature->low),quadrature->hi);
+    if (clamped != logWeight) {
+      // a clamped node does not move with the mode
+      clampedNode(totalScore,nodeHessian);
+      etaScore.zeros(neta);
+    } else {
+      nodeDerivatives(node,eta,score,partial,totalScore,nodeHessian);
+      etaScore = Oi*eta+score.head(neta);
+    }
+    if (!std::isfinite(clamped) || !totalScore.is_finite() || !nodeHessian.is_finite())
+      throw std::runtime_error("Non-finite AGQ curvature");
+    return clamped;
+  }
+
   mat calculate() {
     prepare();
     mat sumH(np,np,fill::zeros), centeredGG(np,np,fill::zeros);
@@ -639,17 +672,10 @@ struct FoceiAgqHessianWork {
     std::vector<double> logWeights;
     std::vector<vec> nodeScores;
     for (unsigned int k = 0; k < quadrature->points.n_rows; ++k) {
-      vec node = quadrature->points.row(k).t(), eta = ehat+M_SQRT2*inverseChol*node;
-      FoceiHessianNode e;
-      if (!quadrature->evaluate(eta,e)) throw std::runtime_error("AGQ sensitivity solve failed");
-      vec score, totalScore;
-      mat partial, nodeHessian;
-      double phi = density(eta,e,score,partial);
-      nodeDerivatives(node,eta,score,partial,totalScore,nodeHessian);
-      double logWeight = accu(log(quadrature->weights.row(k)))+dot(node,node)-phi;
-      if (!std::isfinite(logWeight) || !totalScore.is_finite() || !nodeHessian.is_finite())
-        throw std::runtime_error("Non-finite AGQ curvature");
-      if (modeSweep) { logWeights.push_back(logWeight); nodeScores.push_back(Oi*eta+score.head(neta)); }
+      vec totalScore, etaScore;
+      mat nodeHessian;
+      double logWeight = nodeTerms(k,totalScore,nodeHessian,etaScore);
+      if (modeSweep) { logWeights.push_back(logWeight); nodeScores.push_back(etaScore); }
       if (logWeight > maxLogWeight) {
         double scale = std::exp(maxLogWeight-logWeight);
         sumH *= scale; centeredGG *= scale; totalWeight *= scale; maxLogWeight = logWeight;
