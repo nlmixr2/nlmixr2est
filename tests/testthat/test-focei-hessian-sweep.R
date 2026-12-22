@@ -703,9 +703,9 @@ nmTest({
       sum(grepl("outer Hessian sweep: the conditional determinant Hessian is not covered", .m, fixed = TRUE)),
       1L
     )
-    .m <- .say("agq", agqControl, nAGQ = 2L, agqLow = -4, agqHi = 4)
+    .m <- .say("agq", agqControl, nAGQ = 2L, llikLow = -4, llikHi = 4)
     expect_equal(
-      sum(grepl("outer Hessian sweep: AGQ with a clamped grid (agqLow/agqHi) is not covered", .m, fixed = TRUE)),
+      sum(grepl("outer Hessian sweep: AGQ with a clamped grid (llikLow/llikHi) is not covered", .m, fixed = TRUE)),
       1L
     )
   })

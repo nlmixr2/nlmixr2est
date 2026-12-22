@@ -51,13 +51,18 @@
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
 
-- AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
+- AGQ fits with a finite `llikLow`/`llikHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).
 - Fitting now warns when a `logitNorm()`/`probitNorm()` endpoint (alone or with
   `yeoJohnson()`/`boxCox()`) has uncensored observed DV on or outside its
   bounds, where the transform is `NaN`, e.g.
   `2 DV outside (0, 1) on logit endpoint 'p'` (#1674).
+
+- The log-likelihood clamp of the quadrature methods is now `llikLow`/`llikHi`,
+  names that do not depend on the method, instead of `agqLow`/`agqHi`.  The old
+  names still work and warn.  A finite bound is now an error for a method that
+  does not apply it (FOCE, FOCEI, imp, ...); it used to be ignored (#1835).
 
 ## Performance
 
@@ -514,7 +519,7 @@
   gradient than the forward AGQ gradient on the models tried (the node solves carry the random-effect
   sensitivities too); it comes closer the more parameters have no random effect.  The route is opt-in and
   the forward gradient stays the default.  `nAGQ = 1` is the Laplace route above; censored data, `agqCenter` other than
-  `"mode"`, a finite `agqLow` / `agqHi` and `cholSEOpt = TRUE` say why once and keep the forward gradient (finite
+  `"mode"`, a finite `llikLow` / `llikHi` and `cholSEOpt = TRUE` say why once and keep the forward gradient (finite
   differences for an `ll()` endpoint, which has no forward analytic gradient for `nAGQ > 1`).  A subject refused or not
   verified by the per-subject check in one of the solves makes the fit start again on the forward gradient, said once.
 
@@ -526,7 +531,7 @@
   Laplace one with the inverse Hessian replaced by the fixed matrix of the quadrature.  The gradient agrees with the finite
   differences of the AGQ objective to 1e-8 (Poisson, Bernoulli) and 1e-6 (a Gaussian endpoint written as `ll()`; the
   finite differences are the limit there) and is about 10 times faster per gradient than the finite-difference one.
-  Whatever it does not cover (`agqCenter` other than "mode", finite `agqLow` / `agqHi`, `cholSEOpt`, censored data, another
+  Whatever it does not cover (`agqCenter` other than "mode", finite `llikLow` / `llikHi`, `cholSEOpt`, censored data, another
   solver, `etaPolish` other than "none", ...) is said once at set-up and the fit keeps the finite-difference gradient.
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom

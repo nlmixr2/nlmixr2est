@@ -23910,7 +23910,7 @@ static bool lapAdjGrad(const FoceiGradPooledSetup &G, const std::vector<double> 
 
 // the constant the AGQ objective's node values carry beyond -Phi + log W + x'x: adjLik adds nNonNormal * log sqrt(2
 // pi) to the log-likelihood
-// (it matters only against the agqLow / agqHi bounds)
+// (it matters only against the llikLow / llikHi bounds)
 static double aqNodeOffset(int i) {
   const focei_ind *f = &inds_focei[i];
   return (f->nNonNormal && op_focei.adjLik) ? (double)(f->nNonNormal - f->nCensLl) * M_LN_SQRT_2PI : 0.0;

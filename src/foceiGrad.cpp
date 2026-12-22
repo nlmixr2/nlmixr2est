@@ -431,7 +431,7 @@ bool foceiAdjSeedsA(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const 
 // the nodes' Phi, gam the nodes' dPhi/deta (K x q), G = inv(chol(Ht)), Hti = Ht^-1
 // The node weights of the objective's log-sum-exp: p_j = softmax(clamp(s_j)), s_j = -Phi_j + log W_j + x_j'x_j, and
 // the weights the
-// derivative carries: a node the objective clamps (agqLow / agqHi) is constant in every parameter, so its weight is
+// derivative carries: a node the objective clamps (llikLow / llikHi) is constant in every parameter, so its weight is
 // zero there
 bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::vec& phi, arma::vec& p, double lo,
                         double hi, double off) {
@@ -439,7 +439,7 @@ bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::ve
   vec s(K);
   // off: the constant the objective's node value carries beyond -Phi + log W + x'x (adjLik: nNonNormal * log sqrt(2
   // pi)); it
-  // matters only against the agqLow / agqHi bounds
+  // matters only against the llikLow / llikHi bounds
   for (int j = 0; j < K; j++) s[j] = -phi[j] + lw[j] + dot(qx.row(j), qx.row(j)) + off;
   if (!s.is_finite()) return false;
   vec sc = s;
@@ -1690,7 +1690,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
     lk -= 0.5*as_scalar(etaCur.t()*Oi*etaCur);
     double lw = 0.0, xx = 0.0;
     for (int j = 0; j < neta; j++) { lw += std::log(qw(k, j)); xx += qx(k, j) * qx(k, j); }
-    // agqLow/agqHi clamp the node's log-weight as inner.cpp does: a clamped node is a constant, but
+    // llikLow/llikHi clamp the node's log-weight as inner.cpp does: a clamped node is a constant, but
     // still carries the log|Omega| term (-tr28) the objective adds outside the clamp
     double lc = std::min(std::max(lw + xx + lk, aqLow), aqHi);
     lognode[k] = lc - l0;   // exp(x'x) untilt (was 0.5*x'x)
