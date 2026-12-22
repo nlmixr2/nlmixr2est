@@ -59,7 +59,7 @@
     FALSE,
     reason = paste0(
       "the installed rxode2lincmt has no linCmt() costate entry points ",
-      "(it needs the costate sweep with dosing records, rxode2lincmt PRs 60 and 61)"
+      "(it needs the costate sweep with dosing records, rxode2lincmt PR 60)"
     )
   )
 }
