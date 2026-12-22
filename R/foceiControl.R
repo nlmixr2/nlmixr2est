@@ -283,15 +283,16 @@
 #'     (relative step \code{1e-4} at the predicted modes, \code{1e-3} where the
 #'     modes are re-converged, see below): \code{2 * npar} gradients and one at the
 #'     estimate (for the scores), instead of the objective's step search and
-#'     \code{npar^2} stencil.  For FOCEI and FOCE the gradient at a perturbed
+#'     \code{npar^2} stencil.  The gradient at a perturbed
 #'     parameter is taken at the individual modes predicted to first order from
 #'     the estimate's (\code{d eta-hat / d theta} comes with the gradient), with no
 #'     inner re-solve there; the predictor's error is even in the step and cancels in
 #'     the central difference.  The covariance step's (tightened) ODE tolerance is
-#'     used for these gradients.  The exact Laplace and AGQ, and a fit with no
-#'     predictor, re-converge the modes at the perturbed points instead, with the
-#'     relative step \code{1e-3} (the predicted-mode route
-#'     also falls back to it when a perturbed point cannot be predicted).  It changes how \code{R} and
+#'     used for these gradients.  A fit with no
+#'     predictor, or a perturbed point the gradient cannot be evaluated at,
+#'     re-converges the modes at the perturbed points instead, with the
+#'     relative step \code{1e-3}; \code{fit$env$covRGradModes} says which
+#'     (\code{"predicted"} or \code{"re-converged"}).  It changes how \code{R} and
 #'     \code{S} are computed, not which of them \code{covMethod} installs.
 #'     \code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
 #'     cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
