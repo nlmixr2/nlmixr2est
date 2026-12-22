@@ -7,8 +7,8 @@
 #' slot's theta derivative then is its eta derivative.
 #'
 #' Slot k is the kernel's order (p1, v1, p2, p3, p4, p5, ka); a slot that is the constant 0 is left out.
-#' An `f()`, `alag()`, `rate()` or `dur()` is a slot like these, with k = 8 + 4 * compartment (depot first) + 0, 1, 2 or 3
-#' ([.foceiLinCmtDoseSlots()]).
+#' An `f()`, `alag()`, `rate()` or `dur()` is a slot like these, with k = 8 + 4 * compartment (depot first) + 0, 1, 2
+#' or 3 ([.foceiLinCmtDoseSlots()]).
 #' Columns: `rx_lcSl<k>_` (value), `rx_lcD<k>_<i>_` (d/deta_i), `rx_lcDD<k>_<i>_<j>_` (i <= j), `rx_lcRf_`, `rx_lcRff_`
 #' (dR/df, d2R/df2) and `rx_lcRfs<n>_` (d2R/df dsigma_n).
 #' @param ui rxode2 ui
@@ -154,9 +154,6 @@
   }
   if (any(unlist(.vars) %in% tv)) {
     return("a time-varying f(), alag(), rate() or dur()")
-  }
-  if (!.foceiLinCmtEntry("linCmtAdjObsLanes")) {
-    return("a modeled dose needs a newer rxode2lincmt")
   }
   .m <- do.call(rbind, regmatches(.v, regexec("^rx_(f|lag|alag|rate|dur)_(.+)_$", .v)))
   .cmt <- match(.m[, 3L], c(if (oral == 1L) "depot", "central", "peripheral1", "peripheral2")[seq_len(ncmt + oral)])

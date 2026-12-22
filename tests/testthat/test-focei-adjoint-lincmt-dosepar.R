@@ -122,7 +122,6 @@
 test_that("adjointGrad serves an estimated f(), alag(), rate() and dur() of linCmt() models", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
-  skip_if_not(.foceiLinCmtEntry("linCmtAdjObsLanes"), "rxode2lincmt without the dose lanes")
   for (.s in list(c(1, 0, 2), c(1, 1, 1), c(2, 0, 1), c(2, 1, 2), c(3, 0, 2), c(3, 1, 1))) {
     .cs <- .dpCases(.s[2])
     for (.n in names(.cs)) {

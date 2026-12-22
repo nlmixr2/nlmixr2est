@@ -271,6 +271,15 @@ test_that("adjointGrad serves reset records, steady-state doses and overlapping 
     ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
     model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
   }
+  .mo <- function() {
+    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+    model({
+      cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+      d/dt(central) <- -cl / v * central
+      cp <- central / v
+      cp ~ add(add.sd)
+    })
+  }
   .d1 <- .dat(FALSE, FALSE)
   .d1$CMT <- 1
   .d0 <- .dat(FALSE, TRUE)
@@ -320,7 +329,8 @@ test_that("adjointGrad serves reset records, steady-state doses and overlapping 
         invokeRestart("muffleMessage")
       }
     )
-    .f <- .gr(.m, .cs[[2]], FALSE)
+    # the same model as an ODE: the forward linCmt() sensitivities do not follow a reset
+    .f <- .gr(.mo, .cs[[2]], FALSE)
     expect_equal(.a$g, .f$g, tolerance = 1e-8, label = .cs[[1]])
     expect_gt(.a$env$nAdjSeeded, 0L, label = .cs[[1]])
     expect_false(any(grepl("declined", .msg, fixed = TRUE)), label = .cs[[1]])
