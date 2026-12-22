@@ -63,6 +63,11 @@ nmTest({
       expect_equal(.new$est[.new$name == .n], .om[.n, .n])
     }
     expect_equal(.new$est[.new$name == "(eta.cl,eta.v)"], .om["eta.v", "eta.cl"])
+    if ("iov.cl" %in% .new$name) {
+      .iov <- .new$est[.new$name == "iov.cl"]
+      expect_gt(.iov, 1e-3)
+      expect_equal(.iov, fit$omega$occ["iov.cl", "iov.cl"])
+    }
   }
 
   .uiNormal <- .mod(.normal)
@@ -97,8 +102,12 @@ nmTest({
     .expectIni(.fit(.ui), .ui, fixed = "tcl")
     .dat <- nlmixr2data::theo_md
     .dat$occ <- ifelse(.dat$TIME >= 144, 2, 1)
+    # an occasion effect, so its variance does not collapse to 0
+    .w <- .dat$occ == 2 & .dat$EVID == 0
+    .dat$DV[.w] <- .dat$DV[.w] * ifelse(.dat$ID[.w] %% 2 == 0, 1.5, 0.6)
     .ui <- .mod(c(.normal, "prior(iov.cl) ~ dcauchy(0, 1)"), iov = TRUE)
     .expectIni(.fit(.ui, data = .dat), .ui)
+    .expectIni(.fit(.ui, "saem", data = .dat), .ui)
   })
 
   test_that("the priors survive reusing the fit (#2078)", {
