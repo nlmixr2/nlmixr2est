@@ -21,6 +21,14 @@
     "ssIn" %in% names(formals(get0(".linCmtEtaCarrySim", envir = asNamespace("rxode2lincmt"), ifnotfound = identity)))
 }
 
+#' Does the loaded rxode2lincmt read the part of the Jacobian a steady state
+#' brought (which1 = -15), and restart the -5 advance there?
+#' @noRd
+.rxFoceiLinCmtCarrySsPartCapable <- function() {
+  requireNamespace("rxode2lincmt", quietly = TRUE) &&
+    exists(".linCmtCarrySsPart", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
+}
+
 #' Does the loaded rxode2 have the fast-path pin (which1=-8) an event jump
 #' needs?  Detected via linCmtCarrySentinelMax(), added with it.
 #' @noRd

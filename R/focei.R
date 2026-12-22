@@ -8072,9 +8072,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # the solve), so evid=2 data would silently desync the carry.  Data-aware
   # fallback to the standard gradient, stashed before the model build.
   local({
-    # steady-state records: the carry is exact for the objective; the outer gradient
-    # also needs rxode2lincmt's direction carry to follow them
-    .ssNoGrad <- !.rxFoceiLinCmtCarrySsCapable() && rxode2:::.rxEventsHaveSs(env$data)
+    # steady-state records: the carry needs rxode2lincmt's read of the steady
+    # state's own part, and the outer gradient its direction carry to follow them
+    .ss <- rxode2:::.rxEventsHaveSs(env$data)
+    .ssBad <- .ss && !.rxFoceiLinCmtCarrySsPartCapable()
+    .ssNoGrad <- .ss && !.rxFoceiLinCmtCarrySsCapable()
     rxode2::rxAssignControlValue(ui, "foceiLinCmtSsNoGrad", .ssNoGrad)
     if (!identical(rxode2::rxGetControl(ui, "linCmtSensCarry", "auto"), "auto")) {
       return(invisible(NULL))
@@ -8110,7 +8112,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     if (is.null(.pairs) || nrow(.pairs) == 0L) {
       return(invisible(NULL))
     }
-    .why <- if (.bad) "evid=2 rows" else NULL
+    .why <- if (.bad) {
+      "evid=2 rows"
+    } else if (.ssBad) {
+      "steady-state rows (needs a newer rxode2lincmt)"
+    }
     if (is.null(.why)) {
       # a jump (f()/alag()) channel needs every dose in the modified
       # compartment and, for alag()/covariate f(), a bolus-only regimen

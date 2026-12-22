@@ -43,6 +43,8 @@
 # stale in the post-solve lhs pass.
 #
 # Steady-state dose rows (an ss column or classic EVIDs) keep the carry: the
+# -5 advance restarts there, and the part of J_i the steady state brought
+# (which1=-15) takes the row's own g_i instead of the interval's.  The
 # objective equals the ODE model's.  The outer gradient through the direction
 # carry needs rxode2lincmt#42 (.rxFoceiLinCmtCarrySsCapable()); without it
 # that gradient is declined.
@@ -136,6 +138,21 @@
         )
       )
       .terms <- c(.terms, paste0(.g, "*", .dloc))
+      if (!is.null(cx$covInterval) && .rxFoceiLinCmtCarrySsPartCapable()) {
+        # a steady state on this row is solved with the row's own parameters,
+        # not the interval's
+        .terms <- c(
+          .terms,
+          paste0(
+            "(rx_lcCarryGr",
+            .p,
+            "_-",
+            .g,
+            ")*",
+            .rxFoceiLinCmtCarryCall(cx$pfx, -15L, .r + cx$m * .kcol, cx$trans, cx$zero)
+          )
+        )
+      }
     }
     if (!is.na(pairs$fD[w])) {
       .terms <- c(.terms, paste0("rx_lcCarryD", .r, "_*", .f))
