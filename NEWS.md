@@ -274,8 +274,9 @@
   (`mixProbMethod = "regularized"` or `"annealed"`) no longer merge overlapping
   components on sparse data.  Each iteration's membership probabilities came from
   a few noisy draws, which flattened them; the likelihood behind them is now
-  averaged over iterations.  Components on a shared eta that start at the same
-  value are spread apart instead of relying on that noise (#2361).
+  averaged over iterations.  Models that also estimate a theta without an eta
+  (other than the component thetas) are unchanged.  Components on a shared eta
+  that start at the same value are now spread apart (#2361).
 - `fast = TRUE` FOCE (`interaction = FALSE`, `foce = "nonmem"`) with a variance that does not
   depend on the prediction (e.g. additive error on a fixed `boxCox()` scale) now applies the
   objective-Lagrangian mode correction (forward and `adjointGrad = TRUE` routes), so its objective

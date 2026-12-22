@@ -4026,12 +4026,12 @@ public:
 
   // Average each subject's per-component joint loss over iterations, in place
   // (#2361).  A single iteration's mean over nmc draws has a chi-square like
-  // noise (variance nPhi/2/nmc, nPhi sampled columns) that flattens the responsibilities, and on
+  // noise (variance nphi1/2/nmc) that flattens the responsibilities, and on
   // overlapping components EM then merges them.  A subject whose log odds move
   // further than that noise explains restarts its average, so the average does
   // not lag the moving burn-in estimates.  Held in the covariance phase, where
   // theta is frozen.
-  void mixSmoothLoss(mat &L, unsigned int kiter, int nPhi) {
+  void mixSmoothLoss(mat &L, unsigned int kiter) {
     // iterations the average spans: 1 at the start, so the noise can tell apart
     // components started at the same value, then growing linearly to the full
     // window mixLossRamp of the way through the burn-in
@@ -4043,7 +4043,7 @@ public:
       return;
     }
     const double gMax = std::min(gainSa, 1.0 / span);
-    const double jump = 4.0 * std::sqrt((double)std::max(nPhi, 1) / nmc);
+    const double jump = 4.0 * std::sqrt((double)std::max(nphi1, 1) / nmc);
     for (uword i = 0; gainSa > 0.0 && i < L.n_rows; ++i) {
       rowvec d = L.row(i) - mixLossAvg.row(i);
       // a non-finite difference (Inf - Inf included) also restarts
@@ -4917,7 +4917,9 @@ public:
           }
         }
 
-        mixSmoothLoss(L_ji, kiter, nphi1 + mphi0.nphi);
+        // not while eta-less thetas are sampled: the noise also ties a draw's
+        // weight to its phi0 columns, and averaging biased those thetas more
+        if (mphi0.nphi == 0) mixSmoothLoss(L_ji, kiter);
 
         for (int i = 0; i < N; i++) {
           double min_L = L_ji(i, 0);
