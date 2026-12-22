@@ -111,47 +111,54 @@ test_that("covExact: Laplace says it keeps the stencil, and a declined exact rou
   expect_match(fd$env$covExactNote, "mock decline")
 })
 
-test_that("a model whose exact routes decline at run time ends the exact recompute at once and keeps the stencil (dosing lag)", {
+test_that("an exact-only covariance step ends when no exact route serves, and the option is reset after an error", {
   skip_on_cran()
   skip_if_not_installed("nlmixr2data")
-  lagMod <- function() {
+  one.cmt <- function() {
     ini({
-      ltlag <- log(0.2)
-      lka <- log(1.15)
-      lcl <- log(0.135)
-      lv <- log(8)
-      prop.err <- 0.15
-      add.err <- 0.6
-      eta.tlag ~ 0.5
-      eta.ka ~ 0.5
-      eta.cl ~ 0.1
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
       eta.v ~ 0.1
+      add.sd <- 0.7
     })
     model({
-      tlag <- exp(ltlag + eta.tlag)
-      ka <- exp(lka + eta.ka)
-      cl <- exp(lcl + eta.cl)
-      v <- exp(lv + eta.v)
-      d / dt(gut) <- -ka * gut
-      d / dt(central) <- ka * gut - (cl / v) * central
-      lag(gut) <- tlag
-      cp <- central / v
-      cp ~ prop(prop.err) + add(add.err)
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
     })
   }
-  d <- nlmixr2data::warfarin
-  d <- d[d$dvid == "cp", ]
-  d <- d[d$id %in% unique(d$id)[1:12], ]
-  fe <- suppressWarnings(suppressMessages(nlmixr2(
-    lagMod,
-    d,
-    "focei",
-    foceiControl(print = 0L, rxControl = rxode2::rxControl(cores = 1L))
-  )))
-  expect_false(isTRUE(fe$env$covRGrad))
-  expect_true(is.character(fe$env$covExactNote))
-  expect_match(fe$covMethod, "full")
-  expect_true(all(is.finite(sqrt(diag(fe$cov)))))
-  # the exact-only option does not leak out of the recompute
+  ctl <- foceiControl(print = 0L, covExact = FALSE, rxControl = rxode2::rxControl(cores = 1L))
+  # a stencil fit has no gradient model: asked for the exact routes only, its covariance step stops
+  withr::with_options(list(nlmixr2est.covExactOnly = TRUE), {
+    fe <- suppressWarnings(suppressMessages(nlmixr2(one.cmt, nlmixr2data::theo_sd, "focei", ctl)))
+  })
+  expect_null(fe$cov)
+  expect_match(fe$env$covExactWhy, "does not cover")
+  # an error in the exact recompute: the option is reset, one message, then the stencil
+  .orig <- nlmixr2est:::.foceiRecomputeCov
+  testthat::local_mocked_bindings(
+    .foceiRecomputeCov = function(fit, baseEst, control) {
+      if (isTRUE(control$fast)) stop("mock error") else .orig(fit, baseEst, control)
+    },
+    .package = "nlmixr2est"
+  )
+  .msg <- testthat::capture_messages(
+    fd <- suppressWarnings(nlmixr2(
+      one.cmt,
+      nlmixr2data::theo_sd,
+      "focei",
+      foceiControl(print = 0L, rxControl = rxode2::rxControl(cores = 1L))
+    ))
+  )
+  expect_identical(sum(grepl("covExact: using the finite-difference", .msg)), 1L)
+  expect_match(fd$env$covExactNote, "mock error")
+  expect_true(is.matrix(fd$cov) && all(is.finite(fd$cov)))
   expect_null(getOption("nlmixr2est.covExactOnly"))
 })
