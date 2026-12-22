@@ -139,16 +139,20 @@
   .evid <- .col("EVID")
   .rate <- .col("RATE")
   .rate[is.na(.rate)] <- 0
+  .dur <- .col("DUR")
+  .dur[is.na(.dur)] <- 0
+  # a classic EVID (> 100) carries the kind of its dose itself: rxode2 does not read its RATE or DUR
+  .old <- !is.na(.evid) & .evid > 100
+  .rate[.old] <- 0
+  .dur[.old] <- 0
   .ss <- .col("SS")
   # (a steady-state constant infusion: AMT = 0 with a rate)
   .dose <- !is.na(.evid) &
     (.evid == 1 | .evid == 4 | .evid > 100) &
     (.col("AMT") != 0 | (.rate > 0 & !is.na(.ss) & .ss == 1))
-  .dur <- .col("DUR")
-  .dur[is.na(.dur)] <- 0
-  # classic EVIDs (> 100) carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
+  # classic EVIDs carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
   # and a steady-state constant infusion (last two digits 40) its rate in AMT
-  .cls <- .dose & .evid > 100
+  .cls <- .dose & .old
   .whI <- ifelse(.cls, (.evid %/% 10000) %% 10, 0)
   .wh0 <- ifelse(.cls, .evid %% 100, 0)
   .cFixed <- .cls & (.whI == 1 | .wh0 == 40)
@@ -697,7 +701,9 @@
     }
     .add <- c(.add, sprintf("alag(%s)=%s", .mLag, .lag[1L]))
   }
-  .mDur <- if (kind != "bolus" && length(.dur)) .lacks("dur") else character(0)
+  # a copy that declares rate() (the same eta in f() and dur()) runs on its source's window: a dur() would take
+  # that rate() out of use
+  .mDur <- if (kind != "bolus" && length(.dur)) intersect(.lacks("dur"), .lacks("rate")) else character(0)
   if (length(.mDur)) {
     if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .lag))) {
       return("an eta in the lag of an infusion with a modeled duration is not covered")
