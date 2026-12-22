@@ -221,6 +221,46 @@ static void cholSEEliminate(arma::mat &S, arma::cube &dS, int j) {
     for (int k = i; k < n; k++) S(k, i) = S(i, k) = S(i, k) - S(i, j) * S(k, j) / p;
 }
 
+// The replay of cholSE0's corrected steps: the Schur complement S, the shared delta and their tangents along
+// each symmetric unit direction (a, b), a >= b
+struct CholSEReplay {
+  arma::mat S;
+  arma::cube dS;
+  double tol, gamma, delta = 0.0;
+  arma::vec dGamma, dDelta;
+  CholSEReplay(const arma::mat &A, double tol) : S(arma::symmatl(A)), tol(tol), gamma(A.diag().max()) {
+    const int n = (int)A.n_rows, nq = n * (n + 1) / 2, top = (int)A.diag().index_max();
+    dS.zeros(n, n, nq);
+    dGamma.zeros(nq);
+    dDelta.zeros(nq);
+    for (int b = 0, q = 0; b < n; b++)
+      for (int a = b; a < n; a++, q++) {
+        dS(a, b, q) = dS(b, a, q) = 1.0;
+        if (a == b && a == top) dGamma[q] = 1.0;
+      }
+  }
+  // step j, where cholSE0 added Ej: false when it has no derivative or the replay does not give Ej
+  bool add(int j, double Ej) {
+    if (j < (int)S.n_rows - 2) cholSEStepDelta(S, dS, j, tol, gamma, dGamma, delta, dDelta);
+    else if (!cholSELastDelta(S, dS, tol, gamma, dGamma, delta, dDelta)) return false;
+    if (!(std::fabs(delta - Ej) <= 1e-8 * std::max(gamma, Ej))) return false;
+    S(j, j) += delta;
+    for (arma::uword q = 0; q < dDelta.n_elem; q++) dS(j, j, q) += dDelta[q];
+    return true;
+  }
+};
+
+// The derivative of E_j along each direction as symmetric weights: dE_j = accu(dE.slice(j) % dA)
+static arma::cube cholSEWeights(const arma::mat &dEq) {
+  const int n = (int)dEq.n_cols;
+  arma::cube dE(n, n, n);
+  for (int j = 0; j < n; j++)
+    for (int b = 0, q = 0; b < n; b++)
+      for (int a = b; a < n; a++, q++)
+        dE(a, b, j) = dE(b, a, j) = (a == b ? 1.0 : 0.5) * dEq(q, j);
+  return dE;
+}
+
 // cholSE0's added diagonal E of a positive definite A, and its derivative along a symmetric dA:
 // dE_j = accu(dE.slice(j) % dA) (dE is empty when nothing was added).  The steps that added something are
 // replayed with their tangents.  False when E has no derivative or the replay does not reproduce it.
@@ -238,39 +278,18 @@ bool cholSE0Deriv(const arma::mat &A, double tol, arma::vec &E, arma::cube &dE) 
     dE.fill(tol - 1.0);
     return A(0, 0) > 0;
   }
-  const int nq = n * (n + 1) / 2;
-  arma::mat S = arma::symmatl(A), dEq(nq, n, arma::fill::zeros);
-  arma::cube dS(n, n, nq, arma::fill::zeros);
-  const double gamma = A.diag().max();
-  arma::vec dGamma(nq, arma::fill::zeros), dDelta(nq, arma::fill::zeros);
-  for (int b = 0, q = 0; b < n; b++)
-    for (int a = b; a < n; a++, q++) {
-      dS(a, b, q) = dS(b, a, q) = 1.0;
-      if (a == b && a == (int)arma::index_max(A.diag())) dGamma[q] = 1.0;
-    }
-  double delta = 0.0;
+  CholSEReplay R(A, tol);
+  arma::mat dEq(R.dDelta.n_elem, n, arma::fill::zeros);
   for (int j = 0; j < n - 1; j++) {
-    const bool last = j == n - 2;
     if (E[j] != 0.0) {
-      if (!last) cholSEStepDelta(S, dS, j, tol, gamma, dGamma, delta, dDelta);
-      else if (!cholSELastDelta(S, dS, tol, gamma, dGamma, delta, dDelta)) return false;
-      if (!(std::fabs(delta - E[j]) <= 1e-8 * std::max(gamma, E[j]))) return false;
-      dEq.col(j) = dDelta;
-      S(j, j) += delta;
-      for (int q = 0; q < nq; q++) dS(j, j, q) += dDelta[q];
+      if (!R.add(j, E[j])) return false;
+      dEq.col(j) = R.dDelta;
+      if (j == n - 2) dEq.col(n - 1) = R.dDelta;   // the last two share one delta
     }
-    if (last) {
-      if (E[j] != 0.0) dEq.col(n - 1) = dDelta;
-      break;
-    }
-    if (!(S(j, j) > 0)) return false;
-    cholSEEliminate(S, dS, j);
+    if (!(R.S(j, j) > 0)) return false;
+    cholSEEliminate(R.S, R.dS, j);
   }
-  dE.zeros(n, n, n);
-  for (int j = 0; j < n; j++)
-    for (int b = 0, q = 0; b < n; b++)
-      for (int a = b; a < n; a++, q++)
-        dE(a, b, j) = dE(b, a, j) = (a == b ? 1.0 : 0.5) * dEq(q, j);
+  dE = cholSEWeights(dEq);
   return dE.is_finite();
 }
 
