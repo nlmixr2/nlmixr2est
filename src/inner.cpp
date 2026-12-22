@@ -11875,6 +11875,13 @@ static void foceiRequireFdPred() {
   }
 }
 
+// ETAs given and kept (maxInnerIterations = 0; a refit that only reports a fit's modes says so with
+// covMaxInnerIterations, see .foceiEtasHeld()).  FO holds them by design
+static void foceiSetEtasHeld(const List &foceiO) {
+  foceiEtasHeld = !op_focei.fo && op_focei.maxInnerIterations <= 0 &&
+    !foceiO.containsElementNamed("covMaxInnerIterations");
+}
+
 NumericVector foceiSetup_(const RObject &obj,
                           const RObject &data,
                           NumericVector theta,
@@ -12958,10 +12965,7 @@ NumericVector foceiSetup_(const RObject &obj,
   op_focei.cholSECov=as<double>(foceiO["cholSECov"]);
   op_focei.fo=as<int>(foceiO["fo"]);
   if (op_focei.neta == 0) op_focei.fo = 0;
-  // ETAs given and kept (maxInnerIterations = 0; a refit that only reports a fit's modes says so with
-  // covMaxInnerIterations, see .foceiEtasHeld()).  FO holds them by design
-  foceiEtasHeld = !op_focei.fo && op_focei.maxInnerIterations <= 0 &&
-    !foceiO.containsElementNamed("covMaxInnerIterations");
+  foceiSetEtasHeld(foceiO);
   if (op_focei.fo) op_focei.maxInnerIterations=0;
 
   op_focei.covTryHarder=as<int>(foceiO["covTryHarder"]);
@@ -21273,6 +21277,9 @@ if (pt.doOmega && nom > 0 && op_focei.neta > 0) {
 // Every subject perturbed the shared fullTheta; put it back exactly as found.
 }
 
+// Inner iterations of the per-subject finite difference; held ETAs stay held
+static inline int foceiFdIndInnerCap() { return foceiEtasHeld ? 0 : 100; }
+
 // the covariance probe's ODE tolerances, unless the fit's own are wanted; rxSetSolveAtolRtol puts every
 // subject's tolerance factor back to 1, the subjects keep theirs
 static void covProbeSolveTolPushIf(bool on, double *saved) {
@@ -21348,7 +21355,7 @@ static NumericMatrix foceiOuterFdIndCore(IntegerVector ids0, NumericMatrix analy
   struct InnerItGuard {
     int saved;
     InnerItGuard() : saved(op_focei.maxInnerIterations) {
-      int want = foceiEtasHeld ? 0 : 100;
+      int want = foceiFdIndInnerCap();
       const char *e_ = getenv("NLMIXR2EST_OUTER_FD_MAXINNER");
       if (e_ != NULL && e_[0] != '\0') want = atoi(e_);
       if (want >= 0 && op_focei.maxInnerIterations < want) op_focei.maxInnerIterations = want;
@@ -23890,6 +23897,12 @@ static void lapAdjScaled(const FoceiGradPooledSetup &G, const AdjSub &Si, const 
     }
 }
 // One subject's Laplace adjoint gradient gi (and d eta-hat / d p in eP when gradWantEtaP)
+// The mu-referenced thetas' scores.  Held ETAs do not move: the multiplier lam is zero and the scores take w itself
+static arma::vec lapAdjMu(const arma::mat &Oi, const arma::vec &eta, const arma::vec &w, arma::vec &lam) {
+  if (!foceiEtasHeld) return -2.0 * (Oi * (eta - lam));
+  lam.zeros();
+  return -2.0 * (Oi * eta) + 2.0 * w;
+}
 static void lapAdjSubject(const FoceiGradPooledSetup &G, const AdjSub &Si, const VaeOuterE &E, const arma::vec &eta,
                           const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28,
                           arma::vec &gi, arma::mat &eP, arma::vec *uOut = nullptr) {
@@ -23899,13 +23912,10 @@ static void lapAdjSubject(const FoceiGradPooledSetup &G, const AdjSub &Si, const
   else sc.zeros();
   arma::vec dpi(neta);
   for (int l = 0; l < neta; ++l) dpi[l] = Si.Q(neta + 1, nAdj + l);
-  // held ETAs do not move: no multiplier, and the mu scores take the score itself
   arma::vec lam = Si.Hi * (sc - dpi);
-  if (foceiEtasHeld) lam.zeros();
   // objective-Lagrangian multiplier u = Hf^-1 (d log det H / d eta)^T: lam = Hf^-1 (G + u'/2) with G = sc
   if (uOut != nullptr) *uOut = 2.0 * (lam - Si.Hi * sc);
-  arma::vec mu = -2.0 * (Oi * (eta - lam));   // the mu-referenced thetas' scores
-  if (foceiEtasHeld) mu += 2.0 * (sc - dpi);
+  const arma::vec mu = lapAdjMu(Oi, eta, sc - dpi, lam);   // the mu-referenced thetas' scores
   gi.zeros(nth + nom);
   eP.zeros(neta, nth + nom);
   int rank = 0;
@@ -25351,6 +25361,9 @@ static int lamThetaPos(const FoceiGradPooledSetup &G, size_t q) {
   for (size_t p = 0; p < G.dirTh.size(); ++p) if (G.dirTh[p] == G.lamDir[q]) return (int)p;
   return -1;
 }
+// FOCE: no Newton move of etas predicted from the mode, or held
+static inline bool foceKeepEtas() { return gradAtPredicted || foceiEtasHeld; }
+
 static bool gradPooledCore(const FoceiGradPooledSetup &G,
                            const std::vector<double> &thVals, const arma::mat &ebes,
                            const arma::mat &Oi, const arma::cube &dOiEst,
@@ -25424,7 +25437,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       for (int i = 0; i < nsub; ++i)
         if (!E0s[(size_t)i].ok) { op_focei.nDeclineE0++; foceSkip[(size_t)i] = 1; }
     }
-    if (isFoce && (gradAtPredicted || foceiEtasHeld)) {
+    if (isFoce && foceKeepEtas()) {
       foceEta = ebes;   // etas predicted from the mode: the kernel's score term carries the rest
     } else if (isFoce && !foceEbeNewton(G, thVals, ebes, Oi, needE0 ? &E0s : NULL,
                                         cores, op, nsub, neta, foceEta, foceSkip, adjKeepPtr(G, adjKeep),
