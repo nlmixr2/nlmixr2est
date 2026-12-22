@@ -46,6 +46,7 @@ nmTest({
       calcTables = FALSE,
       sigdig = 4,
       maxOuterIterations = 0,
+      maxInnerIterations = 1000,
       etaMat = .eta
     )
     suppressMessages(suppressWarnings(nlmixr2(.mod, .dat, "laplace", control = .ctl)))
