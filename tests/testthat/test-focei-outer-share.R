@@ -27,7 +27,13 @@ nmTest({
       .u
     }
     .can <- "share" %in% names(formals(rxode2::.rxSens))
+    # a fit the sweep serves (by default this one) keeps the unshared text: the sweep companion loses the
+    # shared definitions (#2217)
     withr::local_options(list(nlmixr2est.outerHessianSweep = NULL))
+    if (.foceiSweepOn()) {
+      expect_false(.foceiOuterShare(.ui()))
+    }
+    withr::local_options(list(nlmixr2est.outerHessianSweep = FALSE))
     expect_identical(.foceiOuterShare(.ui()), .can)
     expect_false(.foceiOuterShare(.ui(outerShare = FALSE)))
     # the adjoint and sweep companions lose the shared definitions (#2217)
@@ -53,6 +59,8 @@ nmTest({
     }
     expect_identical(.nlmixr2estModelPi("a=(pi==b)"), "a=(M_PI==b)")
     skip_on_cran()
+    # sharing is the subject: a fit the sweep serves writes the unshared text
+    withr::local_options(list(nlmixr2est.outerHessianSweep = FALSE))
     skip_if_not("share" %in% names(formals(rxode2::.rxSens)))
     .d <- data.frame(
       ID = rep(1:3, each = 5),
@@ -174,6 +182,8 @@ nmTest({
 
   test_that("shared outer model text gives the unshared FOCEI gradient (variance, sigma, covariate lines)", {
     skip_on_cran()
+    # sharing is the subject: a fit the sweep serves writes the unshared text
+    withr::local_options(list(nlmixr2est.outerHessianSweep = FALSE))
     skip_if_not_installed("nlmixr2data")
     skip_if_not("share" %in% names(formals(rxode2::.rxSens)))
     .mod <- function() {
