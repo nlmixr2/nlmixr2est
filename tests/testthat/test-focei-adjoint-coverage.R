@@ -143,6 +143,8 @@ nmTest({
   })
 
   test_that("without rxode2's dose tangents an eta in a bioavailability is declined and named, as before", {
+    # the dosed copies of the tangent states, which an rxode2 with `tanJump` needs for steady state only
+    withr::local_options(nlmixr2est.adjointDoseCaps = c(tanJump = FALSE))
     .skipDisc()
     # (an rxode2 that has .rxAdjointDoseTangents() is made to look like one that has not)
     .nmRxFunOrig <- .nmRxFun
@@ -460,6 +462,8 @@ nmTest({
   })
 
   test_that("replace and multiply records keep the forward gradient", {
+    # the dosed copies of the tangent states, which an rxode2 with `tanJump` needs for steady state only
+    withr::local_options(nlmixr2est.adjointDoseCaps = c(tanJump = FALSE))
     .skipDisc()
     .m <- .pk("")
     .d <- .sim(.m)
@@ -475,6 +479,8 @@ nmTest({
   })
 
   test_that("several endpoints with an eta in a bioavailability keep the forward gradient", {
+    # the dosed copies of the tangent states, which an rxode2 with `tanJump` needs for steady state only
+    withr::local_options(nlmixr2est.adjointDoseCaps = c(tanJump = FALSE))
     .skipDisc()
     .m <- function() {
       ini({ tka <- 0.3; tcl <- -1; tv <- 1.5; tf <- 0.4; te <- 1

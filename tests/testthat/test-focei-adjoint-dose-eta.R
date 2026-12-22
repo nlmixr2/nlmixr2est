@@ -218,6 +218,8 @@ nmTest({
 
   test_that("bolus and infusion records into different compartments: the eta's compartment decides", {
     .skipDisc()
+    # the dosed copies of the tangent states, which an rxode2 with `tanJump` needs for steady state only
+    withr::local_options(nlmixr2est.adjointDoseCaps = c(tanJump = FALSE))
     skip_if_not(.foceiAdjointDoseCaps()[["etaRateDur"]], "this rxode2 does not report the capability")
     .e3 <- function(e) paste0("eta.cl ~ 0.1; eta.v ~ 0.08; ", e, " ~ 0.1")
     .mF <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", .e3("eta.f"))

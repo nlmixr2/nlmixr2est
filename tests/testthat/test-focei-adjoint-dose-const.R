@@ -98,6 +98,8 @@ nmTest({
   })
 
   test_that("an eta in f() of a fixed-rate infusion with a constant lag is declined and named", {
+    # the dosed copies of the tangent states, which an rxode2 with `tanJump` needs for steady state only
+    withr::local_options(nlmixr2est.adjointDoseCaps = c(tanJump = FALSE))
     .skipDisc()
     skip_if_not(.foceiAdjointDoseCaps()[["etaFixedRateF"]], "this rxode2 declines it before the lag is read")
     .r <- .fit(.mk("f(depot) <- fe; alag(depot) <- 0.5"), .theo(150), TRUE)

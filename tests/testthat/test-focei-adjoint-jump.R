@@ -34,19 +34,18 @@ nmTest({
   .rec <- function(time, amt, cmt = "center", rate = 0, dur = 0, evid = 1L) {
     data.frame(TIME = time, EVID = evid, AMT = amt, CMT = cmt, RATE = rate, DUR = dur, SS = 0L, II = 0, DV = NA_real_)
   }
-  .dat <- function(..., cmts = "center") {
-    .o <- do.call(
-      rbind,
-      lapply(cmts, function(.c) .rec(c(0.25, 0.9, 1.3, 2.45, 3.1, 4.7, 6.3, 7.6, 9.1, 12.3), 0, .c, evid = 0L))
-    )
+  # observations away from where the starts and stops of the infusions land: an inner mode with a stop exactly at one
+  # is a kink of the objective, where the two gradients take one side each and differences are of no use
+  .dat <- function(..., cmts = "center", tobs = c(0.15, 0.9, 1.7, 3.4, 3.9, 5.1, 7.4, 8.9, 10, 12.3)) {
+    .o <- do.call(rbind, lapply(cmts, function(.c) .rec(tobs, 0, .c, evid = 0L)))
     .r <- rbind(..., .o)
     .r <- .r[order(.r$TIME, .r$EVID == 0L), ]
     do.call(rbind, lapply(1:4, function(.i) cbind(ID = .i, .r)))
   }
   # the observations come from the model: with others the inner problem has several modes and no usable differences
   .sim <- function(mod, dat) {
-    set.seed(11)
-    rxode2::rxSetSeed(11)
+    set.seed(3)
+    rxode2::rxSetSeed(3)
     .s <- suppressMessages(suppressWarnings(rxode2::rxSolve(
       mod,
       dat[, names(dat) != "DV"],
@@ -138,11 +137,11 @@ nmTest({
 
   test_that("records at one time and an observation at an infusion's stop", {
     .skip()
-    .served(.mod(.mF, .mL), .dat(.bolus, .rec(3.1, 40), .rec(3.1, 60, rate = 30), .rec(3.1, 20, dur = 1)))
+    .served(.mod(.mF, .mL), .dat(.bolus, .rec(3.4, 40), .rec(3.4, 60, rate = 20), .rec(3.4, 20, dur = 1)))
     .served(.mod(.mF, .mL), .dat(.bolus, .rec(4, 30, evid = 5L), .rate))
     # the last observation, and one before other records
     .served(.mod(.mF), .dat(.bolus, .rec(10.3, 60, dur = 2)))
-    .served(.mod(.mF), .dat(.rec(0, 100, dur = 2.45), .late))
+    .served(.mod(.mF), .dat(.rec(0, 100, dur = 1.7), .late))
   })
 
   test_that("several endpoints and two threads", {
@@ -152,14 +151,20 @@ nmTest({
     .served(.mod(.mF, .mL), .dat(.bolus, .rate), cores = 2L)
   })
 
-  test_that("steady-state data keep the dosed copies and rate() beside dur() is named", {
+  test_that("steady-state data keep the dosed copies and rate() beside dur() is served or named", {
     .skip()
     .d <- .dat(.bolus, .late)
     .w <- .d$ID == 2 & .d$TIME == 0
     .d$SS[.w] <- 1L
     .d$II[.w] <- 12
     .served(.mod(.mF), .d)
-    .r <- .fit(.mod(.mR, .mD), .dat(.rec(0, 100, rate = -1), .rec(6, 60, rate = -2)), TRUE)
+    .m <- .mod(.mR, .mD)
+    .d <- .sim(.m, .dat(.rec(0, 100, rate = -1), .rec(6, 60, rate = -2)))
+    if (.foceiAdjointDoseCaps()[["tanJumpRateDur"]]) {
+      .served(.m, .d)
+    }
+    withr::local_options(nlmixr2est.adjointDoseCaps = c(tanJumpRateDur = FALSE))
+    .r <- .fit(.m, .d, TRUE)
     expect_match(.r$msg, "rate() and dur() on one compartment", fixed = TRUE, all = FALSE)
   })
 })

@@ -210,6 +210,8 @@ nmTest({
 
   test_that("a lag with an eta and a modeled rate, and a steady-state infusion with an eta in f(), stay declined and named", {
     .skipDisc()
+    # the dosed copies of the tangent states, which an rxode2 with `tanJump` needs for steady state only
+    withr::local_options(nlmixr2est.adjointDoseCaps = c(tanJump = FALSE))
     .mL <- .mod(
       "alag(center) <- exp(tlag + eta.lag); rate(center) <- exp(trate)",
       c(tlag = -1, trate = log(40)),
