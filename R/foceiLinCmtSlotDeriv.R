@@ -7,6 +7,8 @@
 #' slot's theta derivative then is its eta derivative.
 #'
 #' Slot k is the kernel's order (p1, v1, p2, p3, p4, p5, ka); a slot that is the constant 0 is left out.
+#' An `f()`, `alag()`, `rate()` or `dur()` is a slot like these, with k = 8 + 4 * compartment (depot first) + 0, 1, 2
+#' or 3 ([.foceiLinCmtDoseSlots()]).
 #' Columns: `rx_lcSl<k>_` (value), `rx_lcD<k>_<i>_` (d/deta_i), `rx_lcDD<k>_<i>_<j>_` (i <= j), `rx_lcRf_`, `rx_lcRff_`
 #' (dR/df, d2R/df2) and `rx_lcRfs<n>_` (d2R/df dsigma_n).
 #' @param ui rxode2 ui
@@ -38,15 +40,17 @@
   if (any(vapply(.vars, function(.v) any(.v %in% c(.tvSyms, .tvFns)), logical(1)))) {
     return("a time-varying linCmt() parameter")
   }
-  if (any(grepl("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = s, all.names = TRUE)))) {
-    return("a modeled dose with the linCmt() costate sweep")
+  .dose <- .foceiLinCmtDoseSlots(s, eta, as.integer(.txt[4]), as.integer(.txt[5]), c(.tvSyms, .tvFns))
+  if (is.character(.dose)) {
+    return(.dose)
   }
   # a time switch (`if (t >= g)`, mtime()) moves the slots at an event time
   if (
     any(grepl("^mtime\\(", get0("..mtime", envir = s, inherits = FALSE))) ||
       any(vapply(
         c("..mtimeOrd", "..mtimeVars", "..eventVars"),
-        function(.n) length(get0(.n, envir = s, inherits = FALSE)) > 0L,
+        # (..eventVars also lists the dose parameters, which are served)
+        function(.n) length(setdiff(get0(.n, envir = s, inherits = FALSE), .foceiAnalyticDoseVars(s))) > 0L,
         logical(1)
       ))
   ) {
@@ -65,6 +69,10 @@
   if (length(.used) == 0L || length(eta) == 0L) {
     return("no eta on a linCmt() parameter")
   }
+  # the slots' expressions, then the dose parameters'
+  .sl <- c(lapply(.used, function(k) .a[[8L + k]]), .dose$expr)
+  .slTxt <- c(.txt[8L + .used], vapply(.dose$expr, .foceiEcSe, character(1)))
+  .used <- c(.used, .dose$used)
   # R = R(f) only: its eta dependence runs through the concentration (dR/df, d2R/df2 are written out; an explicit eta
   # term of R is not part of the sweep)
   .pc <- .rxFoceiCarryPredCall(s)
@@ -80,7 +88,7 @@
   if (any(vapply(eta, function(.v) !.rxFoceiCarryIsZero(symengine::D(.rF, symengine::S(.v))), logical(1)))) {
     return("an eta in the residual variance besides the prediction")
   }
-  list(a = .a, txt = .txt, used = .used, F = .F, rF = .rF)
+  list(a = .a, txt = .txt, used = .used, sl = .sl, slTxt = .slTxt, F = .F, rF = .rF)
 }
 
 #' The slot lines of the costate sweep
@@ -93,10 +101,11 @@
   if (is.character(.sc)) {
     return(.sc)
   }
-  .a <- .sc$a
   .txt <- .sc$txt
   .used <- .sc$used
-  .why <- .foceiLinCmtSlotMuRef(ui, .a, 8L + .used, eta)
+  .sl <- .sc$sl
+  .slTxt <- .sc$slTxt
+  .why <- .foceiLinCmtSlotMuRef(ui, .sl, seq_along(.sl), eta)
   if (!is.null(.why)) {
     return(.why)
   }
@@ -107,10 +116,11 @@
   .lines <- character(0)
   .cols <- list(slot = character(0), d = character(0), d2 = character(0), rfs = character(0))
   .pairs <- do.call(rbind, lapply(seq_along(eta), function(j) cbind(i = seq_len(j), j = j)))
-  for (.k in .used) {
-    .e <- .a[[8L + .k]]
+  for (.n in seq_along(.used)) {
+    .k <- .used[.n]
+    .e <- .sl[[.n]]
     .nmS <- .nm("rx_lcSl", .k)
-    .lines <- c(.lines, paste0(.nmS, "=", .txt[8L + .k]))
+    .lines <- c(.lines, paste0(.nmS, "=", .slTxt[.n]))
     .cols$slot <- c(.cols$slot, .nmS)
     .d <- lapply(eta, function(.v) symengine::D(.e, symengine::S(.v)))
     for (.i in seq_along(eta)) {
@@ -141,6 +151,35 @@
     list(lines = .lines, cols = .cols),
     list(used = .used, nEta = length(eta), ncmt = .ncmt, oral = as.integer(.txt[5]))
   )
+}
+
+#' The dose parameters of a `linCmt()` model as slots of the costate sweep
+#'
+#' All of them when one moves with an eta or a theta (the sweep then follows the dosing records one by one and needs
+#' their values), none when all are fixed: the solve's amounts then hold them.
+#' @param s pruned symengine env of the build
+#' @param eta eta symbol names (`ETA_<i>_`)
+#' @param ncmt,oral the `linCmt()` call's compartments and depot (0/1)
+#' @param tv symbols and functions that change with time
+#' @return a reason (character) or list(used, expr): the slot numbers and expressions
+#' @noRd
+.foceiLinCmtDoseSlots <- function(s, eta, ncmt, oral, tv) {
+  .v <- .foceiAnalyticDoseVars(s)
+  .e <- lapply(.v, function(.n) symengine::S(get(.n, envir = s)))
+  .vars <- lapply(.e, function(.x) all.names(str2lang(.foceiEcSe(.x))))
+  if (!any(grepl("^(THETA|ETA)($|_|\\[)", unlist(.vars)))) {
+    return(list(used = integer(0), expr = list()))
+  }
+  if (any(unlist(.vars) %in% tv)) {
+    return("a time-varying f(), alag(), rate() or dur()")
+  }
+  .m <- do.call(rbind, regmatches(.v, regexec("^rx_(f|lag|alag|rate|dur)_(.+)_$", .v)))
+  .cmt <- match(.m[, 3L], c(if (oral == 1L) "depot", "central", "peripheral1", "peripheral2")[seq_len(ncmt + oral)])
+  if (anyNA(.cmt)) {
+    return("a modeled dose into a compartment that is not linCmt()'s")
+  }
+  .kind <- c(f = 0L, lag = 1L, alag = 1L, rate = 2L, dur = 3L)[.m[, 2L]]
+  list(used = unname(8L + 4L * (.cmt - 1L) + .kind), expr = .e)
 }
 
 #' Is every theta the `linCmt()` slots read mu-referenced to an eta they move with?

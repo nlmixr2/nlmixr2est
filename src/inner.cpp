@@ -774,6 +774,8 @@ struct focei_options {
   // leg did not solve or only solved after loosening (gradDirectFdLegs).
   int nOuterFdFitTol = 0;
   int nHessLinCmt = 0;         // outer Hessians of a linCmt() model from one solve (linCmtHess.h)
+  std::string lcHessWhy;       // the first subject that route refused, and why
+  bool lcHessOff = false;      // it would be refused in every call
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
   int etaPolishWhy = 0;        // first reason the in-inner eta polish declined (innerEtaPolishWhy), 0 none
   int nEtaPolish = 0;          // objective evaluations the in-inner polish ran
@@ -14336,6 +14338,8 @@ Environment foceiOuter(Environment e){
   op_focei.nOuterFdFitTol=0;
   op_focei.nAdjSeeded=0;
   op_focei.nHessLinCmt=0;
+  op_focei.lcHessWhy.clear();
+  op_focei.lcHessOff=false;
   _lapH.clear();
   _lapFlat.clear();
   lapHArm();
@@ -17042,7 +17046,13 @@ static void foceiFinalizeAdjCounts(Environment e) {
   }
   adjChkWarnCost();
 }
+// again after the covariance step, which may ask for a Hessian of its own
+static void lcHessFinalize(Environment e) {
+  e["nHessLinCmt"] = IntegerVector::create(op_focei.nHessLinCmt);
+  if (!op_focei.lcHessWhy.empty()) e["linCmtHessWhy"] = op_focei.lcHessWhy;
+}
 void foceiFinalizeTables(Environment e){
+  lcHessFinalize(e);
   Function loadNamespace("loadNamespace", R_BaseNamespace);
   Environment nlmixr2 = loadNamespace("nlmixr2est");
   Function preFinalParTableHooksRun = nlmixr2[".preFinalParTableHooksRun"];
@@ -25148,9 +25158,10 @@ typedef struct {   // rxode2lincmt's linCmtAdjObsArgs (linCmtAdjApi.h)
   void *ctx;
   double *H, *p;
   int why;
+  const double *laneVal;
 } lcAdjObsArgs;
 // rxode2lincmt's LINCMT_ADJ_OBS_LAYOUT for this struct; its entry linCmtAdjObsLayout gives the installed one
-static const int lcAdjObsLayout = 1000 + (int)sizeof(lcAdjObsArgs);
+static const int lcAdjObsLayout = 2000 + (int)sizeof(lcAdjObsArgs);
 static int lcAdjObsLayoutInstalled(void) {
   return ((int (*)(void))R_GetCCallable("rxode2lincmt", "linCmtAdjObsLayout"))();
 }
@@ -25317,16 +25328,16 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   th.assign((size_t)(2 * G.lcNcmt + G.lcOral), 0.0); H.resize((size_t)m * m); p.resize((size_t)m);
   int vp = -1;
   for (int s = 0; s < m; ++s) {
-    const int k = G.lcUsed[(size_t)s];
-    lane.push_back(k <= 2 * G.lcNcmt ? k - 1 : 2 * G.lcNcmt);
-    th[(size_t)lane.back()] = S.lcSlot[(size_t)s];
+    const int k = G.lcUsed[(size_t)s];   // > 7: a dose parameter (the kernel's lane code + 1)
+    lane.push_back(k > 7 || k <= 2 * G.lcNcmt ? k - 1 : 2 * G.lcNcmt);
+    if (k <= 7) th[(size_t)lane.back()] = S.lcSlot[(size_t)s];
     if (k == 2) vp = s;
   }
   if (vp < 0) return 0;
   AdjLin L = {X, S, (*X.Es)[(size_t)cSub], W, cSub, nobs, q, m, vp, S.lcSlot[(size_t)vp],
               arma::mat(q + 1, q, arma::fill::zeros)};
   lcAdjObsArgs a = {G.lcNcmt, G.lcOral, 1, th.data(), m, lane.data(), nobs, obsRow.data(), adjLinSeed, &L,
-                    H.data(), p.data(), 0};
+                    H.data(), p.data(), 0, S.lcSlot.data()};
   const int swept = lcAdjObsFn(ind, &a);
   if (X.mode.kind == adjPop) { ok = a.why == 5; return 0; }   // the eta = 0 solve: its a and dR/deta are read, no sweep
   if (!swept) return 0;
@@ -34611,6 +34622,7 @@ static void foceiHessianFinish(FoceiHessianCall &d, const FoceiGradPooledSetup &
   } else foceiHessianScale(d,g,information);
 }
 #include "linCmtHess.h"
+static const double foceiHessianRelStep = 1e-3;   // the relative step of the differences: foceiOuterH's default
 // the solves at eta-hat (and eta = 0 for frozen FOCE): a sweep, or the solve and its third derivatives
 static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup &g, FoceiHessianModel &model,
                                  const std::vector<double> &theta, bool foce, bool sweepOn, bool sweepAgq,
@@ -34639,7 +34651,9 @@ static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup
   } else if (!solve(d.eta,base)) return false;
   if (sweepOn) foceiHessianZeroThird(g,base,third,thirdR);
   if (frozen && !sweep && !model.population(population)) return false;
-  return sweepOn || foceiHessianThird(d.step,d.eta,g,base,foce,solve,third,thirdR);
+  // (the covariance step gives no step: its one-solve routes use none)
+  const double step = d.step > 0.0 ? d.step : foceiHessianRelStep;
+  return sweepOn || foceiHessianThird(step,d.eta,g,base,foce,solve,third,thirdR);
 }
 // One fixed-point condition of the mu regression M-step: sum_i x_i w_i eta-hat_i(eta) = 0 moves theta `th`
 struct FoceiMuCondition { int th, eta, col; };   // col: -1 the intercept, else muGroupCovData's column

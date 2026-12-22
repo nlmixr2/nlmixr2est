@@ -36,6 +36,9 @@ nmTest({
     )))
     c(.r, list(n = .f$env$nHessLinCmt, om = seq.int(to = nrow(.r$h), length.out = sum(!is.na(.f$iniDf$neta1)))))
   }
+  .lcThirdOk <- function() {
+    tryCatch(isTRUE(.Call(`_nlmixr2est_lincmtThirdOk`, PACKAGE = "nlmixr2est")), error = function(e) FALSE)
+  }
   .expectHess <- function(r, tol = 1e-5) {
     expect_gt(r$n, 0L)
     .rel <- function(i, j) max(abs(r$h[i, j] - r$fd[i, j])) / max(abs(r$fd[i, j]))
@@ -68,7 +71,7 @@ nmTest({
 
   test_that("the outer Hessian of a linCmt() fit equals the differences of its exact gradient", {
     skip_on_cran()
-    skip_if_not(.Call(`_nlmixr2est_lincmtEntry`, "linCmtThird", PACKAGE = "nlmixr2est"))
+    skip_if_not(.lcThirdOk())
     r <- .lcHess(.one, nlmixr2data::theo_sd)
     .expectHess(r)
     # two threads: the same numbers
@@ -78,7 +81,7 @@ nmTest({
 
   test_that("two compartments with thetas that have no eta and correlated etas", {
     skip_on_cran()
-    skip_if_not(.Call(`_nlmixr2est_lincmtEntry`, "linCmtThird", PACKAGE = "nlmixr2est"))
+    skip_if_not(.lcThirdOk())
     two <- function() {
       ini({
         tcl <- 1
@@ -104,35 +107,145 @@ nmTest({
     .expectHess(.lcHess(two, d[!(d$EVID == 0 & d$TIME == 0), ]))
   })
 
-  test_that("events the third-order run does not step keep the differences", {
-    skip_on_cran()
-    skip_if_not(.Call(`_nlmixr2est_lincmtEntry`, "linCmtThird", PACKAGE = "nlmixr2est"))
-    d <- nlmixr2data::theo_sd
-    d$CMT <- ifelse(d$AMT > 0, 1, 2)
-    # a second dose into the peripheral compartment, and a reset
-    extra <- function(evid, amt, cmt) {
-      e <- d[d$EVID != 0, ]
-      e$TIME <- 6
-      e$EVID <- evid
-      e$AMT <- amt
-      e$CMT <- cmt
-      e$DV <- 0
-      x <- rbind(d, e)
-      x[order(x$ID, x$TIME, x$EVID == 0), ]
-    }
-    two <- function() {
+  # IV bolus models of 1 to 3 compartments, etas on cl and v
+  .iv <- list(
+    function() {
       ini({
-        tka <- 0.45
-        tcl <- 1
-        tv <- 3.2
-        tq <- 0.5
-        tv2 <- 2.5
-        prop.sd <- 0.15
-        eta.cl ~ 0.3
-        eta.v ~ 0.1
+        tcl <- 1.4
+        tv <- 3.6
+        add.sd <- 0.5
+        prop.sd <- 0.1
+        eta.cl ~ 0.09
+        eta.v ~ 0.04
       })
       model({
-        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        cp <- linCmt()
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    },
+    function() {
+      ini({
+        tcl <- 1.4
+        tv <- 3.6
+        tq <- 1
+        tv2 <- 4
+        add.sd <- 0.5
+        prop.sd <- 0.1
+        eta.cl ~ 0.09
+        eta.v ~ 0.04
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        q <- exp(tq)
+        v2 <- exp(tv2)
+        cp <- linCmt()
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    },
+    function() {
+      ini({
+        tcl <- 1.4
+        tv <- 3.6
+        tq <- 1
+        tv2 <- 4
+        tq2 <- 0.5
+        tv3 <- 5
+        add.sd <- 0.5
+        prop.sd <- 0.1
+        eta.cl ~ 0.09
+        eta.v ~ 0.04
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        q <- exp(tq)
+        v2 <- exp(tv2)
+        q2 <- exp(tq2)
+        v3 <- exp(tv3)
+        cp <- linCmt()
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+  )
+  # bolus doses at 0 and 24, samples at `times` behind the dosing records of their time, and more records
+  .ivData <- function(times, more = NULL) {
+    set.seed(4)
+    do.call(
+      rbind,
+      lapply(1:8, function(i) {
+        .cl <- 4 * exp(rnorm(1, 0, 0.3))
+        .v <- 40 * exp(rnorm(1, 0, 0.2))
+        .f <- 1000 / .v * (exp(-.cl / .v * times) + ifelse(times >= 24, exp(-.cl / .v * (times - 24)), 0))
+        .d <- rbind(
+          data.frame(ID = i, TIME = c(0, 24), AMT = 1000, EVID = 1, CMT = 1, SS = 0, II = 0, DV = 0),
+          if (!is.null(more)) cbind(ID = i, more, DV = 0),
+          data.frame(
+            ID = i,
+            TIME = times,
+            AMT = 0,
+            EVID = 0,
+            CMT = 1,
+            SS = 0,
+            II = 0,
+            DV = .f * (1 + 0.1 * rnorm(length(times))) + 0.3 * rnorm(length(times))
+          )
+        )
+        .d[order(.d$TIME, .d$EVID == 0), ]
+      })
+    )
+  }
+
+  test_that("a sample at the time of a bolus into the central compartment keeps that dose", {
+    skip_on_cran()
+    skip_if_not(.lcThirdOk())
+    d <- .ivData(c(0, 6, 24, 30))
+    for (m in .iv) {
+      for (est in c("focei", "foce")) {
+        .expectHess(.lcHess(m, d, est), 1e-6)
+      }
+    }
+  })
+
+  test_that("every dosing record is served, with a sample at its time and as the last record", {
+    skip_on_cran()
+    skip_if_not(.lcThirdOk())
+    # the times: during the regimen, and with a sample at the subject's last time
+    ev <- function(evid, amt, cmt, ss = 0, ii = 0) {
+      data.frame(TIME = c(12, 40), AMT = amt, EVID = evid, CMT = cmt, SS = ss, II = ii)
+    }
+    cases <- list(
+      reset = ev(3, 0, 1),
+      replace = ev(5, 300, 1),
+      multiply = ev(6, 0.5, 1),
+      peripheral = ev(1, 400, 2),
+      steady = ev(1, 700, 1, 1, 12),
+      superposed = ev(1, 700, 1, 2, 12)
+    )
+    for (nm in names(cases)) {
+      r <- .lcHess(.iv[[2]], .ivData(c(0, 6, 12, 20, 30, 40), cases[[nm]]))
+      expect_gt(r$n, 0L)
+      expect_lt(max(abs(r$h - r$fd)) / max(abs(r$fd)), 1e-5, label = nm)
+    }
+  })
+
+  test_that("a refused subject is said once, with the reason, and the Hessian comes from the differences", {
+    skip_on_cran()
+    skip_if_not(.lcThirdOk())
+    # two disposition rates that nearly coincide: refused at these values
+    same <- function() {
+      ini({
+        tcl <- 1
+        tv <- 3
+        tq <- fix(-11)
+        tv2 <- fix(-8.99)
+        prop.sd <- 0.1
+        eta.cl ~ 0.00001
+        eta.v ~ 0.00001
+      })
+      model({
         cl <- exp(tcl + eta.cl)
         v <- exp(tv + eta.v)
         q <- exp(tq)
@@ -141,12 +254,25 @@ nmTest({
         cp ~ prop(prop.sd)
       })
     }
-    d <- d[!(d$EVID == 0 & d$TIME == 0), ]
-    r <- .lcHess(two, extra(1, 100, 3))
-    expect_equal(r$n, 0L)
-    expect_lt(max(abs(r$h - r$fd)) / max(abs(r$fd)), 1e-4)
-    # after a reset the differences route rests on the forward linCmt() sensitivities (rxode2#2927,
-    # rxode2lincmt#66): only the refusal is this file's business
-    expect_equal(.lcHess(two, extra(3, 0, 2))$n, 0L)
+    .m <- character(0)
+    f <- withr::with_options(
+      list(nlmixr2est.outerHessianSweep = TRUE),
+      withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          same,
+          .ivData(c(1, 6, 23, 30)),
+          "focei",
+          foceiControl(print = 0L, calcTables = FALSE, fast = TRUE, maxOuterIterations = 0L, covMethod = "analytic")
+        )),
+        message = function(m) {
+          .m <<- c(.m, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+    )
+    expect_equal(sum(grepl("linCmt\\(\\) outer Hessian: subject [0-9]+ was refused", .m)), 1L)
+    expect_match(f$env$declines$linCmtHessian, "nearly coincide")
+    expect_true(isTRUE(f$env$covRSweep))
+    expect_true(all(is.finite(f$cov)))
   })
 })

@@ -120,17 +120,9 @@ test_that("adjointGrad serves linCmt() models: the gradient equals the forward o
   }
 })
 
-test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced theta of a linCmt() model", {
+test_that("adjointGrad declines visibly for a non-mu-referenced theta of a linCmt() model", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
-  # (volume has its own eta here, so only the modeled bioavailability can decline the first model)
-  .fEta <- function() {
-    ini({ tcl <- 1; tv <- 3.45; tf <- 0.4; eta.cl ~ 0.3; eta.v ~ 0.1; eta.f ~ 0.1; add.sd <- 0.7 })
-    model({
-      cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); f(central) <- expit(tf + eta.f)
-      cp ~ add(add.sd)
-    })
-  }
   .nonMu <- function() {
     ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; add.sd <- 0.7 })
     model({ cl <- exp(tcl + eta.cl) * (1 + tv * 0); v <- exp(tv); cp <- linCmt(); cp ~ add(add.sd) })
@@ -138,12 +130,6 @@ test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced 
   .d <- .dat(FALSE, FALSE)
   .d$CMT <- 1
   for (.cs in list(
-    # (the fast gradient itself does not serve the first model, which the adjoint's message then says)
-    list(
-      .fEta,
-      "a modeled dose with the linCmt\\(\\) costate sweep",
-      "adjointGrad: the adjoint gradient needs fast = TRUE"
-    ),
     list(.nonMu, "not mu-referenced", "adjointGrad: a linCmt\\(\\) model is not covered \\(.*not mu-referenced")
   )) {
     .m <- .cs[[1]]
@@ -439,7 +425,9 @@ test_that("infusion starts and stops at the same time, and observations at a sto
     expect_gt(.r$n, 0L, label = .cs[[1]])
     expect_false(any(grepl("declined", .r$msg, fixed = TRUE)), label = .cs[[1]])
   }
-  # a modeled rate (RATE = -1) or duration (RATE = -2): the model declines (modeled dose), the forward gradient is used
+  # a fixed modeled rate (RATE = -1) or duration (RATE = -2): the infusion of `.d0` (100 at rate 50, so 2 h).  The
+  # reference is that infusion given in the data, since the forward gradient of a modeled one is a finite difference.
+  .f <- .gr(.m, .d0, FALSE)
   .mr <- function() {
     ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
     model({
@@ -467,8 +455,8 @@ test_that("infusion starts and stops at the same time, and observations at a sto
         invokeRestart("muffleMessage")
       }
     )
-    .f <- .gr(.cs[[2]], .d, FALSE)
-    expect_true(any(grepl("a modeled dose", .msg, fixed = TRUE)), label = .cs[[1]])
+    expect_false(any(grepl("declin|does not apply", .msg)), label = .cs[[1]])
+    expect_gt(.a$env$nAdjSeeded, 0L, label = .cs[[1]])
     expect_equal(.a$g, .f$g, tolerance = 1e-8, label = .cs[[1]])
   }
 })

@@ -1,0 +1,173 @@
+# adjointGrad = TRUE on linCmt() models with an estimated f(), alag(), rate() or dur(): no decline, and the forward
+# gradient of the same model written as ODEs.  Both gradients are taken at the ODE model's etas (no inner iterations): the
+# inner problem of a linCmt() model has no sensitivity to rate() and dur() yet, so its own etas would differ.
+.dpModel <- function(ncmt, oral, pars, ode = FALSE, err = "add(add.sd)") {
+  .val <- c(f = -0.3, alag = -0.9, rate = 3, dur = 0.6)
+  .ini <- c("tcl <- 1", "tv <- 3.45", "eta.cl ~ 0.09", "eta.v ~ 0.05", "add.sd <- 0.7")
+  if (grepl("prop.sd", err, fixed = TRUE)) {
+    .ini <- c(.ini, "prop.sd <- 0.2")
+  }
+  .mod <- c("cl <- exp(tcl + eta.cl)", "v <- exp(tv + eta.v)")
+  .par <- c(if (oral) c(ka = 0.1), if (ncmt >= 2) c(q = 0.5, vp = 3.9), if (ncmt >= 3) c(q2 = 0.1, vp2 = 3.2))
+  for (.n in names(.par)) {
+    .ini <- c(.ini, paste0("t", .n, " <- ", .par[[.n]]), paste0("eta.", .n, " ~ 0.05"))
+    .mod <- c(.mod, paste0(.n, " <- exp(t", .n, " + eta.", .n, ")"))
+  }
+  .dose <- character(0)
+  for (.i in seq_along(pars)) {
+    .n <- paste0(names(pars)[.i], pars[[.i]])
+    .ini <- c(.ini, paste0("t", .n, " <- ", .val[[names(pars)[.i]]]), paste0("eta.", .n, " ~ 0.05"))
+    .dose <- c(.dose, paste0(names(pars)[.i], "(", pars[[.i]], ") <- exp(t", .n, " + eta.", .n, ")"))
+  }
+  .cp <- if (ode) {
+    c(
+      if (oral) "d/dt(depot) <- -ka * depot",
+      paste0(
+        "d/dt(central) <- ",
+        if (oral) "ka * depot",
+        " - cl / v * central",
+        if (ncmt >= 2) " - q / v * central + q / vp * peripheral1",
+        if (ncmt >= 3) " - q2 / v * central + q2 / vp2 * peripheral2"
+      ),
+      if (ncmt >= 2) "d/dt(peripheral1) <- q / v * central - q / vp * peripheral1",
+      if (ncmt >= 3) "d/dt(peripheral2) <- q2 / v * central - q2 / vp2 * peripheral2",
+      .dose,
+      "cp <- central / v"
+    )
+  } else {
+    c(.dose, "cp <- linCmt()")
+  }
+  eval(str2lang(paste0(
+    "function() {\n ini({\n",
+    paste(.ini, collapse = "\n"),
+    "\n })\n model({\n",
+    paste(c(.mod, .cp, paste("cp ~", err)), collapse = "\n"),
+    "\n })\n }"
+  )))
+}
+
+# doses: list(time, amount, compartment, rate)
+.dpData <- function(oral, doses, n = 2L) {
+  set.seed(7)
+  .obs <- c(0.5, 1, 2, 4, 6, 9, 12, 18, 24)
+  do.call(
+    rbind,
+    lapply(seq_len(n), function(i) {
+      .dv <- 100 / exp(3.45) * exp(-0.1 * .obs) * exp(rnorm(length(.obs), 0, 0.3)) + 0.2
+      .o <- data.frame(ID = i, TIME = .obs, EVID = 0, AMT = 0, CMT = 1 + oral, RATE = 0, DV = .dv)
+      .d <- do.call(
+        rbind,
+        lapply(doses, function(.x) {
+          data.frame(ID = i, TIME = .x[1], EVID = 1, AMT = .x[2], CMT = .x[3], RATE = .x[4], DV = NA)
+        })
+      )
+      .z <- rbind(.d, .o)
+      .z[order(.z$TIME), ]
+    })
+  )
+}
+
+.dpGrad <- function(f, dat, adj, cores = 1L, eta = NULL, est = "focei") {
+  .g <- NULL
+  .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+    fn(par)
+    .g <<- gr(par)
+    list(x = par, convergence = 0L, message = "hook")
+  }
+  .msg <- character(0)
+  .fit <- withCallingHandlers(
+    suppressWarnings(nlmixr2(
+      f,
+      dat,
+      est,
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = TRUE,
+        adjointGrad = adj,
+        etaMat = eta,
+        maxInnerIterations = if (is.null(eta)) 1000L else 0L,
+        resetEtaP = if (is.null(eta)) 0.15 else 0,
+        etaPolish = "none",
+        rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = cores),
+        outerOpt = .hook,
+        sigdig = 8
+      )
+    )),
+    message = function(c) {
+      .msg <<- c(.msg, conditionMessage(c))
+      invokeRestart("muffleMessage")
+    }
+  )
+  list(
+    g = .g,
+    eta = as.matrix(.fit$eta[, -1]),
+    n = .fit$env$nAdjSeeded,
+    newton = .fit$env$nNewtonFail[["maxit"]],
+    declined = any(grepl("declin|does not apply|not covered", .msg))
+  )
+}
+
+.dpCases <- function(oral) {
+  .ce <- 1 + oral
+  .r <- list(
+    f = list(c(f = "central"), list(c(0, 100, .ce, 0), c(7, 60, .ce, 0))),
+    alag = list(c(alag = "central"), list(c(0, 100, .ce, 0), c(7, 60, .ce, 0))),
+    rate = list(c(rate = "central"), list(c(0, 100, .ce, -1), c(7, 60, .ce, -1))),
+    dur = list(c(dur = "central"), list(c(0, 100, .ce, -2), c(7, 60, .ce, -2))),
+    fRate = list(c(f = "central"), list(c(0, 100, .ce, 40), c(5, 60, .ce, 10))),
+    rateAll = list(c(f = "central", alag = "central", rate = "central"), list(c(0, 100, .ce, -1), c(3, 60, .ce, -1))),
+    durAll = list(c(f = "central", alag = "central", dur = "central"), list(c(0, 100, .ce, -2), c(1, 60, .ce, -2)))
+  )
+  if (oral) {
+    .r$depot <- list(c(f = "depot", alag = "depot"), list(c(0, 100, 1, 0), c(7, 60, 1, 0)))
+    .r$both <- list(
+      c(f = "depot", alag = "depot", dur = "central"),
+      list(c(0, 100, 1, 0), c(0, 50, 2, -2), c(7, 60, 1, 0))
+    )
+  }
+  .r
+}
+
+test_that("adjointGrad serves an estimated f(), alag(), rate() and dur() of linCmt() models", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  for (.s in list(c(1, 0, 2), c(1, 1, 1), c(2, 0, 1), c(2, 1, 2), c(3, 0, 2), c(3, 1, 1))) {
+    .cs <- .dpCases(.s[2])
+    for (.n in names(.cs)) {
+      .l <- paste(.n, "ncmt", .s[1], "oral", .s[2])
+      .d <- .dpData(.s[2], .cs[[.n]][[2]])
+      .o <- .dpModel(.s[1], .s[2], .cs[[.n]][[1]], ode = TRUE)
+      .eta <- .dpGrad(.o, .d, FALSE)$eta
+      .f <- .dpGrad(.o, .d, FALSE, .s[3], .eta)
+      .a <- .dpGrad(.dpModel(.s[1], .s[2], .cs[[.n]][[1]]), .d, TRUE, .s[3], .eta)
+      expect_false(.a$declined, label = .l)
+      expect_gt(.a$n, 0L, label = .l)
+      expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .l)
+    }
+  }
+})
+
+test_that("FOCE with a variance that depends on f: the eta = 0 solve carries the dose parameters too", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  skip_if_not(.foceiAdjointRxOk(), "rxode2 without the discrete adjoint")
+  .cs <- .dpCases(1L)
+  # a subject that FOCE's Newton step gives up on is differenced on every route (also for the ODE model), so it is no
+  # reference: the last two need the combined error, and rateAll the first subject only
+  .prop <- "prop(add.sd)"
+  .comb <- "add(add.sd) + prop(prop.sd)"
+  .err <- c(f = .prop, alag = .prop, rate = .prop, dur = .prop, rateAll = .comb, durAll = .comb)
+  for (.n in names(.err)) {
+    .d <- .dpData(1L, .cs[[.n]][[2]], n = if (.n == "rateAll") 1L else 2L)
+    .o <- .dpModel(1L, 1L, .cs[[.n]][[1]], ode = TRUE, err = .err[[.n]])
+    .eta <- .dpGrad(.o, .d, FALSE, est = "foce")$eta
+    .f <- .dpGrad(.o, .d, FALSE, eta = .eta, est = "foce")
+    .a <- .dpGrad(.dpModel(1L, 1L, .cs[[.n]][[1]], err = .err[[.n]]), .d, TRUE, eta = .eta, est = "foce")
+    expect_equal(.f$newton, 0, label = .n)
+    expect_false(.a$declined, label = .n)
+    expect_gt(.a$n, 0L, label = .n)
+    expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .n)
+  }
+})

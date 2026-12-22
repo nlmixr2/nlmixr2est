@@ -525,7 +525,7 @@
   if (.foceiAnalyticIsMixture(ui)) {
     return(NULL)
   } # mixtures: weighted sum, no treatment yet
-  if (.foceiLinCmtNoSecondOrder(ui)) {
+  if (.foceiLinCmtNoOuter(ui)) {
     return(NULL)
   } # linCmt() without its second-order reads (nlmixr2/rxode2lincmt#17)
   if (.foceiUsesLagVar(ui)) {
@@ -807,6 +807,7 @@
         ui$lstExpr,
         ui$iniDf,
         .foceiOuterDirsControl(ui),
+        .foceiLinCmtNoOuter(ui),
         ui$boundedTransforms,
         ui$predDfFocei$distribution,
         nlmixr2global$rxPredLlik,
@@ -863,7 +864,7 @@
   if (.foceiAnalyticIsMixture(ui)) {
     return(NULL)
   } # mixtures: weighted sum, no treatment yet
-  if (.foceiLinCmtNoSecondOrder(ui)) {
+  if (.foceiLinCmtNoOuter(ui)) {
     return(NULL)
   } # linCmt() without its second-order reads (nlmixr2/rxode2lincmt#17)
   if (.foceiUsesLagVar(ui)) {
@@ -1088,7 +1089,8 @@ rxUiGet.foceiOuter <- function(x, ...) {
     }
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
   }
-  if (.plan$ask && !is.null(.plan$why)) {
+  # (a linCmt() model with its own one-solve Hessian misses nothing)
+  if (.plan$ask && !is.null(.plan$why) && is.null(.am$thirdLc)) {
     .foceiHessianSweepSay(.ui, .plan$why)
   }
   if (!is.null(.am) && !is.null(.why)) {

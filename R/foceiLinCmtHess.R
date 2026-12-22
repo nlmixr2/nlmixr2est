@@ -13,9 +13,23 @@
     !identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional") &&
     isTRUE(unname(.rxode2Optional()["linCmtAdjSet"])) &&
     tryCatch(
-      isTRUE(.Call(`_nlmixr2est_lincmtEntry`, "linCmtThird", PACKAGE = "nlmixr2est")),
+      isTRUE(.Call(`_nlmixr2est_lincmtThirdOk`, PACKAGE = "nlmixr2est")),
       error = function(e) FALSE
     )
+}
+
+#' Say once per fit that a `linCmt()` outer Hessian comes from differences of the second-order solves, and why
+#' @param where the model's ui, or the finished fit's environment
+#' @param why the reason
+#' @noRd
+.foceiLinCmtHessSay <- function(where, why) {
+  .foceiDecline(
+    where,
+    "linCmtHessian",
+    why,
+    sprintf("linCmt() outer Hessian: %s; its third-order terms are finite-differenced", why),
+    fun = .minfo
+  )
 }
 
 #' The nonzero derivatives of one expression in the outer directions, to the third order (with an eta among the three)
@@ -52,6 +66,9 @@
   .sc <- .foceiLinCmtSlotScope(ui, s, dirs)
   if (is.character(.sc)) {
     return(.sc)
+  }
+  if (any(.sc$used > 7L)) {
+    return("an estimated f(), alag(), rate() or dur()")
   }
   .conc <- .foceiEcCall(.sc$txt, "-1", -1L)
   .lines <- character(0)
