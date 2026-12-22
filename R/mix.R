@@ -290,11 +290,13 @@
 #' @param chk what \code{.mixCollapseCheck()} returned for \code{post}: classes
 #'   and pairs it already reported are skipped
 #' @param infoTol label information (0 to 1) below which a pair is reported
+#' @param fewTol share of the pair's subjects below which the smaller class is
+#'   reported as having few subjects rather than as merged
 #' @return invisibly, a two-column matrix of the reported class pairs; called
 #'   for its warnings
 #' @noRd
 #' @author Matthew L. Fidler
-.mixMergeCheck <- function(post, chk, infoTol = 0.1) {
+.mixMergeCheck <- function(post, chk, infoTol = 0.1, fewTol = 0.05) {
   .ret <- matrix(integer(0), ncol = 2L)
   .cls <- setdiff(seq_len(ncol(post)), chk$empty)
   if (length(.cls) < 2L) {
@@ -315,10 +317,13 @@
     .info <- sum(.n * (.v - .m)^2) / (sum(.n) * .m * (1 - .m))
     if (is.finite(.info) && .info < infoTol) {
       .ret <- rbind(.ret, .p, deparse.level = 0)
-      warning(
-        sprintf("mixture classes %d and %d nearly merged; their SEs are unreliable", .p[1], .p[2]),
-        call. = FALSE
-      )
+      # a nearly empty class says nothing about how alike the components are
+      .msg <- if (min(.m, 1 - .m) < fewTol) {
+        sprintf("mixture class %d has few subjects; its SEs are unreliable", .p[1 + (.m > 0.5)])
+      } else {
+        sprintf("mixture classes %d and %d nearly merged; their SEs are unreliable", .p[1], .p[2])
+      }
+      warning(.msg, call. = FALSE)
     }
   }
   invisible(.ret)

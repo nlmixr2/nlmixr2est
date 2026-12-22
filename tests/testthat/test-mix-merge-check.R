@@ -34,6 +34,14 @@ test_that(".mixMergeCheck skips what .mixCollapseCheck already reported", {
   expect_silent(.mixMergeCheck(.post, list(empty = 2L, same = matrix(integer(0), ncol = 2L))))
 })
 
+test_that(".mixMergeCheck does not call a nearly empty class merged", {
+  # 49 of 50 subjects rule the second class out
+  .w <- c(0.02, rep(0, 49))
+  .msg <- "mixture class 2 has few subjects; its SEs are unreliable"
+  expect_warning(.mixMergeCheck(cbind(1 - .w, .w), .noChk), .msg)
+  expect_warning(.mixMergeCheck(cbind(.w, 1 - .w), .noChk), "mixture class 1 has few subjects")
+})
+
 test_that("the merge warning stays under 75 characters", {
   expect_lt(nchar("mixture classes 10 and 11 nearly merged; their SEs are unreliable"), 75)
 })
