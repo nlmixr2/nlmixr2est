@@ -30,8 +30,10 @@
 #'
 #' @param autoStop Boolean (default `FALSE`); stop the EM phase early once the
 #'   parameter trajectory is stationary.  The window only sees EM iterations
-#'   (after `nBurn`, and after the non-mu variance annealing starts at half of
-#'   `nBurn + nEm`), so `nEm` becomes a maximum.  A `covMethod="sa"` covariance
+#'   (after `nBurn`; when the non-mu thetas are sampled, as with
+#'   `nonMuTheta = "eta"` or `nonMuThetaStart = "half"`, also after their
+#'   variance annealing starts at half of `nBurn + nEm`), so `nEm` becomes a
+#'   maximum.  A `covMethod="sa"` covariance
 #'   phase still runs at the stopped estimate.  The stop is recorded in
 #'   `fit$saemAutoStop`.
 #'

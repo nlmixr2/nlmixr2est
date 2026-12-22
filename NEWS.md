@@ -224,6 +224,10 @@
   default).  The sampled thetas absorbed part of the residual error, so a fit
   like `linCmt() ~ add(add.sd)` with a theta-only `ka` ended with `add.sd`
   about 13% below FOCEi's.  Default SAEM fits with non-mu thetas change (#2039).
+- `saemControl(autoStop = TRUE)` no longer waits for half of `nBurn + nEm`
+  before it can stop a fit whose non-mu thetas are refined from the first
+  iteration (`nonMuThetaStart = "all"`, the default); the window now opens
+  after the burn-in (#2039).
 
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
   the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
