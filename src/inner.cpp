@@ -4676,7 +4676,12 @@ struct LapHStore {
 static LapHStore _lapH;
 // The observations that are constants of the Laplace objective (lapFlatObs), per subject, as the last adjoint
 // gradient found them
-static std::vector<std::vector<char> > _lapFlat;
+typedef std::vector<std::vector<char> > LapFlat;
+static LapFlat _lapFlat;
+// The same at the last quadrature node: `val` the observations whose log-density the protected arithmetic changes,
+// `flat` the constants among them, `f` the log-densities
+struct LapNodeFlat { LapFlat val, flat; std::vector<arma::vec> f; };
+static LapNodeFlat _lapNodeFlat;
 // Final-objective check of the exact inner Hessian: per subject, lambda_min and
 // lambda_max of -H_i before any repair (NaN = not checked).  Each subject is
 // written by one thread only.
@@ -14397,6 +14402,7 @@ Environment foceiOuter(Environment e){
   op_focei.nAdjBlock=0;
   _lapH.clear();
   _lapFlat.clear();
+  _lapNodeFlat = LapNodeFlat();
   lapHArm();
   op_focei.adjRefusedSite=0;
   op_focei.etaPolishWhy=0;
@@ -22629,6 +22635,7 @@ struct AdjMode {
   // Hn^-1 / 2 from the objective's Hessian at these etas (the AGQ contraction and its node solves)
   int lapSets = 7;
   const arma::mat *lapW = nullptr;
+  const LapFlat *flat = nullptr;   // adjLap: the constant observations (nullptr: _lapFlat)
 };
 struct AdjCtx {
   const FoceiGradPooledSetup *G;
@@ -23611,19 +23618,22 @@ static inline void lapSetKink() {
   op_focei.lapKink = 1;
 }
 // The observations of subject cSub that are constants of the objective (lapFlatObs): they get no seed
-static const std::vector<char> &lapFlatOf(int cSub) {
+static const std::vector<char> &lapFlatOf(int cSub, const AdjMode &mode) {
   static const std::vector<char> none;
-  return (size_t)cSub < _lapFlat.size() ? _lapFlat[(size_t)cSub] : none;
+  const LapFlat &flat = mode.flat != nullptr ? *mode.flat : _lapFlat;
+  return (size_t)cSub < flat.size() ? flat[(size_t)cSub] : none;
 }
 static inline bool lapIsFlat(const std::vector<char> &flat, int o) {
   return (size_t)o < flat.size() && flat[(size_t)o];
 }
 // Can every observation of the subject be seeded?  A refusal is a kink (lapKink): a constant of the objective whose
-// generated derivatives are not zero, or a log-density or derivative that is not finite or beyond 1e10.
+// generated derivatives are not zero, or a log-density or derivative that is not finite or beyond 1e10.  A quadrature
+// node (`node`) reads the value of the log-density alone, so a constant there needs no check of its derivatives.
 static bool lapObsSeedable(int cSub, int nobs, const VaeOuterE &E, const AdjSub &S, const std::vector<char> &flat,
-                           bool dbg) {
+                           bool node, bool dbg) {
   for (int o = 0; o < nobs; ++o) {
-    if (lapIsFlat(flat, o)) {
+    if (node && lapIsFlat(flat, o) && std::fabs(E.f[o]) <= 1e10) continue;
+    if (!node && lapIsFlat(flat, o)) {
       // a constant of the objective has no derivatives; where the generated ones are not zero under the protected
       // arithmetic (a 0 / 0 a symbolic cancellation left in one term only), the objective as computed is not the
       // density's and has no gradient to give
@@ -23723,8 +23733,8 @@ static int lapCb0Seed(int cSub, int nobs, int nBase, int np, double *outSeed, co
   if (plain && lapPenalized(cSub)) return -1;   // no gradient to form: lapAdjGrad gives it zero
   if (!lapSeedRead(cSub, nobs, nBase, np, X, plain, dbg)) return -1;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
-  const std::vector<char> &flat = lapFlatOf(cSub);
-  if (!lapObsSeedable(cSub, nobs, E, S, flat, dbg)) return -1;
+  const std::vector<char> &flat = lapFlatOf(cSub, X.mode);
+  if (!lapObsSeedable(cSub, nobs, E, S, flat, sets == 2, dbg)) return -1;
   lapSeedAll(S, flat, neta, nRow, nSet, sets, nobs, G.adjNout, outSeed);
   // the Laplace gradient itself: the weights of the model are Hn^-1 / 2, so the Hessian-row adjoints on the model
   // states are the combination Hn of the log-determinant adjoints the last set carries on the tangent blocks
@@ -23779,45 +23789,64 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   ok = lapSweepMatches(cSub, X, S, neta, nAdj, dbg) ? 1 : 0;
   return 0;
 }
+// Subject i of lapFlatObs, read with the protections off (left empty when the solve was not read back)
+static void lapFlatOne(const FoceiGradPooledSetup &G, rx_solving_options *op, int i, const VaeOuterE &E,
+                       const std::vector<char> &cs, int slot, rxSolveF *fns, std::vector<char> &flat,
+                       std::vector<char> *val) {
+  if (E.nobs <= 0 || (int)E.f.n_elem != E.nobs || (int)E.a.n_rows != E.nobs) return;
+  flat.assign((size_t)E.nobs, 0);
+  if (val != nullptr) val->assign((size_t)E.nobs, 0);
+  rx_solving_options_ind *ind = getSolvingOptionsInd(rx, i);
+  OdeSwapScope neqGuard(slot, ind, op);
+  OdeSwapParScope priv(slot, rx, ind);
+  VaeOuterE E2;
+  outerAllocE(E2, G, E.nobs, G.neta);
+  std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
+    if ((size_t)ko < cs.size() && cs[(size_t)ko]) return;   // scored by the censored density of (f, r > 0)
+    // A constant of the objective has a value and derivatives the protections change; where only the value of L moves
+    // (a protected term that no random effect enters, as DV * log(DV) at DV = 0) or only a derivative (cp^gam * log(cp)
+    // of a Hill exponent at cp = 0), the other terms still carry their theta derivatives and the observation is seeded
+    const bool sameVal = R_FINITE(l[G.predf]) && l[G.predf] == E.f[ko];
+    if (val != nullptr) (*val)[(size_t)ko] = !sameVal;
+    if (sameVal) return;
+    bool same = true;
+    for (int d = 0; same && d < (int)G.f1.size(); ++d)
+      same = R_FINITE(l[G.f1[d]]) && l[G.f1[d]] == E.a(ko, G.fDirIdx[d]);
+    flat[(size_t)ko] = !same;
+  };
+  // (the scope's lhs buffer is this thread's only after the read has bound the subject: lhsScope)
+  outerReadE(slot, rx, op, ind, i, fns, G, G.neta, E.nobs, nullptr, E2, &grab, &neqGuard);
+}
 // The observations whose log-density depends on rxode2's protected arithmetic (a division by zero, log(0), a negative
 // power of zero: an observation at a zero prediction under a variance that follows the prediction, however the
 // density is written).  The objective evaluates the density there with the protected value, which does not move
 // with the prediction: the observation is a CONSTANT of the objective as computed, so its seeds are zero (the
 // (f, R) kernel of FOCEI does the same with its floored variance).  Found by reading the outputs once more with the
-// protections off (serial: they are flags of the whole solve): flat[i][o] = 1 where the eta derivatives of L do
-// not come back finite and unchanged.
-static void lapFlatObs(const FoceiGradPooledSetup &G, rx_solving_options *op, int nsub,
-                       const std::vector<VaeOuterE> &Es, const std::vector<AdjSub> &S,
-                       std::vector<std::vector<char> > &flat) {
+// protections off (flags of the whole solve, set around the parallel loop): flat[i][o] = 1 where L and its eta derivatives
+// do not come back finite and unchanged.  `val` (optional): 1 where L itself does not; the plain node model has no eta
+// derivatives, so that is all it can say (its `flat` is 0).
+static void lapFlatObs(const FoceiGradPooledSetup &G, int cores, rx_solving_options *op, int nsub,
+                       const std::vector<VaeOuterE> &Es, const std::vector<AdjSub> &S, LapFlat &flat,
+                       LapFlat *val = nullptr, int slot = odeSlotOuter, rxSolveF *fns = &rxVaeOuter) {
   struct Off {
     int z, l, p;
     Off() : z(rx->safeZero), l(rx->safeLog), p(rx->safePow) { rx->safeZero = rx->safeLog = rx->safePow = 0; }
     ~Off() { rx->safeZero = z; rx->safeLog = l; rx->safePow = p; }
   } off;
   flat.assign((size_t)nsub, std::vector<char>());
+  if (val != nullptr) val->assign((size_t)nsub, std::vector<char>());
+  cores = min2(cores, getOpCores(op));
+  const bool doParallel = cores > 1 && solveMethodThreadSafe(op);
+  if (doParallel) _innerParallel.store(1, std::memory_order_release);
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(cores) schedule(static) if(doParallel)
+#endif
   for (int i = 0; i < nsub; ++i) {
-    const VaeOuterE &E = Es[(size_t)i];
-    if (E.nobs <= 0 || (int)E.f.n_elem != E.nobs || (int)E.a.n_rows != E.nobs) continue;   // not read back
-    std::vector<char> &fl = flat[(size_t)i];
-    fl.assign((size_t)E.nobs, 0);
-    rx_solving_options_ind *ind = getSolvingOptionsInd(rx, i);
-    OdeSwapScope neqGuard(odeSlotOuter, ind, op);
-    OdeSwapParScope priv(odeSlotOuter, rx, ind);
-    VaeOuterE E2;
-    outerAllocE(E2, G, E.nobs, G.neta);
-    const std::vector<char> &cs = S[(size_t)i].isCens;
-    std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
-      if ((size_t)ko < cs.size() && cs[(size_t)ko]) return;   // scored by the censored density of (f, r > 0)
-      // A constant of the objective has derivatives the protections change; where only the value of L moves (a
-      // protected term that no random effect enters, as DV * log(DV) at DV = 0), the other terms still carry their
-      // theta derivatives and the observation is seeded
-      bool same = true;
-      for (int d = 0; same && d < (int)G.f1.size(); ++d)
-        same = R_FINITE(l[G.f1[d]]) && l[G.f1[d]] == E.a(ko, G.fDirIdx[d]);
-      fl[(size_t)ko] = !same;
-    };
-    outerReadE(odeSlotOuter, rx, op, ind, i, &rxVaeOuter, G, G.neta, E.nobs, neqGuard.lhs(), E2, &grab);
+    OuterSolveThreadId _tid(doParallel);
+    lapFlatOne(G, op, i, Es[(size_t)i], S[(size_t)i].isCens, slot, fns, flat[(size_t)i],
+               val != nullptr ? &(*val)[(size_t)i] : nullptr);
   }
+  if (doParallel) _innerParallel.store(0, std::memory_order_release);
 }
 // The tolerance ladder of a subject that failed rxode2's reversal check: its tightening (OuterTolTightScope), rungs
 // adjChkFactor apart, at most adjChkRungs below the fit's tolerance
@@ -24085,10 +24114,10 @@ static int lapSolveRound(const FoceiGradPooledSetup &G, const std::vector<double
   return site;
 }
 // do the observations that are constants of the objective differ from the ones the seeds left out?
-static bool lapFlatMoved(const std::vector<std::vector<char> > &flat) {
+static bool lapFlatMoved(const LapFlat &flat, const LapFlat &seeded = _lapFlat) {
   for (size_t i = 0; i < flat.size(); ++i)
     for (size_t o = 0; o < flat[i].size(); ++o)
-      if (flat[i][o] != (i < _lapFlat.size() && o < _lapFlat[i].size() ? _lapFlat[i][o] : 0)) return true;
+      if (flat[i][o] != (i < seeded.size() && o < seeded[i].size() ? seeded[i][o] : 0)) return true;
   return false;
 }
 // The solves of the Laplace adjoint gradient: 0, or the decline site.  The constant observations must be the ones
@@ -24100,12 +24129,12 @@ static int lapAdjSolve(const FoceiGradPooledSetup &G, const std::vector<double> 
   std::vector<char> miss;
   lapAdjRhoRead();
   int site = lapSolveRound(G, thVals, ebes, Oi, cores, op, nsub, neta, miss, Es, S);
-  std::vector<std::vector<char> > flat;
-  if (site == 0) lapFlatObs(G, op, nsub, Es, S, flat);
+  LapFlat flat;
+  if (site == 0) lapFlatObs(G, cores, op, nsub, Es, S, flat);
   if (site == 0 && lapFlatMoved(flat)) {
     _lapFlat = flat;
     site = lapSolveRound(G, thVals, ebes, Oi, cores, op, nsub, neta, miss, Es, S);
-    if (site == 0) lapFlatObs(G, op, nsub, Es, S, flat);
+    if (site == 0) lapFlatObs(G, cores, op, nsub, Es, S, flat);
     if (site == 0 && lapFlatMoved(flat)) site = 38;
   }
   if (site == 0 && op_focei.lapKink) site = 38;
@@ -24312,27 +24341,126 @@ static arma::mat lapAgqNodeEta(const LapAgqW &W, int k) {
   }
   return etaK;
 }
-// a subject-node whose reversal needs rxode2's check (or failed / skipped it) has no verified sweep on the states-only
-// model: it is solved again on the outer model with the check armed (and its tolerance ladder)
-static bool lapAgqNodeResolve(LapAgqW &W, AgqNodeSel &N, const arma::mat &etaK, const std::vector<int> &nodeChk,
-                              const AdjMode &nodeMode, std::vector<VaeOuterE> &Ek, std::vector<AdjSub> &Sk) {
-  bool any = false;
-  for (int i = 0; i < W.nsub; ++i) if (nodeChk[(size_t)i] >= 2) any = true;
-  if (!any) return true;
+// The decline site of a lapAdjAgqGrad solve whose subjects are read back: an observation that cannot be seeded is the
+// reason of the subjects it left without pieces, so it comes first
+static int lapAgqSite(const std::vector<VaeOuterE> &Es) {
+  return op_focei.lapKink ? 38 : adjAgqRefused(Es);
+}
+// the nodes etaK solved on the outer model (the check armed, with its tolerance ladder) instead of the plain one
+static int lapAgqNodeOuter(LapAgqW &W, AgqNodeSel &N, const arma::mat &etaK, const AdjMode &nodeMode,
+                           std::vector<VaeOuterE> &Ez, std::vector<AdjSub> &Sz, LapNodeFlat &now) {
   N.batch.reset();
-  std::vector<VaeOuterE> Ez((size_t)W.nsub);
-  std::vector<AdjSub> Sz;
-  int siteZ = adjSolve(*W.G, *W.thVals, etaK, *W.Oi, W.cores, W.op, W.nsub, W.neta, Ez, Sz, nodeMode);
+  Ez.assign((size_t)W.nsub, VaeOuterE());
+  const int site = adjSolve(*W.G, *W.thVals, etaK, *W.Oi, W.cores, W.op, W.nsub, W.neta, Ez, Sz, nodeMode);
   for (AdjSub &Si : Sz) Si.cmtHold.reset();
-  if (siteZ == 0) siteZ = adjAgqRefused(Ez);
-  if (siteZ != 0) return lapAgqRefused(siteZ);
-  for (int i = 0; i < W.nsub; ++i) if (nodeChk[(size_t)i] >= 2) {
-    Ek[(size_t)i] = Ez[(size_t)i];
-    Sk[(size_t)i] = Sz[(size_t)i];
+  if (site == 0) lapFlatObs(*W.G, W.cores, W.op, W.nsub, Ez, Sz, now.flat, &now.val);
+  N.batch.reset(new OdeSwapEsBatch(odeSlotOuterNode));
+  return site;
+}
+// Does the log-density of a constant observation at the nodes etaK follow the parameters after all (a factor of the
+// protected term that moves, as DV * v / (sd * center) at center = 0)?  Its subjects are solved again a step away.
+static bool lapAgqFlatFollows(const LapAgqW &W, const AgqNodeSel &N, const arma::mat &etaK,
+                              const std::vector<VaeOuterE> &Ek) {
+  const LapFlat &flat = _lapNodeFlat.flat;
+  std::vector<char> only((size_t)W.nsub, 0);
+  for (size_t i = 0; i < flat.size(); ++i)
+    only[i] = std::find(flat[i].begin(), flat[i].end(), 1) != flat[i].end();
+  if (std::find(only.begin(), only.end(), 1) == only.end()) return false;
+  // steps of different sizes, so that no two of them cancel
+  auto step = [](double x, int k) { return x + 1e-4 * (1.0 + 0.1 * k) * (1.0 + std::fabs(x)); };
+  std::vector<double> th = *W.thVals;
+  arma::mat eta = etaK;
+  for (int p = 0; p < W.nth; ++p) {
+    double &x = th[(size_t)(W.G->thPos[(size_t)p] - 1)];
+    x = step(x, p);
+  }
+  for (int l = 0; l < W.neta; ++l) eta.col(l).transform([&](double x) { return step(x, W.nth + l); });
+  std::vector<VaeOuterE> Es((size_t)W.nsub);
+  outerSolveFill(N.slot, N.fns, th, eta, *N.Gn, W.cores, W.op, W.nsub, W.neta, Es, -1, nullptr, &only, &W.zeroW);
+  bool follows = false;
+  for (int i = 0; i < W.nsub; ++i) {
+    if (!only[(size_t)i]) continue;
+    rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(i));   // the parameters back
+    for (int t = 0; t < (int)op_focei.ntheta && t < (int)th.size(); ++t)
+      setIndParPtr(ind, op_focei.thetaTrans[t], (*W.thVals)[(size_t)t]);
+    for (int l = 0; l < W.neta; ++l) setIndParPtr(ind, op_focei.etaTrans[l], etaK(i, l));
+    const arma::vec &f0 = Ek[(size_t)i].f, &f1 = Es[(size_t)i].f;
+    for (size_t o = 0; o < flat[(size_t)i].size(); ++o)
+      if (flat[(size_t)i][o] &&
+          !(o < f1.n_elem && std::fabs(f1[o] - f0[o]) <= 1e-10 * (1.0 + std::fabs(f0[o])))) follows = true;
+  }
+  return follows;
+}
+// Do the constants of _lapNodeFlat hold for these plain solves?  An observation the protected arithmetic changes must be
+// a recorded constant of the same value: any other may have become one, or stopped being one, since.
+static bool lapAgqFlatHolds(const LapFlat &val, const std::vector<VaeOuterE> &Ek) {
+  const LapNodeFlat &rec = _lapNodeFlat;
+  if (lapFlatMoved(val, rec.val)) return false;
+  for (size_t i = 0; i < val.size(); ++i)
+    for (size_t o = 0; o < val[i].size(); ++o) {
+      if (!val[i][o]) continue;
+      if (!lapIsFlat(rec.flat[i], (int)o) || o >= rec.f[i].n_elem) return false;
+      if (!(std::fabs(Ek[i].f[o] - rec.f[i][o]) <= 1e-10 * (1.0 + std::fabs(rec.f[i][o])))) return false;
+    }
+  return true;
+}
+// a subject with such an observation whose outer solve could not be read back: nothing says which are constants
+static bool lapAgqFlatUnknown(const LapNodeFlat &now) {
+  for (size_t i = 0; i < now.val.size(); ++i)
+    if (now.flat[i].empty() && std::find(now.val[i].begin(), now.val[i].end(), 1) != now.val[i].end()) return true;
+  return false;
+}
+// the subjects whose reversal the plain model could not verify take the outer model's pieces
+static void lapAgqNodeTake(const std::vector<int> &nodeChk, const std::vector<VaeOuterE> &Ez,
+                           const std::vector<AdjSub> &Sz, std::vector<VaeOuterE> &Ek, std::vector<AdjSub> &Sk) {
+  for (size_t i = 0; i < nodeChk.size(); ++i) if (nodeChk[i] >= 2) {
+    Ek[i] = Ez[i];
+    Sk[i] = Sz[i];
     op_focei.nAgqZNode++;
   }
-  N.batch.reset(new OdeSwapEsBatch(odeSlotOuterNode));
-  return true;
+}
+// One solve of the nodes etaK, the constant observations of _lapNodeFlat not seeded: 0 or the decline site.  `moved`:
+// they are others here, _lapNodeFlat has them now and the nodes are to be solved again.
+// The plain model runs on the outer one as well when
+//   - the recorded constants do not hold (lapAgqFlatHolds): only the outer model's eta derivatives tell which of the
+//     log-densities the protected arithmetic changes are constants;
+//   - a subject's reversal needs rxode2's check (or failed / skipped it): the states-only model has no verified sweep,
+//     so that subject takes the outer model's.
+static int lapAgqNodeSolve(LapAgqW &W, AgqNodeSel &N, const arma::mat &etaK, std::vector<VaeOuterE> &Ek,
+                           std::vector<AdjSub> &Sk, bool &moved) {
+  AdjMode nodeMode;
+  nodeMode.kind = adjLap; nodeMode.lapSets = 2; nodeMode.lapW = &W.zeroW; nodeMode.flat = &_lapNodeFlat.flat;
+  std::vector<int> nodeChk;
+  moved = false;
+  op_focei.lapKink = 0;
+  Ek.assign((size_t)W.nsub, VaeOuterE());
+  int site = adjSolve(*N.Gn, *W.thVals, etaK, *W.Oi, W.cores, W.op, W.nsub, W.neta, Ek, Sk, nodeMode, N.slot, N.fns,
+                      N.plain ? &nodeChk : nullptr);
+  for (AdjSub &Si : Sk) Si.cmtHold.reset();
+  if (site != 0) return site;
+  LapNodeFlat now;
+  lapFlatObs(*N.Gn, W.cores, W.op, W.nsub, Ek, Sk, now.flat, &now.val, N.slot, N.fns);
+  if (N.plain) {
+    const bool check = std::any_of(nodeChk.begin(), nodeChk.end(), [](int st) { return st >= 2; });
+    if (!check && lapAgqFlatHolds(now.val, Ek)) return lapAgqSite(Ek);
+    std::vector<VaeOuterE> Ez;
+    std::vector<AdjSub> Sz;
+    LapNodeFlat outer;
+    site = lapAgqNodeOuter(W, N, etaK, nodeMode, Ez, Sz, outer);
+    if (site != 0) return site;
+    now.flat = outer.flat;
+    if (check) now.val = outer.val;   // (a subject without a plain solve has no record of its own)
+    if (lapAgqFlatUnknown(now)) return adjAgqRefused(Ez);
+    if (check && !lapFlatMoved(now.flat, _lapNodeFlat.flat)) {
+      site = lapAgqSite(Ez);
+      if (site != 0) return site;
+      lapAgqNodeTake(nodeChk, Ez, Sz, Ek, Sk);
+    }
+  }
+  moved = lapFlatMoved(now.flat, _lapNodeFlat.flat);
+  for (const VaeOuterE &E : Ek) now.f.push_back(E.f);
+  _lapNodeFlat = now;
+  return moved ? 0 : lapAgqSite(Ek);
 }
 // node k's Phi, its score (the prior's Oi eta less the eta quadratures of L = sum a) and its swept quadratures
 static void lapAgqNodeStore(LapAgqW &W, int k, const arma::mat &etaK, const std::vector<VaeOuterE> &Ek,
@@ -24360,33 +24488,38 @@ static bool lapAgqNodes(LapAgqW &W) {
   W.csVal.assign(nsub, arma::vec());
   AgqNodeSel N;
   agqNodeSelect(*W.G, W.op, N);
-  AdjMode nodeMode;
-  nodeMode.kind = adjLap; nodeMode.lapSets = 2; nodeMode.lapW = &W.zeroW;
   for (int k = 0; k < W.nn; ++k) {
     const arma::mat etaK = lapAgqNodeEta(W, k);
-    std::vector<VaeOuterE> Ek(nsub);
+    std::vector<VaeOuterE> Ek;
     std::vector<AdjSub> Sk;
-    std::vector<int> nodeChk;
-    int site = adjSolve(*N.Gn, *W.thVals, etaK, *W.Oi, W.cores, W.op, W.nsub, W.neta, Ek, Sk, nodeMode, N.slot,
-                        N.fns, N.plain ? &nodeChk : nullptr);
-    for (AdjSub &Si : Sk) Si.cmtHold.reset();
-    if (site == 0 && N.plain && !lapAgqNodeResolve(W, N, etaK, nodeChk, nodeMode, Ek, Sk)) return false;
-    if (site == 0) site = adjAgqRefused(Ek);
-    if (site == 0 && op_focei.lapKink) site = 38;
+    bool moved = false;
+    int site = lapAgqNodeSolve(W, N, etaK, Ek, Sk, moved);
+    if (moved) site = lapAgqNodeSolve(W, N, etaK, Ek, Sk, moved);
+    if (site == 0 && (moved || lapAgqFlatFollows(W, N, etaK, Ek))) site = 38;
     if (site != 0) return lapAgqRefused(site);
     lapAgqNodeStore(W, k, etaK, Ek, Sk);
   }
   return true;
 }
-// the mode's solve with `sets` row sets and the weights `Wp`; false: declined
-static bool lapAgqModeSolve(LapAgqW &W, int sets, const arma::mat &Wp, bool kink) {
+// the mode's solve with `sets` row sets and the weights `Wp`; false: declined.  Solved again when the constant
+// observations are not the ones the seeds left out (the first gradient of a fit, or a prediction that reached zero
+// since).
+static bool lapAgqModeSolve(LapAgqW &W, int sets, const arma::mat &Wp) {
   AdjMode modeMode;
   modeMode.kind = adjLap; modeMode.lapSets = sets; modeMode.lapW = &Wp;
-  W.Es2.resize((size_t)W.nsub);
-  int site = adjSolve(*W.G, *W.thVals, *W.ebes, *W.Oi, W.cores, W.op, W.nsub, W.neta, W.Es2, W.S2, modeMode);
-  for (AdjSub &Si : W.S2) Si.cmtHold.reset();
-  if (site == 0) site = adjAgqRefused(W.Es2);
-  if (kink && site == 0 && op_focei.lapKink) site = 38;
+  bool moved = true;
+  int site = 0;
+  for (int pass = 0; moved && site == 0 && pass < 2; ++pass) {
+    op_focei.lapKink = 0;
+    W.Es2.assign((size_t)W.nsub, VaeOuterE());
+    site = adjSolve(*W.G, *W.thVals, *W.ebes, *W.Oi, W.cores, W.op, W.nsub, W.neta, W.Es2, W.S2, modeMode);
+    for (AdjSub &Si : W.S2) Si.cmtHold.reset();
+    LapFlat flat;
+    if (site == 0) lapFlatObs(*W.G, W.cores, W.op, W.nsub, W.Es2, W.S2, flat);
+    moved = lapFlatMoved(flat);
+    if (moved) _lapFlat = flat;
+  }
+  if (site == 0) site = moved ? 38 : lapAgqSite(W.Es2);
   return site == 0 || lapAgqRefused(site);
 }
 // off a fixed grid: the weights p_j, b and the fixed matrix A per subject, then the mode's solve with the kappa set of
@@ -24403,26 +24536,14 @@ static bool lapAgqModeFree(LapAgqW &W) {
     for (int l = 0; l < W.neta; ++l)
       for (int k = 0; k < l + 1; ++k) Wp(i, c++) = -W.Amat[s](k, l);
   }
-  return lapAgqModeSolve(W, 5, Wp, true);
+  return lapAgqModeSolve(W, 5, Wp);
 }
 // the mode's solve: the q Hessian-row sets (d eta-hat / d theta, lambda's sweeps) and, off a fixed grid, the kappa set
 // of -A
 static bool lapAgqMode(LapAgqW &W) {
   W.S2.assign((size_t)W.nsub, AdjSub());
   if (!W.fixedGrid) return lapAgqModeFree(W);
-  return !gradWantEtaP || lapAgqModeSolve(W, 1, W.zeroW, false);
-}
-// the constant observations (a prediction at the protected value of the arithmetic) must be the ones the seeds left
-// out;
-// where they are not (the first gradient of a fit, or a prediction that reached zero since) the whole gradient is done
-// again with them: true when they moved, `flat` the new record
-static bool lapAgqFlatMoved(LapAgqW &W, std::vector<std::vector<char> > &flat) {
-  if (W.Es2.empty()) return false;
-  lapFlatObs(*W.G, W.op, W.nsub, W.Es2, W.S2, flat);
-  for (size_t i = 0; i < flat.size(); ++i)
-    for (size_t o = 0; o < flat[i].size(); ++o)
-      if (flat[i][o] != (i < _lapFlat.size() && o < _lapFlat[i].size() ? _lapFlat[i][o] : 0)) return true;
-  return false;
+  return !gradWantEtaP || lapAgqModeSolve(W, 1, W.zeroW);
 }
 // the theta columns of subject i: mu-referenced (mu), swept (`sweep(rank)` its gradient entry), then the
 // covariate-scaled
@@ -24544,19 +24665,13 @@ static bool lapAgqAssemble(const LapAgqW &W, arma::vec &gOut, arma::cube &etaPOu
 }
 static bool lapAdjAgqGrad(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                           const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28, int cores,
-                          rx_solving_options *op, int nsub, arma::vec &gOut, arma::cube &etaPOut, bool retry = false) {
+                          rx_solving_options *op, int nsub, arma::vec &gOut, arma::cube &etaPOut) {
   LapAgqW W;
   if (!lapAgqSetup(W, G, thVals, ebes, Oi, dOiEst, tr28, cores, op, nsub)) return false;
   OdeSwapEsBatch esBatch(odeSlotOuter);
   OdeFitTolGuard tolGuard;
   op_focei.lapKink = 0;
   if (!lapAgqGrid(W) || !lapAgqNodes(W) || !lapAgqMode(W)) return false;
-  std::vector<std::vector<char> > flat;
-  if (lapAgqFlatMoved(W, flat)) {
-    if (retry) return declineHere(38);
-    _lapFlat = flat;
-    return lapAdjAgqGrad(G, thVals, ebes, Oi, dOiEst, tr28, cores, op, nsub, gOut, etaPOut, true);
-  }
   op_focei.nAdjSeeded++;
   return lapAgqAssemble(W, gOut, etaPOut);
 }

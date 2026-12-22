@@ -1538,6 +1538,9 @@
 #'   adjoint model for Gaussian endpoints), the dependence of the node placement on the inner Hessian one
 #'   more seed set at the mode, solved once after the nodes; `agqCenter`, `llikLow` / `llikHi` and `cholSEOpt` are
 #'   differentiated.  An `ll()` endpoint has no forward analytic AGQ gradient: the adjoint is the only one.
+#'   An observation at a zero prediction under an `ll()`-written error that depends on the prediction is a
+#'   constant with `agqCenter = "start"` or `"prior"`; with `"mode"`, or when its value still follows a
+#'   parameter, the fit says so and uses finite differences.
 #'   The objective is evaluated with the first-order mode correction (the
 #'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 #'   first-order error in the inner mode is cancelled with the multiplier of the
