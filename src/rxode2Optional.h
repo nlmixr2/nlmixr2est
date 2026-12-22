@@ -43,6 +43,12 @@ extern "C" {
   // slot-113 block.
   typedef int (*nmDfSolveRefused_t)(rx_solve *rx);
   extern nmDfSolveRefused_t nmDfSolveRefused;
+  // rxPeerSolvable() (slot 146): 1 when a peer model (its rxModelVars()) can be
+  // solved through ind_solve() at `neq` states on the current solve, 0 when its
+  // linCmt() layout differs from the installed model's.  Remove with
+  // test-dependency-workarounds.R's slot-146 block.
+  typedef int (*nmPeerSolvable_t)(SEXP mv, int neq);
+  extern nmPeerSolvable_t nmPeerSolvable;
 
   // rxode2's discrete adjoint (slots 122, 123, 128, 129, 135, 136): the seeded reverse sweep over a solve's recorded
   // steps with pair quadratures, as the sweep Hessian (R/foceiHessianSweep.R) and the adjoint gradient
