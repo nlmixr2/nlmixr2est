@@ -1,4 +1,4 @@
-#' Make the protected operands of a log-density constants where rxode2 freezes them (#2253)
+#' Make the protected operands of a prediction constants where rxode2 freezes them (#2253, #2435)
 #'
 #' rxode2 evaluates `log(u)` at `u <= 0` and a division by, or negative power of, `u == 0` as a protected
 #' constant, but symengine differentiates them as if they still moved.  Every such operand `N` that
@@ -6,21 +6,31 @@
 #' protection was hit, `g = 1` and `c = 0` elsewhere.  The value is the same and `g` and `c` are constants
 #' to symengine, so any derivative of the result, of any order, is that of the value rxode2 computes: a
 #' frozen term drops out and the terms beside it stay.
-#' @param pred symengine log-density
+#' @param pred symengine log-density, prediction or variance
 #' @param moving names of the states (and lagged variables) that move
 #' @param prefix prefix of the generated variables
-#' @return list with `pred`, the masked log-density, and `nodes`, the operands for `.foceiLlMaskLines()`
+#' @return list with `pred`, the masked expression, and `nodes`, the operands for `.foceiLlMaskLines()`
 #' @noRd
 .foceiLlMask <- function(pred, moving, prefix = "rx_ll") {
+  .m <- .foceiLlMaskAll(list(pred), moving, prefix)
+  list(pred = .m$exprs[[1L]], nodes = .m$nodes)
+}
+
+#' Mask several expressions of one model with shared operands
+#' @param exprs list of symengine expressions
+#' @inheritParams .foceiLlMask
+#' @return list with `exprs`, the masked expressions (as given when nothing in them is masked), and `nodes`
+#' @noRd
+.foceiLlMaskAll <- function(exprs, moving, prefix = "rx_ll") {
   .ctx <- new.env(parent = emptyenv())
   .ctx$nodes <- list()
   .ctx$moving <- moving
   .ctx$prefix <- prefix
-  .pred <- .foceiLlMaskWalk(symengine::S(pred), .ctx)
-  if (!length(.ctx$nodes)) {
-    .pred <- pred
-  }
-  list(pred = .pred, nodes = unname(.ctx$nodes))
+  .out <- lapply(exprs, function(.e) {
+    .m <- .foceiLlMaskWalk(symengine::S(.e), .ctx)
+    if (grepl(paste0(prefix, "g_"), symengine::get_str(.m), fixed = TRUE)) .m else .e
+  })
+  list(exprs = .out, nodes = unname(.ctx$nodes))
 }
 
 #' The masked form `g * new + c` of one operand
@@ -210,41 +220,53 @@
   }))
 }
 
-#' Mask a model's log-density in its symengine environment
+#' Mask a model's prediction and variance in its symengine environment
 #'
-#' `rx_pred_` becomes the masked form for the derivatives; `.foceiLlUnmaskInner()` puts it back.
+#' `rx_pred_` (a prediction or a log-density), `rx_r_` and `rx_pred_f_` become their masked forms for the
+#' derivatives; `.foceiLlUnmaskInner()` puts them back.
 #' @param s symengine environment of the inner or theta-sensitivity model
 #' @param ui model UI
-#' @param on is `rx_pred_` a log-density?  By default not for a Gaussian-like endpoint built without llik
 #' @return nothing, called for its side effects on `s`
 #' @noRd
-.foceiLlMaskInner <- function(s, ui, on = .foceiLlFlatOn(ui, TRUE, c("norm", "dnorm", "t", "cauchy"))) {
+.foceiLlMaskInner <- function(s, ui) {
   s$..llMask <- NULL
-  s$..llPredRaw <- NULL
-  s$..llMaskOn <- on &&
-    !any(startsWith(as.character(s$..laggedVars), "rx_ar"))
+  s$..llMaskRaw <- NULL
+  # a log-density with an ar() residual is left as it is
+  s$..llMaskOn <- !any(startsWith(as.character(s$..laggedVars), "rx_ar")) ||
+    !.foceiLlFlatOn(ui, TRUE, c("norm", "dnorm", "t", "cauchy"))
   if (!s$..llMaskOn) {
     return(invisible())
   }
-  .raw <- get("rx_pred_", envir = s)
+  .nm <- c("rx_pred_", "rx_r_", "rx_pred_f_")
+  .nm <- .nm[vapply(.nm, exists, logical(1), envir = s, inherits = FALSE)]
+  .raw <- mget(.nm, envir = s)
   # the definitions name the snapshots of a reassigned lagged variable too
   .lagged <- unique(sub("=.*$", "", .foceiLagDefs(s)))
-  .m <- .foceiLlMask(.raw, c(.rxode2stateOdeNoOutput(s), .lagged))
+  .m <- .foceiLlMaskAll(.raw, c(.rxode2stateOdeNoOutput(s), .lagged))
   if (length(.m$nodes)) {
-    s$..llPredRaw <- .raw
+    s$..llMaskRaw <- .raw
     s$..llMask <- .m$nodes
-    assign("rx_pred_", .m$pred, envir = s)
+    list2env(.m$exprs, envir = s)
   }
   invisible()
 }
 
-#' Put the unmasked log-density back in the inner model's environment
+#' The expression rxode2 evaluates for a variable `.foceiLlMaskInner()` may have masked
+#' @param s symengine environment of the model
+#' @param nm variable name
+#' @return the unmasked expression
+#' @noRd
+.foceiLlRaw <- function(s, nm) {
+  if (is.null(s$..llMaskRaw[[nm]])) get(nm, envir = s) else s$..llMaskRaw[[nm]]
+}
+
+#' Put the unmasked expressions back in the model's environment
 #' @param s symengine environment of the inner model
 #' @return nothing, called for its side effects on `s`
 #' @noRd
 .foceiLlUnmaskInner <- function(s) {
-  if (!is.null(s$..llPredRaw)) {
-    assign("rx_pred_", s$..llPredRaw, envir = s)
+  if (!is.null(s$..llMaskRaw)) {
+    list2env(s$..llMaskRaw, envir = s)
   }
   invisible()
 }
