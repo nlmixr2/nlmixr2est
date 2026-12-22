@@ -41,6 +41,22 @@ nmTest({
     for (.fun in c("nlmControl", "nlminbControl", "nlmeControl", "vaeControl")) {
       expect_error(get(.fun, mode = "function")(llikLow = -5), "unused argument", info = .fun)
     }
+    # every quadrature control keeps its bounds in another quadrature method
+    for (.ctl in list(mlaplaceControl, ilaplaceControl, magqControl, iagqControl, stieltjesControl)) {
+      for (.est in c("laplace", "agq", "magq")) {
+        .got <- suppressMessages(getValidNlmixrControl(.ctl(llikLow = -5), .est))
+        expect_equal(.llikClamp(.got), c(-5, Inf))
+      }
+    }
+    suppressMessages(expect_error(
+      getValidNlmixrControl(posthocControl(llikLow = -5, nAGQ = 3L), "agq"),
+      "do not carry over"
+    ))
+    # a Stieltjes first stage without nodes runs unclamped
+    .s1 <- function(...) .llikClamp(.stieltjesStage1Control(stieltjesControl(llikLow = -5, ...)))
+    expect_equal(.s1(stage1 = "focei"), c(-Inf, Inf))
+    expect_equal(.s1(stage1 = "foce"), c(-Inf, Inf))
+    expect_equal(.s1(stage1 = "laplace"), c(-5, Inf))
     # these covariances run an engine without the clamp
     expect_error(agqControl(llikLow = -5, covMethod = "imp"), "covMethod=\"imp\"")
     expect_error(laplaceControl(llikLow = -5, covMethod = "sa"), "covMethod=\"sa\"")
