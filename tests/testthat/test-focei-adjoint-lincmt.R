@@ -273,7 +273,7 @@ test_that("the linCmt() sweep declines the parameterizations and models it does 
   )
 })
 
-test_that("adjointGrad keeps the forward gradient, visibly, for reset records and runtime-declined doses", {
+test_that("adjointGrad serves reset records, steady-state doses and overlapping infusions", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
   .m <- function() {
@@ -316,10 +316,10 @@ test_that("adjointGrad keeps the forward gradient, visibly, for reset records an
     })
   )
   for (.cs in list(
-    list("EVID 4", .reset(4), "reset"),
-    list("EVID 3", .reset(3), "reset"),
-    list("SS = 1", .ss(.d1), "steady-state doses"),
-    list("overlapping infusions", .over, NULL)
+    list("EVID 4", .reset(4)),
+    list("EVID 3", .reset(3)),
+    list("SS = 1", .ss(.d1)),
+    list("overlapping infusions", .over)
   )) {
     .msg <- character(0)
     .a <- withCallingHandlers(
@@ -331,13 +331,8 @@ test_that("adjointGrad keeps the forward gradient, visibly, for reset records an
     )
     .f <- .gr(.m, .cs[[2]], FALSE)
     expect_equal(.a$g, .f$g, tolerance = 1e-8, label = .cs[[1]])
-    if (is.null(.cs[[3]])) {
-      # fixed doses have no bars, so rates that add in the rows are served
-      expect_gt(.a$env$nAdjSeeded, 0L, label = .cs[[1]])
-      next
-    }
-    expect_true(any(grepl(.cs[[3]], .msg, fixed = TRUE)), label = .cs[[1]])
-    expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L, label = .cs[[1]])
+    expect_gt(.a$env$nAdjSeeded, 0L, label = .cs[[1]])
+    expect_false(any(grepl("declined", .msg, fixed = TRUE)), label = .cs[[1]])
   }
 })
 
@@ -469,7 +464,7 @@ test_that("the linCmt() sweep declines every dose-history function rxode2 treats
   }
 })
 
-test_that("adjointGrad declines peripheral doses and steady-state doses, and serves observations at dose times", {
+test_that("adjointGrad serves peripheral doses, steady-state doses and observations at dose times", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
   .iv2 <- function() {
@@ -502,7 +497,7 @@ test_that("adjointGrad declines peripheral doses and steady-state doses, and ser
   .alias <- lapply(c("YTYPE", "STATE", "VAR"), function(.n) {
     .d <- .per
     names(.d)[names(.d) == "CMT"] <- .n
-    list(paste("peripheral bolus as", .n), .iv2, .d, "other than the depot or central")
+    list(paste("peripheral bolus as", .n), .iv2, .d)
   })
   .ss3 <- .d1
   .ss3$EVID[.ss3$EVID == 1] <- 111
@@ -510,10 +505,10 @@ test_that("adjointGrad declines peripheral doses and steady-state doses, and ser
   for (.cs in c(
     .alias,
     list(
-      list("classic SS = 3 bolus", .iv1, .ss3, "steady-state doses"),
-      list("peripheral bolus", .iv2, .per, "other than the depot or central"),
-      list("SS bolus", .iv1, .ss, "steady-state doses"),
-      list("SS infusion", .iv1, .ssInf, "steady-state doses")
+      list("classic SS = 3 bolus", .iv1, .ss3),
+      list("peripheral bolus", .iv2, .per),
+      list("SS bolus", .iv1, .ss),
+      list("SS infusion", .iv1, .ssInf)
     )
   )) {
     .msg <- character(0)
@@ -525,9 +520,9 @@ test_that("adjointGrad declines peripheral doses and steady-state doses, and ser
       }
     )
     .f <- .gr(.cs[[2]], .cs[[3]], FALSE)
-    expect_true(any(grepl(.cs[[4]], .msg, fixed = TRUE)), label = .cs[[1]])
+    expect_false(any(grepl("declined", .msg, fixed = TRUE)), label = .cs[[1]])
     expect_equal(.a$g, .f$g, tolerance = 1e-8, label = .cs[[1]])
-    expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L, label = .cs[[1]])
+    expect_gt(.a$env$nAdjSeeded, 0L, label = .cs[[1]])
   }
   # an observation at the time of a bolus: at the first record time, in the middle, and after a terminal bolus
   .at <- function(when) {
