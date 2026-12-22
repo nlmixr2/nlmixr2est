@@ -294,7 +294,8 @@
 #'     relative step \code{1e-3}; \code{fit$env$covRGradModes} says which
 #'     (\code{"predicted"} or \code{"re-converged"}).  It changes how \code{R} and
 #'     \code{S} are computed, not which of them \code{covMethod} installs.
-#'     \code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
+#'     \code{fit$env$covRGrad} is \code{TRUE} when it served.  Both fields describe the
+#'     fit's own covariance step, not a covariance \code{setCov()} installs later.  A fit it does not
 #'     cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
 #'     a penalty, a subject on the finite-difference gradient, or an asymmetric
 #'     differenced Hessian) takes the usual finite-difference covariance; that is

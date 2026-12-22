@@ -566,20 +566,6 @@
   )
 }
 
-#' What a covariance refit installs on the fit next to the covariance
-#' @param fit2 the refit, from `.setCovRefit()`
-#' @return list of its parameter tables and its record of the exact-gradient route (`NULL`
-#'   when the refit did not take it, which clears the fit's)
-#' @noRd
-.covRefitExtras <- function(fit2) {
-  list(
-    parFixedDf = fit2$parFixedDf,
-    parFixed = fit2$parFixed,
-    covRGrad = fit2$env$covRGrad,
-    covRGradModes = fit2$env$covRGradModes
-  )
-}
-
 #' Recompute a fit's covariance at its converged estimates
 #'
 #' Called by `getVarCov(force = TRUE)`; `...` are `foceiControl()` settings,
@@ -596,7 +582,7 @@
     .env,
     .fit2$cov,
     .fit2$covMethod,
-    extras = .covRefitExtras(.fit2),
+    extras = list(parFixedDf = .fit2$parFixedDf, parFixed = .fit2$parFixed),
     refresh = "none"
   )
   if (.ok) {
@@ -1581,7 +1567,7 @@ setCov.imp <- function(fit, method, control = impCovControl(), ...) {
     .fit2$cov,
     .label,
     warn = FALSE,
-    extras = .covRefitExtras(.fit2),
+    extras = list(parFixedDf = .fit2$parFixedDf, parFixed = .fit2$parFixed),
     refresh = "none"
   )
   if (!.ok) {
