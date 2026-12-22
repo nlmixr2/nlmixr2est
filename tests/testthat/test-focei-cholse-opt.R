@@ -63,6 +63,10 @@ nmTest({
     .chk(diag(c(0.1, 5, 6, 20)) + 0.05, 0.5)
     .chk(diag(c(0.1, 20, 8, 14)) + 0.05, 0.5)
     .chk(matrix(2, 1, 1), 1.5)
+    # ties (etas without data): equal largest diagonals, equal eigenvalues in the last block
+    .chk(diag(c(5, 0.4, 1, 5)), 0.1)
+    .chk(diag(c(20, 5, 5)), 0.5)
+    .chk(diag(2), 1.5)
     # nothing added: no derivative to carry
     .r <- cholSEderiv_(diag(3), 1e-5)
     expect_true(.r$ok)

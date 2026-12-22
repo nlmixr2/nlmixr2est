@@ -168,7 +168,7 @@ bool cholSE0(arma::mat &Ao, arma::mat &E, arma::mat A, double tol) {
 }
 
 // The last 2x2 step of cholSE0 on the Schur complement S (tangents dS, one slice per direction): the shared
-// delta and its tangent.  False at equal eigenvalues, where it has none.
+// delta and its tangent.  Equal eigenvalues (two etas without data) take the central derivative.
 static bool cholSELastDelta(const arma::mat &S, const arma::cube &dS, double tol, double gamma,
                             const arma::vec &dGamma, double &delta, arma::vec &dDelta) {
   const int j = (int)S.n_rows - 2, nq = (int)dS.n_slices;
@@ -178,12 +178,12 @@ static bool cholSELastDelta(const arma::mat &S, const arma::cube &dS, double tol
   const double spread = (ev[1] - ev[0]) / (1.0 - tol);
   const double cand = tol * std::max(spread, gamma) - ev[0];
   if (delta >= cand) return true;   // the previous step's delta carries over
-  if (!(ev[1] - ev[0] > arma::datum::eps * std::fabs(ev[1]))) return false;
+  const bool equal = !(ev[1] - ev[0] > 4.0 * arma::datum::eps * std::fabs(ev[1]));
   delta = cand;
   for (int q = 0; q < nq; q++) {
     const arma::mat D = dS.slice(q).submat(j, j, j + 1, j + 1);
-    const double d0 = arma::as_scalar(V.col(0).t() * D * V.col(0));
-    const double d1 = arma::as_scalar(V.col(1).t() * D * V.col(1));
+    const double d0 = equal ? 0.5 * arma::trace(D) : arma::as_scalar(V.col(0).t() * D * V.col(0));
+    const double d1 = equal ? d0 : arma::as_scalar(V.col(1).t() * D * V.col(1));
     dDelta[q] = tol * (spread < gamma ? dGamma[q] : (d1 - d0) / (1.0 - tol)) - d0;
   }
   return true;
@@ -229,17 +229,19 @@ struct CholSEReplay {
   double tol, gamma, delta = 0.0;
   arma::vec dGamma, dDelta;
   CholSEReplay(const arma::mat &A, double tol) : S(arma::symmatl(A)), tol(tol), gamma(A.diag().max()) {
-    const int n = (int)A.n_rows, nq = n * (n + 1) / 2, top = (int)A.diag().index_max();
+    const int n = (int)A.n_rows, nq = n * (n + 1) / 2;
+    // tied largest diagonals share dGamma: the central derivative, exact when they move together
+    const double nTop = (double)arma::accu(A.diag() == gamma);
     dS.zeros(n, n, nq);
     dGamma.zeros(nq);
     dDelta.zeros(nq);
     for (int b = 0, q = 0; b < n; b++)
       for (int a = b; a < n; a++, q++) {
         dS(a, b, q) = dS(b, a, q) = 1.0;
-        if (a == b && a == top) dGamma[q] = 1.0;
+        if (a == b && A(a, a) == gamma) dGamma[q] = 1.0 / nTop;
       }
   }
-  // step j, where cholSE0 added Ej: false when it has no derivative or the replay does not give Ej
+  // step j, where cholSE0 added Ej: false when the replay does not give Ej
   bool add(int j, double Ej) {
     if (j < (int)S.n_rows - 2) cholSEStepDelta(S, dS, j, tol, gamma, dGamma, delta, dDelta);
     else if (!cholSELastDelta(S, dS, tol, gamma, dGamma, delta, dDelta)) return false;
@@ -263,7 +265,7 @@ static arma::cube cholSEWeights(const arma::mat &dEq) {
 
 // cholSE0's added diagonal E of a positive definite A, and its derivative along a symmetric dA:
 // dE_j = accu(dE.slice(j) % dA) (dE is empty when nothing was added).  The steps that added something are
-// replayed with their tangents.  False when E has no derivative or the replay does not reproduce it.
+// replayed with their tangents.  False when the replay does not reproduce E.
 bool cholSE0Deriv(const arma::mat &A, double tol, arma::vec &E, arma::cube &dE) {
   const int n = (int)A.n_rows;
   arma::mat U, Em;
