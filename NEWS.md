@@ -701,7 +701,8 @@
   (needs rxode2's check slots; `options(nlmixr2est.adjointCheck = FALSE)`
   switches it off).  A subject that fails the check is solved again with the
   same solver at 10, 100, ... up to 100000 times tighter tolerance; only one that
-  still fails takes the per-subject finite difference.  The counts are said
+  still fails takes the per-subject finite difference (one the objective
+  penalizes is left out of the gradient and named as such).  The counts are said
   once per fit (`fit$env$nAdjCheck`).  Without the check slots such a subject
   is declined as before.
 

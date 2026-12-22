@@ -1,9 +1,11 @@
 nmTest({
   # A solve that runs out of steps (rxControl(maxsteps = <near the step count>)) on the one-step solvers, which have no
   # reversal check: a subject whose solve dies is counted, named in the one message and differenced at the fit's own
-  # tolerance; a subject that cannot be differenced either (or too many refused subjects) restarts the fit on the forward
-  # gradient, loudly, once.  So at every maxsteps the gradient is the right one (the forward gradient at ample steps) or the
-  # fit said so: never a wrong gradient without the message.  The range is taken from the step count of the plain solve of
+  # tolerance; a subject whose inner solve dies too is penalized by the objective: counted, warned, named in the same
+  # message and left out of the gradient; a subject that cannot be differenced (or too many refused subjects) restarts
+  # the fit on the forward gradient, loudly, once.  So at every maxsteps the gradient is the right one (the forward
+  # gradient at ample steps, over the subjects the objective did not penalize) or the fit said so: never a wrong
+  # gradient without the message.  The range is taken from the step count of the plain solve of
   # this data with that solver, so nothing here fixes a maxsteps at which something must happen.
   .skipM <- function(method) {
     skip_on_cran()
@@ -48,9 +50,10 @@ nmTest({
   )
   .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
   # the gradient and the counters at the starting estimates
-  .one <- function(method, adj, maxsteps, tol = 1e-9) {
+  .one <- function(method, adj, maxsteps, tol = 1e-9, dat = .d) {
     .st <- new.env()
     .msg <- character(0)
+    .warn <- character(0)
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       .st$f <- fn(par)
       .st$g <- as.numeric(gr(par))
@@ -70,7 +73,11 @@ nmTest({
     )
     .f <- try(
       withCallingHandlers(
-        suppressWarnings(nlmixr2(.mod, .d, "focei", .ctl)),
+        nlmixr2(.mod, dat, "focei", .ctl),
+        warning = function(w) {
+          .warn <<- c(.warn, conditionMessage(w))
+          invokeRestart("muffleWarning")
+        },
         message = function(m) {
           .msg <<- c(.msg, conditionMessage(m))
           invokeRestart("muffleMessage")
@@ -82,7 +89,7 @@ nmTest({
     if (inherits(.f, "try-error")) {
       return(list(error = as.character(.f), msg = .msg))
     }
-    list(g = .st$g, env = .f$env, msg = .msg)
+    list(g = .st$g, env = .f$env, msg = .msg, warn = c(.warn, .f$env$warnings))
   }
   # the smallest maxsteps at which the plain solve of this data at the starting estimates completes
   .stepsNeeded <- function(method, dat, tol = 1e-9) {
@@ -127,23 +134,32 @@ nmTest({
     }
     .again <- sum(grepl("the fit starts again", .a$msg))
     .fin <- all(is.finite(.a$g))
-    # a subject whose inner solve dies too is penalized: it gives no gradient on either route (and no difference), so
-    # the right gradient is then the forward one at the same maxsteps, not the one at ample steps
-    .pen <- as.integer(sum(.a$env$nPenalSubjGrad))
-    if (.pen > 0L) {
-      .fwd <- .one(method, FALSE, ms)
-      expect_equal(as.integer(sum(.fwd$env$nPenalSubjGrad)), .pen, info = paste0(method, ", maxsteps ", ms))
-      ref <- .fwd
-    }
-    .err <- if (.fin) max(abs(.a$g - ref$g)) / max(abs(ref$g)) else Inf
     .n <- .a$env$nAdjCheck
     .chk <- .a$msg[grepl("reversal check ran on", .a$msg)]
-    .named <- if (length(.chk)) {
-      .x <- regmatches(.chk, regexec("\\(subject\\(s\\) no\\. ([0-9, ]+)\\)", .chk))[[1]]
+    # the subject numbers of the message's list after `what`
+    .ids <- function(what) {
+      if (!length(.chk)) {
+        return(integer(0))
+      }
+      .x <- regmatches(.chk, regexec(paste0(what, " \\(subject\\(s\\) no\\. ([0-9, ]+)\\)"), .chk))[[1]]
       if (length(.x) > 1L) as.integer(strsplit(.x[2], ", ")[[1]]) else integer(0)
-    } else {
-      integer(0)
     }
+    .named <- .ids("by the per-subject finite difference")
+    .left <- .ids("penalized by the objective and left out of the gradient")
+    # a subject whose inner solve dies too is penalized: a constant in the objective, so it is warned, named, and the
+    # right gradient is that of the other subjects (here from the data without it, at ample steps)
+    .pen <- as.integer(sum(.a$env$nPenalSubjGrad))
+    if (.pen > 0L && .again == 0L) {
+      .info <- paste0(method, ", maxsteps ", ms)
+      expect_true(
+        any(grepl(paste0(.pen, " subject(s) at badSolveObjfAdj: zero analytic gradient"), .a$warn, fixed = TRUE)),
+        info = .info
+      )
+      expect_length(.left, .pen)
+      expect_length(intersect(.left, .named), 0L)
+      ref <- .one(method, FALSE, 50000L, dat = .d[!(.d$ID %in% .left), ])
+    }
+    .err <- if (.fin) max(abs(.a$g - ref$g)) / max(abs(ref$g)) else Inf
     .failed <- if (is.null(.n)) 0L else .n[["failed"]]
     .info <- paste0(
       method,
@@ -156,7 +172,9 @@ nmTest({
       ", failed subjects ",
       .failed,
       ", named ",
-      length(.named)
+      length(.named),
+      ", penalized ",
+      .pen
     )
     expect_lte(.again, 1L, label = .info)
     expect_true(.fin, info = .info)
@@ -166,9 +184,11 @@ nmTest({
         expect_lt(.err, 2e-2, label = .info)
       } else {
         expect_length(.chk, 1L)
-        expect_gt(length(.named), 0L, label = .info)
-        expect_gte(.failed, length(.named), label = .info)
-        expect_gt(.a$env$nOuterFdInd + .pen, 0L, label = .info)
+        expect_gt(length(.named) + length(.left), 0L, label = .info)
+        expect_gte(.failed, length(.named) + length(.left), label = .info)
+        # the message's difference count is of subjects that were differenced, not of penalized ones
+        expect_match(.chk, paste0(" ", .failed - length(.left), " by the per-subject finite difference"), info = .info)
+        expect_gte(.a$env$nOuterFdInd, length(.named), label = .info)
         # (the differenced subjects solve at the fit's own tolerance: the gradient is still the right one)
         expect_lt(.err, 2e-2, label = .info)
       }
@@ -176,7 +196,7 @@ nmTest({
       # the restart is announced once and gives a gradient (the forward gradient at a maxsteps this small is itself rough)
       expect_equal(.again, 1L, info = .info)
     }
-    list(again = .again, failed = .failed, err = .err, info = .info)
+    list(again = .again, failed = .failed, pen = .pen, err = .err, info = .info)
   }
 
   for (.method in c("dop853", "ros4")) {
@@ -208,8 +228,19 @@ nmTest({
           .got <- lapply(.ms, function(.k) .check(.method, .k, .ref))
           .res <- do.call(
             rbind,
-            lapply(.got, function(.x) data.frame(again = .x$again, failed = .x$failed, stopped = isTRUE(.x$stopped)))
+            lapply(.got, function(.x) {
+              data.frame(
+                again = .x$again,
+                failed = .x$failed,
+                pen = if (is.null(.x$pen)) 0L else .x$pen,
+                stopped = isTRUE(.x$stopped)
+              )
+            })
           )
+          # dop853: the long subjects' inner solve dies too, so some fit keeps the adjoint gradient with them penalized
+          if (.method == "dop853") {
+            expect_true(any(.res$pen > 0L & .res$again == 0L & !.res$stopped), info = "dop853: penalized subjects")
+          }
           # the range reaches fits that keep the adjoint gradient
           expect_true(any(.res$again == 0L & !.res$stopped), info = "some maxsteps keeps the adjoint gradient")
           # the long subjects die before the short ones: some maxsteps has dead subjects, counted and named, or a restart said so
