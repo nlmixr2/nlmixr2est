@@ -25136,14 +25136,15 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
 static int adjKeepCbNone(int, int, int, const double *, const double *, const double *, int, const double *,
                          const double *, int, int, int, double *, double *, int *, void *) { return 1; }
 // is the fit of the kind whose inner solves can keep their forward record for the gradient's solve: the adjoint
-// route on liblsodaadj, one model serving both (the unified one), options(nlmixr2est.adjKeepLast) not FALSE
+// route, one model serving both (the unified one), options(nlmixr2est.adjKeepLast) not FALSE.  Whether the solver
+// writes a record is rxode2's answer to every solve (adjKeepNote), not a list of methods here
 static bool adjKeepOptionOff() {
   SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.adjKeepLast"));   // (unset: on)
   return TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 0;
 }
 static bool adjKeepEligible(const FoceiGradPooledSetup &G) {
   if (nmAdjKeepCtl == NULL || adjKeepOptionOff()) return false;
-  if (!G.ok || !G.adjOn || G.isLL || G.adjMethod != 202) return false;
+  if (!G.ok || !G.adjOn || G.isLL) return false;
   // (the kept arrays are sized from the setup and filled with the fit's etas)
   if (G.neta <= 0 || G.neta != op_focei.neta || op_focei.covFdDirect) return false;
   return rxInner.dydt_liblsoda != NULL && rxInner.dydt_liblsoda == rxVaeOuter.dydt_liblsoda &&

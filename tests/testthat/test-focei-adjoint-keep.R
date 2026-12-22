@@ -71,7 +71,7 @@ nmTest({
     expect_identical(.on$objf, .off$objf)
   })
   # the gradients of an optimizer's calls in an unusual order: twice at one point, after a trial at another point
-  .grads <- function(keep, cores, d) {
+  .grads <- function(keep, cores, d, method = "liblsoda") {
     withr::local_options(list(nlmixr2est.adjKeepLast = keep))
     .g <- list()
     .opt <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
@@ -102,7 +102,7 @@ nmTest({
         etaPolish = "none",
         outerOpt = .opt,
         sigdig = 6,
-        rxControl = rxode2::rxControl(method = "liblsoda", cores = cores)
+        rxControl = rxode2::rxControl(method = method, cores = cores)
       )
     )))
     list(g = .g, keep = unlist(.f$env$nAdjKeep), seeded = unlist(.f$env$nAdjSeeded))
@@ -131,6 +131,32 @@ nmTest({
       expect_equal(.off$keep[3], 0)
     }
   })
+  for (.m in c("dop853", "ros4", "radauiia5")) {
+    test_that(paste0(.m, ": replayed gradients are the solved-again ones"), {
+      .skipAdj()
+      skip_if(is.na(.foceiAdjointEngine(.m)), "this rxode2 has no adjoint of the solver")
+      .d <- nlmixr2data::theo_sd
+      .d$EVID[.d$EVID == 101] <- 1L
+      .d$CMT <- ifelse(.d$EVID == 1L, 1L, 2L)
+      .d$SS <- 0L
+      .d$II <- 0
+      # (one subject at steady state is solved again)
+      .ss <- .d$ID == 3 & .d$EVID == 1L
+      .d$SS[.ss] <- 1L
+      .d$II[.ss] <- 24
+      for (.c in c(1L, 4L)) {
+        .on <- .grads(TRUE, .c, .d, .m)
+        # (the solver writes no record in an rxode2 without nlmixr2/rxode2#2886, #2904 or #2903)
+        skip_if(.on$keep[1] == 0, "this rxode2 keeps no record of the solver")
+        .off <- .grads(FALSE, .c, .d, .m)
+        expect_gt(.on$seeded[1], 0)
+        expect_identical(.on$g, .off$g)
+        expect_gt(.on$keep[3], 0)
+        expect_equal(.on$keep[2], .on$keep[3])
+        expect_equal(.off$keep[3], 0)
+      }
+    })
+  }
   test_that("a subject tightened by the reversal check is not served the record of the looser inner solve", {
     .skipAdj()
     .d <- nlmixr2data::theo_sd
