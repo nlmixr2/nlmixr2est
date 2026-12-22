@@ -169,6 +169,12 @@
 #'  between-subject variability dominates the residual), so those variance-block standard
 #'  errors are spliced in from the linearized FIM (\code{linFim}).
 #'
+#'  Both also estimate the Monte Carlo error of each standard error, which is
+#'  large when an \code{Omega} variance is near 0.  A variance or residual
+#'  standard error with a relative Monte Carlo error above 10\% is taken from
+#'  \code{linFim} with a warning; a population parameter above it makes the
+#'  method fall back (see \code{covFallback}).
+#'
 #'  Neither is used for a general log-likelihood endpoint (\code{ll()}), which has
 #'  no residual error to anchor the complete-data correction; such a model goes
 #'  straight to \code{linFim} with a message.  This includes a residual error with
