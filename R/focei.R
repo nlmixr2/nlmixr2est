@@ -1062,8 +1062,7 @@ is.latex <- function() {
     tryCatch(control$hessian(x, relStep = relStep), error = function(e) {
       .state$fallback <- TRUE
       .state$method <- "bfgs"
-      # (an adjointGrad fit is told whatever "auto" chose: it loses the exact Hessian for the rest of the fit)
-      if (!.quiet || isTRUE(control$adjointGrad)) {
+      if (!.quiet) {
         warning(sprintf("%s; trust continues with BFGS for the rest of the fit", conditionMessage(e)), call. = FALSE)
       }
       NULL
@@ -1253,11 +1252,6 @@ is.latex <- function() {
     if (!.snap && !is.null(.inc) && .v >= .inc$value) {
       # cannot be accepted: value only
       return(list(value = .v, gradient = .inc$gm, hessian = .inc$hm))
-    }
-    if (identical(curvature$method, "analytic")) {
-      # the gradient and the sweep Hessian of this point share one forward solve
-      foceiGradShareSweep(TRUE)
-      on.exit(foceiGradShareSweep(FALSE), add = TRUE)
     }
     .g <- .trustOuterGuard(gr(x), state)
     if (length(.g) != .n || !all(is.finite(.g))) {
@@ -2425,7 +2419,7 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   }
   .e <- new.env(parent = env)
   for (.v in names(.rhs)) {
-    assign(.foceiSEname(.v), .foceiSEsym(.v), envir = .e)
+    assign(.v, symengine::Symbol(.v), envir = .e)
   }
   .expand <- function(.i) {
     .se <- rxode2::.rxToSE(str2lang(.rhs[[.i]]))
@@ -2769,47 +2763,27 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @return logical
 #' @noRd
 .foceiSensPrune <- function(ui) {
-  isTRUE(rxode2::rxGetControl(ui, "dropZeroSens", FALSE)) && is.null(.foceiSensPruneWhy(ui))
+  isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE)) && is.null(.foceiSensPruneWhy(ui))
 }
 
-#' Drop `dropZeroSens` for data the pruned builds cannot take, and keep the reason of a model or data decline
+#' Drop `sensPrune` for data the pruned builds cannot take, and keep the reason of a model or data decline
 #'
-#' Said once when `dropZeroSens` was asked for; a defaulted one only records the reason, and only for `fast = TRUE`.
+#' Said once when `sensPrune` was asked for; a `sensPrune` that followed `fast` only records the reason.
 #' @param ui rxode2 ui
 #' @param data fit data
 #' @return invisibly NULL
 #' @noRd
 .foceiSensPruneDeclines <- function(ui, data) {
   .why <- .foceiSensPruneWhy(ui)
-  if (is.null(.why) && !.foceiSensPruneData(.foceiDoseData(ui, data))) {
+  if (is.null(.why) && !.foceiSensPruneData(data)) {
     .why <- "replace/multiply records, compartment turn-offs or negative CMT need the full grid"
-    rxode2::rxAssignControlValue(ui, "dropZeroSens", FALSE)
+    rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)
   }
   if (!is.null(.why)) {
-    .say <- !isTRUE(rxode2::rxGetControl(ui, "dropZeroSensDefault", FALSE))
-    # the default is kept as a decline only for a fast fit: a plain fit asked for no speed route
-    if (.say || isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))) {
-      .foceiDecline(ui, "dropZeroSens", .why, paste0("dropZeroSens: ", .why, "; fitting unpruned"), say = .say)
-    }
+    .say <- !isTRUE(rxode2::rxGetControl(ui, "sensPruneDefault", FALSE))
+    .foceiDecline(ui, "sensPrune", .why, paste0("sensPrune: ", .why, "; fitting unpruned"), say = .say)
   }
   invisible(NULL)
-}
-
-#' Evaluate `expr`, a model build ahead of `.foceiFamilyReturn()`, as that will build it for the data
-#'
-#' A method that reads a model before the fit (its compartment numbers) must read the unpruned one when
-#' `.foceiSensPruneDeclines()` is going to drop `dropZeroSens`; the control is put back for that step to see.
-#' @param ui rxode2 ui
-#' @param data fit data
-#' @param expr expression to evaluate
-#' @return the value of `expr`
-#' @noRd
-.foceiAsDataBuilds <- function(ui, data, expr) {
-  if (isTRUE(rxode2::rxGetControl(ui, "dropZeroSens", FALSE)) && !.foceiSensPruneData(data)) {
-    rxode2::rxAssignControlValue(ui, "dropZeroSens", FALSE)
-    on.exit(rxode2::rxAssignControlValue(ui, "dropZeroSens", TRUE))
-  }
-  force(expr)
 }
 
 #' Can this data be fit pruned?  Replace/multiply events and compartment
@@ -2818,12 +2792,15 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @return logical
 #' @noRd
 .foceiSensPruneData <- function(data) {
-  .d <- .rxFoceiCarryPlainEvid(data)
-  if (is.null(.d)) {
+  .rd <- .foceiEventFrame(data)
+  if (is.null(.rd)) {
     return(TRUE)
   }
-  # (the one reader: replace is EVID 5, multiply 6, a turn-off or anything else 7)
-  all(.d$EVID %in% c(0:4, NA)) && !any(startsWith(trimws(as.character(.d[["CMT"]])), "-"), na.rm = TRUE)
+  .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
+  .classic <- .foceiClassicEvid(.ev)
+  !(any(!is.na(.ev) & !.classic$cls & !(.ev %in% 0:4)) ||
+    any(.classic$kind %in% 4:5) ||
+    .foceiHasCmtOff(.rd[["CMT"]], .classic))
 }
 
 #' `rxode2::.rxSens()` with this fit's pruning decision passed explicitly
@@ -2853,7 +2830,7 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @param name sensitivity state name
 #' @noRd
 .nmSensSym <- function(s, name) {
-  if (name %in% s$..sensZero) symengine::S(0) else symengine::Symbol(name)
+  if (name %in% s$..sensZero) symengine::S(0) else symengine::S(name)
 }
 # attr(rxUiGet.loadPruneSens, "desc") <- "load sensitivity with linCmt() promoted"
 attr(rxUiGet.loadPruneSens, "rstudio") <- emptyenv()
@@ -3211,7 +3188,11 @@ attr(rxUiGet.loadPrune, "rstudio") <- emptyenv()
 rxUiGet.foceiEtaS <- function(x, ..., theta = FALSE) {
   .s <- rxUiGet.loadPruneSens(x, ...)
   .extra <- NULL
-  if (isTRUE(rxode2::rxGetControl(x[[1]], "combSens", FALSE)) && !.foceiFdParams(.s, x[[1]])$any) {
+  .dl <- .foceiDelayLagParams(.s)
+  if (
+    isTRUE(rxode2::rxGetControl(x[[1]], "combSens", FALSE)) &&
+      length(.dl$theta) + length(.dl$eta) == 0L # #1300: no delay() lag sensitivities
+  ) {
     # combined eta+theta sensitivity build (#958): the inner model also
     # carries d/d(theta) forward sensitivities for the estimated non-mu
     # thetas, so one solve serves value + d/d(eta) + d/d(theta)
@@ -3282,7 +3263,7 @@ attr(rxUiGet.foceiThetaS, "rstudio") <- emptyenv()
     if (length(.callTxt) == 1L) {
       .txt <- gsub(.callTxt, "rx_arCall_", .txt, fixed = TRUE)
     }
-    .resid <- .foceiLagToSE(.txt, .s)
+    .resid <- symengine::S(rxode2::rxToSE(.txt))
     if (length(.callTxt) == 1L) {
       # the call as the linCmt() terms find it
       .resid <- symengine::subs(.resid, symengine::S("rx_arCall_"), .call)
@@ -3565,11 +3546,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .neta <- .s$..maxEta
   .etaVars <- paste0("ETA_", seq_len(.neta), "_")
   .st <- rxode2::rxStateOde(.s)
-  # 2nd-order state-sensitivity ODEs (rx__sens_<st>_BY_ETA_i__BY_ETA_j__, i <= j): the lines below read
-  # each unordered pair once, so its mirror is not solved (.foceiAnalyticSymOk() says when)
-  .s2 <- .nmRxSens(.s, .etaVars, .etaVars, symmetric = .foceiAnalyticSymOk(.s))
+  .s2 <- .nmRxSens(.s, .etaVars, .etaVars) # 2nd-order state-sensitivity ODEs (rx__sens_<st>_BY_ETA_i__BY_ETA_j__)
   .pred <- if (is.null(pred)) get("rx_pred_", .s) else pred
-  .Dn <- function(.e, .v) symengine::D(.e, .foceiSEsym(.v))
+  .Dn <- function(.e, .v) symengine::D(.e, symengine::S(.v))
   .sn1 <- function(.j, ...) .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
   # a derivative rxode2 does not know stops here (the caller keeps the finite-difference Hessian) instead of
   # turning into a difference with a fixed step inside the exact Hessian; a conditional Hessian the user asked
@@ -3898,8 +3877,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (isTRUE(control$relTolDefault) && is.numeric(control$sigdig)) {
     control$rel.tol <- 10^(-.sigdigTol(control$sigdig))
   }
-  if (isTRUE(control$dropZeroSensDefault)) {
-    control$dropZeroSens <- isTRUE(.foceiDropZeroSensOption())
+  if (isTRUE(control$sensPruneDefault)) {
+    control$sensPrune <- isTRUE(getOption("nlmixr2est.sensPrune", FALSE))
   }
   if (isTRUE(control$outerOptDefault)) {
     control <- .foceiOuterOptSet(control, "bobyqa")
@@ -4312,6 +4291,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(invisible(NULL))
   }
   rxode2::rxAssignControlValue(ui, "llHess2", TRUE)
+  # its states grow with the square of the etas: pruned as under fast, unless the user chose
+  if (.foceiSensPruneFollows(.ctl)) {
+    rxode2::rxAssignControlValue(ui, "sensPrune", TRUE)
+  }
   invisible(NULL)
 }
 
@@ -4321,6 +4304,14 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @noRd
 .foceiWantsConditional <- function(control) {
   identical(control$innerHessian, "conditional") || identical(control$detHessian, "conditional")
+}
+
+#' Does `sensPrune` follow the route of the fit (neither the argument nor the option is set)?
+#' @param control the fit's control
+#' @return logical
+#' @noRd
+.foceiSensPruneFollows <- function(control) {
+  isTRUE(control$sensPruneDefault) && is.null(getOption("nlmixr2est.sensPrune"))
 }
 
 #' Can the eta-space second-order carry (#1498 phase 2) follow these carry pairs?
@@ -4342,12 +4333,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' with it: the inner model's own gradient adds the lag term separately, which
 #' the second derivatives would miss.
 #' @param x list of (ui, exact)
-#' @param ll `TRUE` for the log-density of a dnorm/t/cauchy endpoint, `FALSE` for the prediction
-#'   itself (a conditional Hessian)
 #' @return the symengine prediction, or `NULL` for the `rx_pred_` of the inner model
 #' @noRd
-.foceiHdEta2Pred <- function(x, ll) {
-  .llik <- ll && !.getRxPredLlikOption() && .foceiOuterLlik(x[[1]])
+.foceiHdEta2Pred <- function(x) {
+  .llik <- !.getRxPredLlikOption() && .foceiOuterLlik(x[[1]])
   if (!.llik && !.foceiLinCmtLagServed(x[[1]])) {
     return(NULL)
   }
@@ -4398,7 +4387,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       .foceiAddHdEta2(
         .s,
         .conditional,
-        pred = .foceiHdEta2Pred(x, .ll),
+        # a dnorm/t/cauchy endpoint: rx_pred_ here is f; take the closed-form log-density (and the linCmt() lag)
+        pred = if (.ll) .foceiHdEta2Pred(x),
         fallback = .fallback
       )
     } else if (.foceiCarryHasHdEta2(.ui, .s$..linCmtCarryPairs)) {
@@ -4979,46 +4969,6 @@ rxUiGet.getEBEEnv <- function(x, ...) {
 # attr(rxUiGet.getEBEEnv, "desc") <- "Get the EBE environment"
 attr(rxUiGet.getEBEEnv, "rstudio") <- emptyenv()
 
-#' May the inner model and the adjoint gradient's model be ONE compiled model?
-#'
-#' An `adjointGrad` FOCE/FOCEi fit solves the same first-order system (the states and their eta tangents) twice: the
-#' inner model for the objective, and the adjoint model for the gradient's recorded forward solve.  With this on the
-#' inner model is not compiled alone: the adjoint model carries the inner model's statements
-#' (`.foceiUnifyBody()`) and is registered in both slots.
-#' @param ui model UI
-#' @param eventSens event-sensitivity mode the inner model is built with
-#' @return `TRUE` when the inner model is built after the adjoint model
-#' @noRd
-.foceiUnifyInnerOn <- function(ui, eventSens) {
-  isTRUE(getOption("nlmixr2est.adjointUnifyInner", TRUE)) &&
-    identical(eventSens, "jump") &&
-    isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
-    isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))
-}
-
-#' Is the bundle's inner model the adjoint model itself?
-#'
-#' @param model the focei model bundle
-#' @return logical(1)
-#' @noRd
-.foceiInnerIsAdjoint <- function(model) {
-  .lib <- function(m) rxode2::rxModelVars(m)$trans[["lib.name"]]
-  isTRUE(model$outerMeta$innerUnified) && identical(.lib(model$inner), .lib(model$outer))
-}
-
-#' Does the unified model keep the inner model's output layout?
-#'
-#' The inner solves read the eta derivatives of `rx_pred_` and `rx_r_` at fixed offsets, so the inner outputs must
-#' be one run in the inner model's order.
-#' @param unified the compiled unified model
-#' @param innerMv `rxModelVars()` of the inner model
-#' @return logical(1)
-#' @noRd
-.foceiUnifyLhsOk <- function(unified, innerMv) {
-  .w <- match(innerMv$lhs, rxode2::rxModelVars(unified)$lhs)
-  !anyNA(.w) && all(diff(.w) == 1L)
-}
-
 .toRx <- function(x, msg, eventSens = "fd", role = NULL, ui = NULL) {
   if (is.null(x)) {
     return(NULL)
@@ -5324,67 +5274,24 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     .eventTheta[] <- 0L
     .eventEtaAll[] <- NA_integer_
   }
-  .eventThetaAll <- .eventTheta
-  .fd <- .foceiFdParams(s, ui)
   if (identical(.eventSens, "jump")) {
     .eventEta[] <- 0L
     .eventTheta[] <- 0L
-    if (.fd$modified) {
-      .eventEta[which(.eventEtaAll == 1L)] <- 1L
-      .eventTheta[which(.eventThetaAll == 1L)] <- 1L
-    }
   }
-  ## the parameters of a delay() duration (#1300) or of a dose the model gives: differenced in every mode
-  .eventEta[.fd$eta[.fd$eta <= length(.eventEta)]] <- 1L
-  .eventTheta[.fd$theta[.fd$theta <= length(.eventTheta)]] <- 1L
+  ## A delay() duration's parameters are finite-differenced in every mode (#1300)
+  .delayLag <- .foceiDelayLagParams(s)
+  .eventEta[.delayLag$eta[.delayLag$eta <= length(.eventEta)]] <- 1L
+  .eventTheta[.delayLag$theta[.delayLag$theta <= length(.eventTheta)]] <- 1L
   pred.opt <- NULL
   ## Build the inner (sensitivity) model with the requested event-sensitivity
   ## method.  "jump" enables rxode2's analytic dosing-parameter sensitivities.
-  .compileInner <- function() {
-    .toRx(s$..inner, "compiling inner model...", eventSens = .compileEventSens, role = "rxInner", ui = ui)
-  }
-  # an adjoint fit compiles ONE model for the objective's inner solves and the gradient's recorded forward solve: the
-  # inner model stays text until the adjoint model is built (it then carries the inner model's statements)
-  .unifyInner <- is.null(plainOuter) &&
-    !("outer" %in% skip) &&
-    !is.null(s$..inner) &&
-    .foceiUnifyInnerOn(ui, .compileEventSens)
-  inner <- if (.unifyInner) {
-    .nlmixr2estParamDv(paste(nlmixr2global$toRxParam, s$..inner, nlmixr2global$toRxDvidCmt))
-  } else {
-    .compileInner()
-  }
-  ## rxode2 has no jump for an alag() that reads a state, and every eta and theta moves that state: all of them are
-  ## finite-differenced.  Only with an rxode2 that sorts again (.foceiRxSortsAgain()): a difference step moves the
-  ## dose past other records, so without it the models stay as for any other lag (said by .foceiFamilyReturn())
-  .stateLag <- .foceiStateLag(inner)
-  .fdWhy <- if (.stateLag && .foceiRxSortsAgain()) {
-    .eventEta[] <- 1L
-    .eventTheta[] <- 1L
-    "an alag() reads a state, so the sensitivities are finite differences"
-  } else if (.fd$dose) {
-    "the model's own doses depend on parameters or lag, so the sensitivities are finite differences"
-  } else if (.modelDoseStateWindow(ui)) {
-    "a rate() or dur() reads a state, which the outer and second-order models do not follow"
-  }
-  ## neither has second-order or outer sensitivities: those models are not built
-  if (!is.null(.fdWhy)) {
-    skip <- c(skip, "innerHess2", "outer")
-    if (.unifyInner) {
-      .unifyInner <- FALSE
-      inner <- .compileInner()
-    }
-  }
+  inner <- .toRx(s$..inner, "compiling inner model...", eventSens = .compileEventSens, role = "rxInner", ui = ui)
   .foceiNoteLinCmtCarryN(ui, inner)
   # fast=TRUE ll(): the separate 2nd-order inner model (exact-Hessian re-solve at eta*).
   innerHess2 <- if (!is.null(s$..innerHess2) && !("innerHess2" %in% skip)) {
     .toRx(s$..innerHess2, "compiling inner Hessian model...", eventSens = .compileEventSens, role = "rxHess2", ui = ui)
   } else {
     NULL
-  }
-  # a symmetric layout the dose jumps cannot address would give a wrong Hessian without a message
-  if (!is.null(innerHess2) && .foceiAnalyticDosed(s) && .foceiAnalyticSymOk(s) && !.foceiSymGuardOk(innerHess2)) {
-    stop("rxode2 cannot address the dose jumps of the inner Hessian model's symmetric layout", call. = FALSE)
   }
   innerOeta <- s$..innerOeta
   if (!is.null(innerOeta)) {
@@ -5418,7 +5325,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     }
     s$..pred.nolhs <- paste(
       c(
-        paste0("params(", paste(rxode2::rxModelVars(inner)$params, collapse = ","), ")"),
+        paste0("params(", paste(inner$params, collapse = ","), ")"),
         s$..pred.nolhs
       ),
       collapse = "\n"
@@ -5484,46 +5391,11 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   .undoOuter <- if (!is.null(plainOuter)) plainOuter()
   # SAEM's phi1 step reads no outer gradient
   .skipOuter <- "outer" %in% skip || identical(.analyticGradCaller(ui), "saem")
-  .innerMv <- if (.unifyInner) rxode2::rxModelVars(inner)
-  # (on exit too: an interrupt is not an error, and a later build must not read this model)
-  on.exit(nlmixr2global$foceiUnifyInner <- NULL, add = TRUE)
-  nlmixr2global$foceiUnifyInner <- .innerMv
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
-  nlmixr2global$foceiUnifyInner <- NULL
   nlmixr2global$foceiPoolParams <- NULL
-  if (.unifyInner) {
-    inner <- if (isTRUE(.outerAm$innerUnified) && .foceiUnifyLhsOk(.outerAm$augMod, .innerMv)) {
-      .outerAm$augMod
-    } else {
-      .compileInner()
-    }
-  }
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
   .nodeAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
-  # adjointGrad fit that asks for the sweep Hessian: the sweep runs on the forward minimal model of its own
-  # (a model that already carries the sweep, the adjoint not derived, serves it)
-  .sweepAm <- if (.skipOuter || isTRUE(.outerAm$adjSweepServes)) {
-    NULL
-  } else {
-    tryCatch(.foceiAdjointSweepModel(ui), error = function(e) NULL)
-  }
-  nlmixr2global$foceiPoolParams <- NULL
-  # a fit that reads the exact Hessian (a custom optimizer) and asked for the sweep, whose own model declined: the
-  # adjoint model has no full second-order grid, so the fit starts again as the forward fit (main's exact Hessian)
-  if (
-    !.skipOuter &&
-      is.null(.sweepAm) &&
-      !is.null(.outerAm[["adj"]]) &&
-      !isTRUE(.outerAm$adjSweepServes) &&
-      .foceiOuterWantsHessian(ui) &&
-      # only a fit that set the option asked for the sweep (a sweep that is on by default is not asked for)
-      isTRUE(getOption("nlmixr2est.outerHessianSweep", NULL)) &&
-      isTRUE(.foceiHessianSweepPlan(ui)$ask)
-  ) {
-    .outerAm$adj <- NULL
-    .outerAm$adjWhy <- "the sweep Hessian declined, and the adjoint model carries no second-order grid"
-  }
   if (!is.null(.undoOuter)) {
     .undoOuter()
   }
@@ -5595,8 +5467,6 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     # top level so the rxLoad reloads it, metadata separately.
     outerNode = if (is.null(.nodeAm)) NULL else .nodeAm$augMod,
     outerNodeMeta = if (is.null(.nodeAm)) NULL else .nodeAm[setdiff(names(.nodeAm), "augMod")],
-    outerSweep = if (is.null(.sweepAm)) NULL else .sweepAm$augMod,
-    outerSweepMeta = if (is.null(.sweepAm)) NULL else .sweepAm[setdiff(names(.sweepAm), "augMod")],
     predNoLhs = .predNoLhs,
     theta = NULL,
     ## warn=.zeroSens,
@@ -5608,12 +5478,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     eventEta = .eventEta,
     ## which etas enter a dosing expression, regardless of eventSens mode (#1016)
     eventEtaAll = .eventEtaAll,
-    ## an alag() reads a state (.foceiStateLag())
-    stateLag = .stateLag,
-    ## why the model has no second-order and outer models (finite differences, a rate() reading a state), else NULL
-    fdWhy = .fdWhy,
     ## an estimated parameter reaches a delay() duration (#1300)
-    delayLag = .fd$delay
+    delayLag = length(.delayLag$eta) + length(.delayLag$theta) > 0L
     ## ,
     ## cache.file=cache.file
   )
@@ -6009,7 +5875,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 17: the ll() outer model integrates the third-order eta x eta x dir states once per unordered triple.
   ## Version 18: the ll() outer model carries the log-density arguments u instead of the expanded rx_f2_/rx_f3_ lines,
   ## in the symmetric layout; the minimal grid is left to FOCEI / FOCE.
-  ## Version 19: dropZeroSens defaults to fast (the pruned inner and outer models are the default).
+  ## Version 19: sensPrune defaults to fast (the pruned inner and outer models are the default).
   ## Version 20: the ll() outer model writes the log-density as a sum over the endpoints, with the endpoints'
   ## predictions as its arguments u, where every endpoint is a state times a state-free factor.
   ## Version 21: the full-grid outer model stores each second-order pair once (symmetric layout).
@@ -6025,11 +5891,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 35: the outer model and the exact ll() inner Hessian of a linCmt() model carry the estimated lag.
   ## Version 41: the dose terms beside the linCmt() eta carry; ar() from the residual's own line.
   ## Version 42: the default Laplace finite-difference Hessian and the linCmt() dose directions key the bundle.
-  ## Version 43: an adjoint model is kept only for checked dosing modifiers, and the bundle gained stateLag and fdWhy.
-  ## Version 45 (44: another open pull request): extended mu-referencing expands inside exponents, so more
-  ## thetas reuse an eta's sensitivity states.
-  ## Version 48 (46, 47: other open pull requests): dropZeroSens defaults to TRUE for every route.
-  .cacheFormat <- 48L
+  ## Version 43: the adjoint and one-sweep Hessian set-ups carry the blocks of their base states, and the
+  ## AGQ adjoint set-up carries the plain node model (nodeAdj) beside the one-pass blocks.
+  .cacheFormat <- 43L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -6070,14 +5934,12 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .optExpression,
     .predMinusDv,
     .eventSens,
-    # an alag() that reads a state is differenced only with such an rxode2 (.foceiRxSortsAgain())
-    if (.foceiRxSortsAgain()) "rxSortsAgain",
     .sensMethod,
     .rxMethod,
     .fast,
     if (isTRUE(rxode2::rxGetControl(.ui, "llHess2", FALSE))) "llHess2",
     "llikClosedForm3",
-    if (.foceiSensPrune(.ui)) "dropZeroSens",
+    if (.foceiSensPrune(.ui)) "sensPrune",
     # the forward outer model text is written shared, and every model's pi as M_PI (different compiled models)
     if (.foceiOuterShare(.ui)) "outerShare",
     # a fit that reads the analytic outer Hessian needs the full second-order grid, a
@@ -6100,15 +5962,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     },
     # the adjoint route builds another outer model, from the data facts
     if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
-      c(
-        "adjointGrad",
-        unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)),
-        .foceiAdjointDoseCaps(),
-        # (one compiled model for the inner solves and the gradient's recorded solve)
-        if (.foceiUnifyInnerOn(.ui, .eventSens)) "unifyInner",
-        # trust with the sweep Hessian derives no adjoint model (a custom optimizer with the same plan does)
-        if (.foceiAdjointSweepOnly(.ui)) "adjSweepOnly"
-      )
+      # (with what rxode2 or the option says the adjoint gets right at doses: the text declines read it)
+      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)), .foceiAdjointDoseCaps())
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
@@ -6716,34 +6571,6 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
   stop("could not build the omega inverse for: ", paste(.nm, collapse = ", "), call. = FALSE)
 }
 
-#' The bounds of mixture proportions on the scale they are estimated on
-#'
-#' A proportion is estimated as `mlogit(p)` but its `ini()` bounds are on the
-#' probability.  With two components that is `logit(p)`, so the bounds carry
-#' over.  With more, a box on the proportions is not a box on the estimated
-#' scale: bounds inside (0, 1) are not applied (`.preProcessBoundedTransform()`
-#' warns).
-#'
-#' @param ui rxode2 UI object
-#' @param name theta names
-#' @param lower,upper the `ini()` bounds of those thetas
-#' @param unused the method or optimizer does not apply them either
-#' @return list(lower, upper) on the estimation scale
-#' @noRd
-.foceiMixBounds <- function(ui, name, lower, upper, unused = FALSE) {
-  .mix <- ui$mixProbs
-  .w <- which(name %in% .mix)
-  .lo <- pmax(lower[.w], 0)
-  .up <- pmin(upper[.w], 1)
-  if (unused || length(.mix) > 1L) {
-    .lo[] <- 0
-    .up[] <- 1
-  }
-  lower[.w] <- stats::qlogis(.lo)
-  upper[.w] <- stats::qlogis(.up)
-  list(lower = lower, upper = upper)
-}
-
 #'  This sets up the initial omega/eta estimates and the boundaries for the whole system
 #'
 #' @param ui rxode2 UI object
@@ -6803,18 +6630,6 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
       numeric(1),
       USE.NAMES = FALSE
     )
-    # a theta reset and the covariance's boundary check read these bounds too
-    .control <- get0("control", envir = ui, inherits = FALSE)
-    .est <- get0("est", envir = env, inherits = FALSE)
-    .b <- .foceiMixBounds(
-      ui,
-      .iniDf$name[.w],
-      .lower,
-      .upper,
-      unused = .foUnbounded(.control) || any(c(.est, .control$est) %in% .mixBoundsUnusedEst)
-    )
-    .lower <- .b$lower
-    .upper <- .b$upper
     env$thetaIni <- ui$thetaIniMix
     env$mixIdx <- ui$thetaMixIndex
     env$thetaIni <- setNames(env$thetaIni, paste0("THETA[", seq_along(env$thetaIni), "]"))
@@ -7368,22 +7183,13 @@ attr(rxUiGet.foceiSkipCov, "rstudio") <- c(FALSE, TRUE)
   # `est=` value (est="emvi"/"fbvi" both set it); do not "modernize" it.
   # thetaSensLoad is foceiLikLoad(thetaSens=TRUE) (#939): an external caller
   # wants the same model without being an imp/advi estimation.
-  .wantThetaSens <- rxode2::rxGetControl(ui, "est", "") %in%
-    c("impmap", "imp", "qrpem", "its", "advi") ||
-    isTRUE(rxode2::rxGetControl(ui, "thetaSensLoad", FALSE))
-  # npag / npb take the columns from their inner model (combSens), unless it cannot have them
-  .npSens <- isTRUE(rxode2::rxGetControl(ui, "npRegressNewton", FALSE))
-  .fdTheta <- if (.wantThetaSens || .npSens) .impmapFdTheta(ui)
-  if (!is.null(.fdTheta)) {
-    .wantThetaSens <- .wantThetaSens || length(.fdTheta) > 0L
-    if (isTRUE(rxode2::rxGetControl(ui, "combSens", FALSE))) {
-      # the combined build is not made for such a model: the columns come from the separate one, also without a theta
-      # to difference (the dose's theta may be mu-referenced)
-      rxode2::rxAssignControlValue(ui, "combSens", FALSE)
-      .wantThetaSens <- TRUE
-    }
-  }
-  if (.wantThetaSens && !isTRUE(rxode2::rxGetControl(ui, "combSens", FALSE)) && is.null(env$model$thetaSens)) {
+  if (
+    (rxode2::rxGetControl(ui, "est", "") %in%
+      c("impmap", "imp", "qrpem", "its", "advi") ||
+      isTRUE(rxode2::rxGetControl(ui, "thetaSensLoad", FALSE))) &&
+      !isTRUE(rxode2::rxGetControl(ui, "combSens", FALSE)) &&
+      is.null(env$model$thetaSens)
+  ) {
     # (combSens (#958): the INNER model carries the theta columns, so the
     # separate theta-sensitivity model is neither built nor compiled)
     # eventSens follows the control (same source as the inner model): with
@@ -7416,9 +7222,6 @@ attr(rxUiGet.foceiSkipCov, "rstudio") <- c(FALSE, TRUE)
   env$xform <- .iterPrintXParFromUi(ui)
   .foceiSetupSkipCov(ui, env)
   env$control <- get("control", envir = ui)
-  if (length(.fdTheta) > 0L) {
-    env$control$impThetaSensFd <- .fdTheta
-  }
   if (length(env$control$scaleAdapt) == 1L && is.na(env$control$scaleAdapt)) {
     # automatic: rescaled restarts only when a theta is linear (#1320)
     env$control$scaleAdapt <- if (isTRUE(env$nLinearTheta > 0L)) 3L else 0L
@@ -7735,10 +7538,6 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (isTRUE(esLoaded)) {
     return(invisible(FALSE))
   }
-  # the adjoint model serving as the inner model has no shape to load: its own tangent states carry the dose jumps
-  if (.foceiInnerIsAdjoint(model)) {
-    return(invisible(FALSE))
-  }
   .eta <- model$eventEtaAll
   ## NULL: a bundle from before the field existed, so nothing is established --
   ## stay silent rather than warn about every model without dosing etas.  NA:
@@ -7761,77 +7560,6 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   warning("dosing-parameter (f/alag) event sensitivities not loaded", call. = FALSE)
   invisible(TRUE)
-}
-
-#' Does this rxode2 sort a subject's records again after a lag moved them (`.rxSortsAfterNaAlag`)?
-#'
-#' The record order is then restored with the saved states (`nmKeepRecordOrder` in `src/inner.cpp`).
-#' @return `TRUE` or `FALSE`
-#' @noRd
-.foceiRxSortsAgain <- function() {
-  exists(".rxSortsAfterNaAlag", envir = asNamespace("rxode2"), inherits = FALSE)
-}
-
-#' Take back what a fit with differenced etas cannot do, for an `alag()` that reads a state
-#'
-#' There is no analytic outer gradient (`fast`), and the conditional inner and determinant Hessians need
-#' analytic eta sensitivities.  The requests are changed in the `ui` control; the caller then fits again.
-#' @param ui rxode2 ui with the control
-#' @param why the reason said with each change
-#' @return `TRUE` when the control changed
-#' @noRd
-.foceiNoSensRestart <- function(ui, why) {
-  .old <- get("control", envir = ui)
-  .new <- .old
-  if (isTRUE(.new$fast)) {
-    .minfo(paste0(why, ": the analytic 'fast' gradient does not apply -- using fast = FALSE"))
-    .new <- .foceiDowngradeFast(.new)
-  }
-  .hess <- c(
-    if (identical(.new$innerHessian, "conditional")) "innerHessian",
-    # (detHessFd takes that curvature from differences where the second-order model cannot give it)
-    if (identical(.new$detHessian, "conditional") && !isTRUE(.new$detHessFd)) "detHessian"
-  )
-  for (.n in .hess) {
-    .minfo(paste0(why, ": the conditional Hessian does not apply -- using ", .n, ' = "focei"'))
-    .new[[.n]] <- "focei"
-  }
-  .changed <- names(.new)[!vapply(names(.new), function(.n) identical(.new[[.n]], .old[[.n]]), logical(1))]
-  for (.n in .changed) {
-    rxode2::rxAssignControlValue(ui, .n, .new[[.n]])
-  }
-  length(.changed) > 0L
-}
-
-#' Did rxode2 give up the jump sensitivities of this model because an `alag()` reads a state?
-#'
-#' The dose's time then moves with the state at the time the lag is read, which the jump does not have, so rxode2
-#' builds the model with `eventSens = "fd"` whatever was asked for.
-#' @param model a compiled sensitivity model, or the text of one that is asked for with `eventSens = "jump"`
-#' @return `TRUE` or `FALSE`
-#' @noRd
-.foceiStateLag <- function(model) {
-  if (
-    is.null(model) ||
-      (!is.character(model) && !identical(tryCatch(model$eventSens, error = function(e) NULL), "fd"))
-  ) {
-    return(FALSE)
-  }
-  .ns <- asNamespace("rxode2")
-  if (!exists(".rxEventSensStateLag", envir = .ns, inherits = FALSE)) {
-    return(FALSE)
-  }
-  .map <- get(".rxEventSensMap", .ns)(model)
-  if (length(.map$lagCmt) == 0L) {
-    return(FALSE)
-  }
-  # without the linCmt() carry's own lines and the reads of a derivative (another `which1` than -1, as the dose
-  # directions): symengine cannot load them beside the value, and no alag() uses them
-  .lines <- strsplit(rxode2::rxNorm(model), "\n", fixed = TRUE)[[1]]
-  .lines <- .lines[
-    !startsWith(.lines, "rx_lcCarry") & !grepl("linCmtB\\((?:[^,]*,){5} *(?!-1 *,)", .lines, perl = TRUE)
-  ]
-  isTRUE(as.logical(get(".rxEventSensStateLag", .ns)(paste(.lines, collapse = "\n"), .map)))
 }
 
 #' Background model compiles during a fit's setup (rxode2's `.rxCompileAsyncBegin()`)
@@ -7924,16 +7652,17 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .nlmixr2estLoadModels(.ret$model)
     .nlmixr2estSetModelBand(.ret$model, .ret$control$rxControl)
   }
-  ## (also under "fd": rxode2 then installs only the resets of replace / multiply / turn-off records)
-  if (!is.null(.esInner)) {
+  if (
+    identical(.eventSens, "jump") &&
+      !is.null(.esInner)
+  ) {
     .esLoaded <- tryCatch(
       rxode2::rxEventSensLoadModel(.esInner),
       error = function(e) FALSE
     )
     # a pure linCmt() model has no jump shape: linCmtB() gives its dose sensitivities
-    if (!isTRUE(.ret$model$stateLag) && (!.foceiUsesLinCmt(.ret$ui) || .uiIsMixedLinCmtOde(.ret$ui))) {
-      # (an inner model built under "fd" loads only the record resets, not the jumps)
-      .foceiEventSensWarn(isTRUE(.esLoaded) && !identical(.esInner$eventSens, "fd"), .ret$model, .eventSens)
+    if (!.foceiUsesLinCmt(.ret$ui) || .uiIsMixedLinCmtOde(.ret$ui)) {
+      .foceiEventSensWarn(.esLoaded, .ret$model, .eventSens)
     }
     if (isTRUE(.esLoaded)) {
       ## Tell the C++ core which model the event path is now bound to.  handle_evid
@@ -8426,7 +8155,6 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # internal and one-dimensional: never downgrades fast on a round trip
     .control$outerOptGradient <- NA
     .control$outerOptBounded <- TRUE
-    .control$outerOptHessian <- NA
   }
   .foceiAssertInnerLbfgsb3c(.control$innerOpt)
   .optimHess <- any(.ui$predDfFocei$distribution != "norm")
@@ -8850,7 +8578,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .foceiAdjointPrepare(ui, env$data)
   .foceiHessianSweepPrepare(ui, env$data)
   # data whose events need rxode2's full-grid event jumps stays unpruned
-  if (isTRUE(rxode2::rxGetControl(ui, "dropZeroSens", FALSE))) {
+  if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE))) {
     .foceiSensPruneDeclines(ui, env$data)
   }
   # linCmt() sensitivity carry (3b): the carry recurrence steps once per
@@ -8890,7 +8618,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     if (is.null(.pairs) || nrow(.pairs) == 0L) {
       return(invisible(NULL))
     }
-    .why <- .linCmtCarryDataWhy(.pairs, .foceiDoseData(ui, .rd))
+    .why <- .linCmtCarryDataWhy(.pairs, .rd)
     if (!is.null(.why)) {
       rxode2::rxAssignControlValue(ui, "linCmtSensCarry", "none")
       warning(.why, ": linCmt() carry gradient off for this fit", call. = FALSE)
@@ -8981,36 +8709,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .foceiSeed <- rxode2::rxGetControl(ui, "seed", 42L)
   # the model of an adjointGrad fit declined at build time: the fit starts again as the same call without the flag
   # (the fit of the forward model is not the plain fit: its control was defaulted by the flag)
-  .fdWhy <- .env$model$fdWhy
-  if (isTRUE(.env$model$stateLag) && !.foceiRxSortsAgain() && !restart) {
-    # under "jump" rxode2 has no sensitivity for the lag; under "fd" the differences move the record order
-    warning(
-      "the derivative of an alag() that reads a state is not available with this rxode2",
-      if (identical(rxode2::rxGetControl(ui, "eventSens", "jump"), "fd")) {
-        ": the differences of the etas on it may be wrong"
-      } else {
-        ", so the etas on it stay at 0"
-      },
-      call. = FALSE
+  if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(.env$model$outerMeta$adj)) {
+    .foceiAdjointSay(
+      if (is.null(.env$model$outerMeta$adjWhy)) "the adjoint model did not build" else .env$model$outerMeta$adjWhy,
+      ui
     )
-  }
-  if (
-    isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
-      is.null(.env$model$outerMeta[["adj"]]) &&
-      !isTRUE(.env$model$outerMeta$adjSweepServes)
-  ) {
-    .foceiAdjointSay(c(.fdWhy, .env$model$outerMeta$adjWhy, "the adjoint model did not build")[1L], ui)
     .foceiAdjointUndo(ui)
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
-  }
-  # (the changes of the request say why themselves)
-  if (!is.null(.fdWhy) && .foceiNoSensRestart(ui, .fdWhy)) {
-    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
-  } else if (!is.null(.fdWhy) && !restart) {
-    .minfo(.fdWhy)
-  }
-  if (isTRUE(.env$model$outerMeta$adjSweepServes)) {
-    .foceiAdjointSweepPolish(ui, .env)
   }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {
@@ -9157,8 +8862,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # (`.ret$control` of another method, e.g. nlm, is that method's control, not the one stored here)
     .ctl <- get("control", envir = .ret)
     if (isTRUE(.ctl$llHess2)) {
-      # set by .foceiHess2Prepare()
+      # set by .foceiHess2Prepare(), with the pruning it chose
       .ctl$llHess2 <- NULL
+      .ctl$sensPrune <- .ctl$sensPrune && !.foceiSensPruneFollows(.ctl)
     }
     assign("control", .ctl, envir = .ret)
     nmObjHandleControlObject(.ctl, .ret)
@@ -9342,23 +9048,6 @@ attr(nlmixr2Est.focei, "covPresent") <- TRUE
 attr(nlmixr2Est.focei, "unbounded") <- .foUnbounded
 attr(nlmixr2Est.focei, "iov") <- TRUE
 
-#' Does a fit hold the ETAs it was given?
-#'
-#' TRUE for `maxInnerIterations = 0`: the objective is evaluated at those ETAs,
-#' which are not its conditional modes.  The refits that only report a fit's
-#' modes say so with `covMaxInnerIterations` (`.setCovRefit()`,
-#' `.foceiObjGradRefit()`) and are not held.  Neither is FO (`fo = TRUE`),
-#' which takes no inner search by design.  The C++ gradient uses the same
-#' rule (`foceiEtasHeld`).
-#' @param control a `foceiControl()`
-#' @return logical
-#' @noRd
-.foceiEtasHeld <- function(control) {
-  !isTRUE(as.logical(control$fo)) &&
-    identical(as.integer(control$maxInnerIterations), 0L) &&
-    is.null(control$covMaxInnerIterations)
-}
-
 #' Warn that a fit's finite-difference covariance held its ETAs fixed
 #'
 #' With `maxInnerIterations = 0` a fit evaluates the ETAs it is given instead of
@@ -9374,7 +9063,8 @@ attr(nlmixr2Est.focei, "iov") <- TRUE
 #' @noRd
 .foceiWarnConditionalCov <- function(env, control) {
   if (
-    !.foceiEtasHeld(control) ||
+    !identical(as.integer(control$maxInnerIterations), 0L) ||
+      !is.null(control$covMaxInnerIterations) ||
       is.null(env$etaObf) ||
       !is.matrix(env$cov) ||
       !nzchar(.covFdType(env$covMethod))

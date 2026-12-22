@@ -73,6 +73,19 @@ nmTest({
     )
     .chk <- .msg[grepl("reversal check ran on", .msg)]
     expect_length(.chk, 1L)
-    expect_match(.chk, "ran on 8 subject gradients: 8 verified, 0 re-solved", fixed = TRUE)
+    # The statistic is a reversal-versus-forward gap of the same solver, of the order of the solver tolerance: the
+    # threshold is max(0.3 rtol, 1e-7) = 3e-7 and the correct seeds give 4e-9 .. 1e-7 here, so a subject can land above
+    # it by rounding on another platform (CI: one of 8).  That subject is re-solved 10x tighter and verified, which is
+    # the check working.  The wrong seeds gave 55 .. 99 (eight orders above), so no subject was verified at once and
+    # every one was re-solved and then declined: that is what this test must tell apart.
+    expect_match(.chk, "ran on 8 subject gradients: ", fixed = TRUE)
+    .num <- function(pat) as.integer(regmatches(.chk, regexpr(pat, .chk, perl = TRUE)))
+    .ver <- .num("[0-9]+(?= verified)")
+    .ret <- .num("[0-9]+(?= re-solved)")
+    # by design: no subject falls back to the finite difference, and each of the 8 ends verified, at once or after
+    # one 10x tighter re-solve (the re-solved count is reported, not asserted)
+    expect_match(.chk, ", 0 by the per-subject finite difference", fixed = TRUE)
+    expect_lte(.ver, 8L)
+    expect_gte(.ver + .ret, 8L)
   })
 })
