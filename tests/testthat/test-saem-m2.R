@@ -130,6 +130,18 @@ test_that("a combined2() endpoint refines thetas without an eta with its own SD 
   expect_lt(abs(fixef(.f)[["tka"]] - 0.475), 0.015)
 })
 
+test_that("a transformed propF() endpoint refines thetas without an eta with its own SD (#2406)", {
+  skip_on_cran()
+  .d <- .m2Data(add = 0.1, prop = 0.3, m2 = FALSE)
+  .d <- .d[.d$DV > 0.2, ]
+  .f <- .m2Fit(
+    .m2Mod("add(add.sd) + propF(prop.sd, cp) + boxCox(lam)", "add.sd <- 0.1; prop.sd <- 0.2; lam <- fix(0.5)"),
+    .d
+  )
+  # scored on the transformed prediction, tv ended at 3.193
+  expect_lt(abs(fixef(.f)[["tv"]] - 3.242), 0.025)
+})
+
 test_that("a pow() endpoint refines thetas without an eta with its own SD (#2406)", {
   skip_on_cran()
   .f <- .m2Fit(.m2Mod("pow(prop.sd, pw)", "prop.sd <- 0.4; pw <- fix(0.5)"), .m2Data(prop = 0.4, m2 = FALSE))
