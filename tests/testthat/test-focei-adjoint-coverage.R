@@ -386,7 +386,8 @@ nmTest({
     .mv <- rxode2::rxModelVars(.am$augMod)
     # the engine forms covers and explicit terms from the output seeds: no covector or Jacobian lhs
     expect_length(grep("^rx_cv[yp]_", .mv$lhs), 0L)
-    expect_lte(length(grep("^rx__adj", .mv$lhs)), 1L)
+    # (rx__adjTan__ = 0 is rxode2's mark of a model with tangent states, not a table)
+    expect_lte(length(grep("^rx__adj(?!Tan(Plain)?__$)", .mv$lhs, perl = TRUE)), 1L)
     expect_length(.mv$state, 2L * (2L + 1L))
     expect_lt(length(.mv$lhs), 25L)
   })
