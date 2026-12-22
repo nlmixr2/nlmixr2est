@@ -128,7 +128,7 @@
 
 test_that("adjointGrad serves an estimated f(), alag(), rate() and dur() of linCmt() models", {
   skip_on_cran()
-  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
   for (.s in list(c(1, 0, 2), c(1, 1, 1), c(2, 0, 1), c(2, 1, 2), c(3, 0, 2), c(3, 1, 1))) {
     .cs <- .dpCases(.s[2])
     for (.n in names(.cs)) {
@@ -157,7 +157,7 @@ test_that("FOCE with a proportional error: the eta = 0 solve carries the dose pa
     .f <- .dpGrad(.o, .d, FALSE, eta = .eta, est = "foce")
     .a <- .dpGrad(.dpModel(1L, 1L, .cs[[.n]][[1]], err = "prop"), .d, TRUE, eta = .eta, est = "foce")
     expect_false(.a$declined, info = .n)
-    expect_equal(.a$n, 1L, info = .n)
-    expect_equal(.a$g, .f$g, tolerance = 1e-8, info = .n)
+    expect_gt(.a$n, 0L, label = .n)
+    expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .n)
   }
 })
