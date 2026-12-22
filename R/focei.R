@@ -6044,7 +6044,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 49: ll() inner, 2nd-order and outer models carry the rx_llflat_<dir>_ guards (#2228).
   ## Version 50: so does the inner model of a lag() or tte() model (#2256).
   ## Version 51: the derivatives of an ll() model mask their protected operands (#2253).
-  .cacheFormat <- 51L
+  ## Version 52: so do the theta sensitivities of the impmap/advi model (#2253, part 2).
+  .cacheFormat <- 52L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
