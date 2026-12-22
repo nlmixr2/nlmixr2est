@@ -4415,11 +4415,13 @@ static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
   // read the rxHess2 buffer as the inner solve) -- mirrors impThetaSensCollect.
   fInd->setup = 0;
   // hess2 carries its own dose-event sensitivities: solving it under the inner
-  // model's installed shape drops its second-order jumps.  nmForceSerial keeps
-  // this outside any parallel region, where the shape can be swapped in.
+  // model's installed shape drops its second-order jumps.  A serial caller swaps
+  // the shape in; in a subject loop only this thread changes its shape.
   std::unique_ptr<OdeSwapEsBatch> _h2Es;
-  if (odeSwapHasEs(odeSlotHess2) && !omp_in_parallel()) {
-    _h2Es.reset(new OdeSwapEsBatch(odeSlotHess2));
+  std::unique_ptr<OdeSwapEsThread> _h2EsThread;
+  if (odeSwapHasEs(odeSlotHess2)) {
+    if (omp_in_parallel()) _h2EsThread.reset(new OdeSwapEsThread());
+    else _h2Es.reset(new OdeSwapEsBatch(odeSlotHess2));
   }
   OdeSwapScope _h2Guard(odeSlotHess2, ind, op);
   for (int j = 0; j < ne; ++j) setIndParPtr(ind, op_focei.etaTrans[j], eta[j]);
@@ -18940,10 +18942,10 @@ Environment foceiFitCpp_(Environment e){
   // around foceiSetup_ used to prevent.
   odeSwapClearAll();
   // set per fit once hess2 is registered; never outlives the fit
-  nmForceSerial = false;
-  struct NmForceSerialReset {
-    ~NmForceSerialReset() { nmForceSerial = false; }
-  } _nmForceSerialReset;
+  nmHess2Es = false;
+  struct NmHess2EsReset {
+    ~NmHess2EsReset() { nmHess2Es = false; }
+  } _nmHess2EsReset;
   // Same reason: globalCensFlag accumulates which censoring methods a fit used
   // and is only cleared once foceiFinalizeTables() has READ it, so a fit that
   // never reaches there leaves it set and the NEXT fit reports the previous
@@ -19181,8 +19183,8 @@ Environment foceiFitCpp_(Environment e){
               (hasRxCens(getRxSolve_()) || hasRxLimit(getRxSolve_()))) {
             op_focei.predHess2Offset = -1;
           }
-          // inner-loop hess2 solves swap in their own event-sensitivity shape
-          nmForceSerial = odeSwapHasEs(odeSlotHess2) &&
+          // inner-loop hess2 solves run under their own event-sensitivity shape
+          nmHess2Es = odeSwapHasEs(odeSlotHess2) &&
             (op_focei.predHess2Offset >= 0 || op_focei.conditionalHess2Offset >= 0);
           // pin the 1st-order inner Newton solves to innerNeq (pool sized for rxHess2)
           if ((op_focei.predHess2Offset >= 0 || op_focei.conditionalHess2Offset >= 0) && op_focei.innerNeq > 0) {
@@ -19716,7 +19718,7 @@ RObject vaeInnerSetup_(Environment e) {
   // Same reason as foceiFitCpp_: the registry outlives a fit, so clear it before
   // declaring this fit's peers.
   odeSwapClearAll();
-  nmForceSerial = false;
+  nmHess2Es = false;
   op_focei.innerNeq = 0;
   op_focei.canDoFD = false;
   op_focei.nEstOmega = e.exists("nEstOmega") ? as<int>(e["nEstOmega"]) : 0;
