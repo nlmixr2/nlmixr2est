@@ -32,11 +32,16 @@ nmTest({
       .plan[[length(.plan) + 1L]] <<- .p
       .p
     })
+    .err <- NA_character_
     .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       if (is.null(.h)) {
         fn(par)
         gr(par)
-        .h <<- control$hessian(par)
+        # (an engine refusal stops the probe's own call; a fit falls back to main's Hessian after it)
+        .h <<- tryCatch(control$hessian(par), error = function(e) {
+          .err <<- conditionMessage(e)
+          NULL
+        })
       }
       list(x = par, convergence = 0L, message = "probe")
     }
@@ -80,7 +85,8 @@ nmTest({
       h = .h,
       refused = any(grepl("outer Hessian sweep:", .msg, fixed = TRUE)),
       msg = .msg,
-      ran = any(vapply(.plan, function(.p) isTRUE(.p$ask) && is.null(.p$why), logical(1)))
+      ran = any(vapply(.plan, function(.p) isTRUE(.p$ask) && is.null(.p$why), logical(1))),
+      err = .err
     )
   }
   .both <- function(data, tol = 1e-11, mod = one, ...) {
@@ -251,9 +257,16 @@ nmTest({
     }
     .t <- .theo()
     .t$RATE <- ifelse(.t$EVID == 1, -2, 0)
-    expect_lt(.both(.t, mod = oneM, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
+    expect_lt(.both(.t, mod = oneM, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-10)
+    expect_lt(.both(.t, mod = oneM, meth = "agq", ctl = agqControl, nAGQ = 2L), 1e-10)
     # the same model with bolus doses: a lag time and a bioavailability that read an eta
-    expect_lt(.both(.theo(), mod = oneM, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
+    expect_lt(.both(.theo(), mod = oneM, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-10)
+    # a modeled rate (RATE = -1) under AGQ (#1834)
+    oneR <- oneM |> model(rate(depot) <- exp(tdur + 0.5 * eta.d)) |> model(-dur(depot))
+    .t1 <- .theo()
+    .t1$RATE <- ifelse(.t1$EVID == 1, -1, 0)
+    expect_lt(.both(.t1, mod = oneR, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-10)
+    expect_lt(.both(.t1, mod = oneR, meth = "agq", ctl = agqControl, nAGQ = 2L), 1e-10)
     # FOCE has no such limit (main's Hessian is matched)
     expect_lt(.both(.t, mod = oneM, meth = "foce", ctl = foceControl), 1e-7)
     # a modeled bioavailability with infusion doses under AGQ
@@ -289,8 +302,8 @@ nmTest({
     .r$RATE <- .r$AMT / 3
     .i <- rbind(.i, .r)
     .i <- .i[order(.i$ID, .i$TIME, -.i$EVID), ]
-    expect_lt(.both(.i, mod = oneF, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
-    expect_lt(.both(.i, mod = oneF, meth = "agq", ctl = agqControl, nAGQ = 2L), 1e-9)
+    expect_lt(.both(.i, mod = oneF, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-10)
+    expect_lt(.both(.i, mod = oneF, meth = "agq", ctl = agqControl, nAGQ = 2L), 1e-10)
   })
 
   test_that("AGQ with a single eta: the sweep Hessian equals main's, also with a modeled lag time", {
@@ -484,6 +497,71 @@ nmTest({
     expect_false(.foceiHessianSweepLagReadsDir(mk("alag(depot) <- 0.5 * WT")))
   })
 
+  test_that("the multiplied compartments decide whether the sweep reverses a multiply record", {
+    .rev <- c(
+      "d/dt(depot)=-exp(ETA_1_+THETA_1_)*depot",
+      "f(depot)=exp(0.2*ETA_2_)",
+      "alag(center)=exp(THETA_5_)",
+      "dur(center)=exp(ETA_1_)"
+    )
+    .dirs <- c("ETA_1_", "ETA_2_", "THETA_2_")
+    expect_true(.foceiHessianSweepMultOk(.rev, .dirs, "center"))
+    expect_false(.foceiHessianSweepMultOk(.rev, .dirs, "depot"))
+    expect_false(.foceiHessianSweepMultOk(.rev, .dirs, "center,depot"))
+    expect_false(.foceiHessianSweepMultOk(.rev, .dirs, NA_character_))
+    # a lag time that reads a direction (THETA_5_ is one here)
+    expect_false(.foceiHessianSweepMultOk(.rev, c(.dirs, "THETA_5_"), "center"))
+    .u <- rxode2::rxode2(one)
+    expect_equal(.foceiMultCmt(.u, c(2, 1, 2)), "center,depot")
+    expect_equal(.foceiMultCmt(.u, c("center", " center")), "center")
+    expect_true(is.na(.foceiMultCmt(.u, 3)))
+    expect_true(is.na(.foceiMultCmt(.u, NULL)))
+  })
+  test_that("a multiply record on a compartment whose F and lag read no direction: the sweep Hessian equals main's", {
+    .skip()
+    oneF <- function(dose = quote(f(depot) <- exp(0.2 * eta.cl))) {
+      .f <- function() {
+        ini({
+          tka <- 0.45
+          tcl <- 1
+          tv <- 3.45
+          add.sd <- 0.7
+          eta.ka ~ 0.6
+          eta.cl ~ 0.3
+        })
+        model({
+          ka <- exp(tka + eta.ka)
+          cl <- exp(tcl + eta.cl)
+          v <- exp(tv)
+          d/dt(depot) <- -ka * depot
+          d/dt(center) <- ka * depot - cl / v * center
+          DOSE
+          cp <- center / v
+          cp ~ add(add.sd)
+        })
+      }
+      body(.f) <- do.call(substitute, list(body(.f), list(DOSE = dose)))
+      .f
+    }
+    .refused <- function(mod, cmt) {
+      .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .rec(.theo(), 5.3, 6, 0.7, cmt), 1e-11, mod)
+      .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), .rec(.theo(), 5.3, 6, 0.7, cmt), 1e-11, mod)
+      # refused when the model is built, so the fit keeps main's Hessian (the engine is never asked)
+      expect_true(.s$refused)
+      expect_true(is.na(.s$err))
+      expect_equal(.s$h, .m$h, tolerance = 1e-10)
+    }
+    # F reads an eta on the depot, the multiply hits the central compartment
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 2), mod = oneF()), 1e-7)
+    # the multiply hits the depot, whose F reads the eta
+    .refused(oneF(), 1)
+    # the depot's lag time reads an eta: a multiply on the central compartment is reversed, on the depot it is not
+    .lag <- oneF(quote(alag(depot) <- exp(0.1 * eta.cl)))
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 2), mod = .lag), 1e-7)
+    .refused(.lag, 1)
+    # F reads a theta only
+    .refused(oneF(quote(f(depot) <- exp(0.1 * tv))), 1)
+  })
   test_that("records the sweep does not cover keep main's Hessian with the message", {
     .skip()
     # ss = 2 is a fact of its own: not with a dosing modifier that reads a direction
