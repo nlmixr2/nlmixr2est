@@ -340,6 +340,8 @@ nmTest({
 
   test_that("covGrad serves an estimated boxCox()/yeoJohnson() lambda", {
     theo <- .covGradModels()$theo
+    # a prediction of 0 (time 0) sits on boxCox()'s floor, where the exact gradient declines
+    theo$data <- theo$data[theo$data$EVID != 0 | theo$data$TIME > 0, ]
     for (.tr in c("boxCox", "yeoJohnson")) {
       .m <- theo
       .m$model <- rxode2::rxode2(theo$model) |>
