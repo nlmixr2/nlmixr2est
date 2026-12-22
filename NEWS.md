@@ -208,6 +208,14 @@
 
 ## Bug fixes
 
+- `linCmt()` models with an estimated `rate()` or `dur()` gave wrong etas, objectives and estimates with the
+  FOCEi family (the default `eventSens = "jump"`): the prediction's sensitivity to that eta was 0.  So did an
+  estimated `f()` with infusions, and an estimated `alag()` with steady-state infusions stopped with "Could not
+  fit data"; with a time-varying covariate, `f()` and `alag()` were also wrong with steady-state doses,
+  given in an `SS` column or as classic event ids (110).  In the `nlm` family the gradient of a theta that enters only such
+  a dose was 0 (#1334).  These models are now solved as ODEs (`rxode2::linToOde()`), with a warning.
+  `est = "saem"` was right and keeps `linCmt()`.
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong

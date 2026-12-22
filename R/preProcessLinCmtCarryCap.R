@@ -144,6 +144,27 @@
   .ret
 }
 
+#' A `linCmt()` model as ODEs, with the fit's data renumbered to it
+#' @param ui rxode2 ui
+#' @param data the fit's data, or NULL
+#' @return list with the translated ui and data, or `NULL` when a ui of the
+#'   fit cannot be translated
+#' @noRd
+#' @author Matthew L. Fidler
+.linCmtAsOde <- function(ui, data) {
+  .ui <- try(rxode2::linToOde(ui), silent = TRUE)
+  .restore <- .linCmtCarryOdeRestoreUis()
+  if (inherits(.ui, "try-error") || is.null(.restore)) {
+    return(NULL)
+  }
+  list2env(.restore, envir = nlmixr2global$nlmixr2EstEnv)
+  if (is.data.frame(data)) {
+    list(ui = .ui, data = .linCmtCarryRemapCmt(data, ui, .ui))
+  } else {
+    list(ui = .ui)
+  }
+}
+
 #' Solve a `linCmt()` model past the carry cap as ODEs
 #'
 #' The eta-gradient carry has `.rxFoceiLinCmtCarryMaxPairs()` columns.  The
@@ -180,21 +201,15 @@
   if (.need <= .cap) {
     return(NULL)
   }
-  .ui <- try(rxode2::linToOde(ui), silent = TRUE)
-  .restore <- .linCmtCarryOdeRestoreUis()
-  if (inherits(.ui, "try-error") || is.null(.restore)) {
+  .ret <- .linCmtAsOde(ui, data)
+  if (is.null(.ret)) {
     return(NULL)
   }
-  list2env(.restore, envir = nlmixr2global$nlmixr2EstEnv)
   warning(
     sprintf("linCmt() solved as ODEs: etas need %d of %d carry columns", .need, .cap),
     call. = FALSE
   )
-  if (is.data.frame(data)) {
-    list(ui = .ui, data = .linCmtCarryRemapCmt(data, ui, .ui))
-  } else {
-    list(ui = .ui)
-  }
+  .ret
 }
 
 preProcessHooksAdd(".uiApplyOdeLinCmtCarryCap", .uiApplyOdeLinCmtCarryCap)
