@@ -127,6 +127,29 @@ nmTest({
       "no SE for add.sd"
     )
     expect_no_warning(.saemFimUnresolvedWarn(NULL, .cov, "sa"))
+    # a correlated Omega takes linFim's variance block whatever the draws did
+    expect_no_warning(.saemFimUnresolvedWarn("om.eta.cl", .cov, "sa", .diag = FALSE))
+  })
+
+  test_that("pooled occasion variances are judged by their tied SE (#2360)", {
+    .grp <- list(iov.cl = c("rx.iov.cl.1", "rx.iov.cl.2"))
+    .nm <- c("tcl", "om.rx.iov.cl.1", "om.rx.iov.cl.2")
+    .tie <- .saemFimTie(3L, 1:3, .nm, .grp)
+    expect_equal(.tie, c(1L, 2L, 2L))
+    expect_equal(.saemFimTie(3L, 1:3, .nm, NULL), 1:3)
+    # errors that cancel between the copies leave the pooled variance resolved
+    .h <- diag(c(4, 2, 2))
+    .b <- vapply(c(-1, 1, -1, 1), function(.x) .h + diag(c(0, .x, -.x)), .h)
+    expect_true(all(.saemFimRelMcse(solve(.h), .b, 1:3)[2:3] > 0.1))
+    expect_equal(.saemFimRelMcse(solve(.h), .b, 1:3, .tie), c(0, 0, 0))
+    # and the copies stand or fall together
+    .b <- vapply(c(-1, 1, -1, 1), function(.x) .h + diag(c(0, 2 * .x, 0)), .h)
+    .r <- .saemFimRelMcse(solve(.h), .b, 1:3, .tie)
+    expect_gt(.r[2], 0.1)
+    expect_equal(.r[2], .r[3])
+    .cov <- diag(2)
+    dimnames(.cov) <- list(.nm[1:2], .nm[1:2])
+    expect_warning(.saemFimUnresolvedWarn(.nm[2:3], .cov[1, 1, drop = FALSE], "sa", TRUE, .grp), "no SE for om.iov.cl$")
   })
 
   test_that("the Ha covariance warns when the draws do not resolve it (#2360)", {
