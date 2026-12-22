@@ -779,21 +779,11 @@ test_that("saem carries a prior on an occasion variance through the IOV rewrite 
     which(.h == ".nlmixr0preProcessAssertNoPriors") < min(which(.h %in% c(".uiApplyIov", ".uiApplyIovTwoLevel")))
   )
   .ui <- rxode2::rxUiDecompress(.pr())
-  # saem reads the prior off the original ui (.likPenaltyPriorUi())
-  expect_null(.nlmixr0preProcessAssertNoPriors(.ui, "saem", .twoLevelData(), saemControl()))
-  # except under the collapsed rewrite, which splits the mu thetas per occasion
-  expect_error(
-    .nlmixr0preProcessAssertNoPriors(.ui, "saem", .twoLevelData(), saemControl(iovMethod = "collapsed")),
-    "collapsed"
-  )
-  expect_null(
-    .nlmixr0preProcessAssertNoPriors(
-      .ui,
-      "saem",
-      .twoLevelData(),
-      saemControl(iovMethod = "collapsed", priorMethod = "none")
-    )
-  )
+  # saem reads the prior off the original ui (.likPenaltyPriorUi()), under
+  # every iovMethod (#1996)
+  for (.m in c("twoLevel", "collapsed", "theta")) {
+    expect_null(.nlmixr0preProcessAssertNoPriors(.ui, "saem", .twoLevelData(), saemControl(iovMethod = .m)))
+  }
   # a method that takes theta priors may keep the rewrite's magnitude theta
   expect_null(.nlmixr0preProcessAssertNoPriors(.ui, "focei", .twoLevelData(), foceiControl()))
   # simulating a model is not estimating it
