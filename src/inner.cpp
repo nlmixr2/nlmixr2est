@@ -2946,6 +2946,13 @@ static inline bool nnOuterUsable() {
   return true;
 }
 
+// the covariance step's line for a step run after the fit: silent under suppressMessages(),
+// as the in-fit one is
+extern "C" SEXP _nlmixr2est_covProgressTitle(void) {
+  RSprintf(_("calculating covariance matrix\n"));
+  return R_NilValue;
+}
+
 // a finished covariance bar, for a covariance computed after the fit (rxProgress() does not
 // reset par_progress()'s 100 % latch, nmProgressStart() does)
 extern "C" SEXP _nlmixr2est_covProgressDone(void) {
