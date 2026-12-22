@@ -181,6 +181,8 @@
 
 ## Bug fixes
 
+- `est = "saem"` now defines a `lag()`/`lag0()`/`diff()`ged calculated variable in its model even
+  without a `tte()` endpoint, instead of failing with "required for solving" (#2296).
 - A FOCEi/Laplace model whose lagged variable is reassigned through its own
   `diff()` (`v <- v + diff(v)`) now builds a solvable inner model: rxode2's
   `rx_diffv<i>_` snapshot is defined, and its sensitivity carries the `diff()`

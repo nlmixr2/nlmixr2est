@@ -628,7 +628,7 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
   # The Newton variant puts its state sensitivities inside the matExp() block.
   .matExpNative <- isTRUE(.rxKeepMatExpNative(.s))
   .isMatExp <- .matExpNative || isTRUE(.rxInjectMatExpDdt(.s))
-  .lagDefs <- if (.nlmixr2estUiHasTte(x[[1]])) .foceiLagDefs(.s) else character(0)
+  .lagDefs <- .foceiLagDefs(.s)
   .sensLines <- character(0)
   if (.newton) {
     if (length(.lagDefs) > 0L) {
@@ -668,7 +668,7 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
     }
     .preLhs <- sub("^([^=]+)=", "\\1~", .rxDropMatExpNativeLhs(.lhs, .s))
   }
-  # a tte() endpoint's lag0()-carried variables need their definitions, which
+  # a lag()ged calculated variable needs its definition, which
   # the symengine prune drops (as for nlm, see .foceiLagDefs()); .lagDefs is
   # computed above.  They precede the ODEs, which may read an rxode2
   # `rx_diffv<i>_` snapshot (#2284).
@@ -917,11 +917,11 @@ rxUiGet.saemModelPred <- function(x, ...) {
     .ddt <- ""
   }
 
-  # a tte() endpoint's lag0()-carried variables are defined before the ODEs,
-  # which may read an rxode2 `rx_diffv<i>_` snapshot (#2284)
+  # lag()ged calculated variables are defined before the ODEs, which may read an
+  # rxode2 `rx_diffv<i>_` snapshot (#2284)
   .lhs <- .s$..lhs
   .lagDefs <- character(0)
-  if (.nlmixr2estUiHasTte(x[[1]]) && length(.lhs) > 0L) {
+  if (length(.lhs) > 0L) {
     .lagDefs <- .foceiLagDefs(.s)
     .lhs <- .lhs[!(.lhs %in% .lagDefs)]
   }
