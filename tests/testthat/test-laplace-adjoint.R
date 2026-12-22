@@ -303,11 +303,11 @@ nmTest({
   })
 
   test_that("a lag time without a random effect is covered", {
-    # rxode2 before PR 2671 prunes the first-order rows of a theta that only moves the dose (here tlag): its
+    # rxode2 before #2708 prunes the first-order rows of a theta that only moves the dose (here tlag): its
     # forward gradient entry is wrong in rxode2, so the adjoint gradient cannot be compared with it
     skip_if_not(
-      any(grepl(".rxSensEventParams(", deparse(rxode2::.rxSens), fixed = TRUE)),
-      "the installed rxode2 prunes the first-order rows of a theta that only moves a dose (rxode2 PR 2671)"
+      exists(".rxSensHasEvents", envir = asNamespace("rxode2"), inherits = FALSE),
+      "the installed rxode2 prunes the first-order rows of a theta that only moves a dose (rxode2 before #2708)"
     )
     .skipAdj()
     .lagMod <- function() {
