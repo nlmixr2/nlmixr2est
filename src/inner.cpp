@@ -11621,6 +11621,17 @@ static void foceiEbeCheckSetup(List &foceiO) {
     static_cast<int>(as<bool>(foceiO["ebeRestart"])) : 0;
 }
 
+// An eta without sensitivities is differenced on the pred model, which then
+// has to be solvable in the pool (rxode2's rxPeerSolvable(), #1936)
+static void foceiRequireFdPred() {
+  if (!odeSwapLoaded(odeSlotPred) || odeSwapPeerOk(odeSlotPred)) return;
+  for (int j = 0; j < op_focei.neta; ++j) {
+    if (op_focei.etaFD[j]) {
+      stop(_("an eta needs finite differences, but the pred model cannot share the pool"));
+    }
+  }
+}
+
 NumericVector foceiSetup_(const RObject &obj,
                           const RObject &data,
                           NumericVector theta,
@@ -18304,8 +18315,11 @@ void impThetaSensCollect(int id, const arma::mat& S, impThetaSensData& out,
     } else {
       // sensitivity ODE unsolvable: central FD on the pred model.  Flag it as an
       // optimization problem (same warning as the inner FD fallback).
-      op_focei.didPredSolve.store(true, std::memory_order_relaxed);
-      bool fdOk = impThetaSensFD(id, curTheta, fvec, Vvec, dfmat, dVmat);
+      bool fdOk = false;
+      if (op_focei.canDoFD) {
+        op_focei.didPredSolve.store(true, std::memory_order_relaxed);
+        fdOk = impThetaSensFD(id, curTheta, fvec, Vvec, dfmat, dVmat);
+      }
       // restore this sample's eta (impThetaSensFD only touched thetas)
       for (int j = 0; j < (int)op_focei.neta; ++j) {
         setIndParPtr(ind, op_focei.etaTrans[j], S(k, j));
@@ -18771,7 +18785,8 @@ Environment foceiFitCpp_(Environment e){
           noLhs = model["predNoLhs"];
         }
         if (odeSwapRegister(odeSlotPred, "pred", noLhs, &rxPred)) {
-          op_focei.canDoFD = true;
+          // the finite-difference fallback solves pred as a peer of the pool
+          op_focei.canDoFD = odeSwapPeerOk(odeSlotPred);
           // Locate rx_pred_ in the predNoLhs lhs (AR(1) lag defs may precede it).
           int _ip = odeSwapLhsIndex(odeSlotPred, "rx_pred_");
           op_focei.predNoLhsOffset = (_ip < 0) ? 0 : _ip;
@@ -18820,7 +18835,8 @@ Environment foceiFitCpp_(Environment e){
       } else if ((op_focei.isImpmap || op_focei.isAdvi || op_focei.thetaSensLoad) &&
       model.containsElementNamed("thetaSens")) {
         RObject ts = model["thetaSens"];
-        if (odeSwapRegister(odeSlotThetaSens, "thetaSens", ts, &rxThetaSens)) {
+        if (odeSwapRegister(odeSlotThetaSens, "thetaSens", ts, &rxThetaSens) &&
+            odeSwapPeerOk(odeSlotThetaSens)) {
           op_focei.thetaSensNeq = odeSwapNeq(odeSlotThetaSens);
           // The model outputs rx__sens_rx_pred__BY_THETA_j___ (d(f)/d(theta)) and
           // rx__sens_rx_r__BY_THETA_j___ (d(V)/d(theta)) for each estimated non-mu
@@ -18867,7 +18883,8 @@ Environment foceiFitCpp_(Environment e){
       op_focei.hess2Nlhs = 0;
       if (model.containsElementNamed("innerHess2")) {
         RObject h2 = model["innerHess2"];
-        if (odeSwapRegister(odeSlotHess2, "hess2", h2, &rxHess2)) {
+        if (odeSwapRegister(odeSlotHess2, "hess2", h2, &rxHess2) &&
+            odeSwapPeerOk(odeSlotHess2)) {
           op_focei.hess2Neq = odeSwapNeq(odeSlotHess2);
           op_focei.hess2Nlhs = odeSwapNlhs(odeSlotHess2);
           op_focei.predHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__");
@@ -18902,6 +18919,7 @@ Environment foceiFitCpp_(Environment e){
       if (model.containsElementNamed("eventEta")) {
         IntegerVector eventEta = model["eventEta"];
         std::copy(eventEta.begin(), eventEta.end(),&op_focei.etaFD[0]);
+        foceiRequireFdPred();
       }
       detHessFdSetup();
       if (conditionalNeedsHess2()) {
@@ -19474,7 +19492,7 @@ RObject vaeInnerSetup_(Environment e) {
   if (model.containsElementNamed("predNoLhs")) {
     RObject noLhs = model.containsElementNamed("predNoLhsLlik") ? model["predNoLhsLlik"] : model["predNoLhs"];
     if (odeSwapRegister(odeSlotPred, "pred", noLhs, &rxPred)) {
-      op_focei.canDoFD = true;
+      op_focei.canDoFD = odeSwapPeerOk(odeSlotPred);
       int _ip = odeSwapLhsIndex(odeSlotPred, "rx_pred_");
       op_focei.predNoLhsOffset = (_ip < 0) ? 0 : _ip;
     }
@@ -19482,6 +19500,7 @@ RObject vaeInnerSetup_(Environment e) {
   if (model.containsElementNamed("eventEta")) {
     IntegerVector eventEta = model["eventEta"];
     std::copy(eventEta.begin(), eventEta.end(), &op_focei.etaFD[0]);
+    foceiRequireFdPred();
   }
   // est="advi": wire the theta-sensitivity model offsets (rx_pred_, rx_r_, and
   // the first d(f)/d(theta) / d(V)/d(theta) columns) so impThetaScore can supply
@@ -19519,7 +19538,8 @@ RObject vaeInnerSetup_(Environment e) {
   } else if ((op_focei.isImpmap || op_focei.isAdvi || op_focei.thetaSensLoad) &&
       model.containsElementNamed("thetaSens")) {
     RObject ts = model["thetaSens"];
-    if (odeSwapRegister(odeSlotThetaSens, "thetaSens", ts, &rxThetaSens)) {
+    if (odeSwapRegister(odeSlotThetaSens, "thetaSens", ts, &rxThetaSens) &&
+        odeSwapPeerOk(odeSlotThetaSens)) {
       op_focei.thetaSensNeq = odeSwapNeq(odeSlotThetaSens);
       op_focei.thetaSensNlhs = odeSwapNlhs(odeSlotThetaSens);
       op_focei.thetaSensPredOffset = -1;
