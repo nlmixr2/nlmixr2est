@@ -100,7 +100,7 @@ nmTest({
     off <- .fit(TRUE, FALSE)
     expect_gt(on$saem$omegaNonCenteredN, 0)
     expect_equal(diag(on$omega), diag(good$omega), tolerance = 0.15)
-    expect_lte(.settled(on), .settled(off))
+    expect_lt(.settled(on), 0.75 * .settled(off))
   })
 
   test_that("IOV and mixture fits run unchanged and note the steps are off (#1792)", {
@@ -175,6 +175,29 @@ nmTest({
     for (m in c("twoLevel", "collapsed", "theta")) {
       .check(iov, d, "IOV", m)
     }
+    # neither shape has pooled occasion columns
+    d$occ <- 1
+    .check(iov, d, "IOV")
+    d$occ <- ifelse(d$TIME < 144, 1, 2)
+    iov2 <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.f ~ 0.05
+        iov.cl ~ 0.1 | occ
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl + iov.cl) * exp(eta.f)
+        v <- exp(tv)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .check(iov2, d, "IOV", "collapsed")
     .check(mixMod, theo_sd, "mix()")
   })
 
@@ -184,6 +207,8 @@ nmTest({
     expect_equal(.new$omegaNonCentered, 0L)
     .cfg$omegaPool <- c(0L, 0L, 0L)
     expect_no_warning(expect_identical(.saemNonCenteredGate(.cfg), .cfg))
+    expect_warning(.new <- .saemNonCenteredGate(.cfg, TRUE), "not used with IOV$")
+    expect_equal(.new$omegaNonCentered, 0L)
     .cfg$omegaPool <- integer(0)
     expect_no_warning(expect_identical(.saemNonCenteredGate(.cfg), .cfg))
     .cfg$omegaNonCentered <- 0L

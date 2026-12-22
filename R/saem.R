@@ -490,7 +490,7 @@
       .saemCheckCfg(.cfg)
       .cfg
     })
-    .cfg <- .saemNonCenteredGate(.cfg)
+    .cfg <- .saemNonCenteredGate(.cfg, length(.uiIovEnv$iovVars) > 0L)
     .mstep <- .saemMstepTable(
       ui,
       .cfg,
@@ -531,12 +531,14 @@
 #' The occasion columns of an IOV parameter share one mean and variance, which
 #' steps taken column by column break; a mixture has no single set of chains.
 #' @param cfg `.configsaem()` configuration
+#' @param iov `TRUE` for a model with IOV; `cfg$omegaPool` alone misses one
+#'   observed occasion or an occasion line it does not recognize
 #' @return `cfg`, with the steps off (and a warning) for an IOV or mixture fit
 #' @noRd
-.saemNonCenteredGate <- function(cfg) {
+.saemNonCenteredGate <- function(cfg, iov = FALSE) {
   .on <- c("muNonCentered", "omegaNonCentered")
   .on <- .on[vapply(.on, function(n) isTRUE(cfg[[n]] == 1L), logical(1))]
-  .why <- if (any(cfg$omegaPool > 0L)) {
+  .why <- if (iov || any(cfg$omegaPool > 0L)) {
     "IOV"
   } else if (isTRUE(cfg$nMix > 1L)) {
     "mix()"
