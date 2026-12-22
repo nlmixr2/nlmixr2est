@@ -2,6 +2,10 @@
 
 ## New features
 
+- `fit$parEstScale` gives the estimate and standard error of each inter-occasion variance and
+  mixture probability on the scale it was estimated on (the `iovXform` or mlogit scale, or the
+  variance or probability itself), with the scale named, since the reported values are on
+  another one (#2395).
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
