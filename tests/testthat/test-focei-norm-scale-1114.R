@@ -332,4 +332,118 @@ nmTest({
     expect_false(.foceiFinalOfvWorse(824, Inf, Inf))
     expect_false(.foceiFinalOfvWorse(824, 2.1e244, NA_real_))
   })
+
+  test_that("fast FOCE defaults to trust, reaching the minimum gradient-only nlminb stalls short of (#2099)", {
+    .ctl <- foceControl(print = 0, fast = TRUE, covMethod = "", calcTables = FALSE)
+    expect_equal(.ctl$outerOptTxt, "trust")
+    .fit <- suppressWarnings(suppressMessages(nlmixr(.m1114, .d1114, est = "foce", control = .ctl)))
+    expect_equal(.fit$control$outerOptTxt, "trust")
+    expect_true(.fit$control$fast)
+    # bobyqa (fast = FALSE) reaches 813.54; gradient-only nlminb stopped on relative convergence at 820.29
+    expect_equal(.fit$objf, 813.54, tolerance = 0.05 / 813.54)
+  })
+
+  test_that("a fast gradient-only nlminb that stalls on relative convergence resumes and says so (#2099)", {
+    .r <- .fitCollectWarnings(
+      .m1114,
+      .d1114,
+      est = "focei",
+      control = foceiControl(print = 0, fast = TRUE, outerOpt = "nlminb", covMethod = "", calcTables = FALSE)
+    )
+    expect_true(.r$fit$control$fast)
+    expect_equal(.r$fit$control$outerOptTxt, "nlminb")
+    # it stopped at 820.29 before; bobyqa and trust reach 813.54
+    expect_equal(.r$fit$objf, 813.54, tolerance = 0.05 / 813.54)
+    expect_true(any(grepl("nlminb stalled: a tighter rel.tol lowered the objective by", .r$w, fixed = TRUE)))
+  })
+})
+
+test_that(".nlminbStallCheck re-enters only a relative-convergence stop and keeps a real decrease", {
+  .ret <- list(
+    par = 1,
+    objective = 100,
+    convergence = 0L,
+    message = "relative convergence (4)",
+    iterations = 10L,
+    evaluations = c(12L, 10L)
+  )
+  .ctl <- list(iter.max = 50L, rel.tol = 1e-5)
+  .calls <- new.env()
+  .calls$ctl <- NULL
+  .rerun <- function(obj, conv = 0L) {
+    function(start, ctl) {
+      .calls$ctl <- ctl
+      list(
+        par = 2,
+        objective = obj,
+        convergence = conv,
+        message = if (conv == 0L) "X-convergence (3)" else "false convergence (8)",
+        iterations = 5L,
+        evaluations = c(6L, 5L)
+      )
+    }
+  }
+  # a stop on X-convergence is not re-entered
+  .calls$ctl <- NULL
+  expect_identical(
+    .nlminbStallCheck(modifyList(.ret, list(message = "X-convergence (3)")), .ctl, .rerun(90)),
+    modifyList(.ret, list(message = "X-convergence (3)"))
+  )
+  expect_null(.calls$ctl)
+  # nor one with no iterations left
+  expect_identical(.nlminbStallCheck(.ret, list(iter.max = 10L, rel.tol = 1e-5), .rerun(90)), .ret)
+  expect_null(.calls$ctl)
+  # a decrease within rel.tol keeps the first result, silently
+  expect_silent(.r <- .nlminbStallCheck(.ret, .ctl, .rerun(100 - 1e-4)))
+  expect_identical(.r, .ret)
+  expect_equal(.calls$ctl$rel.tol, 1e-8)
+  expect_equal(.calls$ctl$iter.max, 40L)
+  # a real decrease replaces it, adds up the work and is reported
+  expect_warning(.r <- .nlminbStallCheck(.ret, .ctl, .rerun(90)), "lowered the objective by 10")
+  expect_equal(.r$objective, 90)
+  expect_equal(.r$par, 2)
+  expect_equal(.r$iterations, 15L)
+  expect_equal(.r$evaluations, c(18L, 15L))
+  expect_equal(.r$convergence, 0L)
+  expect_equal(.r$message, "X-convergence (3)")
+  # nor one with its objective evaluations used up; the re-entry gets what is left of eval.max
+  .calls$ctl <- NULL
+  expect_identical(.nlminbStallCheck(.ret, list(iter.max = 50L, eval.max = 12L, rel.tol = 1e-5), .rerun(90)), .ret)
+  expect_null(.calls$ctl)
+  expect_warning(.nlminbStallCheck(.ret, .ctl, .rerun(90)), "lowered")
+  expect_equal(.calls$ctl$eval.max, 188L)
+  # a lower objective at a stop only the tighter rel.tol caused keeps the first convergence
+  expect_warning(.r <- .nlminbStallCheck(.ret, .ctl, .rerun(90, 1L)), "lowered")
+  expect_equal(.r$objective, 90)
+  expect_equal(.r$convergence, 0L)
+  expect_equal(.r$message, "relative convergence (4)")
+})
+
+test_that(".nlminb re-enters a stalled run only for a fast fit without a working Hessian (#2099)", {
+  # badly scaled: at rel.tol = 0.01 nlminb stops on relative convergence at 124.01, short of 100
+  .fn <- function(x) 1e4 * (x[1] - 1)^2 + 1e-2 * (x[2] - 50)^2 + 100
+  .gr <- function(x) c(2e4 * (x[1] - 1), 2e-2 * (x[2] - 50))
+  .run <- function(...) .nlminb(c(0, 0), .fn, .gr, control = list(rel.tol = 0.01, ...))
+  expect_silent(.r <- .run(fast = FALSE))
+  expect_equal(.r$objective, 124.01, tolerance = 1e-4)
+  expect_warning(.r <- .run(fast = TRUE), "nlminb stalled")
+  expect_equal(.r$objective, 100, tolerance = 1e-8)
+  expect_equal(.r$x, c(1, 50), tolerance = 1e-4)
+  # a working Hessian: nlminb's own Newton model is trusted
+  .h <- function(x) diag(c(2e4, 2e-2))
+  expect_silent(.run(fast = TRUE, outerTrustHessian = "analytic", hessian = .h))
+  # a refused Hessian restarts gradient-only, which is then checked
+  .hBad <- function(x) stop("no curvature")
+  .acc <- new.env(parent = emptyenv())
+  .acc$w <- character()
+  .r <- withCallingHandlers(
+    .run(fast = TRUE, outerTrustHessian = "analytic", hessian = .hBad),
+    warning = function(w) {
+      .acc$w <- c(.acc$w, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_true(any(grepl("restarting gradient-only nlminb", .acc$w, fixed = TRUE)))
+  expect_true(any(grepl("nlminb stalled", .acc$w, fixed = TRUE)))
+  expect_equal(.r$objective, 100, tolerance = 1e-8)
 })
