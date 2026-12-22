@@ -503,15 +503,18 @@
       }
     },
     evDose = function(x) {
-      # a replace or multiply record with an eta in its compartment's f() or alag() (compartment off: alag()) moves
-      # the tangent states by the modifier's derivative, which the tangent states' own doses do not give
+      # a replace or multiply record with an eta in its compartment's f() or alag() moves the tangent states by the
+      # modifier's derivative, which the tangent states' own doses do not give
       .d <- x$dose[grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", x$dose)]
       .hit <- function(.fn, .cmt) {
         .m <- .d[grepl(paste0("^\\s*(", .fn, ")\\("), .d)]
         length(.cmt) && length(.m) && (anyNA(.cmt) || any(sub("^[^(]*\\(([^)]*)\\).*$", "\\1", .m) %in% .cmt))
       }
-      if (.hit("f|alag|lag", x$facts$evCmt$set) || .hit("alag|lag", x$facts$evCmt$off)) {
-        "an eta in a bioavailability or lag with replace, multiply or compartment-off records there is not covered"
+      # (compartment off with an eta in any lag: inexact also when the lag is another compartment's)
+      if (
+        .hit("f|alag|lag", x$facts$evCmt$set) || (length(x$facts$evCmt$off) && any(grepl("^\\s*(alag|lag)\\(", .d)))
+      ) {
+        "an eta in a bioavailability or lag with replace, multiply or compartment-off records is not covered"
       }
     },
     etaDose = function(x) {

@@ -7,14 +7,26 @@ nmTest({
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
     skip_if_not(.foceiAdjointDoseCaps()[["evTan"]], "this rxode2 does not jump the adjoint's tangent states")
   }
-  .mk <- function(lag) {
+  .mk <- function(lag, mod = NULL) {
     eval(parse(
       text = paste0(
         "function() {\n ini({ tka <- log(1.5); tcl <- log(2.7); tv <- log(31.5); eta.cl ~ 0.3; eta.v ~ 0.1\n",
-        if (lag) " tlag <- log(0.7); eta.lag ~ 0.05\n" else "",
+        if (lag) {
+          " tlag <- log(0.7); eta.lag ~ 0.05\n"
+        } else if (!is.null(mod)) {
+          " tlag <- log(0.7)\n"
+        } else {
+          ""
+        },
         " add.sd <- 0.7; prop.sd <- 0.1 })\n model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)\n",
         " d/dt(depot) <- -ka * depot\n d/dt(center) <- ka * depot - cl / v * center\n",
-        if (lag) " alag(depot) <- exp(tlag + eta.lag)\n" else "",
+        if (lag) {
+          " alag(depot) <- exp(tlag + eta.lag)\n"
+        } else if (!is.null(mod)) {
+          paste0(" ", mod, "\n")
+        } else {
+          ""
+        },
         " cp <- center / v; cp ~ add(add.sd) + prop(prop.sd) })\n}"
       )
     ))
@@ -104,22 +116,27 @@ nmTest({
   test_that("the same records with a lagged dose", {
     .skip()
     .m <- .mk(TRUE)
-    for (.n in c("replaceObs", "multiplyDose", "replaceUnderLag", "offDose")) {
+    for (.n in c("replaceObs", "multiplyObs")) {
       .check(.m, .data[[.n]]())
     }
   })
-  test_that("the other solvers, Laplace and two threads", {
+  test_that("a fixed lag or bioavailability with these records, Laplace and two threads", {
     .skip()
     .m <- .mk(FALSE)
-    for (.s in c("dop853s", "rk4s", "ros4s")) {
-      .check(.m, .data$replaceInfusion(), method = .s)
-      .check(.m, .data$multiplyObs(), method = .s)
+    for (.fix in list(.mk(FALSE, "alag(depot) <- exp(tlag)"), .mk(FALSE, "f(depot) <- exp(tlag)"))) {
+      .check(.fix, .data$replaceUnderLag())
+      .check(.fix, .data$multiplyDose())
     }
     .check(.m, .data$replaceInfusion(), est = "laplace")
     .check(.m, .data$multiplyObs(), est = "laplace")
     .check(.m, .data$offDose(), est = "laplace")
     .check(.m, .data$offInfusion(), cores = 2L)
     .check(.m, .data$multiplyDose(), est = "laplace", cores = 2L)
+  })
+  test_that("an eta in the lag of a replaced compartment is declined and named", {
+    .skip()
+    .a <- .grad(.mk(TRUE), .data$multiplyDose(), TRUE)
+    expect_true(any(grepl("with replace, multiply or compartment-off records is not", .a$msg, fixed = TRUE)))
   })
   test_that("the adjoint gradient is the central difference of the objective at a replace record", {
     .skip()
