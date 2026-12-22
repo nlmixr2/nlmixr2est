@@ -10264,8 +10264,14 @@ static bool analyticOuterGradObjective(double *theta) {
   return objReused;
 }
 
+// An outer search with the ETAs held (maxInnerIterations = 0) does not evaluate at the modes, while the analytic
+// gradient carries d eta-hat / d theta: the difference of the objective is its gradient (FO holds them by design)
+static inline bool outerEtasHeld() {
+  return op_focei.maxInnerIterations <= 0 && op_focei.maxOuterIterations > 0 && op_focei.neta > 0 && !op_focei.fo;
+}
+
 static bool analyticOuterGrad(double *theta, double *g) {
-  if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
+  if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet || outerEtasHeld()) return false;
   op_focei.firstDeclineSite = 0;
   foceiBestEvalStart(theta);
   op_focei.calcGrad = 1;
