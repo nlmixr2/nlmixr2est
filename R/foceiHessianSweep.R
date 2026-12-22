@@ -135,12 +135,17 @@
 #' @param why the reason
 #' @noRd
 .foceiHessianSweepSay <- function(ui, why) {
-  if (.foceiSweepExplicit() && !isTRUE(rxode2::rxGetControl(ui, "hessianSweepSaid", FALSE))) {
-    rxode2::rxAssignControlValue(ui, "hessianSweepSaid", TRUE)
-    .minfo(sprintf(
-      "outer Hessian sweep: %s; keeping the exact Hessian from finite-differenced third-order sensitivities",
-      why
-    ))
+  if (.foceiSweepExplicit()) {
+    .foceiDecline(
+      ui,
+      "outerHessianSweep",
+      why,
+      sprintf(
+        "outer Hessian sweep: %s; keeping the exact Hessian from finite-differenced third-order sensitivities",
+        why
+      ),
+      fun = .minfo
+    )
   }
   invisible(NULL)
 }

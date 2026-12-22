@@ -18,6 +18,9 @@
   The covariance step then takes R from the same sweep.  A fit the sweep cannot serve keeps the BFGS update, as before,
   and `fast = FALSE` is unchanged.  `options(nlmixr2est.outerHessianSweep = FALSE)` restores the previous behaviour.
 
+- A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
+  Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
+  reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
 - The forward outer model of a `fast = TRUE` fit is now written from a shared expression
   graph, which cuts the set-up time of large models (warfarin PK/PD Laplace: 181 to 61.5 s).
   The gradient is unchanged to round-off, but a fit can take a slightly different optimizer
@@ -279,6 +282,9 @@
 - An `mtime()` declared after the line that reads its variable (`t >= t1` above `mtime(t1) <- exp(tf)`)
   is now moved above that line before the model is differentiated.  The switch was a second switch at a
   fixed time, so the `foceiControl(fast = TRUE)` gradient was wrong for every parameter (#2290).
+- The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
+  covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
+  terms.  dH/dX is now differenced there, which matches central differences (#1903).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
