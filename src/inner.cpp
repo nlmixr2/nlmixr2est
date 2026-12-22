@@ -34586,6 +34586,11 @@ static bool lsCensPartials(const FoceiGradPooledSetup &G, const double *aux, dou
                            double f, double r, double *D) {
   if (!(R_FINITE(r) && r > 0.0)) return false;   // a non-positive variance is scored uncensored, as likInner0 does
   if (G.lsAux >= 0) return censAuxPartials(aux, cens, dv, lim, f, r, 4, D);
+  // a Gaussian M4 row, exact with both bounds far in one tail (#2338)
+  if (cens != 0.0 && R_FINITE(lim)) {
+    const double tb[5] = {f, 1.0, 0.0, 0.0, 0.0};
+    return censTaylorPartials4(cens, dv, lim, tb, r, 0.0, D);
+  }
   censNormalPartials(cens, dv, lim, f, r, 3, D);
   censNormalPartials4(cens, dv, lim, f, r, D + 9);
   return true;

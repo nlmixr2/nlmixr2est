@@ -309,6 +309,8 @@
   the `LIMIT`) the log-likelihood was a floor of about -700 instead of a value near 0; with both near 0 the
   derivatives were 0, so the row did not move the etas or the parameters.  The same applies to `t()` and
   `cauchy()` endpoints (#2338).
+- The Laplace sweep Hessian and the `ll()` / Laplace gradient take the same exact M4 form for transformed, `t()`
+  and `cauchy()` endpoints, instead of a constant when the two cdfs are indistinguishable (#2338).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
