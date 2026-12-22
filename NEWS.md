@@ -78,6 +78,11 @@
 
 ## Performance
 
+- `est = "laplace"` / `ll()` with `fast = TRUE` and a floored residual model (`prop()`, `add()` +
+  `prop()`) builds its outer and inner Hessian models much faster: a derivative of the floored
+  standard deviation is now taken piece by piece (`ifelse(c, da, db)`), not through symengine's
+  substituted derivatives, which rxode2 translated with a slow R walker (theophylline add + prop
+  set-up 29 to 6 s, warfarin PK/PD 157 to 57 s; the same objective and gradient) (#1906).
 - `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`
   now uses the damped-BFGS update instead of the analytic outer Hessian at every
   iteration (warfarin PK/PD 139 to 39 s, a 5-state model from more than 30 min to
@@ -144,6 +149,10 @@
   model's C file drop.  A `linCmt()` carry, or a log-density that does not split, keeps the former
   lines.
 
+- The forward `ll()` / Laplace gradient (`fast = TRUE`) and the inner eta Hessian also split a
+  log-density with more than five arguments `u` into the C++ chain rule; before, such a model
+  kept the expanded second- and third-order lines (#1905).
+
 - FOCEi-family fits register the Jacobian band of each model in the shared solve
   pool with `rxode2::rxSetModelBand()`, so `rxControl(band=)` reaches the pool's
   stiff solves during estimation, not only `rxSolve()`.  The inner model's eta
@@ -172,6 +181,14 @@
 
 ## Bug fixes
 
+- `getSplitMuModel` no longer reuses a split model cached for a different `muRefCov` setting, so refitting one model with a changed control gets the matching covariate split (#2148).
+- `est = "saem"` now defines a `lag()`/`lag0()`/`diff()`ged calculated variable in its model even
+  without a `tte()` endpoint, instead of failing with "required for solving" (#2296).
+- A FOCEi/Laplace model whose lagged variable is reassigned through its own
+  `diff()` (`v <- v + diff(v)`) now builds a solvable inner model: rxode2's
+  `rx_diffv<i>_` snapshot is defined, and its sensitivity carries the `diff()`
+  term.  The nlm-family prediction model and saem's `tte()` fit and table
+  models now define it before an ODE that reads it (#2284).
 - The inner-mode Newton polish of an `ll()`/Laplace subject is skipped when its eta Hessian is singular to
   its own finite-difference noise (`lambda_min <= 1e-6 lambda_max`), instead of running for every subject (#2235).
 - The outer Hessian sweep's message for a theta-dependent extended mu-referenced scale now names that reason
@@ -203,6 +220,9 @@
 - `setOfv(fit, "fo")` and `setOfv(fit, "foce")` no longer replace a fit's own
   `phiC`/`phiH` (`fit$etaC`, `fit$etaH`) with those of the objective pass
   (for `"fo"`, evaluated at eta = 0).
+- An `mtime()` declared after the line that reads its variable (`t >= t1` above `mtime(t1) <- exp(tf)`)
+  is now moved above that line before the model is differentiated.  The switch was a second switch at a
+  fixed time, so the `foceiControl(fast = TRUE)` gradient was wrong for every parameter (#2290).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
@@ -305,6 +325,15 @@
   they already did under `"parallel"` (#1977).
 - `saemControl(mixSampleMethod = "msaem")` now takes the residual statistics from the
   predictions after the shared-eta recentering, not before it (#2288).
+- On overlapping components, `mixSampleMethod = "msaem"` no longer overstates
+  the separation of shared-eta component thetas (by ~0.2 on the log scale on
+  the test data).  After burn-in, each chain's eta is recentered by its own
+  membership posterior instead of the subject's pooled one (#2289).
+- The default `est = "saem"` linearized-FIM covariance (`covMethod = "linFim"`) of a
+  `mix()` model now linearizes each subject under each component, weighted by its
+  membership, at that component's own posterior under the parallel sampler.  It
+  had linearized every subject with no component selected, so component thetas
+  (e.g. shared-eta `tcl1`/`tcl2`) had no SE (#2280).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
@@ -633,7 +662,7 @@
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction, another solver, a `linCmt()` model, compartment-off or EVID 7 records, a dosing modifier that
+  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, another solver, a `linCmt()` model (by design: the sweep needs an ODE solve, and solving the model as ODEs instead was no faster for one- and two-compartment models), compartment-off or EVID 7 records, a dosing modifier thatw
   reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
   time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
   With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with
