@@ -4883,7 +4883,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     extra = if (any(ui$predDfFocei$distribution %in% c("t", "cauchy", "dnorm"))) "DV"
   )
   .undoOuter <- if (!is.null(plainOuter)) plainOuter()
-  .skipOuter <- "outer" %in% skip
+  # SAEM's phi1 step reads no outer gradient
+  .skipOuter <- "outer" %in% skip || identical(.analyticGradCaller(ui), "saem")
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   # the sweep Hessian's model of an ll() / est = "laplace" fit (NULL otherwise)
   # (it sizes the solve pool when it has the most states: then its outputs must be as many as the widest model's)

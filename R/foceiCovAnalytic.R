@@ -308,6 +308,26 @@
   )
 }
 
+#' The DV-transform chain of every estimated lambda, one column each
+#'
+#' Each lambda takes a row by its weight `d lambda_row / d lambda_q` (`trans$lamD`): 1 on
+#' its own endpoint's rows, 0 on any other.
+#' @param dv untransformed DV
+#' @param trans per-observation transform, with `lamD`
+#' @param nLam number of estimated lambdas
+#' @return list of `d1` and `d2`, `[length(dv), nLam]` matrices
+#' @noRd
+.foceiAnalyticDvSensLambdaCols <- function(dv, trans, nLam) {
+  if (length(trans$lamD) != nLam) {
+    stop("the augmented solve lacks the lambda weight columns", call. = FALSE)
+  }
+  .w <- matrix(unlist(trans$lamD), length(dv), nLam)
+  list(
+    d1 = .w * .foceiAnalyticDvSensLambda(dv, trans),
+    d2 = .w * .foceiAnalyticDvSensLambda2(dv, trans)
+  )
+}
+
 #' Count literal occurrences of each of `.names` on the model-expression RHS.
 #'
 #' Shared by the eta-occurrence guard (a random effect reused across parameters breaks
@@ -722,9 +742,10 @@
       if (length(lamDir) || .hasCens) {
         s <- .subj[[i]]
         if (length(lamDir)) {
-          # DV-transform chain (estimated lambda)
-          dvSensB[rows, lamDir] <- .foceiAnalyticDvSensLambda(s$y, E$trans)
-          dvSens2B[rows, lamDir] <- .foceiAnalyticDvSensLambda2(s$y, E$trans)
+          # DV-transform chain (estimated lambdas, each on its own endpoint's rows)
+          .dvl <- .foceiAnalyticDvSensLambdaCols(s$y, E$trans, length(lamDir))
+          dvSensB[rows, lamDir] <- .dvl$d1
+          dvSens2B[rows, lamDir] <- .dvl$d2
         }
         if (.hasCens) {
           censB[rows] <- s$cens
@@ -886,9 +907,10 @@
     if (length(lamDir) || .hasCens) {
       s <- .subj[[i]]
       if (length(lamDir)) {
-        # DV-transform chain (estimated lambda)
-        dvSensB[rows, lamDir] <- .foceiAnalyticDvSensLambda(s$y, E$trans)
-        dvSens2B[rows, lamDir] <- .foceiAnalyticDvSensLambda2(s$y, E$trans)
+        # DV-transform chain (estimated lambdas, each on its own endpoint's rows)
+        .dvl <- .foceiAnalyticDvSensLambdaCols(s$y, E$trans, length(lamDir))
+        dvSensB[rows, lamDir] <- .dvl$d1
+        dvSens2B[rows, lamDir] <- .dvl$d2
       }
       if (.hasCens) {
         censB[rows] <- s$cens
@@ -1479,15 +1501,10 @@
       # determinant partials through the general (f,R) path (AssembleRFR), matching the exact
       # censored analytic outer gradient.  Any censored/BLOQ observation (CENS != 0 or a finite
       # LIMIT) routes to that path (and uses the same batched FD3 solve as the uncensored (f,R) cov).
-      .hasCensD <- (!is.null(data$CENS) && any(data$CENS != 0, na.rm = TRUE)) ||
-        (!is.null(data$LIMIT) && any(is.finite(data$LIMIT)))
-      # only the laplace censored determinant stays on the FD cov; gauss (default) is analytic
-      if (.hasCensD && as.integer(rxode2::rxGetControl(ui, "censOption", 0L)) == 1L) {
-        return(.foceiAnalyticFallback("censoring with censOption='laplace'"))
-      }
-      # the analytic R matrix differentiates the Gauss-Newton determinant
-      if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
-        return(.foceiAnalyticFallback("detHessian='conditional'"))
+      .hasCensD <- .foceiAnalyticHasCens(data)
+      .why <- .foceiAnalyticDataDecline(ui, data, .hasCensD)
+      if (!is.null(.why)) {
+        return(.foceiAnalyticFallback(.why))
       }
 
       # AGQ scope.  The node terms live only in .foceiAnalyticSubjectR, so every route that
@@ -1757,13 +1774,6 @@
   if (!all(.trans == "untransformed")) {
     .lamRows <- ini[!is.na(ini$err) & ini$err %in% c("boxCox", "yeoJohnson"), , drop = FALSE]
     .estLam <- any(!.lamRows$fix)
-    # Multiple estimated per-endpoint lambdas need an endpoint->lambda DV mapping that is not
-    # wired (the gradient gates this at foceiGradAnalytic.R; without the same gate the covariance
-    # would recycle one endpoint's dy'/dlambda chain across every lambda column -- silently
-    # wrong).  A single estimated lambda is the ported case; more than one falls back to FD.
-    if (sum(!.lamRows$fix) > 1L) {
-      return(.foceiAnalyticFallback("multiple estimated boxCox/yeoJohnson lambdas"))
-    }
   }
   er <- ini[!is.na(ini$err), , drop = FALSE]
   if (nrow(er) == 0L) {
@@ -2373,6 +2383,19 @@
 #'   `P2`/`P2r` are empty, so `cols$f2`/`cols$rvar2` are `character(0)` and the A/AR fill
 #'   loops never execute.
 #' @noRd
+#' The estimated boxCox/yeoJohnson lambdas, by theta number
+#'
+#' In the order the gradient setup appends their directions (`lamDir`).  Not filtered by the
+#' augmented model's directions: the adjoint model carries the eta directions only.
+#' @param ui rxode2 ui
+#' @return integer theta numbers
+#' @noRd
+.foceiAnalyticLamThetas <- function(ui) {
+  .ini <- ui$iniDf
+  .r <- !is.na(.ini$ntheta) & !is.na(.ini$err) & .ini$err %in% c("boxCox", "yeoJohnson") & !.iniIsFixed(.ini, .ini$name)
+  sort(as.integer(.ini$ntheta[.r]))
+}
+
 .foceiAnalyticAugModelDirs <- function(
   ui,
   dirs,
@@ -3057,6 +3080,19 @@
         if (!is.null(.tval)) .tvarL <- c(.tvarL, paste0("rx_t", .tv, "_=", .toRx(.tval)))
       }
       .hasTrans <- length(.tvarL) > 0L && !identical(as.character(ui$predDf$transform), "untransformed")
+      # d lambda / d (each estimated lambda) per row: which estimated lambda, if any, transforms that row
+      .lamD <- character(0)
+      if (.hasTrans) {
+        .lamTh <- .foceiAnalyticLamThetas(ui)
+        .lamV <- tryCatch(get("rx_lambda_", .s), error = function(e) NULL)
+        if (length(.lamTh) && !is.null(.lamV)) {
+          .lamD <- paste0("rx_tlamd", .lamTh, "_")
+          .tvarL <- c(
+            .tvarL,
+            paste0(.lamD, "=", vapply(.lamTh, function(.n) .toRx(.Dn(.lamV, paste0("THETA_", .n, "_"))), ""))
+          )
+        }
+      }
       .baseOde <- vapply(
         .st,
         function(.x) paste0("d/dt(", .x, ")=", .toRx(get(paste0("rx__d_dt_", .x, "__"), .s))),
@@ -3263,6 +3299,7 @@
         sigTh = .sigTh,
         csTh = .csTh,
         hasTrans = .hasTrans,
+        lamD = .lamD,
         cols = c(
           within(
             .foceiAnalyticCols(dirs, .fDirs, .P2, .P2r, .sigTh, .csTh),
@@ -4859,6 +4896,8 @@
   .out <- .foceiFloorRvar(.out)
   if (isTRUE(aug$hasTrans)) {
     .out$trans <- list(yj = .d$rx_tyj_, lambda = .d$rx_tlambda_, low = .d$rx_tlow_, hi = .d$rx_thi_)
+    # d lambda / d (each estimated lambda) per row: whose lambda transforms the row
+    .out$trans$lamD <- lapply(aug$lamD, function(n) .d[[n]])
   }
   .out
 }
@@ -4880,6 +4919,51 @@
     .i <- rxode2::rxGetControl(ui, "interaction", 1L)
   }
   as.integer(.i)
+}
+
+#' Does an estimated boxCox/yeoJohnson lambda meet a finite LIMIT (M2/M4)?
+#'
+#' The transformed LIMIT moves with lambda by its own derivative, which the
+#' covariance kernels do not carry (#2043), so such fits keep the FD covariance.
+#' @param ui the fit's ui
+#' @param data the fit's data
+#' @return `TRUE` when the analytic covariance has to decline
+#' @noRd
+.foceiAnalyticLambdaLimit <- function(ui, data) {
+  .ini <- ui$iniDf
+  .lam <- !is.na(.ini$err) & .ini$err %in% c("boxCox", "yeoJohnson") & !.iniIsFixed(.ini, .ini$name)
+  any(.lam) && !is.null(data$LIMIT) && any(is.finite(data$LIMIT))
+}
+
+#' Is any observation censored (CENS != 0) or given a finite LIMIT?
+#' @param data the fit's data
+#' @return logical
+#' @noRd
+.foceiAnalyticHasCens <- function(data) {
+  (!is.null(data$CENS) && any(data$CENS != 0, na.rm = TRUE)) ||
+    (!is.null(data$LIMIT) && any(is.finite(data$LIMIT)))
+}
+
+#' Why the data or the objective's control keeps the analytic covariance on FD
+#'
+#' Only the laplace censored determinant stays on FD (gauss is analytic), and the
+#' analytic R differentiates the Gauss-Newton determinant, not detHessian='conditional'.
+#' @param ui the fit's ui
+#' @param data the fit's data
+#' @param hasCens `.foceiAnalyticHasCens(data)`
+#' @return the decline reason, or `NULL` when in scope
+#' @noRd
+.foceiAnalyticDataDecline <- function(ui, data, hasCens) {
+  if (hasCens && as.integer(rxode2::rxGetControl(ui, "censOption", 0L)) == 1L) {
+    return("censoring with censOption='laplace'")
+  }
+  if (.foceiAnalyticLambdaLimit(ui, data)) {
+    return("an estimated lambda with LIMIT (M2/M4) data")
+  }
+  if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
+    return("detHessian='conditional'")
+  }
+  NULL
 }
 
 #' Compute the full analytic FOCEI covariance (theta + sigma + Omega) for a fitted
@@ -4941,13 +5025,10 @@
   }
   # censored (M2/M3/M4): FOCEI and FOCE with censOption="gauss" are in scope (censored score
   # partials + Gauss-Newton determinant); only the laplace censored determinant uses FD.
-  .hasCens <- (!is.null(fit$dataSav$CENS) && any(fit$dataSav$CENS != 0, na.rm = TRUE)) ||
-    (!is.null(fit$dataSav$LIMIT) && any(is.finite(fit$dataSav$LIMIT)))
-  if (.hasCens && as.integer(rxode2::rxGetControl(ui, "censOption", 0L)) == 1L) {
-    return(.foceiAnalyticFallback("censoring with censOption='laplace'"))
-  }
-  if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
-    return(.foceiAnalyticFallback("detHessian='conditional'"))
+  .hasCens <- .foceiAnalyticHasCens(fit$dataSav)
+  .why <- .foceiAnalyticDataDecline(ui, fit$dataSav, .hasCens)
+  if (!is.null(.why)) {
+    return(.foceiAnalyticFallback(.why))
   }
   ef <- .foceiAnalyticErrFull(ui)
   if (is.null(ef)) {
