@@ -181,6 +181,11 @@
 
 ## Bug fixes
 
+- A FOCEi/Laplace model whose lagged variable is reassigned through its own
+  `diff()` (`v <- v + diff(v)`) now builds a solvable inner model: rxode2's
+  `rx_diffv<i>_` snapshot is defined, and its sensitivity carries the `diff()`
+  term.  The nlm-family prediction model and saem's `tte()` fit and table
+  models now define it before an ODE that reads it (#2284).
 - The inner-mode Newton polish of an `ll()`/Laplace subject is skipped when its eta Hessian is singular to
   its own finite-difference noise (`lambda_min <= 1e-6 lambda_max`), instead of running for every subject (#2235).
 - The outer Hessian sweep's message for a theta-dependent extended mu-referenced scale now names that reason
