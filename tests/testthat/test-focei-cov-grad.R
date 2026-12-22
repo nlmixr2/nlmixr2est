@@ -221,7 +221,7 @@ nmTest({
     expect_true(isTRUE(.re$env$covRGrad))
   })
 
-  test_that("covGrad: a prior and a penalty fall back to the stencil", {
+  test_that("covGrad: a penalty fall back to the stencil", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # these are the covGrad route: the sweep (on by default, ahead of covGrad) is off
@@ -248,8 +248,10 @@ nmTest({
     .p <- list(model = .pri, data = nlmixr2data::theo_sd)
     .p0 <- .covGradFit(.p, fast = TRUE)
     .p1 <- .covGradFit(.p, fast = TRUE, covGrad = FALSE)
-    expect_false(isTRUE(.p0$env$covRGrad))
-    expect_identical(.p0$cov, .p1$cov)
+    # a prior is served: its gradient joins the kernel's
+    expect_true(isTRUE(.p0$env$covRGrad))
+    expect_false(isTRUE(.p1$env$covRGrad))
+    expect_equal(sqrt(diag(.p0$cov)), sqrt(diag(.p1$cov)), tolerance = 0.05)
     .m <- .covGradModels()$theo
     .ridge <- list(nlmixr2LikPenaltySpec("thetaL2", thetas = "tcl", par = 50))
     .fitPen <- function(...) {
@@ -364,7 +366,7 @@ nmTest({
     theo <- .covGradModels()$theo
     .pr <- list(
       theta = rxode2::rxode2(theo$model) |> rxode2::ini(prior(tka) ~ dnorm(0.4, 0.2), prior(tcl) ~ dnorm(1.1, 0.1)),
-      omega = rxode2::rxode2(theo$model) |> rxode2::ini(prior(eta.ka) ~ dhalfnorm(0.3))
+      omega = rxode2::rxode2(theo$model) |> rxode2::ini(prior(eta.cl) ~ invWishart(4))
     )
     for (.n in names(.pr)) {
       .m <- theo
