@@ -60,7 +60,7 @@
         nlmixr2(.model, nlme::getData(fit), "focei", control = .foceiControl)
       ))
       .env <- fit$env
-      .addFoceiInfoToFit(.env, .newFit)
+      .addFoceiInfoToFit(.env, .newFit, .rn)
       .ob1 <- .newFit$objDf
       .etaObf <- .newFit$etaObf
       nlmixrAddObjectiveFunctionDataFrame(fit, .ob1, .rn, .etaObf)
