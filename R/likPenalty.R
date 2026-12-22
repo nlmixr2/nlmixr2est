@@ -466,13 +466,14 @@ nlmixr2LikPenaltyUdf <- function(spec) {
 #' R twin of `penOmUser()` (src/likPenalty.cpp).
 #' @param omega the estimated omega
 #' @param map `.likPenaltyOmegaMap()`
-#' @param theta natural-scale thetas in theta order
+#' @param theta named natural-scale thetas
 #' @return matrix with one row and column per ini() eta
 #' @noRd
 .likPenaltyOmegaUser <- function(omega, map, theta) {
   .f <- map$fac
-  for (.k in which(map$theta >= 0L)) {
-    .t <- theta[[map$theta[.k] + 1L]]
+  # by name: a fixed theta literal in the estimated ui is back in the fit's
+  for (.k in which(map$thetaName %in% names(theta))) {
+    .t <- theta[[map$thetaName[.k]]]
     .f[.k] <- switch(map$xform[.k] + 1L, .t^2, abs(.t), exp(2 * .t), exp(.t))
   }
   .n <- length(.f)
