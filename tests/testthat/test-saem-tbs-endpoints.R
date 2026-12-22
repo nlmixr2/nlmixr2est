@@ -1,8 +1,9 @@
 # An estimated lambda on one endpoint must not change the scale another
 # endpoint's residuals are formed on (#2410).
 
-# 40 subjects; cp is log-normal (SD 0.15, optionally AR(1)), pca is additive
-.tbsData <- function(cor = 0) {
+# 40 subjects; cp is log-normal (SD 0.15, optionally AR(1)); pca is
+# log-normal (SD 0.05, so its lambda is 0) or proportional on the log scale
+.tbsData <- function(cor = 0, pcaProp = FALSE) {
   rxode2::rxWithSeed(42, {
     .n <- 40
     .tt <- c(1, 2, 4, 8)
@@ -14,12 +15,14 @@
       .p <- if (cor == 0) 0 else cor^(.tt[.j] - .tt[.j - 1])
       .e[.j, ] <- .p * .e[.j - 1, ] + sqrt(1 - .p^2) * .e[.j, ]
     }
+    .pca <- log(.e0 * (1 - 0.1 * .cp))
+    .pca <- .pca + (if (pcaProp) 0.05 * .pca else 0.05) * rxode2::rxnorm(0, 1, 4 * .n)
     .one <- function(dv, dvid) {
       data.frame(ID = rep(seq_len(.n), each = 4), TIME = .tt, AMT = 0, EVID = 0, DV = dv, DVID = dvid)
     }
     .d <- rbind(
       .one(.cp * exp(0.15 * as.vector(.e)), "cp"),
-      .one(.e0 * (1 - 0.1 * .cp) + 0.8 * rxode2::rxnorm(0, 1, 4 * .n), "pca")
+      .one(exp(.pca), "pca")
     )
     .d[order(.d$ID, .d$TIME, .d$DVID), ]
   })
@@ -65,8 +68,8 @@ test_that("an estimated boxCox() leaves another endpoint's lnorm() SD alone (#24
   .lam <- .tbsFit(.tbsMod("lnorm(s1)", "add(s2) + boxCox(lam)", .tbsLam), .d)
   expect_equal(.ref[["s1"]], 0.15, tolerance = 0.15)
   expect_equal(.lam[["s1"]], .ref[["s1"]], tolerance = 0.05)
-  # lam moved, so the transform really was estimated
-  expect_gt(abs(.lam[["lam"]] - 1), 0.05)
+  # lam left its start of 1 towards the true 0, so the transform was estimated
+  expect_lt(.lam[["lam"]], 0.8)
 })
 
 test_that("an estimated boxCox() leaves a censored lnorm() endpoint's SD alone (#2410)", {
@@ -88,6 +91,15 @@ test_that("an estimated boxCox() leaves another endpoint's ar() correlation alon
   .lam <- .tbsFit(.tbsMod("lnorm(s1) + ar(cr)", "add(s2) + boxCox(lam)", paste0(.tbsLam, .cr)), .d)
   expect_equal(.lam[["s1"]], .ref[["s1"]], tolerance = 0.05)
   expect_lt(abs(.lam[["cr"]] - .ref[["cr"]]), 0.05)
+})
+
+test_that("an estimated boxCox() leaves a transformed prop() endpoint's SD alone (#2410)", {
+  skip_on_cran()
+  .d <- .tbsData(pcaProp = TRUE)
+  .ref <- .tbsFit(.tbsMod("add(s1)", "lnorm(NA) + prop(s2)", "s2 <- 0.1"), .d)
+  .lam <- .tbsFit(.tbsMod("add(s1) + boxCox(lam)", "lnorm(NA) + prop(s2)", "s2 <- 0.1; lam <- 1"), .d)
+  expect_equal(.ref[["s2"]], 0.05, tolerance = 0.2)
+  expect_equal(.lam[["s2"]], .ref[["s2"]], tolerance = 0.1)
 })
 
 test_that("mix() forms transformed residuals beside an estimated boxCox() (#2410)", {
