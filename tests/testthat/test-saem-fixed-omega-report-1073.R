@@ -132,6 +132,7 @@ nmTest({
     local_mocked_bindings(.saemFimFixedOmegaRows = function(...) integer(0))
     .covKeep <- .saemFimToCov(.fit$saem$Ha, .fit$env)
     expect_true("om.eta.ka" %in% rownames(.covKeep))
-    expect_gt(abs(.covKeep["tcl", "tcl"] / .cov["tcl", "tcl"] - 1), 1e-3)
+    # tcl has next to no information in common with eta.ka's variance (#2360)
+    expect_gt(abs(.covKeep["add.sd", "add.sd"] / .cov["add.sd", "add.sd"] - 1), 1e-3)
   })
 })
