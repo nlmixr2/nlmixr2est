@@ -2594,9 +2594,10 @@ public:
   }
 
   // Transformed (limit - observation) of sorted row i of endpoint b over the
-  // row's residual scale; NaN unless the row is M2 (CENS = 0 with a LIMIT)
+  // row's residual scale; NaN unless the row is M2 (CENS = 0 with a LIMIT) and
+  // the endpoint is add() or prop(), whose residuals residSig() is the SD of
   double m2Dl(int b, uword i, double scale) const {
-    if (!hasM2(b) || censS(i) != 0.0 || !R_FINITE(limitS(i))) return NA_REAL;
+    if (!hasM2(b) || res_mod(b) > rmProp || censS(i) != 0.0 || !R_FINITE(limitS(i))) return NA_REAL;
     const double limT = _powerD(limitS(i), lambda(b), yj(b), low(b), hi(b));
     const double yt = hasFixedObsTransform ? ysTrans(i)
       : _powerD(ys(i), lambda(b), yj(b), low(b), hi(b));
@@ -2621,7 +2622,7 @@ public:
   double m2Resk(int b, int k, double resk) {
     resyCurv(b, k) = _m2Curv;
     _m2Curv = 0.0;
-    if (!hasM2(b)) return resk;
+    if (!hasM2(b) || res_mod(b) > rmProp) return resk;
     const double sig = residSig(b), nb = (double)(y_offset(b + 1) - y_offset(b));
     return std::max(resk, 0.25 * nb * sig * sig);
   }

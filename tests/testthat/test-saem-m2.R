@@ -95,3 +95,20 @@ test_that("ar() with M2 rows recovers the exact optimum (#2406)", {
   expect_lt(abs(fixef(.f)[["add.sd"]] - 0.619), 0.04)
   expect_lt(abs(fixef(.f)[["cr"]] - 0.799), 0.03)
 })
+
+test_that("ar() with a combined error and M2 rows keeps its correlation (#2406)", {
+  skip_on_cran()
+  .fit <- function(limit) {
+    .d <- .m2Data(add = 0.2, prop = 0.1)
+    if (!limit) {
+      .d$LIMIT <- NULL
+    }
+    .m2Fit(
+      .m2Mod("add(add.sd) + prop(prop.sd) + ar(cr)", "add.sd <- 0.2; prop.sd <- 0.1; cr <- c(0, 0.5, 1)"),
+      .d
+    )
+  }
+  # the combined SD is not the scale of the ar() residuals, so the correlation
+  # update leaves the limit out rather than scoring it at the wrong SD
+  expect_lt(abs(fixef(.fit(TRUE))[["cr"]] - fixef(.fit(FALSE))[["cr"]]), 0.15)
+})
