@@ -271,6 +271,10 @@
 - `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
   message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
+- `est = "saem"` on a model that combines a 2-compartment `linCmt()` with ODEs
+  (or a `tte()` endpoint) now runs: the event data are translated against the
+  model with every `linCmt()` compartment when rxode2 numbers the endpoints
+  after them (needs the matching rxode2 change).
 - The analytic covariance (`covMethod = "analytic"`) of an estimated
   `boxCox()`/`yeoJohnson()` lambda next to another endpoint with a fixed lambda
   transform charged that endpoint's DV move to the estimated lambda, so its
