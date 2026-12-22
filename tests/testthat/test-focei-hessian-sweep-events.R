@@ -204,6 +204,84 @@ nmTest({
     )
   })
 
+  test_that("steady-state infusions whose bioavailability or duration reads an eta: the sweep Hessian equals main's", {
+    .skip()
+    skip_if_not(.foceiAdjointDoseCaps()[["sweepSsInf"]])
+    ssM <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tf <- -0.2
+        add.sd <- 0.7
+        prop.sd <- 0.1
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.f ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(tf + eta.f)
+        dur(depot) <- exp(0.3 + 0.5 * eta.f)
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .d <- .theo()
+    .d <- .d[.d$ID %in% 1:4, ]
+    .dose <- .d$EVID == 1
+    .d$II <- ifelse(.dose, 12, 0)
+    for (.ss in 1:2) {
+      .d$SS <- ifelse(.dose, .ss, 0)
+      # a fixed rate (the infusion's stop moves in every period), a modeled duration
+      .d$RATE <- ifelse(.dose, 100, 0)
+      expect_lt(.both(.d, mod = ssM), 1e-7)
+      .d$RATE <- ifelse(.dose, -2, 0)
+      expect_lt(.both(.d, mod = ssM), 1e-7)
+    }
+    # a lag time that reads an eta: the start moves too
+    lagM <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tlag <- -0.5
+        add.sd <- 0.7
+        prop.sd <- 0.1
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.f ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(0.4 * eta.f)
+        alag(depot) <- exp(tlag + 0.5 * eta.f)
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .d$SS <- as.integer(.dose)
+    .d$RATE <- ifelse(.dose, 100, 0)
+    expect_lt(.both(.d, mod = lagM), 1e-7)
+    # what rxode2 does not form next to such a modifier: an ss = 2 bolus, a constant infusion
+    expect_false(.foceiHessianSweepFacts(NULL, .d)$ssOther)
+    .d$RATE <- 0
+    expect_true(.foceiHessianSweepFacts(NULL, .d)$ssOther)
+    .d$SS <- as.integer(.dose)
+    expect_false(.foceiHessianSweepFacts(NULL, .d)$ssOther)
+    .d$RATE <- ifelse(.dose, 10, 0)
+    .d$AMT <- 0
+    expect_true(.foceiHessianSweepFacts(NULL, .d)$ssOther)
+  })
+
   test_that("FOCE and AGQ on steady-state data equal main's; a modeled lag time, rate, duration or bioavailability (with infusions) under AGQ equals main's too", {
     .skip()
     .d <- .theo()

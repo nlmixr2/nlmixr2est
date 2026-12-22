@@ -80,6 +80,7 @@
   bounds, where the transform is `NaN`, e.g.
   `2 DV outside (0, 1) on logit endpoint 'p'` (#1674).
 
+- The one-sweep outer Hessian serves a steady-state infusion whose `f()`, `rate()` or `dur()` reads an eta or theta (`SS = 1`, `2`, `3`), with an rxode2 that reports `sweepSsInf`.
 - The exact outer Hessian of `outerOpt = "trust"` (main's and the one-sweep one,
   `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
   `agqLow`/`agqHi`, and with the option the covariance takes its R from the sweep

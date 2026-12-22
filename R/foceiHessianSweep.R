@@ -231,18 +231,25 @@
   .j <- .x$jacComp
   # a dosing modifier that reads a direction has second-order event terms.  The engine forms them for
   # boluses when only bioavailabilities read one (`depBolus`), and for boluses and infusions when no modifier
-  # reads a state and the equations do not read time (`depMove`): then not at steady state, but for a bolus
-  # whose lag time reads no direction.  A multiply record only on compartments whose bioavailability and lag time
-  # read no direction (the engine refuses the others mid-fit, when main's Hessian can no longer serve it).  Never
-  # with ss = 2 doses.
+  # reads a state and the equations do not read time (`depMove`).  At steady state then: an `ss = 1` bolus
+  # (`b`) whose lag time reads no direction and, with an rxode2 that reports `sweepSsInf`, infusions
+  # (`ss = 2` included), but no dose it does not form (`x`).  A multiply record only on compartments whose
+  # bioavailability and lag time read no direction (the engine refuses the others mid-fit, when main's
+  # Hessian can no longer serve it).
   .dl <- if (is.na(doses)) NA_character_ else strsplit(doses, ";", fixed = TRUE)[[1]]
   .fl <- if (is.na(doses)) NULL else strsplit(.dl[1], "", fixed = TRUE)[[1]]
+  .ssInf <- isTRUE(.j$h2$depMove) && !("x" %in% .fl) && .foceiAdjointDoseCaps()[["sweepSsInf"]]
   .bio <- isTRUE(.j$h2$depBolus) &&
     !is.na(doses) &&
-    !("2" %in% .fl) &&
+    (.ssInf || !("2" %in% .fl)) &&
     (!("m" %in% .fl) || .foceiHessianSweepMultOk(.rev, .hvp, .dl[2])) &&
     if (isTRUE(.j$h2$depMove)) {
-      !("s" %in% .fl) || (!("i" %in% .fl) && !isTRUE(.j$h2$depKinds[["lag"]]))
+      !("s" %in% .fl) ||
+        (if ("b" %in% .fl) {
+          (.ssInf || !("i" %in% .fl)) && !isTRUE(.j$h2$depKinds[["lag"]])
+        } else {
+          .ssInf
+        })
     } else {
       !("i" %in% .fl)
     }
@@ -406,6 +413,7 @@
     # (the classic EVIDs of a lagged steady-state dose: not looked at)
     .ss <- any(.wh0 %in% c(9, 19))
   }
+  .ssK <- .foceiSsKinds(.rd)
   list(
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
     ss = .ss,
@@ -418,7 +426,35 @@
       any(!(.wh0 %in% c(1, 10))),
     anyMult = any(.evid == 6) || any(.whI == 5),
     multCmt = if (any(.whI == 5)) NA_character_ else .foceiMultCmt(ui, .cmt[!is.na(.evid) & .evid == 6]),
-    anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20))
+    anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20)),
+    # steady-state doses whose second-order terms rxode2 does not form when a dosing modifier reads a direction:
+    # an `ss = 2` bolus, a constant infusion (AMT = 0)
+    ssOther = .ssK[["other"]],
+    ssBolus = .ssK[["bolus"]]
+  )
+}
+
+#' What the steady-state records are, for a model whose dosing modifiers read a direction
+#' @param rd event frame (`.foceiEventFrame()`)
+#' @return named logical: `other` (an `ss = 2` bolus or a constant infusion), `bolus`
+#' @noRd
+.foceiSsKinds <- function(rd) {
+  .col <- function(.n) {
+    .v <- if (.n %in% names(rd)) suppressWarnings(as.numeric(rd[[.n]])) else rep(0, nrow(rd))
+    .v[is.na(.v)] <- 0
+    .v
+  }
+  .ss <- .col("SS")
+  .inf <- .col("RATE") != 0 | .col("DUR") != 0
+  .evid <- .col("EVID")
+  .cls <- .evid > 100
+  .wh0 <- .evid[.cls] %% 100
+  .nrm <- (.evid[.cls] %/% 10000) %% 10 == 0
+  c(
+    other = any(.ss > 0 & ((.ss == 2 & !.inf) | (.inf & .col("AMT") == 0))) ||
+      any(.wh0 %in% c(13, 40)) ||
+      any(.wh0 %in% c(19, 20) & .nrm),
+    bolus = any(.ss > 0 & !.inf) || any(.wh0 %in% c(9:12, 19, 20) & .nrm)
   )
 }
 
@@ -532,7 +568,8 @@
 
 #' What the fit's doses are, for a sweep model whose dosing modifiers read a direction
 #' @param ui model UI holding the fit's control (the data facts of a trust fit that asks for the sweep)
-#' @return letters `m` (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), then
+#' @return letters `m` (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), `x` (`ssOther`),
+#'   `b` (`ssBolus`), then
 #'   `;` and the multiplied states when they are known; `NA` when
 #'   the data facts are not known or the installed rxode2's pair rows do not cross event records
 #' @noRd
@@ -547,6 +584,8 @@
     if (isTRUE(.f$anySs2)) "2",
     if (isTRUE(.f$anySs)) "s",
     if (isTRUE(.f$anyInf)) "i",
+    if (isTRUE(.f$ssOther)) "x",
+    if (isTRUE(.f$ssBolus)) "b",
     if (isTRUE(.f$anyMult) && !is.na(.f$multCmt)) paste0(";", .f$multCmt)
   )
 }
