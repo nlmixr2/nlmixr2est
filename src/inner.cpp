@@ -16983,10 +16983,10 @@ static void foceiFinalizeAdjCounts(Environment e) {
     _["verified"] = op_focei.nAdjChkVerified,
     _["retight"] = op_focei.nAdjChkRetight,
     _["failed"] = op_focei.nAdjChkFailed,
-    _["hess"] = op_focei.nAdjChkHess,
     _["sticky"] = op_focei.nAdjChkSticky,
     _["solves"] = op_focei.nAdjChkSolve,
-    _["resolves"] = op_focei.nAdjChkResolve);
+    _["resolves"] = op_focei.nAdjChkResolve,
+    _["hess"] = op_focei.nAdjChkHess);
   if (op_focei.nAdjChkNeed > 0) {
     // said once per fit, in subject gradients over all its gradient evaluations
     Rcpp::message(Rcpp::CharacterVector::create(
@@ -23764,6 +23764,14 @@ static double adjChkMinFactor() {
 // whether a subject tightened by f has a rung left
 static inline bool adjChkCanTighten(double f, double fMin) {
   return f / adjChkFactor >= fMin * (1.0 - 1e-9);
+}
+// a subject whose Hessian quadratures were not symmetric failed the check like one rxode2 flagged (counted at the
+// first attempt when rxode2's own check had not already failed it)
+static void adjChkHessFlag(const std::vector<AdjSub> &S, std::vector<int> &st, bool first) {
+  for (size_t i = 0; i < st.size(); ++i) if (S[i].hBad) {
+    if (first && st[i] != 2) op_focei.nAdjChkHess++;
+    st[i] = 2;
+  }
 }
 // flag the failed subjects with a rung left, clear their pieces and tighten them a rung; their count.  A Laplace
 // subject (keepCHi) keeps its inner Hessian, which is set before the solve.
