@@ -368,7 +368,8 @@ NULL
       .pastLines,
       split,
       outs = names(.outs),
-      mtime = as.character(.s$..mtime)
+      mtime = as.character(.s$..mtime),
+      contracted = .sg(.st)
     )
   }
   if (is.character(.adj)) {

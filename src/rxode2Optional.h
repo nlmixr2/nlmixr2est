@@ -71,8 +71,7 @@ extern "C" {
                                  int nRec, int nh, int nOut, int hess);
   extern nmAdjPairSet_t nmAdjPairSet;
   // liblsodaadj's sweep on adjoints of the model states alone: the model-state vectors of seed sets 0 .. nRow - 1 are
-  // combinations of seed set src's block vectors (rxode2AdjXComb; the slot is nmSlotAdjXComb, one constant to
-  // renumber)
+  // combinations of seed set src's block vectors (rxode2AdjXComb; the slot is nmSlotAdjXComb, one constant to renumber)
   static const int nmSlotAdjXComb = 143;
   typedef void (*nmAdjXComb_t)(int nRow, int src, int nBlk, const double *coef);
   extern nmAdjXComb_t nmAdjXComb;
