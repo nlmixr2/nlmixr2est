@@ -1176,7 +1176,7 @@
 #' @return the fit's `foceiControl()` with the requested `covMethod` (or `NULL`)
 #' @noRd
 .foceiExactCovRestore <- function(env) {
-  for (.n in c("control", "foceiControl0", "foceiControl", "laplaceControl", "foceControl")) {
+  for (.n in c("control", "foceiControl0", "foceiControl", "laplaceControl", "foceControl", "agqControl")) {
     .c <- get0(.n, envir = env, inherits = FALSE)
     if (is.list(.c) && !is.null(.c$covExactSlot)) {
       .c$covMethod <- as.integer(.c$covExactSlot)
@@ -1185,7 +1185,9 @@
       assign("covExactDeferred", TRUE, envir = env)
     }
   }
-  tryCatch(env$foceiControl, error = function(e) NULL)
+  # an AGQ fit keeps its control as agqControl only
+  .ret <- tryCatch(env$foceiControl, error = function(e) NULL)
+  if (is.null(.ret)) get0("agqControl", envir = env, inherits = FALSE) else .ret
 }
 
 #' The finite-difference covariance of a fit whose in-fit step was left out
