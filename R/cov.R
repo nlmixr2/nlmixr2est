@@ -879,7 +879,10 @@
     "parFixedDf",
     "parFixed",
     "se",
-    "covRGrad"
+    "covRGrad",
+    "covRSweep",
+    "covRSource",
+    "covSweepWhy"
   )) {
     if (exists(.n, envir = .env2, inherits = FALSE)) .extras[[.n]] <- get(.n, envir = .env2)
   }
@@ -1125,6 +1128,10 @@
     return(invisible(FALSE))
   }
   .control <- .foceiExactCovRestore(.env)
+  if (isTRUE(get0("covBoundary", envir = .env, inherits = FALSE))) {
+    # a theta at its bound: the in-fit step refused a covariance, neither route computes one
+    return(invisible(FALSE))
+  }
   .skip <- .foceiExactCovSkip(fit, est, .control)
   if (!is.null(.skip)) {
     if (nzchar(.skip)) {

@@ -15652,8 +15652,56 @@ static int foceiCovSelect(Environment e, int req, int rState, int sState,
   return as<int>(r["slot"]);
 }
 
+// Whether theta k (optimizer index) is within boundTol of one of its bounds
+static bool foceiCovAtBound(int k) {
+  if (op_focei.nbd[k] == 0) return false;
+  // nbd: 1 lower only, 2 both, 3 upper only
+  double cur = op_focei.fullTheta[op_focei.fixedTrans[k]];
+  if (op_focei.nbd[k] != 3 && std::fabs((cur - op_focei.lower[k])/cur) < op_focei.boundTol) return true;
+  return op_focei.nbd[k] != 1 && std::fabs((op_focei.upper[k] - cur)/cur) < op_focei.boundTol;
+}
+
+// The thetas at a boundary (Omega boundaries are not counted): no covariance is computed for such a fit
+static std::vector<std::string> foceiCovBoundaryNames(const CharacterVector &thetaNames) {
+  // the check needs the bounds on the parameters' own scale
+  if (op_focei.boundsScaled) {
+    for (unsigned int k = op_focei.npars; k--;) {
+      if (R_FINITE(op_focei.lower[k])) op_focei.lower[k] = scaleUnscalePar(&op_focei, op_focei.lower, k);
+      if (R_FINITE(op_focei.upper[k])) op_focei.upper[k] = scaleUnscalePar(&op_focei, op_focei.upper, k);
+    }
+    op_focei.boundsScaled = false;
+  }
+  std::vector<std::string> names;
+  if (op_focei.boundTol <= 0) return names;
+  for (unsigned int k = op_focei.npars - op_focei.nEstOmega; k--;) {
+    if (op_focei.fixedTrans[k] < thetaNames.size() && foceiCovAtBound(k)) {
+      names.push_back(as<std::string>(thetaNames[op_focei.fixedTrans[k]]));
+    }
+  }
+  return names;
+}
+
+// Leave the fit without a covariance because of thetas at a boundary; e$covBoundary keeps covExact from
+// computing one across the bound afterwards
+static void foceiCovBoundaryBail(Environment e, const std::vector<std::string> &names) {
+  std::string boundStr;
+  for (const std::string &n : names) boundStr += "\"" + n + "\" ";
+  // clipped to one line in R; covMethod keeps every name
+  Environment nlmixr2est = Environment::namespace_env("nlmixr2est");
+  Function boundWarn = as<Function>(nlmixr2est[".covBoundaryWarn"]);
+  boundWarn(names);
+  e["covMethod"] = "Boundary issue; Get SEs with `getVarCov()`: " + boundStr;
+  e["covBoundary"] = true;
+}
+
+// Whether covExact dropped the requested covariance step (.foceiExactCovDefer())
+static bool foceiCovStepDeferred(Environment e) {
+  if (!e.exists("control")) return false;
+  List ctl = as<List>(e["control"]);
+  return ctl.containsElementNamed("covExactSlot") && as<int>(ctl["covExactSlot"]) != 0;
+}
+
 NumericMatrix foceiCalcCov(Environment e){
-  std::string boundStr = "";
   std::vector<std::string> boundNames;
   CharacterVector thetaNames=as<CharacterVector>(e["thetaNames"]);
   // covType="analytic" stashes the fit's solve args (foceiSetup_); restoreFitSolve_
@@ -15688,61 +15736,10 @@ NumericMatrix foceiCalcCov(Environment e){
         return ret;
       }
       op_focei.derivMethodSwitch=0;
-      // Check boundaries
-      unsigned int j, k;
-      double cur;
-      bool boundary=false;
-      bool checkLowerBound=false;
-      bool checkUpperBound=false;
       rx = getRxSolve_();
       if (op_focei.neta == 0) op_focei.covMethod = 2; // Always use hessian for NLS
-      // the boundary check below needs the bounds on the parameters' own scale
-      if (op_focei.boundsScaled) {
-        for (unsigned int k = op_focei.npars; k--;){
-          if (R_FINITE(op_focei.lower[k])){
-            op_focei.lower[k]=scaleUnscalePar(&op_focei, op_focei.lower,k);
-          }
-          if (R_FINITE(op_focei.upper[k])) {
-            op_focei.upper[k]=scaleUnscalePar(&op_focei, op_focei.upper,k);
-          }
-        }
-        op_focei.boundsScaled = false;
-      }
-      if (op_focei.boundTol > 0){
-        // Subtract nEstOmega so that Omega boundaries are not counted.
-        for (k = op_focei.npars-op_focei.nEstOmega; k--;){
-          if (op_focei.nbd[k] != 0){
-            // bounds
-            j=op_focei.fixedTrans[k];
-            cur = op_focei.fullTheta[j];
-            if (op_focei.nbd[k] == 1){
-              // Lower only
-              checkLowerBound = true;
-            } else if (op_focei.nbd[k] == 2) {
-              // Upper and lower
-              checkLowerBound = true;
-              checkUpperBound = true;
-            } else {
-              // Upper only
-              checkUpperBound = true;
-            }
-            if (checkLowerBound &&
-                j < thetaNames.size() &&
-                (std::fabs((cur-op_focei.lower[k])/cur) < op_focei.boundTol)) {
-              boundary = true;
-              boundStr += "\"" + thetaNames[j] + "\" ";
-              boundNames.push_back(as<std::string>(thetaNames[j]));
-            }
-            if (checkUpperBound &&
-                j < thetaNames.size() &&
-                (std::fabs((op_focei.upper[k]-cur)/cur) < op_focei.boundTol)) {
-              boundary = true;
-              boundStr += "\"" + thetaNames[j] + "\" ";
-              boundNames.push_back(as<std::string>(thetaNames[j]));
-            }
-          }
-        }
-      }
+      boundNames = foceiCovBoundaryNames(thetaNames);
+      bool boundary = !boundNames.empty();
       for (unsigned int j = getRxNsub(rx); j--;){
         focei_ind *fInd = &(inds_focei[j]);
         fInd->doChol=!(op_focei.cholSECov);
@@ -16050,16 +16047,14 @@ NumericMatrix foceiCalcCov(Environment e){
         NumericMatrix ret;
         return ret;
       } else {
-        if (op_focei.covMethod && boundary){
-          // clipped to one line in R; covMethod keeps every name
-          Environment nlmixr2est = Environment::namespace_env("nlmixr2est");
-          Function boundWarn = as<Function>(nlmixr2est[".covBoundaryWarn"]);
-          boundWarn(boundNames);
-          e["covMethod"] = "Boundary issue; Get SEs with `getVarCov()`: " + boundStr;
-        }
+        if (op_focei.covMethod && boundary) foceiCovBoundaryBail(e, boundNames);
         NumericMatrix ret;
         return ret;
       }
+    } else if (foceiCovStepDeferred(e)) {
+      // covExact left the stencil out: the boundary refusal still belongs to this fit
+      boundNames = foceiCovBoundaryNames(thetaNames);
+      if (!boundNames.empty()) foceiCovBoundaryBail(e, boundNames);
     }
   } catch (...) {
     warning(_("covariance step failed"));

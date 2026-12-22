@@ -37,6 +37,8 @@ test_that("a default fast = FALSE FOCEi fit takes its covariance from the exact 
   expect_true(isTRUE(fe$env$covExactDeferred))
   expect_match(fe$covMethod, "^r,s")
   expect_true(all(is.finite(sqrt(diag(fe$cov)))))
+  # the fit names the route that served, not the step it left out
+  expect_identical(fe$env$covRSource, if (isTRUE(fe$env$covRSweep)) "sweep" else "gradient")
   # the old behaviour: covExact = FALSE keeps the stencil
   ff <- .fit(covExact = FALSE)
   expect_false(isTRUE(ff$env$covRGrad))
@@ -234,4 +236,52 @@ test_that("covExact: the standard errors of an estimated dosing lag match an ind
   # entry by entry: a mean relative difference would hide an error in one small omega entry
   expect_lt(max(abs(unname(sqrt(diag(f$cov))) / .rs - 1)), 1e-3)
   expect_lt(max(abs(unname(sqrt(diag(f$env$covR))) / .r - 1)), 1e-3)
+})
+
+test_that("covExact: a theta at its bound gives no covariance, as covExact = FALSE does", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  one.cmt <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .bounded <- list(
+    tcl = suppressMessages(one.cmt |> ini(tcl = c(-Inf, 0.5, 0.6))),
+    add.sd = suppressMessages(one.cmt |> ini(add.sd = c(2, 2.5, 10)))
+  )
+  for (.par in names(.bounded)) {
+    for (.exact in c(TRUE, FALSE)) {
+      .info <- paste(.par, "covExact =", .exact)
+      f <- suppressWarnings(suppressMessages(nlmixr2(
+        .bounded[[.par]],
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(print = 0L, covExact = .exact, rxControl = rxode2::rxControl(cores = 1L))
+      )))
+      expect_null(f$cov, info = .info)
+      expect_identical(
+        trimws(f$covMethod),
+        paste0("Boundary issue; Get SEs with `getVarCov()`: \"", .par, "\""),
+        info = .info
+      )
+      expect_true(paste0("\"", .par, "\" near boundary; covariance not calculated") %in% f$runInfo, info = .info)
+      expect_false(isTRUE(f$env$covRGrad), info = .info)
+    }
+  }
 })
