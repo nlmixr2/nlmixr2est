@@ -1067,7 +1067,9 @@ rxUiGet.foceiOuter <- function(x, ...) {
     } else {
       .foceiLapAugModel(.ui, .dir, .adj)
     }
-    if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am, sweepOnly = is.null(.dirLL) && .foceiAdjointSweepOnly(.ui)))) {
+    if (
+      !is.null(.am) && !is.null(.foceiAdjointSetup(.am, sweepOnly = is.null(.dirLL) && .foceiAdjointSweepOnly(.ui)))
+    ) {
       return(.am)
     }
     .why <- if (is.null(.am)) .foceiAnalyticWhy$detail else "the adjoint companion did not build"
