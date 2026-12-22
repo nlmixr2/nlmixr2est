@@ -153,7 +153,8 @@
     }
     list(x = par, convergence = 0L, message = "hook")
   }
-  .rc <- rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = cores)
+  .rc <- rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = cores,
+                         ssAtol = 1e-13, ssRtol = 1e-13, maxSS = 100000L)
   .msg <- character(0)
   .fit <- withCallingHandlers(
     suppressWarnings(nlmixr2(
