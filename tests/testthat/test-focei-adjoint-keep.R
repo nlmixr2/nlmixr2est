@@ -152,7 +152,8 @@ nmTest({
         expect_gt(.on$seeded[1], 0)
         expect_identical(.on$g, .off$g)
         expect_gt(.on$keep[3], 0)
-        expect_equal(.on$keep[2], .on$keep[3])
+        # (a record is used once: the gradient asked for twice at one point solves its 11 subjects again)
+        expect_equal(.on$keep[2] - .on$keep[3], 11)
         expect_equal(.off$keep[3], 0)
       }
     })
