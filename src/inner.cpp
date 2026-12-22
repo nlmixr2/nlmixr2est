@@ -24358,7 +24358,8 @@ static bool lapAgqCholOne(LapAgqW &W, int i) {
   if (op_focei.cholSEOpt != 0.0) {
     // the objective's generalized Cholesky is the plain factor unless it had to repair the matrix (then not smooth)
     const arma::mat chSE = cholSE__(W.Hn[k], op_focei.cholSEtol);
-    if (!chSE.is_finite() || arma::abs(chSE - ch).max() > 1e-9 * (1.0 + arma::abs(ch).max())) return lapAgqRefused(41);
+    if (!chSE.is_finite() || arma::abs(chSE - ch).max() > 1e-9 * (1.0 + arma::abs(ch).max()))
+      return lapAgqRefused(41);
   }
   if (!R_finite(arma::rcond(W.Hn[k])) || arma::rcond(W.Hn[k]) < 1e-10) return lapAgqRefused(19);
   return arma::inv(W.Ginv[k], arma::trimatu(ch)) || lapAgqRefused(20);
