@@ -36,8 +36,10 @@ if (identical(Sys.info()[["sysname"]], "Darwin")) {
 
 # -------------------------------------------------------------------------
 # CI test selection lives in .github/workflows/ci.yaml, not here: the fast tier
-# runs tests/ci-core.txt and the nightly full tier runs every file, both
-# sharded by .github/scripts/ci-shards.R and run through testthat::test_dir().
+# runs tests/ci-core.txt (plus, on a pull request, the files
+# .github/scripts/ci-related.R picks) and the nightly full tier runs every
+# file, all sharded by .github/scripts/ci-shards.R and run through
+# testthat::test_dir().
 # R CMD check (NOT_CRAN=false) runs the CRAN-visible subset below.  Coverage
 # sets NLMIXR2EST_TEST_FILTER to the files it can afford.
 # -------------------------------------------------------------------------
