@@ -25,14 +25,15 @@ nmTest({
       EVID = 0
     )
   }
-  .ruleGrad <- function(tint, cens0 = 0, propZero = "focei") {
+  .ruleGrad <- function(tint, cens0 = 0, propZero = "focei", combSens = FALSE) {
     .d <- .ruleDat(cens0)
     .h <- suppressWarnings(suppressMessages(foceiLikLoad(
       .ruleMod,
       .d,
       "focei",
       scale = "natural",
-      thetaSens = TRUE,
+      thetaSens = !combSens,
+      combSens = combSens,
       propZero = propZero
     )))
     on.exit(foceiLikUnload(), add = TRUE)
@@ -81,6 +82,12 @@ nmTest({
         expect_equal(.g$grad[, match("prop.sd", .g$names)], .r$prop.sd, tolerance = 1e-6, info = .info)
       }
     }
+  })
+
+  test_that("the combined sensitivity build follows the same rule (#1794)", {
+    .g <- .ruleGrad(0, combSens = TRUE)
+    .r <- .ruleRef(0)
+    expect_equal(.g$grad[, match("tint", .g$names)], .r$tint, tolerance = 1e-6)
   })
 
   test_that("propZero = 'legacy' leaves a zero-variance row out of the theta score (#1794)", {
