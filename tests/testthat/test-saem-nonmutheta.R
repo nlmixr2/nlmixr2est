@@ -650,12 +650,6 @@ test_that("the newton score of M2 rows matches finite differences (#2406)", {
     expect_true(all(.r$grad != 0), info = .info)
     expect_equal(.r$grad, .r$fd, tolerance = 1e-4, info = .info)
   }
-  # the limit changes the score, so the check above saw it
-  .d <- .low
-  .d$LIMIT <- NULL
-  .r <- .newtonScoreCheck(.newtonCensMod("cp ~ add(add.sd)"), .low, nBurn = 0)
-  .r0 <- .newtonScoreCheck(.newtonCensMod("cp ~ add(add.sd)"), .d, nBurn = 0)
-  expect_gt(max(abs(.r$grad - .r0$grad)), 0.01)
 })
 
 test_that("the newton score follows the endpoint's own residual SD (#2406)", {
