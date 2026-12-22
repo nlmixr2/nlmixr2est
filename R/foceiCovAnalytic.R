@@ -1291,6 +1291,9 @@
       if (.foceiUsesAr(ui)) {
         return(.foceiAnalyticFallback("an ar() residual"))
       }
+      if (.llikClampLaplace(ui)) {
+        return(.foceiAnalyticFallback("a finite llikLow/llikHi clamp"))
+      }
       if (.foceiCholSECovActive(ui)) {
         return(.foceiAnalyticFallback(.foceiCholSECovReason))
       }
@@ -1511,19 +1514,17 @@
       # leaves it returns the nAGQ=1 Laplace cov stamped covMethod="analytic" -- finite, no
       # error -- and the gate must sit above the routing, not in the assembler.  foceiOnly and
       # censored route to AssembleRFR (no qx/qw); IOV would hand the node callback xi-space
-      # etas and un-rescaled a/A; agqLow/agqHi kinks the objective (inner.cpp clamps each
+      # etas and un-rescaled a/A; llikLow/llikHi kinks the objective (inner.cpp clamps each
       # node's lik).  cholSECov is already declined at the top of this hook.
       if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
-        .agqLo <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf)))
-        .agqHi <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf)))
         .why <- if (isTRUE(ef$foceiOnly)) {
           "a general or multi-endpoint residual variance"
         } else if (.hasCensD) {
           "censored observations"
         } else if (length(iovVars) > 0L) {
           "inter-occasion variability (IOV)"
-        } else if (isTRUE(is.finite(.agqLo)) || isTRUE(is.finite(.agqHi))) {
-          "a finite agqLow/agqHi node clamp"
+        } else if (.llikClampOn(ui)) {
+          "a finite llikLow/llikHi node clamp"
         } else if (!identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
           "a grid not centred on each EBE"
         } else {
@@ -5090,6 +5091,9 @@
   if (.foceiUsesAr(ui)) {
     return(.foceiAnalyticFallback("an ar() residual"))
   }
+  if (.llikClampLaplace(ui)) {
+    return(.foceiAnalyticFallback("a finite llikLow/llikHi clamp"))
+  }
   if (.foceiCholSECovActive(ui)) {
     return(.foceiAnalyticFallback(.foceiCholSECovReason))
   }
@@ -5129,14 +5133,12 @@
   # AGQ scope -- see .foceiCalcRanalytic for why this must gate above the routing (IOV is
   # already declined outright on this path).
   if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
-    .agqLo <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf)))
-    .agqHi <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf)))
     .why <- if (isTRUE(ef$foceiOnly)) {
       "a general or multi-endpoint residual variance"
     } else if (.hasCens) {
       "censored observations"
-    } else if (isTRUE(is.finite(.agqLo)) || isTRUE(is.finite(.agqHi))) {
-      "a finite agqLow/agqHi node clamp"
+    } else if (.llikClampOn(ui)) {
+      "a finite llikLow/llikHi node clamp"
     } else if (!identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
       "a grid not centred on each EBE"
     } else {
