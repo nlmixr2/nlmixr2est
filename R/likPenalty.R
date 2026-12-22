@@ -342,7 +342,7 @@ nlmixr2LikPenaltyUdf <- function(spec) {
     vapply(.specs, function(s) if (is.na(s$inObjf)) NA_integer_ else as.integer(s$inObjf), integer(1))
   )
   .Call(`_nlmixr2est_likPenaltyThetaTr`, .tr$type, .tr$lower, .tr$upper)
-  .likPenaltyOmegaMapSet(.likPenaltyOmegaMap(.ui, .thetaNames))
+  .likPenaltyOmegaMapNest(env)
   nlmixr2global$likPenaltyActive <- TRUE
   nlmixr2global$likPenaltySpecs <- .specs
   nlmixr2global$likPenaltyLevel <- .level
@@ -423,12 +423,13 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   invisible()
 }
 
-#' Give a nested estimation the omega map of its own ui
+#' Give an estimation the omega map of its own ui
 #'
 #' A nested fit (an imp fit's objective, a covariance refit) runs its own IOV
 #' rewrite, whose magnitude scale and theta order can differ from the outer
 #' fit's.  One that starts from an already rewritten ui keeps the outer map,
-#' with its thetas matched again by name.
+#' with its thetas matched again by name; so does `setOfv()` on a finished fit
+#' (`.likPenaltyOmegaMapWith()`).
 #' @param env estimation environment
 #' @return the outer map, for `.likPenaltyOmegaMapSet()` on exit
 #' @noRd
@@ -444,6 +445,20 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   }
   .likPenaltyOmegaMapSet(.map)
   .outer
+}
+
+#' Evaluate a fit of an already rewritten ui under its omega map
+#' @param map the map the fit kept (`iovTables$penMap`), or `NULL`
+#' @param expr expression running the fit
+#' @return the value of `expr`
+#' @noRd
+.likPenaltyOmegaMapWith <- function(map, expr) {
+  if (!is.null(map)) {
+    .old <- nlmixr2global$likPenaltyOmMap
+    on.exit(nlmixr2global$likPenaltyOmMap <- .old, add = TRUE)
+    nlmixr2global$likPenaltyOmMap <- map
+  }
+  expr
 }
 
 #' The user's omega, in ini() eta order, from the shared IOV rewrite's
