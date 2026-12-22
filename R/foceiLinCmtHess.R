@@ -1,0 +1,100 @@
+#' Does the outer Hessian of this `linCmt()` fit take its third-order terms from one run over the solve's tape?
+#'
+#' rxode2lincmt's `linCmtThird` sums the concentration with the Hessian's own weights and returns the sums' derivatives
+#' in the slots to the third order, so the call needs one solve of the second-order outer model instead of the
+#' differences of that model along every eta.
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtHessAsk <- function(ui) {
+  .foceiUsesLinCmt(ui) &&
+    .foceiOuterWantsHessian(ui) &&
+    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) <= 1L &&
+    !identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional") &&
+    isTRUE(unname(.rxode2Optional()["linCmtAdjSet"])) &&
+    tryCatch(
+      isTRUE(.Call(`_nlmixr2est_lincmtEntry`, "linCmtThird", PACKAGE = "nlmixr2est")),
+      error = function(e) FALSE
+    )
+}
+
+#' The nonzero derivatives of one expression in the outer directions, to the third order (with an eta among the three)
+#' @param e symengine expression
+#' @param dirs direction symbols
+#' @param eta which of them are etas (logical)
+#' @return list of list(at = the directions in ascending order, e = the derivative)
+#' @noRd
+.foceiLinCmtHessDeriv <- function(e, dirs, eta) {
+  .next <- function(.l) {
+    .r <- lapply(.l, function(.x) {
+      .from <- if (length(.x$at)) .x$at[length(.x$at)] else 1L
+      lapply(seq.int(.from, length(dirs)), function(.i) {
+        list(at = c(.x$at, .i), e = symengine::D(.x$e, symengine::S(dirs[.i])))
+      })
+    })
+    Filter(function(.x) !.rxFoceiCarryIsZero(.x$e), unlist(.r, recursive = FALSE))
+  }
+  .d1 <- .next(list(list(at = integer(0), e = e)))
+  .d2 <- .next(.d1)
+  .d3 <- Filter(function(.x) any(eta[.x$at]), .next(.d2))
+  c(.d1, .d2, .d3)
+}
+
+#' The outer model lines the `linCmt()` outer Hessian reads: the slots with their derivatives in every direction and
+#' those of the residual variance in the prediction and the residual thetas
+#' @param ui rxode2 ui
+#' @param s the model's symengine environment
+#' @param dirs direction symbols (`ETA_<i>_`, `THETA_<j>_`)
+#' @param sigTh the residual thetas' numbers
+#' @return list(lines, cols), or the reason (character)
+#' @noRd
+.foceiLinCmtHessLines <- function(ui, s, dirs, sigTh = integer(0)) {
+  .sc <- .foceiLinCmtSlotScope(ui, s, dirs)
+  if (is.character(.sc)) {
+    return(.sc)
+  }
+  .conc <- .foceiEcCall(.sc$txt, "-1", -1L)
+  .lines <- character(0)
+  .add <- function(.nm, .e) {
+    .txt <- gsub("rx_lcF_", .conc, .foceiEcSe(.e), fixed = TRUE)
+    .lines <<- c(.lines, paste0(.nm, "=", .txt))
+    .nm
+  }
+  .slot <- vapply(.sc$used, function(.k) .add(paste0("rx_lhS", .k, "_"), .sc$a[[8L + .k]]), character(1))
+  .d <- list()
+  for (.p in seq_along(.sc$used)) {
+    .l <- .foceiLinCmtHessDeriv(.sc$a[[8L + .sc$used[.p]]], dirs, startsWith(dirs, "ETA_"))
+    .d <- c(.d, lapply(.l, function(.x) list(slot = .p, at = .x$at, e = .x$e)))
+  }
+  .dNm <- vapply(
+    .d,
+    function(.x) .add(paste0("rx_lhD", .sc$used[.x$slot], "_", paste(.x$at, collapse = "_"), "_"), .x$e),
+    character(1)
+  )
+  # slot, then the directions (0: none), one column per derivative
+  .at <- vapply(.d, function(.x) as.integer(c(.x$slot, .x$at, 0L, 0L)[1:4]), integer(4))
+  .R <- Reduce(function(.e, .i) symengine::D(.e, .sc$F), 1:3, .sc$rF, accumulate = TRUE)
+  .sg <- lapply(sigTh, function(.t) symengine::S(paste0("THETA_", .t, "_")))
+  .rf <- vapply(1:3, function(.k) .add(paste0("rx_lhR", .k, "_"), .R[[.k + 1L]]), character(1))
+  .rs <- character(0)
+  for (.i in seq_along(.sg)) {
+    .r1 <- symengine::D(.R[[2L]], .sg[[.i]])
+    .rs <- c(.rs, .add(paste0("rx_lhRs", .i, "_"), .r1))
+    .rs <- c(.rs, .add(paste0("rx_lhRfs", .i, "_"), symengine::D(.R[[3L]], .sg[[.i]])))
+    for (.j in seq_along(.sg)) {
+      .rs <- c(.rs, .add(paste0("rx_lhRss", .i, "_", .j, "_"), symengine::D(.r1, .sg[[.j]])))
+    }
+  }
+  list(
+    lines = .lines,
+    cols = list(
+      slot = .slot,
+      d = .dNm,
+      r = c(.rf, .rs),
+      at = as.integer(.at),
+      used = .sc$used,
+      ncmt = as.integer(.sc$txt[4L]),
+      oral = as.integer(.sc$txt[5L])
+    )
+  )
+}

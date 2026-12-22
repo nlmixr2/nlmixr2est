@@ -17,7 +17,7 @@
 #'   names (`slot`, `d`, `d2`: for the used slots k in `used`; `rf`, `rff`, `rfs`; `d` is slot-major then eta, `d2` slot-major
 #'   then the pair (i <= j) in column order), `used`, `nEta`
 #' @noRd
-.foceiLinCmtSlotLines <- function(ui, s, eta, sigTh = integer(0)) {
+.foceiLinCmtSlotScope <- function(ui, s, eta) {
   if (!.foceiUsesLinCmt(ui) || !.foceiLinCmtHasSecondOrder()) {
     return("the installed rxode2lincmt has no second-order linCmt() reads")
   }
@@ -65,10 +65,6 @@
   if (length(.used) == 0L || length(eta) == 0L) {
     return("no eta on a linCmt() parameter")
   }
-  .why <- .foceiLinCmtSlotMuRef(ui, .a, 8L + .used, eta)
-  if (!is.null(.why)) {
-    return(.why)
-  }
   # R = R(f) only: its eta dependence runs through the concentration (dR/df, d2R/df2 are written out; an explicit eta
   # term of R is not part of the sweep)
   .pc <- .rxFoceiCarryPredCall(s)
@@ -84,8 +80,28 @@
   if (any(vapply(eta, function(.v) !.rxFoceiCarryIsZero(symengine::D(.rF, symengine::S(.v))), logical(1)))) {
     return("an eta in the residual variance besides the prediction")
   }
-  .rf <- symengine::D(.rF, .F)
-  .rff <- symengine::D(.rf, .F)
+  list(a = .a, txt = .txt, used = .used, F = .F, rF = .rF)
+}
+
+#' The slot lines of the costate sweep
+#' @inheritParams .foceiLinCmtSlotScope
+#' @param sigTh the residual thetas' numbers
+#' @return list(lines, cols, used, nEta, ncmt, oral), or the reason (character)
+#' @noRd
+.foceiLinCmtSlotLines <- function(ui, s, eta, sigTh = integer(0)) {
+  .sc <- .foceiLinCmtSlotScope(ui, s, eta)
+  if (is.character(.sc)) {
+    return(.sc)
+  }
+  .a <- .sc$a
+  .txt <- .sc$txt
+  .used <- .sc$used
+  .why <- .foceiLinCmtSlotMuRef(ui, .a, 8L + .used, eta)
+  if (!is.null(.why)) {
+    return(.why)
+  }
+  .rf <- symengine::D(.sc$rF, .sc$F)
+  .rff <- symengine::D(.rf, .sc$F)
   .ncmt <- as.integer(.txt[4])
   .nm <- function(...) paste0(..., "_")
   .lines <- character(0)

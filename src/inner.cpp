@@ -773,6 +773,7 @@ struct focei_options {
   // Per-subject finite differences re-run at the fit's own tolerance because a probe-tolerance
   // leg did not solve or only solved after loosening (gradDirectFdLegs).
   int nOuterFdFitTol = 0;
+  int nHessLinCmt = 0;         // outer Hessians of a linCmt() model from one solve (linCmtHess.h)
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
   int etaPolishWhy = 0;        // first reason the in-inner eta polish declined (innerEtaPolishWhy), 0 none
   int nEtaPolish = 0;          // objective evaluations the in-inner polish ran
@@ -9620,6 +9621,10 @@ struct OuterCols {
   // (slot-major, then the pairs i <= j in column order) and the A-level first-order lane value g
   std::vector<int> lcSlot, lcD, lcD2, lcUsed, lcRf, lcRff, lcRfs;   // dR/df, d2R/df2, d2R/df dsigma (R a function of f only)
   int lcNEta = 0, lcNcmt = 0, lcOral = 0;
+  // linCmt() outer Hessian: the used slots, their derivatives (lhAt: slot, then up to three directions, 1-based, 0 none)
+  // and those of R in the prediction and the residual thetas
+  std::vector<int> lhSlot, lhD, lhR, lhAt, lhUsed;
+  int lhNcmt = 0, lhOral = 0;
   bool lcOn = false;   // the adjoint gradient runs this sweep (adjCbLin), not the ODE companion
 };
 
@@ -9797,6 +9802,11 @@ static void colsFromList(List cols, OuterCols &C) {
   }
   if (C.hasT) C.tr = _ivFrom(cols["trans"]);
   if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
+  if (cols.containsElementNamed("lch")) {
+    List l = as<List>(cols["lch"]);
+    C.lhSlot = _ivFrom(l["slot"]); C.lhD = _ivFrom(l["d"]); C.lhR = _ivFrom(l["r"]); C.lhAt = _ivFrom(l["at"]);
+    C.lhUsed = _ivFrom(l["used"]); C.lhNcmt = as<int>(l["ncmt"]); C.lhOral = as<int>(l["oral"]);
+  }
   if (cols.containsElementNamed("lc")) {
     List l = as<List>(cols["lc"]);
     C.lcSlot = _ivFrom(l["slot"]); C.lcD = _ivFrom(l["d"]); C.lcD2 = _ivFrom(l["d2"]);
@@ -14325,6 +14335,7 @@ Environment foceiOuter(Environment e){
   op_focei.nOuterFdInd=0;
   op_focei.nOuterFdFitTol=0;
   op_focei.nAdjSeeded=0;
+  op_focei.nHessLinCmt=0;
   _lapH.clear();
   _lapFlat.clear();
   lapHArm();
@@ -17012,6 +17023,7 @@ static void adjChkWarnCost() {
 // the adjoint route's counters: subjects seeded, and rxode2's reversal check
 static void foceiFinalizeAdjCounts(Environment e) {
   e["nAdjSeeded"] = IntegerVector::create(op_focei.nAdjSeeded);
+  e["nHessLinCmt"] = IntegerVector::create(op_focei.nHessLinCmt);
   e["nAdjCheck"] = IntegerVector::create(
     _["need"] = op_focei.nAdjChkNeed,
     _["verified"] = op_focei.nAdjChkVerified,
@@ -34585,6 +34597,7 @@ static void foceiHessianFinish(FoceiHessianCall &d, const FoceiGradPooledSetup &
     if (d.hessian.is_finite()) d.status = 0;
   } else foceiHessianScale(d,g,information);
 }
+#include "linCmtHess.h"
 // the solves at eta-hat (and eta = 0 for frozen FOCE): a sweep, or the solve and its third derivatives
 static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup &g, FoceiHessianModel &model,
                                  const std::vector<double> &theta, bool foce, bool sweepOn, bool sweepAgq,
@@ -34600,6 +34613,16 @@ static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup
   if (sweep) {
     d.probes->reset();
     if (!foceiHessianSweepSolve(g,theta,d.eta,model.cores,base,corr,frozen ? &population : nullptr,corr0)) return false;
+  } else if (linCmtHessOn(g)) {   // the third order from the solve's own tape; a refused subject: the differences below
+    if (frozen && !model.population(population)) return false;
+    d.probes->reset();
+    if (linCmtHessSolve(g,theta,d.eta,model.cores,base,corr,frozen ? &population : nullptr)) {
+      foceiHessianZeroThird(g,base,third,thirdR);
+      op_focei.nHessLinCmt++;
+      return true;
+    }
+    corr.clear();
+    if (!solve(d.eta,base)) return false;
   } else if (!solve(d.eta,base)) return false;
   if (sweepOn) foceiHessianZeroThird(g,base,third,thirdR);
   if (frozen && !sweep && !model.population(population)) return false;
@@ -34689,7 +34712,7 @@ static bool foceiHessianInformation(FoceiHessianCall &d, const FoceiGradPooledSe
   }
   arma::ivec dirs = foceiHessianDirs(g);
   FoceiHessianSubjects subjects{d,g,base,population,third,thirdR,doi,d2oi,d2ld,dirs,theta,
-                                sweep ? &corr : nullptr,sweep && frozen ? &corr0 : nullptr};
+                                corr.empty() ? nullptr : &corr,sweep && frozen ? &corr0 : nullptr};
   subjects.sweepAgq = sweepAgq;
   if (modeSens != nullptr) modeSens->assign(ns, arma::mat());
   subjects.modeSens = modeSens;
