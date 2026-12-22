@@ -86,7 +86,6 @@
         etaMat = eta,
         maxInnerIterations = if (is.null(eta)) 1000L else 0L,
         resetEtaP = if (is.null(eta)) 0.15 else 0,
-        resetThetaP = if (is.null(eta)) 0.05 else 0,
         etaPolish = "none",
         rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = cores),
         outerOpt = .hook,
