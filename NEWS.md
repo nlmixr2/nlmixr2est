@@ -208,6 +208,10 @@
 
 ## Bug fixes
 
+- `saemControl(muNonCentered = TRUE)` and `omegaNonCentered = TRUE` are now off for a model with
+  inter-occasion variability, where stepping each occasion column on its own broke the mean and variance
+  the columns share and could inflate the occasion variance.  Such a fit, and a mixture fit (which already
+  ignored them), now runs unchanged and says so in `$runInfo` (#1792).
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
