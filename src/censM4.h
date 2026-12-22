@@ -192,6 +192,11 @@ static inline void censM4LimPartials(double cens, double dv, double lim, double 
   for (int i = 0; i < 5; ++i) out[i + 1] = cens * (sgn * a.d[i] - b.d[i]);
 }
 
+// Is a Student-t interval narrow against both the density's scale and its log slope q at the midpoint?
+static inline bool censNarrowT(double width, double mid, double q) {
+  return width < 1e-6 * fmax(1.0, fabs(mid)) && width * fabs(q) < 1e-6;
+}
+
 // The Student-t M4 log-likelihood (sd > 0); `dll`, when asked for, is its derivative along (df, dsd)
 static inline double censM4LogLikT(double cens, double dv, double lim, double f, double sd, double nu,
                                    double df = 0.0, double dsd = 0.0, double *dll = NULL) {
@@ -205,7 +210,7 @@ static inline double censM4LogLikT(double cens, double dv, double lim, double f,
     return log(DBL_MIN) - tail;
   }
   const double q = -(nu + 1.0) * mid / (nu + mid * mid);   // d log density
-  if (z1 == z2 || (width < 1e-6 * fmax(1.0, fabs(mid)) && width * fabs(q) < 1e-6)) {
+  if (z1 == z2 || censNarrowT(width, mid, q)) {
     if (dll != NULL) *dll = q * dz(x0) - dsd / sd - dTail;
     return Rf_dt(mid, nu, 1) + log(width) - tail;
   }
