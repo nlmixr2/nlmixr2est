@@ -430,6 +430,15 @@ test_that("slot-143 work-around: warns only for a release with rxode2AdjXComb()"
   expect_null(.depSlot143Warning(present = TRUE))
 })
 
+test_that("slot-143 work-around: rxode2's rxode2AdjXComb()", {
+  skip_on_cran()
+  .w <- .depSlot143Warning()
+  if (!is.null(.w)) {
+    warning(.w, call. = FALSE)
+  }
+  succeed()
+})
+
 .depSlot146Remove <- paste(
   "rxode2's rxPeerSolvable() (slot 146): remove nmPeerSolvable from src/rxode2Optional.h",
   "and its peerSolvable row of rxode2OptionalSlots in src/inner.cpp; call rxPeerSolvable()",

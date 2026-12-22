@@ -769,7 +769,7 @@ struct focei_options {
   // leg did not solve or only solved after loosening (gradDirectFdLegs).
   int nOuterFdFitTol = 0;
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
-  int nAdjBlock = 0;           // adjoint solves that declared the blocks of the base states to rxode2's sweep
+  int nAdjBlock = 0;           // adjoint solves and Hessian sweeps that declared the base states' blocks to rxode2
   int etaPolishWhy = 0;        // first reason the in-inner eta polish declined (innerEtaPolishWhy), 0 none
   int nEtaPolish = 0;          // objective evaluations the in-inner polish ran
   int adjRefusedSite = 0;      // the adjoint solve's decline site (a subject rxode2 refused at run time, ...)
@@ -34137,6 +34137,7 @@ static bool hsCorrectionPop(const FoceiGradPooledSetup &g, int id, const std::ve
 static void hsPairSetBlocks(const FoceiGradPooledSetup &g, int nz) {
   if (nmAdjXComb == NULL || nz <= 0 || g.hsBlk.empty() || g.hsBlk.size() % (size_t)nz != 0) return;
   nmAdjPairSet(g.hsBlk.data(), NULL, NULL, (int)(g.hsBlk.size() / (size_t)nz), nz, nz, 0, g.hsDim[2], 3);
+  op_focei.nAdjBlock++;
 }
 static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vector<double> &theta,
                                    const arma::mat &eta, int cores, std::vector<VaeOuterE> &base,

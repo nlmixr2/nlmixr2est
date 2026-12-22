@@ -788,6 +788,10 @@
   .isOde <- grepl("^\\s*d/dt\\(", .lines)
   # the base: the model states and their eta sensitivities (a pruned tangent has no state)
   .base <- sub("^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$", "\\1", .lines[.isOde])
+  # (a model state named like a surviving tangent: checked here, the expansion merges the two)
+  if (anyDuplicated(.base)) {
+    return("a model state is named like an eta-sensitivity state")
+  }
   .isDose <- grepl("^\\s*(f|alag|lag|rate|dur)\\(", .lines)
   .isIc <- grepl("^\\s*[A-Za-z0-9_.]+\\(0\\)\\s*=", .lines)
   .isOut <- !(.isOde | .isDose | .isIc)
@@ -845,9 +849,6 @@
   )
   if (!setequal(.x$st, .base)) {
     return("adjoint base-state layout mismatch")
-  }
-  if (anyDuplicated(.x$st)) {
-    return("a model state is named like an eta-sensitivity state")
   }
   .h <- .x$jacComp$h2
   if (is.null(.x$jacComp) || is.null(.h) || !length(.h$nb) || !identical(.h$nOutAll, length(.outs))) {
