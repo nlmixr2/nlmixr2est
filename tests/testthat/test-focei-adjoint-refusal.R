@@ -11,7 +11,8 @@ nmTest({
   #     gradient is exactly the forward gradient of the same maxsteps (never a wrong gradient without the message);
   #   - every refused subject is counted: the counter of failed subjects is the number of subjects the message names, and
   #     those subjects were differenced.
-  # The forward gradient at the same small maxsteps is itself wrong; the reference is the forward gradient at ample steps.
+  # The forward gradient at the same small maxsteps is itself wrong; the reference is the forward gradient at ample steps
+  # (at the same maxsteps when the objective's own solves run out of steps there: the objective is then another one).
   .skipAdj <- function() {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
@@ -117,14 +118,21 @@ nmTest({
   }
   # one maxsteps: the properties; returns what happened
   .check <- function(ms, ref) {
-    .a <- tryCatch(.one(TRUE, ms), error = function(e) {
-      if (!grepl("failed for every subject at the initial estimates", conditionMessage(e), fixed = TRUE)) {
-        stop(e)
-      }
-      NULL
-    })
+    .stopMsg <- "failed for every subject at the initial estimates"
+    # NULL when the fit stops with that error; any other error stays an error
+    .run <- function(adj) {
+      tryCatch(.one(adj, ms), error = function(e) {
+        if (!grepl(.stopMsg, conditionMessage(e), fixed = TRUE)) {
+          stop(e)
+        }
+        NULL
+      })
+    }
+    .a <- .run(TRUE)
     if (is.null(.a)) {
-      # too few steps for every subject: the fit stops with that error and gives no gradient
+      # too few steps for every subject: the fit stops with that error and gives no gradient.  Only the solver can do
+      # that, so the forward fit has to stop in the same way
+      expect_true(is.null(.run(FALSE)), label = paste0("maxsteps ", ms, ": the forward fit stops too"))
       return(list(again = 1L, refused = 0L, err = Inf, info = paste0("maxsteps ", ms, ": the fit stopped")))
     }
     .again <- sum(grepl("the fit starts again", .a$msg))
