@@ -330,6 +330,18 @@
   afterwards
   ([\#1940](https://github.com/nlmixr2/nlmixr2est/issues/1940)).
 
+- With an rxode2 that has `rxPeerSolvable()` (rxode2#2300), the shared
+  solve pool asks it whether each peer model can be solved with the
+  installed model’s `linCmt()` layout. A peer it refuses is declined,
+  and the analytic gradient and post-fit tables take their unpooled
+  route, instead of being solved wrong without an error
+  ([\#1936](https://github.com/nlmixr2/nlmixr2est/issues/1936)). At fit
+  setup a refused `pred` model turns off the FOCEi finite-difference
+  fallback (an eta that needs finite differences then stops the fit), a
+  refused `hess2` or theta-sensitivity model leaves their
+  finite-difference routes, and nlm or SAEM stop when the `pred` model
+  they solve is refused.
+
 - With `outerOpt = "trust"`, an error raised by the objective, the
   gradient or the Hessian no longer ends the fit silently at its current
   point (possibly the starting values) with an “iteration limit reached”
