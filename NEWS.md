@@ -87,6 +87,10 @@
 
 ## Performance
 
+- The zero guard of the Laplace, `nlm` and `nls` models (`propZero = "focei"`) is now written as a blend that is
+  linear in the residual value, `(1 - lt) * v + lt * c`, with two hard switches `lt` and `c`. The rule and its
+  values are unchanged; the symbolic derivatives no longer nest an `ifelse()`, so the Laplace set-up of `prop()`
+  models is much shorter (shorter still with nlmixr2/rxode2#2667, which treats the switches as constants).
 - The eta-mode polish (`etaPolish = "newton"`) solves only the subjects that are still polishing in
   each iteration, instead of the whole population.  Converged subjects keep their etas, so
   estimates and objective are unchanged; the cost per objective evaluation drops with the
