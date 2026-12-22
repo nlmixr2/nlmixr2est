@@ -160,7 +160,7 @@
     cores = cores,
     ssAtol = 1e-14,
     ssRtol = 1e-14,
-    maxSS = 100000L
+    maxSS = 1000L
   )
   .msg <- character(0)
   .fit <- withCallingHandlers(
