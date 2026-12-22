@@ -118,7 +118,7 @@
   }
   # the linCmt() costate sweep's slot columns (lcSlots = TRUE builds)
   if (!is.null(.cm$lc)) {
-    .lc <- lapply(.cm$lc[c("slot", "d", "d2", "g", "rf", "rff")], .ix)
+    .lc <- lapply(.cm$lc[c("slot", "d", "d2", "rf", "rff", "rfs")], .ix)
     if (any(vapply(.lc, is.null, logical(1)))) {
       return(NULL)
     }

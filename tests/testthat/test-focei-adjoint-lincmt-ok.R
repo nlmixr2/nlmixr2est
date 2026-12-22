@@ -4,5 +4,7 @@ test_that("the linCmt() costate sweep entry points are reported by rxode2 and th
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
   .d <- .foceiLinCmtDriverOk()
   skip_if_not(isTRUE(.d), attr(.d, "reason"))
+  .k <- .foceiLinCmtKernelOk()
+  skip_if_not(isTRUE(.k), attr(.k, "reason"))
   expect_true(.foceiLinCmtAdjOk())
 })
