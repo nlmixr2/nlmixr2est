@@ -151,6 +151,9 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
     rxode2::.rxJacobian(.s, c(.stateVars, .thetaVars))
     .nmRxSens(.s, .thetaVars, prune = FALSE)
   }
+  # the operands rxode2's protected arithmetic freezes are constants to the derivatives (#2253); a
+  # dnorm()/t()/cauchy() endpoint is its log-density here (.impmapThetaSensLlik())
+  .foceiLlMaskInner(.s, .ui, on = .foceiLlFlatOn(.ui, FALSE))
   .lagLines <- character(0)
   if (.foceiUsesLagVar(.ui)) {
     .s$..lagEta <- .foceiLagSens(
@@ -162,7 +165,7 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
     )
     .lagLines <- c(.foceiLagDefs(.s), .s$..lagEta$lines)
   }
-  .pred <- .s$`rx_pred_`
+  .pred <- if (is.null(.s$..llPredRaw)) .s$`rx_pred_` else .s$..llPredRaw
   .prd <- paste0("rx_pred_=", rxode2::rxFromSE(.pred))
   # The endpoint's distribution and DV transform, emitted like the inner/pred models do
   # (suppressed with `~`, so no output column and no offset shift).  rx_yj_ is a CMT
@@ -232,7 +235,11 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
   if (is.null(.sens)) {
     .sens <- character(0)
   }
-  .s$..thetaSens <- paste(c(.ddt, .sens, .tbs, .lagLines, .prd, .rr, .dfOut, .dvOut, .dlOut, ""), collapse = "\n")
+  .llMask <- .foceiLlMaskLines(.s$..llMask)
+  .s$..thetaSens <- paste(
+    c(.ddt, .sens, .tbs, .lagLines, .prd, .llMask, .rr, .dfOut, .dvOut, .dlOut, ""),
+    collapse = "\n"
+  )
   .s$..thetaSensIdx <- .idx$all
   ## Return ONLY the lightweight result -- NEVER the symengine environment `.s`.
   ##
