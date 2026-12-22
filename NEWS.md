@@ -1,5 +1,10 @@
 # nlmixr2est (development version)
 
+## Bug fixes
+
+- The covariance from the exact gradient (`covGrad`, on by default with `fast = TRUE`) now serves models with a
+  fixed `omega` and models with inter-occasion variability; both used the finite-difference covariance before.
+
 ## New features
 
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance

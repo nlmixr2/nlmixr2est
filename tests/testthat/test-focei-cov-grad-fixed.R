@@ -1,0 +1,117 @@
+nmTest({
+  # A linear mixed model: FOCEI's objective is the exact Gaussian -2 log likelihood, so the
+  # covariance has a closed form to compare with.
+  .dat <- function(iov) {
+    set.seed(42)
+    .tt <- c(0, 0.5, 1, 1.5, 2, 3, 4, 5)
+    .occ <- rep(1:2, each = length(.tt) / 2)
+    do.call(
+      rbind,
+      lapply(1:30, function(i) {
+        .ea <- rnorm(1, 0, 1)
+        .eb <- rnorm(1, 0, 0.5)
+        .io <- rnorm(2, 0, 0.7)
+        data.frame(
+          ID = i,
+          TIME = .tt,
+          occ = .occ,
+          DV = 10 + .ea + (if (iov) .io[.occ] else 0) + (2 + if (iov) 0 else .eb) * .tt + rnorm(length(.tt), 0, 0.6)
+        )
+      })
+    )
+  }
+
+  # inverse of half the Richardson-extrapolated second differences of the closed form at p
+  .closedSe <- function(d, p, omega) {
+    .ofv <- function(q) {
+      sum(vapply(
+        split(d, d$ID),
+        function(x) {
+          .r <- x$DV - q[["a"]] - q[["b"]] * x$TIME
+          .o <- omega(q, x)
+          .v <- .o$z %*% .o$g %*% t(.o$z) + diag(q[["add.sd"]]^2, length(.r))
+          as.numeric(determinant(.v)$modulus + crossprod(.r, solve(.v, .r)))
+        },
+        numeric(1)
+      ))
+    }
+    .hess <- function(h) {
+      .n <- length(p)
+      outer(
+        seq_len(.n),
+        seq_len(.n),
+        Vectorize(function(i, j) {
+          .at <- function(si, sj) {
+            q <- p
+            q[i] <- q[i] + si * h[i]
+            q[j] <- q[j] + sj * h[j]
+            .ofv(q)
+          }
+          (.at(1, 1) - .at(1, -1) - .at(-1, 1) + .at(-1, -1)) / (4 * h[i] * h[j])
+        })
+      )
+    }
+    .h <- 1e-3 * pmax(abs(p), 0.5)
+    stats::setNames(sqrt(diag(2 * solve((4 * .hess(.h / 2) - .hess(.h)) / 3))), names(p))
+  }
+
+  .fit <- function(model, d) {
+    .nlmixr(model, d, "focei", foceiControl(print = 0L, fast = TRUE, covMethod = "r", sigdig = 6))
+  }
+
+  test_that("the exact-gradient covariance serves a model with a fixed omega", {
+    d <- .dat(FALSE)
+    m <- function() {
+      ini({
+        a <- 9
+        b <- 1.5
+        add.sd <- 1
+        eta.a ~ 1
+        eta.b ~ fix(0.25)
+      })
+      model({
+        cp <- a + eta.a + (b + eta.b) * t
+        cp ~ add(add.sd)
+      })
+    }
+    f <- .fit(m, d)
+    expect_true(isTRUE(f$env$covRGrad))
+    p <- c(a = f$theta[["a"]], b = f$theta[["b"]], add.sd = f$theta[["add.sd"]], om.eta.a = f$omega["eta.a", "eta.a"])
+    se <- .closedSe(d, p, function(q, x) list(z = cbind(1, x$TIME), g = diag(c(q[["om.eta.a"]], 0.25))))
+    expect_equal(sqrt(diag(f$cov))[names(se)], se, tolerance = 1e-5)
+  })
+
+  test_that("the exact-gradient covariance serves inter-occasion variability", {
+    d <- .dat(TRUE)
+    m <- function() {
+      ini({
+        a <- 9
+        b <- 1.5
+        add.sd <- 1
+        eta.a ~ 1
+        iov.a ~ 0.5 | occ
+      })
+      model({
+        cp <- a + eta.a + iov.a + b * t
+        cp ~ add(add.sd)
+      })
+    }
+    f <- .fit(m, d)
+    expect_true(isTRUE(f$env$covRGrad))
+    # the covariance is of the occasion standard deviation, the parameter the fit estimates
+    p <- c(
+      a = f$theta[["a"]],
+      b = f$theta[["b"]],
+      add.sd = f$theta[["add.sd"]],
+      iov.a = sqrt(f$omega$occ[1, 1]),
+      om.eta.a = f$omega$id[1, 1]
+    )
+    se <- .closedSe(d, p, function(q, x) {
+      list(
+        z = cbind(1, x$occ == 1, x$occ == 2),
+        g = diag(c(q[["om.eta.a"]], q[["iov.a"]]^2, q[["iov.a"]]^2))
+      )
+    })
+    expect_equal(sqrt(diag(f$cov))[names(se)], se, tolerance = 1e-5)
+  })
+})
