@@ -189,7 +189,7 @@
   .v <- .foceiAnalyticDoseVars(.s)
   .v <- .v[vapply(
     .v,
-    function(.n) any(grepl("^ETA_", all.vars(str2lang(.foceiEcSe(symengine::S(get(.n, envir = .s))))))),
+    function(.n) any(grepl("^ETA($|_)", all.vars(str2lang(.foceiEcSe(symengine::S(get(.n, envir = .s))))))),
     logical(1)
   )]
   # the dose kinds each parameter is wrong for
