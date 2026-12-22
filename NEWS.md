@@ -199,6 +199,11 @@
 
 ## Bug fixes
 
+- `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
+  ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
+  derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
+  objective is fixed in rxode2 (nlmixr2/rxode2#2637).  When the first analytic outer gradient declines, the
+  message now names the site and the reason.
 - `est = "saem"` with the default `nonMuTheta = "regress"` estimated a
   covariate effect on a theta without an eta as 0: in
   `f <- exp(tf + f.cov * COV)` with no eta on `tf`, `f.cov` went to about
