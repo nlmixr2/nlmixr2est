@@ -238,6 +238,8 @@ test_that("the dosing modifiers that need the ODEs are read from the model and t
   expect_equal(.why("rate(central) <- exp(tp)", "focei", fast = TRUE), "rate")
   expect_equal(.why(.f, fast = TRUE), "f")
   expect_null(.why(.lag, fast = TRUE))
+  expect_equal(.why(.lag, "laplace", fast = TRUE), "lag")
+  expect_null(.why(.lag, "laplace"))
   for (.e in c("nlm", "nlminb", "bfgs", "cg", "lbfgsb", "nls", "trust")) {
     expect_equal(.why(.theta, .e), "lag")
   }

@@ -239,8 +239,8 @@
     return(character(0))
   }
   .par <- .linCmtDoseSensPars(ui, est, control)
-  # the analytic outer gradient (fast = TRUE) has the term for alag() only
-  .fastOk <- est %in% .linCmtDoseFdFamily && isTRUE(control$fast)
+  # with fast = TRUE only the outer gradient of focei was right, and for alag() only
+  .fastOk <- est == "focei" && isTRUE(control$fast)
   .why <- lapply(stats::setNames(names(.dep), names(.dep)), function(.mod) {
     .theta <- intersect(.dep[[.mod]], .par$theta)
     .eta <- intersect(.dep[[.mod]], .par$eta)
