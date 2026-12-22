@@ -96,8 +96,10 @@ nmTest({
   .lagDat <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID == 1, ]
 
   # max |analytic - central difference| of rx__sens_<v>_BY_<par>___ per
-  # parameter, from a solve of the model text `txt`
-  .lagFd <- function(mod, txt, par, idx, at = 0.2, dat = .lagDat, method = "liblsoda") {
+  # parameter, from a solve of the model text `txt`; `skipFirst` drops the
+  # first record (where diff() is NA)
+  .lagFd <- function(mod, txt, par, idx, at = 0.2, dat = .lagDat, method = "liblsoda",
+                     skipFirst = FALSE, vars = c("rx_pred_", "rx_r_")) {
     .ui <- rxode2::rxode2(mod)
     .m <- rxode2::rxode2(txt)
     .th <- .ui$iniDf$est[!is.na(.ui$iniDf$ntheta)]
@@ -120,13 +122,44 @@ nmTest({
       .pm[.nm] <- .p[.nm] - .h
       .sp <- .sol(.pp)
       .sm <- .sol(.pm)
-      for (v in c("rx_pred_", "rx_r_")) {
+      for (v in vars) {
         .fd <- (.sp[[v]] - .sm[[v]]) / (2 * .h)
         .an <- .s0[[paste0("rx__sens_", v, "_BY_", par, "_", k, "___")]]
+        stopifnot(!is.null(.an))
+        if (skipFirst) {
+          .fd <- .fd[-1L]
+          .an <- .an[-1L]
+        }
         .ret <- rbind(.ret, data.frame(k = k, v = v, err = max(abs(.fd - .an)), fd = max(abs(.fd))))
       }
     }
     .ret
+  }
+
+  # the inner model's rx_pred_ against rxSolve() of the original model
+  .lagSimCheck <- function(ui, s, at = 0.2) {
+    .th <- ui$iniDf[!is.na(ui$iniDf$ntheta), ]
+    .eta <- ui$iniDf$name[!is.na(ui$iniDf$neta1) & ui$iniDf$neta1 == ui$iniDf$neta2]
+    .inner <- rxode2::rxSolve(
+      rxode2::rxode2(s$..inner),
+      c(
+        setNames(.th$est, paste0("THETA[", seq_along(.th$est), "]")),
+        setNames(rep(at, length(.eta)), paste0("ETA[", seq_along(.eta), "]"))
+      ),
+      .lagDat,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    .orig <- rxode2::rxSolve(
+      ui$simulationModel,
+      c(setNames(.th$est, .th$name), setNames(rep(at, length(.eta)), .eta)),
+      .lagDat,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    expect_equal(.inner$rx_pred_, .orig$cp, tolerance = 1e-8)
   }
 
   test_that("only lag() of a calculated variable needs the chain", {
@@ -331,6 +364,399 @@ nmTest({
     expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
   })
 
+  test_that("a lagged variable reassigned through its own diff() is defined (#2284)", {
+    .diffMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v * exp(eta.cl)
+        c0 <- c0 + diff0(c0)
+        cp <- c0 + lag0(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2::rxode2(.diffMod)
+    .s <- .ui$foceiEnv
+    # rxode2 builds before rxode2#1435 have no diff() snapshot
+    skip_if_not(any(grepl("^rx_diff0v1_c0=", .s$..lhs)))
+    .lagSimCheck(.ui, .s)
+    expect_true(grepl("rx_diff0v1_c0=diff0(c0)", .s$..inner, fixed = TRUE))
+    expect_true(any(grepl("^rx_lsens_[0-9]+_ETA_1_=diff0\\(rx_lsens_", strsplit(.s$..inner, "\n")[[1]])))
+    .fd <- .lagFd(.diffMod, .s$..inner, "ETA", seq_len(.s$..maxEta))
+    expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
+    expect_true(all(.fd$fd[.fd$v == "rx_pred_"] > 0))
+    # so does the optimized inner model a fit compiles
+    .opt <- suppressMessages(rxode2::rxOptExpr(.s$..inner, "inner"))
+    .fd <- .lagFd(.diffMod, .opt, "ETA", seq_len(.s$..maxEta))
+    expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
+    # the pred/table model defines the snapshot before rx_pred_ reads it
+    .pred <- strsplit(.s$..pred, "\n")[[1]]
+    expect_lt(grep("^rx_diff0v1_c0=", .pred), grep("^rx_pred_=", .pred))
+    # so do the nlm-family models
+    .nlm <- strsplit(suppressMessages(rxode2::rxNorm(.ui$nlmRxModel$predOnly)), "\n")[[1]]
+    expect_lt(grep("^rx_diff0v1_c0=diff0\\(c0\\)", .nlm), grep("^rx_pred_=", .nlm))
+  })
+
+  test_that("a diff() snapshot read before the reassignment carries its sensitivity (#2284)", {
+    .diff0Mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v
+        y <- 2 * diff0(c0)
+        c0 <- c0 * exp(eta.cl)
+        cp <- y + lag0(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    for (.fn in c("diff0", "diff")) {
+      .diffMod <- rxode2::rxode2(.diff0Mod)
+      if (.fn == "diff") {
+        .diffMod <- rxode2::model(.diffMod, y <- 2 * diff(c0))
+      }
+      .ui <- rxode2::rxode2(.diffMod)
+      .s <- .ui$foceiEnv
+      skip_if_not(any(grepl(paste0("^rx_", .fn, "v1_c0="), .s$..lhs)))
+      expect_true(any(grepl(
+        paste0("^rx_lsens_[0-9]+_ETA_1_=", .fn, "\\(rx_lsens_"),
+        strsplit(.s$..inner, "\n")[[1]]
+      )))
+      # diff() is NA on the first record
+      .fd <- .lagFd(.diffMod, .s$..inner, "ETA", seq_len(.s$..maxEta), skipFirst = .fn == "diff")
+      expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
+      expect_true(all(.fd$fd[.fd$v == "rx_pred_"] > 0))
+      .lagSimCheck(.ui, .s)
+    }
+  })
+
+  test_that("an nlm ODE reading a diff() snapshot follows the original model (#2284)", {
+    .diffMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tke <- -1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl)
+        v <- exp(tv)
+        ke <- exp(tke)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v
+        d/dt(eff) <- ke * (diff0(c0) - eff)
+        c0 <- c0 * 2
+        cp <- eff + lag0(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2::rxode2(.diffMod)
+    .pred <- .ui$nlmRxModel$predOnly
+    .txt <- strsplit(suppressMessages(rxode2::rxNorm(.pred)), "\n")[[1]]
+    skip_if_not(any(grepl("^rx_diff0v1_c0=", .txt)))
+    expect_lt(grep("^rx_diff0v1_c0=", .txt), grep("^d/dt\\(eff\\)=", .txt))
+    .th <- .ui$iniDf
+    .nlm <- rxode2::rxSolve(
+      .pred,
+      setNames(.th$est, paste0("THETA[", seq_along(.th$est), "]")),
+      .lagDat,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    .orig <- rxode2::rxSolve(
+      .ui$simulationModel,
+      setNames(.th$est, .th$name),
+      .lagDat,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    # a history call inside an ODE depends on the solver's path, so only roughly;
+    # eff alone is the ODE that reads the snapshot
+    expect_equal(.nlm$rx_pred_f_, .orig$cp, tolerance = 0.01)
+    .eff <- .orig$cp - c(0, 2 * .orig$central[-nrow(.orig)] / exp(3.45))
+    expect_equal(.nlm$rx_pred_f_ - (.orig$cp - .eff), .eff, tolerance = 0.01)
+    expect_gt(max(abs(.eff)), 0.1)
+    # the nls/nlm gradient and pred-only models
+    .n <- 0L
+    for (.e in list(suppressMessages(.ui$nlsEnv), suppressMessages(.ui$nlmEnv))) {
+      for (.m in list(.e$..pred.nolhs, .e$..nlsS, .e$..nlmS)) {
+        if (is.null(.m)) {
+          next
+        }
+        .txt <- strsplit(.m, "\n")[[1]]
+        expect_lt(grep("^rx_diff0v1_c0=", .txt), grep("^d/dt\\(eff\\)=", .txt))
+        .n <- .n + 1L
+      }
+    }
+    expect_equal(.n, 4L)
+  })
+
+  test_that("an nlm ODE reading a variable reassigned through its own diff() follows the original model (#2284)", {
+    .diffMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tke <- -1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl)
+        v <- exp(tv)
+        ke <- exp(tke)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v
+        c0 <- c0 + diff0(c0)
+        d/dt(eff) <- ke * (c0 - eff)
+        cp <- eff
+        cp ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2::rxode2(.diffMod)
+    .pred <- .ui$nlmRxModel$predOnly
+    skip_if_not(grepl("rx_diff0v1_c0", suppressMessages(rxode2::rxNorm(.pred)), fixed = TRUE))
+    .th <- .ui$iniDf
+    .nlm <- rxode2::rxSolve(
+      .pred,
+      setNames(.th$est, paste0("THETA[", seq_along(.th$est), "]")),
+      .lagDat,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    .orig <- rxode2::rxSolve(
+      .ui$simulationModel,
+      setNames(.th$est, .th$name),
+      .lagDat,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    expect_gt(max(abs(.orig$cp)), 0.1)
+    # a history call inside an ODE depends on the solver's path, so only roughly
+    expect_equal(.nlm$rx_pred_f_, .orig$cp, tolerance = 0.01)
+  })
+
+  test_that("focei and laplace fit a lagged variable reassigned through its own diff0() (#2284)", {
+    skip_on_cran()
+    .diffMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v
+        c0 <- c0 + 0.5 * diff0(c0)
+        cp <- c0 + 0.5 * lag0(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    skip_if_not(any(grepl("^rx_diff0v1_c0=", rxode2::rxode2(.diffMod)$foceiEnv$..lhs)))
+    for (.est in c("focei", "laplace")) {
+      .ctl <- if (.est == "focei") foceiControl(print = 0) else laplaceControl(print = 0)
+      .fit <- nlmixr2(.diffMod, nlmixr2data::theo_sd, est = .est, control = .ctl)
+      expect_true(is.finite(.fit$objf))
+      # the fit's own predictions are those of the original model at its estimates
+      .ui <- rxode2::rxode2(.diffMod)
+      .p <- c(.fit$theta, eta.cl = .fit$eta$eta.cl[1])
+      .d <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID == 1, ]
+      .orig <- rxode2::rxSolve(.ui$simulationModel, .p[c(names(.fit$theta), "eta.cl")], .d, addDosing = FALSE)
+      expect_equal(.fit$IPRED[.fit$ID == 1], .orig$cp, tolerance = 1e-4)
+    }
+  })
+
+  test_that("an ODE reading a variable reassigned through its own diff() is refused by FOCEi (#2284)", {
+    .diffMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tke <- -1
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        ke <- exp(tke)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v
+        c0 <- c0 + diff0(c0)
+        d/dt(eff) <- ke * (c0 - eff)
+        cp <- eff + lag0(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    expect_error(rxode2::rxode2(.diffMod)$foceiEnv, "lag\\(\\) of a variable")
+    # and one reading the diff() snapshot before the reassignment
+    .snapMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tke <- -1
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        ke <- exp(tke)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v
+        d/dt(eff) <- ke * (diff0(c0) - eff)
+        c0 <- c0 * 2
+        cp <- eff + lag0(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    expect_error(rxode2::rxode2(.snapMod)$foceiEnv, "lag\\(\\) of a variable")
+  })
+
+  test_that("the saem tte() model defines a diff() snapshot before the ODE reading it (#2284)", {
+    skip_if_not(.nlmixr2estRxode2HasTte(), "rxode2 without tte() endpoints")
+    .tteMod <- function() {
+      ini({
+        tlh <- -2
+        tke <- -1
+        eta.h ~ 0.1
+      })
+      model({
+        ke <- exp(tke)
+        c0 <- exp(tlh + eta.h)
+        d/dt(eff) <- ke * (diff0(c0) - eff)
+        c0 <- c0 * 2
+        haz <- c0 + eff
+        ev ~ tte(haz)
+      })
+    }
+    .ui <- rxode2::rxode2(.tteMod)
+    skip_if_not(any(grepl("^rx_diff0v1_c0=", rxode2::rxS("c0=eff+t\nd/dt(eff)=diff0(c0)\nc0=2*c0\ncp=lag0(c0)")$..lhs)))
+    # the fit's model and its table model
+    for (.m in list(.ui$saemModel, .ui$saemModelPred$predOnly)) {
+      .txt <- strsplit(suppressMessages(rxode2::rxNorm(.m)), "\n")[[1]]
+      expect_lt(grep("^rx_diff0v1_c0=", .txt), grep("^d/dt\\(eff\\)=", .txt))
+      # rx_diff0v1_c0 is defined, not a parameter
+      expect_false("rx_diff0v1_c0" %in% rxode2::rxModelVars(.m)$params)
+    }
+    # the table model's ODE follows the original model
+    .d <- data.frame(id = 1, time = c(0, 1, 2, 4, 8), evid = 0, DV = 0)
+    .tab <- rxode2::rxSolve(
+      .ui$saemModelPred$predOnly,
+      c("THETA[1]" = -2, "THETA[2]" = -1, "ETA[1]" = 0.1),
+      .d,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    .orig <- rxode2::rxSolve(
+      .ui$simulationModel,
+      c(tlh = -2, tke = -1, eta.h = 0.1),
+      .d,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    expect_gt(max(abs(.orig$eff)), 0.1)
+    expect_equal(.tab$eff, .orig$eff, tolerance = 1e-8)
+    # and so does the fit's model
+    .fitM <- rxode2::rxSolve(
+      .ui$saemModel,
+      c(tlh = -2 + 0.1, tke = -1),
+      .d,
+      atol = 1e-12,
+      rtol = 1e-12,
+      addDosing = FALSE
+    )
+    expect_equal(.fitM$eff, .orig$eff, tolerance = 1e-8)
+    expect_equal(.tab$haz, .orig$haz, tolerance = 1e-8)
+  })
+
+  test_that("a lagged variable reassigned through its own diff() builds a solvable model (#2284)", {
+    .on <- c(1, 1, 0, 0, 0, 1)
+    .d <- data.frame(id = 1, time = 1:6, evid = 0, DV = 1, ON = .on)
+    for (.fn in c("diff", "diff0")) {
+      .diffMod <- eval(str2lang(sprintf(
+        "function() {
+          ini({
+            tl <- 0.5
+            eta.l ~ 0.2
+          })
+          model({
+            mu <- exp(tl + eta.l) * ON
+            v <- log(mu + 1)
+            v <- v + %s(v)
+            ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+          })
+        }",
+        .fn
+      )))
+      .ui <- rxode2::.copyUi(rxode2::rxode2(.diffMod))
+      assign("control", laplaceControl(fast = TRUE), envir = .ui)
+      .s <- rxUiGet.foceEnv(list(.ui))
+      skip_if_not(any(grepl(paste0("^rx_", .fn, "v1_v="), .s$..lhs)))
+      expect_true(grepl(paste0("rx_", .fn, "v1_v=", .fn, "(v)"), .s$..inner, fixed = TRUE))
+      .sol <- as.data.frame(rxode2::rxSolve(
+        rxode2::rxode2(.s$..inner),
+        .d,
+        params = c("THETA[1]" = 0.5, "ETA[1]" = 0.2)
+      ))
+      if (.fn == "diff") {
+        # diff() is NA on the first record, and v carries it forward
+        expect_true(all(is.na(.sol$v)))
+        next
+      }
+      # v_i = 2 v1_i - v_(i-1), v_0 = 0
+      .v1 <- log1p(exp(0.7) * .on)
+      .v <- Reduce(function(prev, x) 2 * x - prev, .v1, accumulate = TRUE, 0)[-1]
+      expect_equal(.sol$v, .v, tolerance = 1e-10)
+      expect_equal(.sol$rx_pred_, c(0, .v[-6]) - 0.5 * .on, tolerance = 1e-10)
+      .fd <- .lagFd(.diffMod, .s$..inner, "ETA", 1L, dat = .d, vars = "rx_pred_")
+      expect_true(.fd$fd > 0.1)
+      expect_true(.fd$err < 1e-6 * max(1, .fd$fd))
+    }
+  })
+
   test_that("an ODE between two assignments of a lagged variable reads the snapshot", {
     # rxode2 builds before rxode2#1445 bind the final c0 in the ODE
     skip_if_not(grepl(
@@ -475,6 +901,38 @@ nmTest({
     expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
   })
 
+  test_that("impmap combined theta sensitivities chain through a diff() snapshot (#2284)", {
+    .diffMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        c0 <- central / v
+        y <- 2 * diff0(c0)
+        c0 <- c0 * exp(tv)
+        cp <- y + lag0(c0)
+        cp ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.diffMod))
+    assign("control", impmapControl(combSens = TRUE), envir = .ui)
+    .s <- .ui$foceiEnv
+    skip_if_not(any(grepl("^rx_diff0v1_c0=", .s$..lhs)))
+    expect_true(length(.s$..combThetaIdx) > 0L)
+    .fd <- .lagFd(.diffMod, .s$..inner, "THETA", .s$..combThetaIdx, vars = "rx_pred_")
+    expect_true(any(.fd$fd > 0.1))
+    expect_true(all(.fd$err < 1e-6 * pmax(1, .fd$fd)))
+  })
+
   test_that("focei fits a model whose eta reaches the prediction only through lag()", {
     .fit <- nlmixr2(.lagMod, nlmixr2data::theo_sd, est = "focei", control = foceiControl(print = 0))
     expect_true(is.finite(.fit$objf))
@@ -531,12 +989,18 @@ nmTest({
       "cp=eff+lag(c0)",
       "rx_lagv1_cp=cp",
       "c00=1",
-      "rx_lagvx_c0=1"
+      "rx_lagvx_c0=1",
+      "rx_diffv1_c0=diff(c0)",
+      "rx_diff0v2_c0=diff0(c0)",
+      "rx_diffv1_cp=diff(cp)"
     )
-    expect_identical(.foceiIsLagDef(.lhs, "c0"), c(TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE))
+    expect_identical(
+      .foceiIsLagDef(.lhs, "c0"),
+      c(TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, TRUE, TRUE, FALSE)
+    )
     .s <- new.env()
     .s$..laggedVars <- c("c0", "rx_ar1")
     .s$..lhs <- c(.lhs, "rx_ar1=1", "rx_lagv1_rx_ar1=rx_ar1")
-    expect_identical(.foceiLagDefs(.s), .lhs[1:3])
+    expect_identical(.foceiLagDefs(.s), .lhs[c(1:3, 8:9)])
   })
 })
