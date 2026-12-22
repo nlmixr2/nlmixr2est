@@ -24713,25 +24713,43 @@ static bool foceiHessianExpand(VaeOuterE &e, const FoceiGradPooledSetup &g, bool
   return e.AR.is_finite();
 }
 
+static arma::vec foceiHessianSecondOf(const VaeOuterE &e, bool ofR, int a, int b) {
+  return ofR ? arma::vec(e.AR.slice(b).col(a)) : arma::vec(e.A.slice(b).col(a));
+}
+
+// The rows of one column whose second derivative jumps between the 4 probes: an event time that moves
+// with eta (the stop of an infusion) passes the observation there.  The second differences of the two
+// sides are equal to O(h^3) on a smooth row and differ by the jump otherwise; the centre cancels.
+static arma::uvec foceiHessianJumpRows(const std::vector<std::vector<VaeOuterE>> &probe, int id, bool ofR,
+                                       int a, int b) {
+  auto sl = [&](int k) { return foceiHessianSecondOf(probe[k][id],ofR,a,b); };
+  const arma::vec up = sl(0)-2*sl(2), dn = sl(1)-2*sl(3);
+  return arma::find(arma::abs(up-dn) > 1e-7*arma::abs(up).max());
+}
+
+static bool foceiHessianAnyJump(const std::vector<std::vector<VaeOuterE>> &probe, int ns, int nd, bool foce) {
+  if (probe.size() != 4) return false;
+  for (int id = 0; id < ns; ++id) for (int a = 0; a < nd; ++a) for (int b = 0; b < nd; ++b)
+    if (foceiHessianJumpRows(probe,id,false,a,b).n_elem > 0 ||
+        (!foce && foceiHessianJumpRows(probe,id,true,a,b).n_elem > 0)) return true;
+  return false;
+}
+
 // One column of the probed difference: the 2-point central rule or the 4-point
-// (h, h/2) Richardson rule over probes ordered +h, -h, +h/2, -h/2.
-// The second derivatives jump where an event time that moves with eta (the stop of an infusion)
-// passes an observation.  A row with a probe on the other side of its jump has one-sided slopes that
-// disagree by jump/h; it takes the slope of the side without the jump.
+// (h, h/2) Richardson rule over probes ordered +h, -h, +h/2, -h/2.  A row with a jump takes the
+// one-sided rule (also second order) of the side whose second difference has no jump.
 static arma::vec foceiHessianThirdDiff(const std::vector<std::vector<VaeOuterE>> &probe,
-                                       const VaeOuterE &base, int id, bool ofR, int a, int b, double h) {
-  auto of = [&](const VaeOuterE &e) -> arma::vec {
-    return ofR ? arma::vec(e.AR.slice(b).col(a)) : arma::vec(e.A.slice(b).col(a));
-  };
-  auto sl = [&](int k) { return of(probe[k][id]); };
-  const bool two = probe.size() == 2;
-  const arma::vec at = of(base);
-  arma::vec out = two ? arma::vec((sl(0)-sl(1))/(2*h)) : arma::vec((8*(sl(2)-sl(3))-(sl(0)-sl(1)))/(6*h));
-  const arma::vec up = two ? arma::vec((sl(0)-at)/h) : arma::vec((4*sl(2)-sl(0)-3*at)/h);
-  const arma::vec dn = two ? arma::vec((at-sl(1))/h) : arma::vec((3*at-4*sl(3)+sl(1))/h);
-  const double jump = 1e-5*arma::abs(at).max()/h;
-  for (arma::uword o = 0; o < out.n_elem; ++o)
-    if (std::fabs(up[o]-dn[o]) > jump) out[o] = std::fabs(up[o]) < std::fabs(dn[o]) ? up[o] : dn[o];
+                                       const VaeOuterE &centre, int id, bool ofR, int a, int b, double h) {
+  auto sl = [&](int k) { return foceiHessianSecondOf(probe[k][id],ofR,a,b); };
+  if (probe.size() == 2) return (sl(0)-sl(1))/(2*h);
+  arma::vec out = (8*(sl(2)-sl(3))-(sl(0)-sl(1)))/(6*h);
+  const arma::uvec rows = foceiHessianJumpRows(probe,id,ofR,a,b);
+  if (rows.n_elem == 0) return out;
+  const arma::vec at = foceiHessianSecondOf(centre,ofR,a,b), p = sl(0), m = sl(1), p2 = sl(2), m2 = sl(3);
+  for (arma::uword o : rows) {
+    const bool up = std::fabs(p[o]-2*p2[o]+at[o]) < std::fabs(m[o]-2*m2[o]+at[o]);
+    out[o] = up ? (4*p2[o]-p[o]-3*at[o])/h : (3*at[o]-4*m2[o]+m[o])/h;
+  }
   return out;
 }
 
@@ -24750,12 +24768,12 @@ static bool foceiHessianProbeEta(const arma::mat &etaAt, int l, double h,
 }
 
 static void foceiHessianThirdFill(const std::vector<std::vector<VaeOuterE>> &probe,
-                                  const std::vector<VaeOuterE> &base, int ns, int l, double h,
+                                  const std::vector<VaeOuterE> &centre, int ns, int l, double h,
                                   int nd, bool foce, std::vector<arma::cube> &third,
                                   std::vector<arma::cube> &thirdR) {
   for (int id = 0; id < ns; ++id) for (int a = 0; a < nd; ++a) for (int b = 0; b < nd; ++b) {
-    third[id].slice(a+b*nd).col(l) = foceiHessianThirdDiff(probe,base[id],id,false,a,b,h);
-    if (!foce) thirdR[id].slice(a+b*nd).col(l) = foceiHessianThirdDiff(probe,base[id],id,true,a,b,h);
+    third[id].slice(a+b*nd).col(l) = foceiHessianThirdDiff(probe,centre[id],id,false,a,b,h);
+    if (!foce) thirdR[id].slice(a+b*nd).col(l) = foceiHessianThirdDiff(probe,centre[id],id,true,a,b,h);
   }
 }
 
@@ -24776,11 +24794,17 @@ static bool foceiHessianThirdAttempt(double tol, double step, const arma::mat &e
     if (!foce) thirdR[id].zeros(base[id].nobs,ne,nd*nd);
   }
   OdeSolveTolGuard tolerance(tol);
+  std::vector<VaeOuterE> centre;
   for (int l = 0; l < ne; ++l) {
     double h = step*std::max(1.0,arma::abs(etaAt.col(l)).max());
     std::vector<std::vector<VaeOuterE>> probe(points,std::vector<VaeOuterE>(ns));
     if (!foceiHessianProbeEta(etaAt,l,h,base,solve,probe)) return false;
-    foceiHessianThirdFill(probe,base,ns,l,h,nd,foce,third,thirdR);
+    // the one-sided rules need the centre at the probes' tolerance: one more solve, only after a jump
+    if (centre.empty() && foceiHessianAnyJump(probe,ns,nd,foce)) {
+      centre.resize(ns);
+      if (!solve(etaAt,centre)) return false;
+    }
+    foceiHessianThirdFill(probe,centre.empty() ? base : centre,ns,l,h,nd,foce,third,thirdR);
   }
   return true;
 }
