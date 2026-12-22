@@ -78,6 +78,7 @@ test_that(".rxode2Optional() reports each entry from rxode2's pointer table", {
     adjCheckSet = list(138L, "rxode2AdjCheckSet"),
     adjCheckStat = list(139L, "rxode2AdjCheckStat"),
     adjXComb = list(143L, "rxode2AdjXComb"),
+    adjKeepCtl = list(151L, "rxode2AdjKeepCtl"),
     peerSolvable = list(146L, "rxPeerSolvable")
   )
   .in <- function(p) {

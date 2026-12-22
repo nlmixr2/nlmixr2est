@@ -484,6 +484,12 @@ OdeSwapAdjScope::OdeSwapAdjScope(int slot, rx_solving_options *op, int method) :
   nmAdjLayoutSwap(op, lay_);
   on_ = true;
 }
+bool odeSwapAdjLay(int slot, int method, int *lay) {
+  if (!odeSlotOk(slot) || !_odeReg[slot].hasAdj || method == 0) return false;
+  for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) lay[i] = _odeReg[slot].adjLay[i];
+  lay[ODESWAP_ADJ_LAY_METHOD] = method;
+  return true;
+}
 OdeSwapAdjScope::~OdeSwapAdjScope() {
   if (on_) nmAdjLayoutSwap(op_, lay_);
 }
