@@ -55,3 +55,11 @@ test_that("a registered optimizer with hessian = TRUE gets the same outer Hessia
   expect_true(is.character(seen$nohess))
   expect_match(seen$nohess, "hessian = TRUE", fixed = TRUE)
 })
+
+test_that("foceiOuterOptRegister() refuses hessian = TRUE for a derivative-free optimizer", {
+  expect_error(
+    foceiOuterOptRegister("hessNoGrad", function(par, fn, gr, ...) NULL, gradient = FALSE, hessian = TRUE),
+    "needs 'gradient = TRUE'"
+  )
+  expect_false("hessNoGrad" %in% nlmixr2est:::.foceiOuterOptNames())
+})

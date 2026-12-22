@@ -10,8 +10,7 @@
 #'   minimizing `fn` from `par` within the bounds, returning a list with the
 #'   final parameters `x` and, optionally, `convergence` (0 for success) and
 #'   `message`.  `control` is the `foceiControl()` list; its `hessian`
-#'   function stops with an error for a registered optimizer, since the
-#'   second-order outer sensitivities are not built for it.
+#'   function needs `hessian = TRUE` below and `foceiControl(fast = TRUE)`.
 #' @param gradient `TRUE` when `fun` uses `gr`.  A derivative-free optimizer
 #'   turns `fast = TRUE` off (the analytic gradient would be unused), and with
 #'   `fast = TRUE` a gradient-based optimizer is replaced by
@@ -20,6 +19,9 @@
 #'   Hessian).  With `fast = TRUE` the fit then builds the full second-order grid,
 #'   as for `outerOpt = <function>`; otherwise it builds the cheaper minimal grid and
 #'   `control$hessian` stops with a hint to register the optimizer with `hessian = TRUE`.
+#'   It needs `gradient = TRUE`.  `control$hessian` can still stop with an error at a
+#'   point (for example outside the bounds or when the model cannot be solved there);
+#'   catch it in `fun`, or the fit ends.
 #' @param bounded `FALSE` when `fun` ignores `lower`/`upper`; bounded
 #'   parameters are then transformed to an unbounded scale before the fit, as
 #'   for `"newuoa"`, and `fun` cannot be an `outerOptFallback`
@@ -44,6 +46,13 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
   checkmate::assertFlag(bounded)
   checkmate::assertFlag(hessian)
   checkmate::assertCharacter(requires, any.missing = FALSE)
+  if (hessian && !gradient) {
+    stop(
+      "'hessian = TRUE' needs 'gradient = TRUE': a derivative-free optimizer turns 'fast = TRUE' off, ",
+      "so 'control$hessian' is never available",
+      call. = FALSE
+    )
+  }
   if (isTRUE(.foceiOuterOptEnv$builtin[name])) {
     stop("'", name, "' is a built-in outer optimizer and cannot be replaced", call. = FALSE)
   }
