@@ -515,4 +515,48 @@ nmTest({
       }
     }
   })
+
+  test_that("the likelihood routes (.foceiInnerEnv) keep the full grid for replace records", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(hasPrune)
+    .m <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .d$CMT <- ifelse(.d$EVID == 0, 2, 1)
+    .r <- .d[!duplicated(.d$ID), ]
+    .r$TIME <- 3
+    .r$EVID <- 5
+    .r$CMT <- 2
+    .r$AMT <- 50
+    .r$DV <- 0
+    .rep <- rbind(.d, .r)
+    .rep <- .rep[order(.rep$ID, .rep$TIME, .rep$EVID == 0), ]
+    .nState <- function(data) {
+      .ui <- rxode2::rxUiDecompress(nlmixr2(.m))
+      .env <- .foceiInnerEnv(.ui, data, .foceiLikControl("focei", rxode2::rxControl()), "focei")
+      length(rxode2::rxModelVars(.env$model$inner)$state)
+    }
+    # pruned: the two states and their sensitivities without the depot's to eta.cl and eta.v
+    expect_equal(.nState(.d), 6L)
+    expect_equal(.nState(.rep), 8L)
+  })
 })
