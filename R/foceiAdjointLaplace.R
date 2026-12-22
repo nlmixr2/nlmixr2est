@@ -54,6 +54,12 @@ NULL
     ss2 = function(x) {
       if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
     },
+    # the adjoint model does not carry a t or cauchy density's constants: the objective changed with the flag
+    density = function(x) {
+      if (any(as.character(x$ui$predDfFocei$distribution) %in% c("t", "cauchy"))) {
+        "a t or cauchy endpoint is not covered"
+      }
+    },
     censoring = function(x) {
       # censored observations of a Gaussian endpoint are scored by the censored normal density of (f, r)
       if (isTRUE(x$facts$cens)) {
