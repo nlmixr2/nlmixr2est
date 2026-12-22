@@ -16,7 +16,7 @@
   .pars <- as.character(rxUiGet.saemParamsToEstimateCov(list(ui)))
   .general <- identical(as.integer(cfg$distribution), 4L)
   .nMix <- if (is.null(cfg$nMix)) 1L else as.integer(cfg$nMix)
-  .phi0Upd <- if (.general || (identical(cfg$nonMuTheta, "regress") && .nMix == 1L)) {
+  .phi0Upd <- if (.general || identical(cfg$nonMuTheta, "regress")) {
     "regress"
   } else {
     "stochastic"
