@@ -31,11 +31,12 @@
 #' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
 #' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`,
 #' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any
-#' change here.
+#' change here.  `tanJump`: the event jumps of `eventSens = "jump"` move the tangent states and the sweep transposes
+#' them, so a fit without steady-state doses needs no dosed copies (`.foceiAdjointJumpWhy()`).
 #' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`,
 #'   `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
-#'   `etaFRateDurTied`
+#'   `etaFRateDurTied`, `tanJump`
 #' @noRd
 .foceiAdjointDoseCaps <- function() {
   .k <- c(
@@ -52,7 +53,8 @@
     "etaFixedRateF",
     "etaFRateDur",
     "etaLagInfRetrans",
-    "etaFRateDurTied"
+    "etaFRateDurTied",
+    "tanJump"
   )
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
@@ -104,14 +106,61 @@
   .f$limit <- !is.null(.rd) &&
     "LIMIT" %in% names(.rd) &&
     any(is.finite(suppressWarnings(as.numeric(.rd[["LIMIT"]]))) & .foceiAdjointObsRows(.rd))
-  # replace / multiply records set a state, not its tangents (rx_as_*, base states of the adjoint model): declined
-  # even where rxode2's pair rows cross them for the sweep
+  # replace / multiply / compartment-off / EVID 7 records act on a state and on its tangents (rx_as_*, base states of
+  # the adjoint model)
+  .f$evTan <- isTRUE(.f$evBad)
   if (!is.null(.rd) && "EVID" %in% names(.rd)) {
     .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
     .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
-    if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evBad <- TRUE
+    if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evTan <- TRUE
   }
+  # the event jumps move the tangents: not with steady-state doses, nor the second-order states of the Laplace model
+  .f$jump <- .foceiAdjointDoseCaps()[["tanJump"]] &&
+    isTRUE(.f$evPairs) &&
+    !isTRUE(.f$ss) &&
+    !isTRUE(.f$anySs) &&
+    !.foceiLapAdjScope(ui)
+  # without them such records are declined, even where rxode2's pair rows cross them for the sweep
+  .f$evBad <- .f$evTan && !.f$jump
   .f
+}
+
+#' What the event jumps of the tangent states do not serve
+#'
+#' With `facts$jump` every dose, infusion start or stop and state record moves the tangents by the tables of
+#' `eventSens = "jump"`, whatever its kind; these are the modifiers whose tables are not complete.
+#' @param dose dosing-modifier lines
+#' @param facts `.foceiAdjointFacts()`
+#' @return character(1) or `NULL`
+#' @noRd
+.foceiAdjointJumpWhy <- function(dose, facts) {
+  .cmt <- function(.fn) sub("^[^(]*\\(\\s*([^) ]*).*$", "\\1", grep(paste0("^\\s*(", .fn, ")\\("), dose, value = TRUE))
+  # one derivative block holds rate() or dur(): the rate() one when a compartment has both
+  .both <- intersect(.cmt("rate"), .cmt("dur"))
+  .by <- facts$doseCmt[intersect(c(.both, ".unknown"), names(facts$doseCmt))]
+  if (length(.both) && any(vapply(.by, function(.k) isTRUE(.k$infModelDur), logical(1)))) {
+    return("rate() and dur() on one compartment with modeled-duration doses is not covered")
+  }
+  NULL
+}
+
+#' Do the tangent states of this fit need the event jumps (and so every one of them, in the jumps' order)?
+#' @param facts `.foceiAdjointFacts()`
+#' @param dose dosing-modifier variables' text
+#' @return logical
+#' @noRd
+.foceiAdjointJumpUsed <- function(facts, dose) {
+  isTRUE(facts$jump) && (isTRUE(facts$evTan) || any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", dose)))
+}
+
+#' The `eventSens` mode an adjoint model is compiled with
+#'
+#' `"jump"` moves its tangent states at the events; `"fd"` leaves them to their dosed copies.
+#' @param facts `.foceiAdjointFacts()`, `NULL` for a model without an adjoint
+#' @return character(1)
+#' @noRd
+.foceiAdjointEventSens <- function(facts) {
+  if (!is.null(facts) && !isTRUE(facts$jump) && .foceiAdjointDoseCaps()[["tanJump"]]) "fd" else "jump"
 }
 
 #' The dose kinds of the data
@@ -473,6 +522,9 @@
       # bioavailability or lag the tangent states jump at the dose: they get it as the dose of the
       # tangent state (rxode2::.rxAdjointDoseTangents(), see .foceiAdjointBody()), for bolus or
       # fixed/modeled-duration infusion records without steady state
+      if (isTRUE(x$facts$jump)) {
+        return(.foceiAdjointJumpWhy(x$dose, x$facts))
+      }
       .d <- x$dose[grepl("^\\s*(f|alag|lag)\\(", x$dose)]
       if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) {
         # without rxode2's .rxAdjointDoseTangents() the decline is the one it always was
@@ -640,7 +692,7 @@
 #' @noRd
 .foceiAdjointDoseJumps <- function(base, dose, mfDirs, tan, facts) {
   .d <- dose[grepl("^\\s*(f|alag|lag|rate|dur)\\(", dose)]
-  if (!any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) {
+  if (isTRUE(facts$jump) || !any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) {
     return(list(lines = character(0)))
   }
   .kind <- .foceiAdjointDoseKind(facts, dose)

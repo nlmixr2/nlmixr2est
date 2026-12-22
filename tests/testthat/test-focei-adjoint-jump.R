@@ -1,0 +1,161 @@
+nmTest({
+  # adjointGrad = TRUE with an rxode2 whose event jumps (eventSens = "jump") move the tangent states of the adjoint
+  # model (`tanJump`): every dose, infusion and state record is served, whatever the mix of kinds in a compartment.
+  .skip <- function() {
+    skip_on_cran()
+    skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
+    skip_if_not(.foceiAdjointDoseCaps()[["tanJump"]], "this rxode2 does not jump the adjoint's tangent states")
+  }
+  .par <- c(
+    tx = "tx <- -0.2; eta.x ~ 0.05",
+    tlag = "tlag <- -0.9; eta.lag ~ 0.05",
+    trate = "trate <- log(40); eta.r ~ 0.05",
+    tdur = "tdur <- 0.7; eta.d ~ 0.05"
+  )
+  .mF <- "f(center) <- exp(tx + eta.x)"
+  .mL <- "alag(center) <- exp(tlag + eta.lag)"
+  .mR <- "rate(center) <- exp(trate + eta.r)"
+  .mD <- "dur(center) <- exp(tdur + eta.d)"
+  .mod <- function(..., err = "cp ~ add(add.sd)", ini = "") {
+    .dose <- paste(c(...), collapse = "\n")
+    .use <- .par[vapply(names(.par), function(.n) grepl(paste0("\\b", .n, "\\b"), .dose), logical(1))]
+    eval(parse(
+      text = paste0(
+        "function() {\n ini({ tka <- 0.3; tcl <- 1; tv <- 3.4; eta.cl ~ 0.1; eta.v ~ 0.05; add.sd <- 0.3\n",
+        paste(c(.use, ini), collapse = "\n"),
+        "\n })\n model({ ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)\n",
+        .dose,
+        "\n d/dt(depot) <- -ka * depot\n d/dt(center) <- ka * depot - cl / v * center\n cp <- center / v\n",
+        err,
+        "\n })\n}"
+      )
+    ))
+  }
+  .rec <- function(time, amt, cmt = "center", rate = 0, dur = 0, evid = 1L) {
+    data.frame(TIME = time, EVID = evid, AMT = amt, CMT = cmt, RATE = rate, DUR = dur, SS = 0L, II = 0, DV = NA_real_)
+  }
+  .dat <- function(..., cmts = "center") {
+    .t <- c(0.25, 0.9, 1.3, 2.45, 3.1, 4.7, 6.3, 7.6, 9.1, 12.3)
+    .ev <- rbind(...)
+    set.seed(4)
+    do.call(
+      rbind,
+      lapply(1:4, function(.i) {
+        .o <- do.call(
+          rbind,
+          lapply(cmts, function(.c) {
+            .x <- .rec(.t, 0, .c, evid = 0L)
+            .x$DV <- round(3 * exp(-0.09 * .t * exp(stats::rnorm(1, 0, 0.3))) + stats::rnorm(length(.t), 0, 0.3), 3)
+            .x
+          })
+        )
+        .r <- rbind(.ev, .o)
+        cbind(ID = .i, .r[order(.r$TIME, .r$EVID == 0L), ])
+      })
+    )
+  }
+  .fit <- function(mod, dat, adj, cores = 1L) {
+    .msg <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(
+        mod,
+        dat,
+        "focei",
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          adjointGrad = adj,
+          outerOpt = "nlminb",
+          etaPolish = "none",
+          sigdig = 8,
+          maxOuterIterations = 0L,
+          maxInnerIterations = 500L,
+          rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, maxsteps = 500000L, cores = cores)
+        )
+      )),
+      message = function(m) {
+        .msg <<- c(.msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    list(fit = .f, msg = grep("adjointGrad:", .msg, value = TRUE))
+  }
+  .served <- function(mod, dat, fd = character(0), ...) {
+    .a <- .fit(mod, dat, TRUE, ...)
+    .g0 <- .foceiGradDirect(.fit(mod, dat, FALSE, ...)$fit)
+    expect_equal(.a$msg, character(0))
+    expect_gt(.a$fit$env$nAdjSeeded, 0L)
+    .g <- .foceiGradDirect(.a$fit)
+    expect_lt(max(abs(.g - .g0)) / max(abs(.g0)), 1e-6)
+    .ini <- rxode2::rxode2(mod)$iniDf
+    for (.n in fd) {
+      .o <- function(.d) {
+        .v <- .ini$est[match(.n, .ini$name)] + .d
+        .fit(suppressMessages(eval(bquote(rxode2::ini(mod, .(as.name(.n)) <- .(.v))))), dat, FALSE)$fit$objf
+      }
+      .h <- 2e-3
+      .fd <- (8 * (.o(.h) - .o(-.h)) - (.o(2 * .h) - .o(-2 * .h))) / (12 * .h)
+      expect_equal(unname(.g[match(.n, .ini$name)]), .fd, tolerance = 1e-5)
+    }
+  }
+  .bolus <- .rec(0, 100)
+  .late <- .rec(6, 60)
+  .rate <- .rec(4, 80, rate = 35)
+  .dur <- .rec(4, 80, dur = 1.5)
+
+  test_that("bolus and infusions of every kind into one compartment", {
+    .skip()
+    .served(.mod(.mF, .mL), .dat(.bolus, .rec(1, 50, rate = 35), .dur), fd = c("tcl", "tx", "tlag"))
+    .served(.mod(.mR), .dat(.rec(0, 100, rate = -1), .rate, .late), fd = "trate")
+    .served(.mod(.mD), .dat(.rec(0, 100, rate = -2), .rate, .late), fd = "tdur")
+  })
+
+  test_that("a lag with a modeled rate or duration, and one eta in two modifiers", {
+    .skip()
+    .served(.mod(.mF, .mL, .mR), .dat(.rec(0, 100, rate = -1), .late), fd = c("tlag", "trate"))
+    .served(.mod(.mF, .mL, .mD), .dat(.rec(0, 100, rate = -2), .rate), fd = c("tlag", "tdur"))
+    .served(.mod(.mF, "alag(center) <- 0.5 * exp(tx + eta.x)"), .dat(.bolus, .rate))
+    .served(.mod(.mF, "dur(center) <- 2 * exp(tx + eta.x)"), .dat(.rec(0, 100, rate = -2)), fd = "tx")
+  })
+
+  test_that("replace, multiply, compartment-off, EVID 7 and reset records", {
+    .skip()
+    .m <- .mod(.mF, .mL)
+    .served(.m, .dat(.bolus, .rec(3.5, 40, evid = 5L), .late), fd = "tcl")
+    .served(.m, .dat(.bolus, .rec(3.5, 0.5, evid = 6L), .rate))
+    .served(.m, .dat(.bolus, .rec(3.5, 0, "-center"), .late))
+    .served(.m, .dat(.rec(0, 100, rate = 20), .rec(2, 0, "-center"), .late))
+    .served(.m, .dat(.bolus, .rec(3.5, 50, evid = 7L), .late))
+    .served(.m, .dat(.bolus, .rec(3.5, 0, evid = 3L), .rec(6, 60, rate = 30, evid = 4L)))
+    .served(.mod(""), .dat(.bolus, .rec(3.5, 40, evid = 5L)))
+  })
+
+  test_that("records at one time and an observation at an infusion's stop", {
+    .skip()
+    .served(.mod(.mF, .mL), .dat(.bolus, .rec(3.1, 40), .rec(3.1, 60, rate = 30), .rec(3.1, 20, dur = 1)))
+    .served(.mod(.mF, .mL), .dat(.bolus, .rec(4, 30, evid = 5L), .rate))
+    # the last observation, and one before other records
+    .served(.mod(.mF), .dat(.bolus, .rec(10.3, 60, dur = 2)))
+    .served(.mod(.mF), .dat(.rec(0, 100, dur = 2.45), .late))
+  })
+
+  test_that("several endpoints and two threads", {
+    .skip()
+    .m <- .mod(.mF, .mL, err = "cp ~ add(add.sd) | cp\n dd <- depot / 10\n dd ~ add(add2) | dd", ini = "add2 <- 0.4")
+    .served(.m, .dat(.rec(0, 100, "depot"), .bolus, .rate, cmts = c("cp", "dd")))
+    .served(.mod(.mF, .mL), .dat(.bolus, .rate), cores = 2L)
+  })
+
+  test_that("steady-state data keep the dosed copies and rate() beside dur() is named", {
+    .skip()
+    .d <- .dat(.bolus, .late)
+    .w <- .d$ID == 2 & .d$TIME == 0
+    .d$SS[.w] <- 1L
+    .d$II[.w] <- 12
+    .served(.mod(.mF), .d)
+    .r <- .fit(.mod(.mR, .mD), .dat(.rec(0, 100, rate = -1), .rec(6, 60, rate = -2)), TRUE)
+    expect_match(.r$msg, "rate() and dur() on one compartment", fixed = TRUE, all = FALSE)
+  })
+})
