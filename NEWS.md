@@ -627,6 +627,8 @@
   its exact derivatives.  More than about 8 SD away the score of the inner problem was infinite (M3) or 0 (M2), and
   from about 20 SD the second and third derivatives were wrong by orders of magnitude, without a message: the etas
   could stay at 0 and the `fast = TRUE` gradient was wrong.
+- The nlm family (including `"nls"`) now also takes a term frozen by rxode2's protected arithmetic as a
+  constant, so its theta gradient matches the objective (#2434).
 - An `ll()` observation whose log-density hits rxode2's protected arithmetic (`log(0)`, a division by
   zero; e.g. an sd that follows the prediction, at a zero prediction) is now a constant of the FOCEi/Laplace
   objective: it no longer adds eta score or Hessian terms, so the forward analytic gradient matches the
