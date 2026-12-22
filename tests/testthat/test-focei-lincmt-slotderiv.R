@@ -1,6 +1,6 @@
 # The forward outer model of a linCmt() model emits the kernel slot values, their first and second eta
-# derivatives (dslot, d2slot) and the A-level first-order lane value g for rxode2's costate sweep
-# (.foceiLinCmtSlotLines()); every column is checked against central finite differences of the model itself.
+# derivatives (dslot, d2slot) and dR/df for the costate sweep of rxode2lincmt (.foceiLinCmtSlotLines()); every column
+# is checked against central finite differences of the model itself.  Its own first-order columns are 0.
 
 .lcSlotModels <- list(
   oral1 = function() {
@@ -70,6 +70,7 @@
       eta.v ~ 0.1
       eta.q ~ 0.2
       eta.vp ~ 0.2
+      prop.sd <- 0.2
       add.sd <- 0.7
     })
     model({
@@ -78,7 +79,7 @@
       q <- exp(tq + eta.q)
       vp <- exp(tvp + eta.vp)
       cp <- linCmt()
-      cp ~ add(add.sd)
+      cp ~ prop(prop.sd) + add(add.sd)
     })
   }
 )
@@ -114,7 +115,7 @@
   .fd <- lapply(seq_len(.neta), function(i) list(p = .step(i, 1), m = .step(i, -1)))
   .rel <- function(a, b) max(abs(a - b) / pmax(abs(b), 1e-8))
   .nU <- length(.lc$used)
-  .worst <- c(d = 0, d2 = 0, g = 0)
+  .worst <- c(d = 0, d2 = 0, rf = 0)
   for (.l in seq_len(.nU)) {
     for (.i in seq_len(.neta)) {
       .an <- .s0[[.lc$d[(.l - 1L) * .neta + .i]]]
@@ -133,25 +134,19 @@
       }
     }
   }
-  # g (A level): d(v1 C)/d eta_i = sum_k g_k dslot_k/deta_i, v1 C from the plain prediction
+  # dR/df: R moves with an eta through the prediction only
   for (.i in seq_len(.neta)) {
-    .gd <- Reduce(
-      `+`,
-      lapply(seq_len(.nU), function(.l) {
-        .s0[[.lc$g[.l]]] * .s0[[.lc$d[(.l - 1L) * .neta + .i]]]
-      })
-    )
-    .A <- function(sol) sol[[.lc$slot[match(2L, .lc$used)]]] * sol$rx_predf_
-    .num <- (.A(.fd[[.i]]$p) - .A(.fd[[.i]]$m)) / (2 * .h)
-    .worst["g"] <- max(.worst["g"], .rel(.gd, .num))
+    .df <- .fd[[.i]]$p$rx_predf_ - .fd[[.i]]$m$rx_predf_
+    .dr <- .fd[[.i]]$p$rx_rvarf_ - .fd[[.i]]$m$rx_rvarf_
+    .worst["rf"] <- max(.worst["rf"], max(abs(.s0[[.lc$rf]] * .df - .dr)) / (2 * .h))
   }
-  # the plain model is unchanged by the extra columns
+  # the prediction and R are those of the plain model; the first-order columns, which the sweep replaces, are 0
   .am0 <- .foceiAnalyticAugModelDirs(.ui, .dirs, order = 1L)
   .p0 <- .lcSlotSolve(.am0, .ui, .eta0, oral)
-  .nm <- c("rx_predf_", paste0("rx_f1_ETA_", seq_len(.neta), "_"), "rx_rvarf_")
+  .nm <- c("rx_predf_", "rx_rvarf_")
   list(
     worst = .worst,
-    same = identical(.p0[.nm], .s0[.nm]),
+    first = max(abs(as.matrix(.s0[paste0("rx_f1_ETA_", seq_len(.neta), "_")]))),
     maxdiff = max(abs(as.matrix(.p0[.nm]) - as.matrix(.s0[.nm]))),
     plainHasLc = any(grepl("^rx_lc", names(.p0)))
   )
@@ -165,7 +160,8 @@ for (.nm in c("oral1", "iv1", "oral2", "iv2")) {
     message(.nm, ": ", paste(names(.r$worst), signif(.r$worst, 3), collapse = " "), " maxdiff ", .r$maxdiff)
     expect_lt(.r$worst[["d"]], 1e-6)
     expect_lt(.r$worst[["d2"]], 1e-6)
-    expect_lt(.r$worst[["g"]], 1e-6)
+    expect_lt(.r$worst[["rf"]], 1e-6)
+    expect_identical(.r$first, 0)
     expect_lt(.r$maxdiff, 1e-12)
     expect_false(.r$plainHasLc)
   })
