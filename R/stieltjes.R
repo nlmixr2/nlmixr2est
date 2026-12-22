@@ -124,6 +124,9 @@ rxUiDeparse.stieltjesControl <- function(object, var) {
 #' @noRd
 .stieltjesStage1Control <- function(control) {
   .type <- paste0(control$stage1, "Control")
+  if (!identical(control$stage1, "laplace")) {
+    control <- .llikClampOff(control) # no quadrature nodes to bound
+  }
   .ctl <- .foceiFamilyControlAs(control, .type)
   .ctl$covMethod <- 0L
   .ctl
