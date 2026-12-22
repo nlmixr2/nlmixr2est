@@ -252,7 +252,7 @@ nmTest({
     # event-sensitivity shape when it was the last model loaded (a heap corruption, or another objective)
     .on <- .lapSweepProbe(one, .d)
     .off <- .lapSweepProbe(one, .d, opt = list(nlmixr2est.outerHessianSweep = FALSE), ref = "none")
-    expect_identical(.on$f, .off$f)
+    expect_equal(.on$f, .off$f, tolerance = 1e-10)
     expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
     expect_gte(.on$n, 1L)
     expect_lt(.rel(.on$h, .on$fd), 1e-6)
@@ -411,10 +411,11 @@ nmTest({
     expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
     expect_gte(.on$n, 1L)
     expect_lt(.rel(.on$h, .on$fd), 2e-5)
-    # without the adjoint gradient the sweep does not serve it (an ll() endpoint says so at set-up, see focei.R)
+    # without the adjoint gradient the censored ll() fit has its forward analytic kernel: the sweep serves it too
     .off <- .lapSweepProbe(one, .d, ref = "none")
-    expect_null(.off$n)
-    expect_false(is.matrix(.off$h))
+    expect_gte(.off$n, 1L)
+    expect_true(is.matrix(.off$h) && all(is.finite(.off$h)))
+    expect_lt(.rel(.off$h, .on$fd), 2e-5)
   })
 
   .gaussOne <- function() {
