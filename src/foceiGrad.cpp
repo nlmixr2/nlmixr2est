@@ -1641,7 +1641,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
     lk -= 0.5*as_scalar(etaCur.t()*Oi*etaCur);
     double lw = 0.0, xx = 0.0;
     for (int j = 0; j < neta; j++) { lw += std::log(qw(k, j)); xx += qx(k, j) * qx(k, j); }
-    // agqLow/agqHi clamp the node's log-weight as inner.cpp does: a clamped node is a constant, but
+    // llikLow/llikHi clamp the node's log-weight as inner.cpp does: a clamped node is a constant, but
     // still carries the log|Omega| term (-tr28) the objective adds outside the clamp
     double lc = std::min(std::max(lw + xx + lk, aqLow), aqHi);
     lognode[k] = lc - l0;   // exp(x'x) untilt (was 0.5*x'x)

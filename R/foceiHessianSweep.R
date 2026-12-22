@@ -89,6 +89,11 @@
     "AGQ without interaction is not covered"
   } else if (
     as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+      .llikClampOn(ui)
+  ) {
+    "AGQ with a clamped grid (llikLow/llikHi) is not covered"
+  } else if (
+    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
       !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")
   ) {
     "AGQ with a grid that does not follow the EBE (agqCenter) is not covered"
