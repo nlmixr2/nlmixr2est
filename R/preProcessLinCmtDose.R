@@ -89,7 +89,9 @@
     # only the Newton step of the thetas without an eta
     .newton <- (is.null(.ctl$nonMuThetaOpt) || "newton" %in% .ctl$nonMuThetaOpt) &&
       (is.null(.ctl$nonMuTheta) || "regress" %in% .ctl$nonMuTheta)
-    return(list(theta = if (.newton) setdiff(.theta, ui$muRefDataFrame$theta), eta = NULL))
+    # a mu-referenced theta that is also used without its eta counts as well
+    .mu <- setdiff(ui$muRefDataFrame$theta, .muRefSharedMu(ui))
+    return(list(theta = if (.newton) setdiff(.theta, .mu), eta = NULL))
   }
   if (est %in% .linCmtDoseEmFamily) {
     # a mu-referenced theta moves with its eta
