@@ -205,6 +205,127 @@ nmTest({
     expect_true(all(c("rx_f2_THETA_4__THETA_5_", "rx_f2_THETA_5__THETA_6_") %in% .cols))
   })
 
+  test_that("time-varying covariates: the typical value folds, the covariate effect does not", {
+    # WT varies within the subject: c = 1/tcl folds, c = log(WT/70) for wt.cl does not
+    .tv <- "cl <- tcl * exp(eta.cl) * (WT / 70)^wt.cl"
+    .m <- .extMap(.extUi(.extMod(.tv, "wt.cl <- 0.75", tcl = 2.7), constCovs = "PMA"))
+    expect_named(.m, "THETA_2_")
+    expect_equal(.m$THETA_2_$etaDir, "ETA_2_")
+    # with WT subject-constant both fold
+    .m <- .extMap(.extUi(.extMod(.tv, "wt.cl <- 0.75", tcl = 2.7), constCovs = "WT"))
+    expect_setequal(names(.m), c("THETA_2_", "THETA_4_"))
+    skip_if_not_installed("nlmixr2data")
+    .d <- nlmixr2data::theo_sd
+    .d$PMA <- 30 + 3 * .d$ID
+    .d$WT <- 70 + 10 * sin(.d$ID) + 2 * .d$TIME
+    .cols <- .extCompare(.extMod(.tv, "wt.cl <- 0.75", tcl = 2.7, err = "prop(prop.sd)"), .d, constCovs = "PMA")
+    expect_true(all(c("rx_f1_THETA_2_", "rx_f1_THETA_4_", "rx_f2_THETA_2__THETA_4_") %in% .cols))
+    # a maturation function of a subject-constant covariate next to a time-varying one
+    .cols <- .extCompare(
+      .extMod(paste0(.mat, " * (WT / 70)^wt.cl"), paste0(.matIni, "; wt.cl <- 0.75")),
+      .d,
+      constCovs = "PMA"
+    )
+    expect_true("rx_f2_THETA_4__THETA_6_" %in% .cols)
+  })
+
+  test_that("an eta shared by several parameters folds when the theta moves them as the eta does", {
+    # eta.cl and the maturation thetas both act only through `base`, which drives cl and v
+    .f <- .extMod(
+      "base <- exp(tcl + eta.cl) * PMA^exp(lhill) / (PMA^exp(lhill) + exp(ltm50)^exp(lhill)); cl <- base",
+      .matIni,
+      vLine = "v <- exp(tv + eta.v) * base"
+    )
+    .m <- .extMap(.extUi(.f))
+    expect_setequal(names(.m), c("THETA_4_", "THETA_5_"))
+    expect_true(all(vapply(.m, function(x) x$etaDir, "") == "ETA_2_"))
+    skip_if_not_installed("nlmixr2data")
+    .d <- nlmixr2data::theo_sd
+    .d$PMA <- 30 + 3 * .d$ID
+    .extCompare(.f, .d)
+  })
+
+  # the IOV-rewritten ui FOCEi estimates, with its occasion etas as subject-level etas
+  .iovMod <- function(clLine, extraIni = "") {
+    .f <- .extMod(clLine, paste0(extraIni, if (nzchar(extraIni)) "; ", "kappa.cl ~ 0.1 | occ"), tcl = 2.7)
+    function() {
+      .d <- .iovData()
+      .state <- as.list(.uiIovEnv, all.names = TRUE)
+      on.exit(.uiIovEnvRestore(.state))
+      .uiApplyIov(rxode2::rxUiDecompress(.f()), "focei", .d, foceiControl())$ui
+    }
+  }
+  .iovData <- function() {
+    .d <- nlmixr2data::theo_sd
+    .d$PMA <- 30 + 3 * .d$ID
+    .d$occ <- ifelse(.d$TIME > 5, 2L, 1L)
+    .d
+  }
+
+  test_that("IOV: a scale free of the occasion etas folds, one that reads them does not", {
+    skip_if_not_installed("nlmixr2data")
+    .ui <- .iovMod(paste0(sub("eta.cl)", "eta.cl + kappa.cl)", .mat, fixed = TRUE)), .matIni)()
+    expect_true(.uiHasIov(.ui))
+    .m <- .extMap(.extUi(function() .ui, constCovs = "PMA"))
+    expect_setequal(names(.m), c("THETA_4_", "THETA_5_"))
+    expect_true(all(vapply(.m, function(x) x$etaDir, "") == "ETA_2_"))
+    # kappa outside the exp(): c = 1/tcl still holds whatever kappa is, so it folds
+    .m <- .extMap(.extUi(.iovMod("cl <- tcl * exp(eta.cl) + kappa.cl"), constCovs = "PMA"))
+    expect_named(.m, "THETA_2_")
+    # c = 1/(tcl + kappa.cl) reads the occasion eta: refused
+    expect_length(.extMap(.extUi(.iovMod("cl <- exp(eta.cl) * (tcl + kappa.cl)"), constCovs = "PMA")), 0L)
+    # b folds onto the occasion eta only with scale 1/|magnitude|, which has a pole at its lower bound 0
+    .m <- .extMap(.extUi(.iovMod("cl <- tcl * exp(eta.cl) + kappa.cl + b * (occ == 1)", "b <- 0.1"), constCovs = "PMA"))
+    expect_false("THETA_4_" %in% names(.m))
+    expect_true("THETA_2_" %in% names(.m))
+    .d <- .iovData()
+    .cols <- .extCompare(
+      .iovMod(paste0(sub("eta.cl)", "eta.cl + kappa.cl)", .mat, fixed = TRUE)), .matIni),
+      .d,
+      constCovs = "PMA"
+    )
+    expect_true("rx_f2_THETA_4__THETA_5_" %in% .cols)
+    .cols <- .extCompare(.iovMod("cl <- tcl * exp(eta.cl) + kappa.cl"), .d, constCovs = "PMA")
+    expect_true("rx_f2_THETA_2__THETA_2_" %in% .cols)
+  })
+
+  test_that("IOV: the analytic outer gradient is the same with and without the fold", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .d <- .iovData()
+    .ctl <- foceiControl(
+      fast = TRUE,
+      maxOuterIterations = 0L,
+      maxInnerIterations = 1000L,
+      print = 0,
+      covMethod = "",
+      calcTables = FALSE,
+      compress = FALSE,
+      rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11)
+    )
+    .f <- .extMod(
+      paste0(sub("eta.cl)", "eta.cl + kappa.cl)", .mat, fixed = TRUE)),
+      paste0(.matIni, "; kappa.cl ~ 0.1 | occ")
+    )
+    # record what the fit's own augmented build folds (a cached build would skip the map)
+    rm(list = ls(.foceiAnalyticAugCache, all.names = TRUE), envir = .foceiAnalyticAugCache)
+    .folded <- character(0)
+    .map <- .foceiAnalyticMuRefExtDirMap
+    local_mocked_bindings(.foceiAnalyticMuRefExtDirMap = function(...) {
+      .r <- .map(...)
+      .folded <<- c(.folded, names(.r))
+      .r
+    })
+    .fit <- .nlmixr(.f, .d, "focei", control = .ctl)
+    expect_gt(.fit$env$nAnalyticGradDirect, 0)
+    expect_true(all(c("THETA_4_", "THETA_5_") %in% .folded))
+    .g <- .foceiGradDirect(.fit)
+    .ctlOff <- .ctl
+    .ctlOff$muRefExt <- FALSE
+    .fitOff <- .nlmixr(.f, .d, "focei", control = .ctlOff)
+    expect_equal(.foceiGradDirect(.fitOff), .g, tolerance = 1e-8)
+  })
+
   test_that("reuse through a dosing modifier keeps the jump sensitivities", {
     skip_if_not_installed("nlmixr2data")
     .d <- nlmixr2data::theo_sd
