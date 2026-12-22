@@ -6,7 +6,6 @@
   inner Hessian is used (before, such fits ran one subject at a time whatever `cores` was).  Each thread solves
   the second-order model under its own dose-event sensitivities; results are identical for any number of threads.
   Needs rxode2 with `rxode2EventSensThreadShape()`; with an older rxode2 the loop stays serial.
-
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
