@@ -5,8 +5,9 @@
 - `adjointGrad = TRUE` on a `linCmt()` model now serves reset, replace and multiply records, doses into any
   compartment, several doses at one time, `EVID = 2` / missing `DV` / `MDV = 1` records and steady-state doses
   (`SS = 1` and `2`, without a lag).
-- `adjointGrad = TRUE` on a `linCmt()` model now serves an estimated `f()`, `alag()`, `rate()` and `dur()` (without
-  steady-state doses).
+- `adjointGrad = TRUE` on a `linCmt()` model now serves an estimated `f()` and `alag()` (without steady-state doses).
+  An eta in `rate()` or `dur()`, or in the `f()` of an infusion given by its rate, is declined with a message until the
+  inner problem has the right sensitivity to it; the sweep itself covers these too.
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.

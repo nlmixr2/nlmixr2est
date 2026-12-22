@@ -1,6 +1,7 @@
 # adjointGrad = TRUE on linCmt() models with an estimated f(), alag(), rate() or dur(): no decline, and the forward
 # gradient of the same model written as ODEs.  Both gradients are taken at the ODE model's etas (no inner iterations): the
-# inner problem of a linCmt() model has no sensitivity to rate() and dur() yet, so its own etas would differ.
+# inner problem of a linCmt() model has no sensitivity to rate() and dur() yet, so its own etas would differ.  A fit is
+# declined for that reason (last test); the tests of the sweep itself lift the decline.
 .dpModel <- function(ncmt, oral, pars, ode = FALSE, err = "add(add.sd)") {
   .val <- c(f = -0.3, alag = -0.9, rate = 3, dur = 0.6)
   .ini <- c("tcl <- 1", "tv <- 3.45", "eta.cl ~ 0.09", "eta.v ~ 0.05", "add.sd <- 0.7")
@@ -117,6 +118,8 @@
     rate = list(c(rate = "central"), list(c(0, 100, .ce, -1), c(7, 60, .ce, -1))),
     dur = list(c(dur = "central"), list(c(0, 100, .ce, -2), c(7, 60, .ce, -2))),
     fRate = list(c(f = "central"), list(c(0, 100, .ce, 40), c(5, 60, .ce, 10))),
+    # equal rates, the second infusion ends first: each stop belongs to its own start
+    fInside = list(c(f = "central"), list(c(0, 100, .ce, 10), c(2.2, 30, .ce, 10))),
     rateAll = list(c(f = "central", alag = "central", rate = "central"), list(c(0, 100, .ce, -1), c(3, 60, .ce, -1))),
     durAll = list(c(f = "central", alag = "central", dur = "central"), list(c(0, 100, .ce, -2), c(1, 60, .ce, -2)))
   )
@@ -133,6 +136,7 @@
 test_that("adjointGrad serves an estimated f(), alag(), rate() and dur() of linCmt() models", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  local_mocked_bindings(.foceiLinCmtInnerDoses = function() TRUE)
   for (.s in list(c(1, 0, 2), c(1, 1, 1), c(2, 0, 1), c(2, 1, 2), c(3, 0, 2), c(3, 1, 1))) {
     .cs <- .dpCases(.s[2])
     for (.n in names(.cs)) {
@@ -152,6 +156,7 @@ test_that("adjointGrad serves an estimated f(), alag(), rate() and dur() of linC
 test_that("FOCE with a variance that depends on f: the eta = 0 solve carries the dose parameters too", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  local_mocked_bindings(.foceiLinCmtInnerDoses = function() TRUE)
   skip_if_not(.foceiAdjointRxOk(), "rxode2 without the discrete adjoint")
   .cs <- .dpCases(1L)
   # a subject that FOCE's Newton step gives up on is differenced on every route (also for the ODE model), so it is no
@@ -170,4 +175,62 @@ test_that("FOCE with a variance that depends on f: the eta = 0 solve carries the
     expect_gt(.a$n, 0L, label = .n)
     expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .n)
   }
+})
+
+test_that("a replace or multiply record takes f() as the solve applies it, fixed or estimated", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  # no f(central), a fixed one, one that changes with time (both held by the solve's amounts), an estimated one
+  .fix <- function(f, line) {
+    .t <- sub("cp <- ", paste0(line, "\ncp <- "), paste(deparse(body(f)), collapse = "\n"), fixed = TRUE)
+    eval(str2lang(paste0("function() ", .t)))
+  }
+  .half <- "f(central) <- 0.5"
+  .move <- "f(central) <- 0.5 + 0.02 * t"
+  for (.s in list(c(1, 0, 1), c(2, 1, 2), c(3, 0, 1))) {
+    .ce <- 1 + .s[2]
+    for (.f in c("none", .half, .move, "est")) {
+      .par <- if (.f == "est") c(f = "central") else character(0)
+      .m <- lapply(c(FALSE, TRUE), function(ode) {
+        .x <- .dpModel(.s[1], .s[2], .par, ode = ode)
+        if (.f %in% c("none", "est")) .x else .fix(.x, .f)
+      })
+      # 5: replace, 6: multiply; the last one is tied with a dose, and an observation at its time follows it
+      for (.e in list(c(5, 30), c(6, 0.4), c(6, 0.4, 60))) {
+        .d <- .dpData(.s[2], list(c(0, 100, 1, 0)))
+        .ev <- data.frame(ID = 1:2, TIME = 6, EVID = .e[1], AMT = .e[2], CMT = .ce, RATE = 0, DV = NA)
+        if (length(.e) == 3L) {
+          .ev <- rbind(.ev, transform(.ev, EVID = 1, AMT = .e[3]))
+        }
+        .d <- rbind(.ev, .d)
+        .d <- .d[order(.d$ID, .d$TIME), ]
+        .l <- paste(.f, "evid", paste(.e, collapse = " "), "ncmt", .s[1], "oral", .s[2])
+        .eta <- .dpGrad(.m[[2]], .d, FALSE)$eta
+        .o <- .dpGrad(.m[[2]], .d, FALSE, .s[3], .eta)
+        .a <- .dpGrad(.m[[1]], .d, TRUE, .s[3], .eta)
+        expect_false(.a$declined, label = .l)
+        expect_gt(.a$n, 0L, label = .l)
+        expect_lt(max(abs(.a$g - .o$g) / (abs(.o$g) + 1)), 1e-8, label = .l)
+      }
+    }
+  }
+})
+
+test_that("an eta the inner problem has no linCmt() sensitivity to declines the sweep with a message", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  .why <- function(pars, doses) {
+    .ui <- rxode2::rxode2(.dpModel(1L, 0L, pars))
+    .foceiLinCmtInnerDoseWhy(.ui, .foceiAdjointFacts(.ui, .dpData(0L, doses)))
+  }
+  .bolus <- list(c(0, 100, 1, 0))
+  .rate <- list(c(0, 100, 1, 40))
+  expect_match(.why(c(rate = "central"), list(c(0, 100, 1, -1))), "rate(central)", fixed = TRUE)
+  expect_match(.why(c(dur = "central"), list(c(0, 100, 1, -2))), "dur(central)", fixed = TRUE)
+  expect_match(.why(c(f = "central"), .rate), "f(central)", fixed = TRUE)
+  expect_null(.why(c(f = "central"), .bolus))
+  expect_null(.why(c(alag = "central"), .rate))
+  expect_null(.why(c(rate = "central"), .bolus))
+  .a <- .dpGrad(.dpModel(1L, 0L, c(rate = "central")), .dpData(0L, list(c(0, 100, 1, -1))), TRUE)
+  expect_true(.a$declined)
 })

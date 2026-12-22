@@ -546,6 +546,8 @@
           paste0("a linCmt() model is not covered (", attr(.ok, "reason"), ")")
         } else if (length(x$dir$lamNames)) {
           "a linCmt() model with an estimated boxCox/yeoJohnson lambda is not covered"
+        } else {
+          .foceiLinCmtInnerDoseWhy(x$ui, x$facts)
         }
       }
     },
