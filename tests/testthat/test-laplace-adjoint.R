@@ -707,15 +707,19 @@ nmTest({
     }
     .x$facts$anySs2 <- FALSE
     .x$facts$cens <- TRUE
-    .ini <- data.frame(name = c("add.sd", "nu"), err = c("add", "t"), fix = c(FALSE, FALSE))
-    .x$ui <- list(predDfFocei = data.frame(distribution = "t", transform = "untransformed"), iniDf = .ini)
+    .x$ui <- new.env()
+    .x$ui$control <- list(nAGQ = 1L)
+    .x$ui$iniDf <- data.frame(name = c("add.sd", "nu"), err = c("add", "t"), fix = c(FALSE, FALSE))
+    .x$ui$predDfFocei <- data.frame(distribution = "t", transform = "untransformed")
     expect_match(.foceiLapAdjTable$control$censoring(.x), "estimated nu", fixed = TRUE)
     .x$ui$iniDf$fix[2] <- TRUE
     expect_null(.foceiLapAdjTable$control$censoring(.x))
-    .x$ui <- list(predDfFocei = data.frame(distribution = "dnorm", transform = "untransformed"))
+    .x$ui$predDfFocei <- data.frame(distribution = "dnorm", transform = "untransformed")
     expect_null(.foceiLapAdjTable$control$censoring(.x))
-    .x$ui <- list(predDfFocei = data.frame(distribution = c("dnorm", "pois"), transform = c("lnorm", "untransformed")))
+    .x$ui$predDfFocei <- data.frame(distribution = c("dnorm", "pois"), transform = c("lnorm", "untransformed"))
     expect_null(.foceiLapAdjTable$control$censoring(.x))
+    .x$ui$control <- list(nAGQ = 3L)
+    expect_match(.foceiLapAdjTable$control$censoring(.x), "nAGQ > 1", fixed = TRUE)
     .x$facts$evBad <- TRUE
     expect_match(.foceiLapAdjTable$control$events(.x), "replace, multiply", fixed = TRUE)
     # the weights are the exact inner Hessian's: a conditional log-determinant keeps the forward gradient
