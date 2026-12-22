@@ -75,7 +75,7 @@ nmTest({
         .se <- sqrt(diag(.fit$cov))[.drawsNm]
         # om.eta.mu was 0.21 to 0.41 of the exact one at the two small omegas
         expect_lt(max(abs(.se / .drawsExact(.d, .fit) - 1)), 0.15, label = .lab)
-        .noisy <- any(grepl("draws too noisy; \"linFim\" SE for om.eta.mu", .fit$runInfo, fixed = TRUE))
+        .noisy <- any(grepl("draws too noisy; \"linFim\" SE for .*om\\.eta\\.mu", .fit$runInfo))
         # with a large omega the draws resolve every SE
         if (.om == 0.5) {
           expect_equal(.fit$covMethod, .cm, label = .lab)
@@ -121,14 +121,33 @@ nmTest({
     expect_equal(.saemFimResolved(.cov, c(0.4, 0.4, 0.05), "tcl"), "the draws do not resolve the SE of tcl")
     expect_warning(
       expect_warning(
-        .saemFimUnresolvedWarn(c("om.eta.cl", "add.sd"), .cov[1:2, 1:2], "sa"),
-        "\"linFim\" SE for om.eta.cl"
+        .saemFimUnresolvedWarn(c("om.eta.cl", "add.sd"), structure(.cov[1:2, 1:2], noisy = "om.eta.cl"), "sa"),
+        "\"linFim\" SE for om.eta.cl$"
       ),
-      "no SE for add.sd"
+      "no SE for add.sd$"
     )
     expect_no_warning(.saemFimUnresolvedWarn(NULL, .cov, "sa"))
-    # a correlated Omega takes linFim's variance block whatever the draws did
-    expect_no_warning(.saemFimUnresolvedWarn("om.eta.cl", .cov, "sa", .diag = FALSE))
+  })
+
+  test_that("the linFim splice names the rows it takes for noisy draws (#2360)", {
+    .nm <- c("om.eta.cl", "om.eta.v", "add.sd")
+    .vc <- diag(3)
+    dimnames(.vc) <- list(.nm, .nm)
+    .cov <- diag(2)
+    dimnames(.cov) <- list(c("tcl", "om.eta.v"), c("tcl", "om.eta.v"))
+    .env <- list(ui = list(iniDf = data.frame(name = c("tcl", "add.sd"), ntheta = 1:2, err = c(NA, "add"))))
+    .noisy <- function(diagonal, unres) {
+      local_mocked_bindings(
+        .saemLinFimVarBlock = function(...) .vc,
+        .saemOmegaIsDiagonal = function(...) diagonal
+      )
+      attr(.saemSpliceLinFimVar(.cov, .env, unres), "noisy")
+    }
+    expect_equal(.noisy(TRUE, "om.eta.cl"), "om.eta.cl")
+    # a correlated Omega takes the whole block: because of the draws when they
+    # left out all that is missing, and whatever they did otherwise
+    expect_equal(.noisy(FALSE, c("om.eta.cl", "add.sd")), .nm)
+    expect_null(.noisy(FALSE, "om.eta.cl"))
   })
 
   test_that("pooled occasion variances are judged by their tied SE (#2360)", {
@@ -149,7 +168,7 @@ nmTest({
     expect_equal(.r[2], .r[3])
     .cov <- diag(2)
     dimnames(.cov) <- list(.nm[1:2], .nm[1:2])
-    expect_warning(.saemFimUnresolvedWarn(.nm[2:3], .cov[1, 1, drop = FALSE], "sa", TRUE, .grp), "no SE for om.iov.cl$")
+    expect_warning(.saemFimUnresolvedWarn(.nm[2:3], .cov[1, 1, drop = FALSE], "sa", .grp), "no SE for om.iov.cl$")
   })
 
   test_that("the Ha covariance warns when the draws do not resolve it (#2360)", {

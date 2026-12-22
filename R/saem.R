@@ -1459,25 +1459,26 @@
 }
 #' Say where the variance SEs the draws did not resolve came from
 #' @param .bad unresolved variance parameters
-#' @param .cov covariance after the linearized-FIM splice
+#' @param .cov covariance after the linearized-FIM splice, whose `noisy`
+#'   attribute names the rows the splice took over because of them
 #' @param m the covariance method
-#' @param .diag is Omega diagonal?  When it is not, the variance block is always
-#'   the linearized FIM's, so the draws changed nothing
 #' @param .groups named list, IOV parameter -> its per-occasion eta names
 #' @return nothing, called for the warnings
 #' @noRd
-.saemFimUnresolvedWarn <- function(.bad, .cov, m, .diag = TRUE, .groups = NULL) {
-  .lin <- .bad %in% rownames(.cov)
-  for (.v in names(.groups)) {
-    .bad[.bad %in% paste0("om.", .groups[[.v]])] <- paste0("om.", .v)
+.saemFimUnresolvedWarn <- function(.bad, .cov, m, .groups = NULL) {
+  .show <- function(.nm) {
+    for (.v in names(.groups)) {
+      .nm[.nm %in% paste0("om.", .groups[[.v]])] <- paste0("om.", .v)
+    }
+    paste(unique(.nm), collapse = ", ")
   }
-  .lin <- .lin[!duplicated(.bad)]
-  .bad <- unique(.bad)
-  if (.diag && any(.lin)) {
-    .covWarn(sprintf("\"%s\" draws too noisy; \"linFim\" SE for %s", m, paste(.bad[.lin], collapse = ", ")))
+  .lin <- attr(.cov, "noisy")
+  if (length(.lin) > 0L) {
+    .covWarn(sprintf("\"%s\" draws too noisy; \"linFim\" SE for %s", m, .show(.lin)))
   }
-  if (any(!.lin)) {
-    .covWarn(sprintf("\"%s\" draws too noisy; no SE for %s", m, paste(.bad[!.lin], collapse = ", ")))
+  .none <- setdiff(.bad, rownames(.cov))
+  if (length(.none) > 0L) {
+    .covWarn(sprintf("\"%s\" draws too noisy; no SE for %s", m, .show(.none)))
   }
   invisible()
 }
@@ -1806,9 +1807,12 @@
 #' Models the analytic FIM already covers in full are returned unchanged.
 #' @param .cov analytic fim/sa covariance (theta + whatever variance params it covers)
 #' @param env saem fit environment
-#' @return covariance with the linFim variance block spliced in, or `.cov` unchanged
+#' @param .unres variance rows left out of `.cov` because the draws do not resolve
+#'   them (`.saemFimResolved()`)
+#' @return covariance with the linFim variance block spliced in, or `.cov`
+#'   unchanged; its `noisy` attribute names the rows taken only because of `.unres`
 #' @noRd
-.saemSpliceLinFimVar <- function(.cov, env) {
+.saemSpliceLinFimVar <- function(.cov, env, .unres = NULL) {
   .vc <- .saemLinFimVarBlock(env)
   if (is.null(.vc)) {
     return(.cov)
@@ -1822,7 +1826,9 @@
   if (.saemOmegaIsDiagonal(env)) {
     # diagonal Omega: keep the analytic block (and its theta cross-terms) and splice
     # only the missing residual parameters
-    return(.saemSpliceBlock(.cov, .vc, .miss))
+    .full <- .saemSpliceBlock(.cov, .vc, .miss)
+    attr(.full, "noisy") <- .miss[.miss %in% .unres]
+    return(.full)
   }
   # keep the simulation structural-theta block; take the whole variance block from
   # linFim.  Which rows are thetas comes from iniDf, not from an "om./cov." name
@@ -1837,6 +1843,9 @@
     .full[.th, .th] <- .cov[.th, .th, drop = FALSE]
   }
   .full[.vn, .vn] <- .vc
+  if (all(.miss %in% .unres)) {
+    attr(.full, "noisy") <- .vn
+  }
   .full
 }
 
@@ -1939,17 +1948,18 @@
       # off-diagonal Omega / proportional-combined residuals are not reliably in the
       # analytic FIM; splice those from linFim's variance block (blocB).
       if (!is.null(.cov)) {
-        .cov <- .saemSpliceLinFimVar(.cov, env)
+        .cov <- .saemSpliceLinFimVar(.cov, env, .unres)
       }
       # the splices add blocks .saemFimToCov never checked
       if (!is.null(.cov)) {
+        .noisy <- attr(.cov, "noisy")
         .g <- .saemCovGuard(.cov)
         .why <- sprintf("could not be computed (the covariance with its spliced rows %s)", .g$reason)
-        .cov <- if (.g$ok) .g$cov else NULL
+        .cov <- if (.g$ok) structure(.g$cov, noisy = .noisy) else NULL
       }
     })
     if (!is.null(.cov)) {
-      .saemFimUnresolvedWarn(.unres, .cov, m, .saemOmegaIsDiagonal(env), .uiIovEnv$iovTwoLevel)
+      .saemFimUnresolvedWarn(.unres, .cov, m, .uiIovEnv$iovTwoLevel)
       # the kernel's Fisher information (and so .saemFimToCov's row order) is
       # [phi1 mu][phi0 mu], not iniDf/model order -- reorder the reported theta
       # block back to iniDf order so it does not depend on which parameters
