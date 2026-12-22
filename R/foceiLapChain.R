@@ -10,7 +10,7 @@
 #' @param pred symengine log-density
 #' @param act names of the states and of the direction symbols
 #' @param data names of the observation symbols
-#' @param maxA most arguments accepted
+#' @param maxA most arguments accepted (none by default: the C++ chain rule takes any number)
 #' @param preds optional list of symengine predictions, one per endpoint (second level, see
 #'   [.foceiLapSplitPreds()]); they become the arguments when every one of them applies
 #' @param states state names (needed with `preds`)
@@ -21,7 +21,7 @@
   pred,
   act,
   data = c("DV", "CENS", "LIMIT", "cens", "limit"),
-  maxA = 5L,
+  maxA = Inf,
   preds = NULL,
   states = character(0),
   cmts = NULL
