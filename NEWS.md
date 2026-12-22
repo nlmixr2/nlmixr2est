@@ -2,6 +2,8 @@
 
 ## New features
 
+- `est = "afoceif"` is `est = "focei"` with `foceiControl(adjointGrad = TRUE)` forced, as `est = "foceif"` forces
+  `fast = TRUE`.
 - The mu-referenced FOCE family (`mfocei`, `mfoce`, `ifocei`, ...) now has an analytic
   outer Hessian for `outerOpt = "trust"` (`outerTrustHessian = "analytic"`/`"hybrid"`) and
   for `nlminb` with `outerTrustHessian = "analytic"` (#2177).  It differentiates the outer
