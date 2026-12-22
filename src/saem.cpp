@@ -3846,7 +3846,8 @@ public:
       _saemPhi1DvColHess2 = opt.containsElementNamed("saemPhi1DvColHess2") ?
         as<int>(opt["saemPhi1DvColHess2"]) : -1;
       _saemPhi1PredOffset = odeSwapLhsIndex(odeSlotPred, "rx_pred_");
-      bool haveHess2 = odeSwapLoaded(odeSlotHess2);
+      // a refused hess2 peer leaves the finite-difference Hessian over pred
+      bool haveHess2 = odeSwapLoaded(odeSlotHess2) && odeSwapPeerOk(odeSlotHess2);
       _saemPhi1H2PredOffset = haveHess2 ? odeSwapLhsIndex(odeSlotHess2, "rx_pred_") : -1;
       _saemPhi1H2HessOffset = haveHess2 ? odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__") : -1;
       _saemPhi1UseAnalyticHess = haveHess2 && _saemPhi1H2PredOffset >= 0 &&
@@ -8744,6 +8745,10 @@ static void setupRxPhi1Pool(List &opt, RObject &evt, int nmc, int N) {
   // globals and corrupts the solve (see odeSwap.h).
   if (haveHess2) odeSwapRegister(odeSlotHess2, "hess2", opt["saemPhi1Hess2"], &rxHess2);
   odeSwapRegister(odeSlotPred, "pred", opt["saemPhi1Pred"], &rxPred);
+  // phi1's objective solves pred as a peer of the pool (rxPeerSolvable())
+  if (!odeSwapPeerOk(odeSlotPred)) {
+    stop(_("the 'predNoLhs' model cannot share the solve pool"));
+  }
 }
 
 // Standard setup: solve SAEM's own model with its .pars layout.
