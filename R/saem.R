@@ -1389,10 +1389,12 @@
 #' @param .C the inverse of the kept rows of the information
 #' @param .batch the kernel's `HaBatch`/`HaSaBatch`: one information per batch
 #' @param .keep the kept rows
+#' @param .tie group of each kept row; rows of one group estimate one parameter
+#'   (`.saemIovCollapseCov()`), so they are judged by its tied standard error
 #' @return relative error of each kept row's standard error; `Inf` with too few
 #'   batches to judge, `NULL` for a fit saved without them
 #' @noRd
-.saemFimRelMcse <- function(.C, .batch, .keep) {
+.saemFimRelMcse <- function(.C, .batch, .keep, .tie = seq_along(.keep)) {
   if (is.null(.batch)) {
     return(NULL)
   }
@@ -1400,16 +1402,37 @@
   if (.nB < .saemFimMinBatch) {
     return(rep(Inf, length(.keep)))
   }
+  .grp <- unique(.tie)
+  .a <- outer(.tie, .grp, "==") + 0
+  if (length(.grp) < length(.tie)) {
+    .C <- solve(crossprod(.a, solve(.C, .a)))
+  }
   .d <- vapply(
     seq_len(.nB),
     function(.b) {
-      .j <- matrix(.batch[.keep, .keep, .b], length(.keep))
+      .j <- crossprod(.a, matrix(.batch[.keep, .keep, .b], length(.keep)) %*% .a)
       diag(.C %*% .j %*% .C)
     },
-    double(length(.keep))
+    double(length(.grp))
   )
-  .d <- matrix(.d, length(.keep))
-  apply(.d, 1L, stats::sd) / sqrt(.nB) / (2 * abs(diag(.C)))
+  .d <- matrix(.d, length(.grp))
+  .rse <- apply(.d, 1L, stats::sd) / sqrt(.nB) / (2 * abs(diag(.C)))
+  .rse[match(.tie, .grp)]
+}
+#' Group the information rows of a two-level IOV's pooled occasion variances
+#' @param .n number of kept rows
+#' @param .idx kept row of each parameter
+#' @param .nm parameter names
+#' @param .groups named list, IOV parameter -> its per-occasion eta names
+#' @return group of each kept row
+#' @noRd
+.saemFimTie <- function(.n, .idx, .nm, .groups) {
+  .tie <- seq_len(.n)
+  for (.g in .groups) {
+    .w <- .idx[.nm %in% paste0("om.", .g)]
+    .tie[.w] <- .w[1]
+  }
+  .tie
 }
 #' Keep only what the draws resolve in a SAEM covariance
 #'
@@ -1438,11 +1461,19 @@
 #' @param .bad unresolved variance parameters
 #' @param .cov covariance after the linearized-FIM splice
 #' @param m the covariance method
+#' @param .diag is Omega diagonal?  When it is not, the variance block is always
+#'   the linearized FIM's, so the draws changed nothing
+#' @param .groups named list, IOV parameter -> its per-occasion eta names
 #' @return nothing, called for the warnings
 #' @noRd
-.saemFimUnresolvedWarn <- function(.bad, .cov, m) {
+.saemFimUnresolvedWarn <- function(.bad, .cov, m, .diag = TRUE, .groups = NULL) {
   .lin <- .bad %in% rownames(.cov)
-  if (any(.lin)) {
+  for (.v in names(.groups)) {
+    .bad[.bad %in% paste0("om.", .groups[[.v]])] <- paste0("om.", .v)
+  }
+  .lin <- .lin[!duplicated(.bad)]
+  .bad <- unique(.bad)
+  if (.diag && any(.lin)) {
     .covWarn(sprintf("\"%s\" draws too noisy; \"linFim\" SE for %s", m, paste(.bad[.lin], collapse = ", ")))
   }
   if (any(!.lin)) {
@@ -1622,7 +1653,8 @@
   if (!.g$ok) {
     return(paste("the covariance", .g$reason))
   }
-  .saemFimResolved(.cov, .saemFimRelMcse(.C, .batch, .keep)[.idx], c(.ini, .mixP$names))
+  .tie <- .saemFimTie(length(.keep), .idx, .nm, .uiIovEnv$iovTwoLevel)
+  .saemFimResolved(.cov, .saemFimRelMcse(.C, .batch, .keep, .tie)[.idx], c(.ini, .mixP$names))
 }
 #' Splice linFim structural-theta SEs for phi0 (non-mu-referenced) parameters
 #'
@@ -1917,7 +1949,7 @@
       }
     })
     if (!is.null(.cov)) {
-      .saemFimUnresolvedWarn(.unres, .cov, m)
+      .saemFimUnresolvedWarn(.unres, .cov, m, .saemOmegaIsDiagonal(env), .uiIovEnv$iovTwoLevel)
       # the kernel's Fisher information (and so .saemFimToCov's row order) is
       # [phi1 mu][phi0 mu], not iniDf/model order -- reorder the reported theta
       # block back to iniDf order so it does not depend on which parameters
