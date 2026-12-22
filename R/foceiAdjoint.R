@@ -30,12 +30,13 @@
 #' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
 #' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
 #' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`,
-#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any
-#' change here.
+#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`, `evTan`), and that row stops declining
+#' without any change here.
 #' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`,
 #'   `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
-#'   `etaFRateDurTied`
+#'   `etaFRateDurTied`, `evTan` (the tangent states jump with the state at replace, multiply, compartment-off and
+#'   EVID 7 records)
 #' @noRd
 .foceiAdjointDoseCaps <- function() {
   .k <- c(
@@ -52,7 +53,8 @@
     "etaFixedRateF",
     "etaFRateDur",
     "etaLagInfRetrans",
-    "etaFRateDurTied"
+    "etaFRateDurTied",
+    "evTan"
   )
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
@@ -98,20 +100,52 @@
     ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
   .f$dose <- .foceiAdjointDoseKinds(data)
   .f$states <- tryCatch(rxode2::rxModelVars(ui)$state, error = function(e) character(0))
+  .f$evCmt <- .foceiAdjointEventCmts(data, .f$states)
   .f$doseCmt <- .foceiAdjointDoseKindsByCmt(data, .f$states)
   .f$nEndpoints <- tryCatch(nrow(ui$predDf), error = function(e) NA_integer_)
   # M2/M4 bounds (a finite LIMIT on an observation, whatever its CENS), which an estimated lambda also moves
   .f$limit <- !is.null(.rd) &&
     "LIMIT" %in% names(.rd) &&
     any(is.finite(suppressWarnings(as.numeric(.rd[["LIMIT"]]))) & .foceiAdjointObsRows(.rd))
-  # replace / multiply records set a state, not its tangents (rx_as_*, base states of the adjoint model): declined
-  # even where rxode2's pair rows cross them for the sweep
-  if (!is.null(.rd) && "EVID" %in% names(.rd)) {
+  # replace, multiply, compartment-off and EVID 7 records act on a state and on its tangents (rx_as_*, rx_sg_*,
+  # states of the adjoint model).  An rxode2 that jumps the tangents too (`evTan`) serves them; without it they
+  # are declined, even where rxode2's pair rows cross them for the sweep
+  if (.foceiAdjointDoseCaps()[["evTan"]] && isTRUE(.f$evPairs)) {
+    .f$evBad <- FALSE
+  } else if (!is.null(.rd) && "EVID" %in% names(.rd)) {
     .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
     .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
     if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evBad <- TRUE
   }
   .f
+}
+
+#' The compartments that records other than doses act on
+#'
+#' @param data the fit's data
+#' @param states the model's states
+#' @return list(set = states with replace or multiply records, off = states switched off); NA for a record whose
+#'   compartment cannot be read
+#' @noRd
+.foceiAdjointEventCmts <- function(data, states) {
+  .rd <- .foceiEventFrame(data)
+  if (is.null(.rd) || !("CMT" %in% names(.rd))) {
+    return(list(set = NA_character_, off = NA_character_))
+  }
+  .evid <- suppressWarnings(as.numeric(.rd[["EVID"]]))
+  .cls <- !is.na(.evid) & .evid > 100
+  .cmt <- trimws(as.character(.rd[["CMT"]]))
+  .num <- suppressWarnings(as.numeric(.cmt))
+  .neg <- startsWith(.cmt, "-")
+  .name <- sub("^-", "", .cmt)
+  .i <- abs(.num)
+  # classic EVIDs carry the compartment in their digits
+  .i[.cls] <- (.evid[.cls] %/% 100000) * 100 + (.evid[.cls] %/% 100) %% 100
+  .st <- ifelse(is.na(.i), .name, states[ifelse(!is.na(.i) & .i >= 1 & .i <= length(states), .i, NA)])
+  .st[!(.st %in% states)] <- NA_character_
+  .set <- .evid %in% c(5, 6) | (.cls & (.evid %/% 10000) %% 10 %in% c(4, 5))
+  .off <- .neg | (.cls & .evid %% 100 == 30)
+  list(set = unique(.st[which(.set)]), off = unique(.st[which(.off)]))
 }
 
 #' The dose kinds of the data
@@ -466,6 +500,18 @@
     pkTime = function(x) {
       if (any(grepl("(?<![A-Za-z0-9_.])rx_time_pk(?![A-Za-z0-9_.])", c(x$lines, x$dose), perl = TRUE))) {
         "time in a statement that reads no state is not covered"
+      }
+    },
+    evDose = function(x) {
+      # a replace or multiply record with an eta in its compartment's f() or alag() (compartment off: alag()) moves
+      # the tangent states by the modifier's derivative, which the tangent states' own doses do not give
+      .d <- x$dose[grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", x$dose)]
+      .hit <- function(.fn, .cmt) {
+        .m <- .d[grepl(paste0("^\\s*(", .fn, ")\\("), .d)]
+        length(.cmt) && length(.m) && (anyNA(.cmt) || any(sub("^[^(]*\\(([^)]*)\\).*$", "\\1", .m) %in% .cmt))
+      }
+      if (.hit("f|alag|lag", x$facts$evCmt$set) || .hit("alag|lag", x$facts$evCmt$off)) {
+        "an eta in a bioavailability or lag with replace, multiply or compartment-off records there is not covered"
       }
     },
     etaDose = function(x) {
@@ -845,9 +891,14 @@
   # parameters
   .nE <- length(mfDirs)
   .chkTan <- rep(-1L, .nE * length(.x$st))
+  # the states a replace, multiply or compartment-off record on x_c jumps with it: its tangents and, in the
+  # Laplace model, their contraction rx_sg_<c> (-1: none); [c + nBase * row]
+  .evTan <- matrix(-1L, length(.x$st), .nE + 1L)
   for (.c in which(.x$st %in% st)) {
     .t <- match(paste0("rx_as_", .x$st[.c], "_", mfDirs), .x$st) - 1L
     .chkTan[seq_len(.nE) + .nE * (.c - 1L)] <- ifelse(is.na(.t), -1L, .t)
+    .s <- match(c(paste0("rx_as_", .x$st[.c], "_", mfDirs), paste0("rx_sg_", .x$st[.c])), .x$st) - 1L
+    .evTan[.c, ] <- ifelse(is.na(.s), -1L, .s)
   }
   .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
   .txt <- .foceiUnbracket(paste(c(.x$text, .lines[.isIc & !.isIcBase], .lines[.isOut], .csL), collapse = "\n"))
@@ -886,6 +937,7 @@
       h2dim = as.integer(c(.h$nb, .h$nh, .h$nOut))
     ),
     chkTan = as.integer(.chkTan),
+    evTan = as.integer(.evTan),
     chkPar = length(split$adjTheta) + seq_len(.nE) - 1L,
     type = split$type,
     src = split$src,
@@ -924,6 +976,7 @@
     adjNp = as.integer(.a$nPar),
     adjChkTan = if (isTRUE(getOption("nlmixr2est.adjointCheck", TRUE))) as.integer(.a$chkTan) else integer(0),
     adjChkPar = as.integer(.a$chkPar),
+    adjEvTan = if (.foceiAdjointDoseCaps()[["evTan"]]) .a$evTan else integer(0),
     adjTrans = .comp$trans,
     adjN = .comp$n,
     adjJacRow = as.integer(.a$jacComp$row),

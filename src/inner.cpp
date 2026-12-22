@@ -9665,6 +9665,9 @@ struct FoceiGradPooledSetup : OuterCols {
   bool adjOn = false;
   std::vector<int> adjType, adjSrc, adjScale, adjJacRow, adjJacCol, adjJacVal, adjH2, adjH2Dim;
   std::vector<int> adjChkTan, adjChkPar;   // rxode2's reversal check: the tangent map (empty: not given)
+  // the states that jump with x_c at a replace, multiply or compartment-off record: [c + adjNbase * row], -1 none
+  // (empty: an rxode2 without the map, and such records are declined)
+  std::vector<int> adjEvTan;
   int adjNbase = 0, adjNout = 0, adjNp = 0, adjMethod = 0, adjJacN = 0;
   bool adjRefuseAll = false;   // a refused subject sends the fit to the forward gradient (no finite difference)
   t_dydt adjJacFn = nullptr;   // the Jacobian companion
@@ -10044,6 +10047,7 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   G.adjJacVal = _ivFrom(st["adjJacVal"]);
   G.adjH2 = _ivFrom(st["adjH2"]); G.adjH2Dim = _ivFrom(st["adjH2Dim"]);
   loadGradPooledSetupAdjChk(st, G);
+  if (st.containsElementNamed("adjEvTan")) G.adjEvTan = _ivFrom(st["adjEvTan"]);
   G.adjOn = G.adjJacFn != nullptr && !G.adjJacRow.empty() && !G.adjH2.empty() && G.adjH2Dim.size() == 3;
   loadGradPooledSetupAdjLap(st, G);
 }
@@ -25018,7 +25022,9 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
       nmAdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 0);
       nmAdjJacSet(NULL, 0, 0, NULL, NULL);
       if (nmAdjCheckSet != NULL) nmAdjCheckSet(NULL, NULL, 0, 0);
+      if (evTan) nmAdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 4);
     }
+    bool evTan = false;
   } reg;
   arma::mat W;   // adjLap: the weights of the contracted model, private parameters of each subject's solve
   if (mode.kind == adjLap && mode.lapW == nullptr && !lapWeights(G, thVals, ebes, Oi, nsub, neta, S, W)) return 40;
@@ -25028,6 +25034,11 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   nmAdjJac2Set(G.adjJacVal.data(), (int)G.adjH2.size() / 4, G.adjH2.data(), G.adjH2Dim[0], G.adjH2Dim[1],
                G.adjH2Dim[2], 0);
   nmAdjPairSet(NULL, NULL, NULL, 0, G.adjNbase, G.adjNbase, 0, G.adjNout, 2);   // output seeds, no pair rows
+  if (!G.adjEvTan.empty()) {   // hess = 4: the map alone, for the forward solves and the sweeps below
+    nmAdjPairSet(G.adjEvTan.data(), NULL, NULL, (int)(G.adjEvTan.size() / (size_t)G.adjNbase), G.adjNbase,
+                 G.adjNbase, 0, 0, 4);
+    reg.evTan = true;
+  }
   OdeSwapAdjScope lay(odeSlotOuter, op, G.adjMethod);
   if (!lay.on()) return 34;
   // rxode2's check of the reversal: with the tangent map a subject that needs it is verified (else it comes back
