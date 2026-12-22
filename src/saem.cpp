@@ -4050,13 +4050,43 @@ public:
     }
   }
 
+  // msaem E-step from the per-row (subject x chain) observation losses: the
+  // pooled per-subject posterior (losses averaged over chains) and each row's own
+  void mixPostFromRows(const mat &LyRow) {
+    mixPostWRow.set_size(N * nmc, nMix);
+    for (int row = 0; row < N * nmc; row++) mixPostWRow.row(row) = mixPostRow(LyRow.row(row));
+    for (int i = 0; i < N; i++) {
+      rowvec l(nMix, fill::zeros);
+      for (int k = 0; k < nmc; k++) l += LyRow.row(i + k * N);
+      mixPostW.row(i) = mixPostRow(l / nmc);
+      if (!mixProbRegress) mixWeights.row(i) = mixPostW.row(i);
+    }
+  }
+
+  // p(z | eta, y) from one row of per-component losses; the prior when degenerate
+  rowvec mixPostRow(const rowvec &l) {
+    double minL = l.min();
+    rowvec w(nMix);
+    for (int j = 0; j < nMix; j++) w(j) = mixProb(j) * exp(minL - l(j));
+    double sumW = accu(w);
+    return sumW > 0.0 ? rowvec(w / sumW) : rowvec(mixProb.t());
+  }
+
+  // Recentering weight of phiM row `row` for component j (#2289).  During
+  // burn-in the pooled per-subject posterior keeps overlapping components
+  // apart; it credits an ambiguous subject's eta to both components and
+  // overstates their separation, so the SA phase uses each row's own posterior.
+  double mixRecenterW(int row, unsigned int j, double gain) {
+    return gain < 1.0 ? mixPostWRow(row, j) : mixPostW(row % N, j);
+  }
+
   // msaem reads its own posterior, the weights its eta draw follows (#1977)
   double mixShiftW(int i, unsigned int j) {
     return mixSampleMethod == 1 ? mixPostW(i, j) : mixWeights(i, j);
   }
 
-  // msaem: one eta per subject serves every component, so subject i gives back
-  // w_ij of component j's shift; predictions are unchanged for a subject
+  // msaem: one eta per subject serves every component, so each row gives back
+  // its weight (mixRecenterW) of component j's shift; predictions are unchanged for a subject
   // classified with certainty.  All shifts come from the same state.
   void mixShiftRecenterMsaem(double gain) {
     vec m(mixOwn0.n_elem, fill::zeros);
@@ -4066,7 +4096,7 @@ public:
       double sw = 0.0;
       rowvec dbar(nphi1, fill::zeros);
       for (int row = 0; row < N * nmc; row++) {
-        double w = mixShiftW(row % N, j);
+        double w = mixRecenterW(row, j, gain);
         if (w <= 0.0) continue;
         sw += w;
         dbar += w * (p1.row(row) - mprior_phi1.row(row % N));
@@ -4080,7 +4110,7 @@ public:
       unsigned int j = mixOwnComp(o);
       unsigned int col0 = i0(mixOwn0(o)), colE = i1(mixOwnEta1(o));
       for (int row = 0; row < N * nmc; row++) {
-        phiM(row, colE) -= mixShiftW(row % N, j) * m(o);
+        phiM(row, colE) -= mixRecenterW(row, j, gain) * m(o);
       }
       phiM.col(col0) += m(o);
       mixOwnTheta(o) = mprior_phi0(0, mixOwn0(o)) + m(o);
@@ -4453,7 +4483,7 @@ public:
         field<vec> fsave_hyp(nMix);
         field<vec> cens_hyp(nMix);
         field<vec> limit_hyp(nMix);
-        mat Ly(N, nMix, fill::zeros);
+        mat LyRow(N * nmc, nMix, fill::zeros);
         for (int mHyp = 0; mHyp < nMix; mHyp++) {
           current_saem_state->_saemMixest = mHyp + 1;
           mat hypMat = user_fn(phiM, evt, optM);
@@ -4511,29 +4541,10 @@ public:
           } else if (distribution == 4) {
             genLikDYF(fHyp, indio, DYFhyp);
           }
-          vec U_y_hyp = sum(DYFhyp, 0).t();
-          for (int i = 0; i < N; i++) {
-            double sumL = 0.0;
-            for (int k = 0; k < nmc; k++) sumL += U_y_hyp(i + k * N);
-            Ly(i, mHyp) = sumL / nmc;
-          }
+          LyRow.col(mHyp) = sum(DYFhyp, 0).t();
         }
         current_saem_state->_saemMixest = 0;
-
-        for (int i = 0; i < N; i++) {
-          double minL = Ly(i, 0);
-          for (int j = 1; j < nMix; j++) {
-            if (Ly(i, j) < minL) minL = Ly(i, j);
-          }
-          rowvec w_i(nMix);
-          double sumW = 0.0;
-          for (int j = 0; j < nMix; j++) {
-            w_i(j) = mixProb(j) * exp(minL - Ly(i, j));
-            sumW += w_i(j);
-          }
-          mixPostW.row(i) = sumW > 0.0 ? rowvec(w_i / sumW) : rowvec(mixProb.t());
-          if (!mixProbRegress) mixWeights.row(i) = mixPostW.row(i);
-        }
+        mixPostFromRows(LyRow);
 
         // Leaspy-style prior-only responsibility (cf. mixWeights' joint obs+prior NLL): weights
         // the variance update by prior-deviation alone, since an unmatched column stays near its prior.
@@ -4579,7 +4590,7 @@ public:
         }
 
         // on this iteration's weights, so each eta is credited to the component
-        // it now serves.  Per-chain weights merged overlapping components.
+        // it now serves.
         if (mixOwn0.n_elem > 0) mixShiftRecenter(gainSa);
         if (kiter < (unsigned int)niter) savePhiM(kiter, phiM);
 
@@ -6747,6 +6758,8 @@ private:
   // msaem's last per-subject posterior; its single eta follows it even when
   // mixProbMethod="regress" holds mixWeights fixed (#1977)
   mat mixPostW;
+  // msaem's per-row (subject x chain) posterior, the SA-phase recentering weights
+  mat mixPostWRow;
   // Two-level (IOV) models: phi1 columns sharing a non-zero group id are one
   // occasion parameter observed at different levels, so they estimate ONE
   // variance (Psi).  0 means the column has its own.  See R/saemIov.R.

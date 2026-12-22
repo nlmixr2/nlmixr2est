@@ -2289,6 +2289,61 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   paste(.lines, collapse = "\n")
 }
 
+#' Move each `mtime()` declaration above the first line that reads its variable
+#'
+#' `rxode2::rxS()` binds an mtime variable only from its declaration on, so a
+#' switch `t >= t1` read before `mtime(t1)` is declared becomes a separate
+#' switch at a fixed `t1` instead of the moving modeled time (#2290).  The
+#' declaration goes right after the last top-level line that assigns a name
+#' its right hand side reads; it stays put when that is not above the use.
+#'
+#' @param newmod normalized rxode2 model text
+#' @return the same text with the declarations moved
+#' @author Matthew L. Fidler
+#' @noRd
+.rxMtimeHoist <- function(newmod) {
+  .lines <- unlist(strsplit(paste(newmod, collapse = "\n"), "\n", fixed = TRUE))
+  .vars <- sub(.rxMtimeRe, "\\1", grep(.rxMtimeRe, .lines, value = TRUE))
+  .moved <- FALSE
+  for (.v in .vars) {
+    .i <- grep(paste0("^\\s*mtime\\s*\\(\\s*", gsub(".", "\\.", .v, fixed = TRUE), "\\s*\\)"), .lines)[1L]
+    .use <- grep(paste0("(^|[^A-Za-z0-9_.])", gsub(".", "\\.", .v, fixed = TRUE), "($|[^A-Za-z0-9_.])"), .lines)
+    .use <- .use[.use < .i]
+    if (length(.use) == 0L) {
+      next
+    }
+    .lhs <- .rxLineLhs(.lines)
+    .mt <- grepl(.rxMtimeRe, .lines)
+    .lhs[.mt] <- sub(.rxMtimeRe, "\\1", .lines[.mt])
+    .rhs <- sub(.rxMtimeRe, "\\3", .lines[.i])
+    if (inherits(try(str2lang(.rhs), silent = TRUE), "try-error")) {
+      next
+    }
+    # every name the value relies on, through the assignments before it, so none is reassigned below
+    .dep <- .rxMtimeDeps(.lines, .lhs, .i, .rhs)
+    .def <- which(!is.na(.lhs) & .lhs %in% .dep & seq_along(.lhs) < .i)
+    # nesting depth before each line: never land inside an if/else block
+    .open <- cumsum(
+      lengths(regmatches(.lines, gregexpr("\\{", .lines))) -
+        lengths(regmatches(.lines, gregexpr("\\}", .lines)))
+    )
+    .depth <- c(0L, .open[-length(.open)])
+    .to <- if (length(.def) == 0L) 1L else max(.def) + 1L
+    while (.to < .i && .depth[.to] != 0L) {
+      .to <- .to + 1L
+    }
+    if (.to > min(.use)) {
+      next
+    }
+    .lines <- c(.lines[seq_len(.to - 1L)], .lines[.i], .lines[-c(seq_len(.to - 1L), .i)])
+    .moved <- TRUE
+  }
+  if (!.moved) {
+    return(newmod)
+  }
+  paste(.lines, collapse = "\n")
+}
+
 #' Store the model's `mtime()` declarations on its symengine environment
 #'
 #' The right hand side is expanded THROUGH the symengine environment so it
@@ -2488,6 +2543,7 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   # loaded as an ordinary assignment (see .rxMtimeToAssign).  Either way the
   # declaration itself is restored by .rxMtimeAssign() below.
   .loadsMtime <- .rxSLoadsMtime() && .rxSHasTimeSwitch()
+  newmod <- .rxMtimeHoist(newmod)
   .mod <- if (.loadsMtime) newmod else .rxMtimeToAssign(newmod)
   # A sensitivity load (timeSwitch) has rxS() write any other comparison of
   # time with an expression of the parameters (`t >= tsw + 1`,
@@ -5371,7 +5427,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 25: a log-density with more than five arguments goes through the chain rule too.
   ## Version 26: the ll() outer model of a model with f()/alag()/rate()/dur(), mtime() or linCmt() integrates the
   ## ordered (direction, eta) and (direction, eta, eta) sensitivities only.
-  .cacheFormat <- 26L
+  ## Version 27: an mtime() declared after its use is hoisted above it, so the switch moves with it (#2290).
+  .cacheFormat <- 27L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
