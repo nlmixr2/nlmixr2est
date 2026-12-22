@@ -213,14 +213,14 @@ nmTest({
       expect_lt(.rel(.r$h, .r$fd), 1e-6)
       expect_gt(max(abs(.r$h[4L, ])), 1)
     }
-    # a modifier that reads a covariate which varies within the subject: evaluated at each dose's own time
+    # a modifier that also reads a covariate which varies within the subject: the adjoint gradient declines it, and the
+    # forward gradient has no kernel for an estimated dose modifier, so there is no matrix (never a wrong one)
     .d <- nlmixr2data::theo_md
     .d <- .d[.d$ID %in% 1:4, ]
     .d$WT <- .d$WT * (1 + 0.004 * .d$TIME)
-    .r <- .lapSweepProbe(mk("f(depot) <- exp(tf) * WT / 70", "tf <- -0.2;"), .d, adj = TRUE)
-    expect_true(is.matrix(.r$h))
-    expect_gte(.r$n, 1L)
-    expect_lt(.rel(.r$h, .r$fd), 1e-5)
+    .r <- .lapSweepProbe(mk("f(depot) <- exp(tf) * WT / 70", "tf <- -0.2;"), .d, adj = TRUE, ref = "none")
+    expect_true(is.character(.r$h))
+    expect_null(.r$n)
     # steady-state infusions: declined with the reason
     .d <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID %in% 1:2, ]
     .ss <- transform(.d, EVID = ifelse(EVID > 0, 1L, 0L), RATE = ifelse(EVID > 0, -2, 0))
