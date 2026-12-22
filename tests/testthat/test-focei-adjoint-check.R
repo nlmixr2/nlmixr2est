@@ -62,10 +62,10 @@ nmTest({
       ...
     )
   }
-  .fitMsg <- function(ctl, mod = .stiff) {
+  .fitMsg <- function(ctl, mod = .stiff, data = .d) {
     .msg <- character(0)
     .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(mod, .d, "focei", ctl)),
+      suppressWarnings(nlmixr2(mod, data, "focei", ctl)),
       message = function(m) {
         .msg <<- c(.msg, conditionMessage(m))
         invokeRestart("muffleMessage")
@@ -156,13 +156,17 @@ nmTest({
         0.14799452522280501
       )
     )
+    # the data the point was recorded on (every first dose at 0): with the later first dose of the other tests the
+    # faulty f7ebcdf14 passes this comparison (gap 1e-5), on these data it fails it (0.14).  Whether a subject needs
+    # the reversal check on these data depends on how liblsoda restarts at a dose, so that is not asked here
+    .d0 <- .d
+    .d0$TIME[.d0$EVID == 1L] <- rep(c(0, 12), .nsub)
     .g <- function(adj) {
-      .f <- .fitMsg(.ctl(adj, etaMat = .eta, inner = 0L), mod = .ui)$fit
+      .f <- .fitMsg(.ctl(adj, etaMat = .eta, inner = 0L), mod = .ui, data = .d0)$fit
       list(fit = .f, g = .foceiGradDirect(.f))
     }
     .a <- .g(TRUE)
     .f <- .g(FALSE)
-    expect_gt(.a$fit$env$nAdjCheck[["need"]], 0L)
     expect_gt(.a$fit$env$nAdjSeeded, 0L)
     # no subject fell back to the finite difference, which would match the forward gradient anyway
     expect_equal(.a$fit$env$nAdjCheck[["failed"]], 0L)
