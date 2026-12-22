@@ -7,6 +7,7 @@
   for FOCEI and FOCE, instead of re-solving the inner problem at each perturbed parameter (#1799).  At the
   default tolerances the standard errors are closer to the exact ones, so they can move slightly;
   `fit$env$covRGradModes` says how the modes were found (`"predicted"` or `"re-converged"`).
+  The Laplace gradient of `adjointGrad = TRUE` still re-converges them.
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.

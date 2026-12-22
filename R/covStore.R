@@ -174,7 +174,8 @@
       x0 = .x0,
       S = .S,
       precursor = get0(".fdFullPrecursor", envir = src, inherits = FALSE),
-      grad = isTRUE(get0("covRGrad", envir = src, inherits = FALSE))
+      grad = isTRUE(get0("covRGrad", envir = src, inherits = FALSE)),
+      gradModes = get0("covRGradModes", envir = src, inherits = FALSE)
     )
   }
   .steps <- get0("covSteps", envir = src, inherits = FALSE)

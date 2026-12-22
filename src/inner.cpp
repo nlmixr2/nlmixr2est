@@ -16786,6 +16786,9 @@ static bool foceiFdFullFromStore(Environment e, bool needS, FdFullResult &res) {
   // whether the exact gradient gave the stored R (covGrad), carried to this fit
   const bool grad = st.containsElementNamed("grad") && as<bool>(st["grad"]);
   if (grad) e["covRGrad"] = true;
+  if (grad && st.containsElementNamed("gradModes") && !Rf_isNull(st["gradModes"])) {
+    e["covRGradModes"] = st["gradModes"];
+  }
   res.okS = foceiFdFullStoreS(st, np, res.S);
   if (needS && !res.okS) {
     FdFullStateGuard _restore;

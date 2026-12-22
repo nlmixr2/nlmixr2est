@@ -145,6 +145,7 @@ nmTest({
     .full <- function(fit) fit$env$covStore[[1]]$full
     expect_true(isTRUE(.on$env$covRGrad))
     expect_true(isTRUE(.full(.on)$grad))
+    expect_identical(.full(.on)$gradModes, "predicted")
     expect_false(isTRUE(.full(.off)$grad))
   })
 
@@ -209,6 +210,8 @@ nmTest({
     # a refit's legs get covMaxInnerIterations, so the exact gradient still serves
     .re <- .setCovRefit(.on)
     expect_true(isTRUE(.re$env$covRGrad))
+    # the record of the modes goes with a stored R too
+    expect_identical(.re$env$covRGradModes, "predicted")
   })
 
   test_that("covGrad: a prior and a penalty fall back to the stencil", {
