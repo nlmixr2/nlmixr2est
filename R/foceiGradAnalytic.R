@@ -170,7 +170,14 @@
         integer(0)
       })
       # adjointGrad: the engine's columns and companion
-      .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am, ui)
+      .adjList <- if (!is.null(am$adj)) {
+        .a <- .foceiAdjointSetup(am, ui)
+        if (!is.null(.a) && !is.null(am$adj$lap)) {
+          c(.a, list(lapKap = am$adj$lap$kap, lapCens = am$adj$lap$cens))
+        } else {
+          .a
+        }
+      }
       c(
         list(
           cols = .cols,
@@ -1004,10 +1011,14 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .dirLL <- if (.foceiLLGradInScope(.ui, .caller)) .dir
   .third <- !is.null(.dirLL)
   # adjointGrad: eta directions only, the rest by the adjoint; a decline keeps the forward model, said once
-  .adj <- if (is.null(.dirLL)) .foceiAdjointSplit(.ui, .dir)
+  .adj <- .foceiAdjointSplit(.ui, .dir)
   .why <- .foceiAdjointWhy$split
   if (!is.null(.adj)) {
-    .am <- .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj)
+    .am <- if (is.null(.dirLL)) {
+      .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj)
+    } else {
+      .foceiLapAugModel(.ui, .dir, .adj)
+    }
     if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am))) {
       return(.am)
     }

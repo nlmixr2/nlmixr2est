@@ -4980,10 +4980,25 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # Augmented outer-gradient model (fast=TRUE): built here, once, with the compiled
   # rxode2 model at top level (`outer`) so rxUiGet.foceiModel's rxLoad reloads
   # it; the direction metadata travels separately in `outerMeta`.
+  # (the parameter order of the model that sizes the solve pool: a model with private trailing parameters, the
+  # Laplace adjoint model, declares its shared ones in this order)
+  # (a model without etas has no inner model: its table build has nothing to hand over)
+  # (every peer model reads its parameters by position from the pool's vector: the pool model declares each one a peer's
+  # text reads, so a peer's DV, CMT or covariate is not read past the subject's slice)
+  # (cleared on exit too: an interrupted build must not hand this model's order to a later fit)
+  on.exit(nlmixr2global$foceiPoolParams <- NULL, add = TRUE)
+  nlmixr2global$foceiPoolParams <- .foceiPoolParams(
+    if (is.null(innerHess2)) inner else innerHess2,
+    inner,
+    .predOnly,
+    # (a t / cauchy / dnorm endpoint also has the closed-form peers, built after this model: they read DV)
+    extra = if (any(ui$predDfFocei$distribution %in% c("t", "cauchy", "dnorm"))) "DV"
+  )
   .undoOuter <- if (!is.null(plainOuter)) plainOuter()
   # SAEM's phi1 step reads no outer gradient
   .skipOuter <- "outer" %in% skip || identical(.analyticGradCaller(ui), "saem")
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
+  nlmixr2global$foceiPoolParams <- NULL
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
   .nodeAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
@@ -6867,6 +6882,31 @@ rxUiGet.foceiOptEnv <- function(x, ...) {
 attr(rxUiGet.foceiOptEnv, "desc") <- "Get focei optimization environment"
 attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 
+#' Translate the event data against `ui$mvL` instead of `ui$mv0`?
+#'
+#' `ui$mv0` lists no `linCmt()` peripheral compartment.  With other states (ODEs, a
+#' `tte()` hazard) rxode2 may number the endpoints after every `linCmt()` compartment
+#' (nlmixr2/rxode2#2555); the data must then be translated against `ui$mvL`.  This reads
+#' the numbering rxode2 chose from `ui$predDf$cmt`, so it holds with or without that change.
+#'
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiDataUsesMvL <- function(ui) {
+  if (is.null(ui$mvL)) {
+    return(FALSE)
+  }
+  .n0 <- length(ui$mv0$state)
+  .cmt <- ui$predDf$cmt
+  .cmt <- .cmt[.cmt > .n0]
+  if (length(.cmt) == 0L) {
+    return(FALSE)
+  }
+  .stL <- grep("^rx__sens_", ui$mvL$state, value = TRUE, invert = TRUE)
+  min(.cmt) > length(union(ui$mv0$state, .stL))
+}
+
+
 #' This function process the data for use in focei
 #'
 #' The $origData is the data that is fed into the focei before modification
@@ -6914,7 +6954,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## once here and $dataSav holds the split events for every estimation method.
   ## That is why no generated model re-emits splitBolus() -- a generated model
   ## that declares it splits the already-split doses a second time.
-  .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(ui$mv0$model["normModel"], .foceiToCmtLinesAndDvid(ui), env))
+  .norm <- if (.foceiDataUsesMvL(ui)) ui$mvL$model["normModel"] else ui$mv0$model["normModel"]
+  .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(.norm, .foceiToCmtLinesAndDvid(ui), env))
   .strCmpP <- .mod$strCmpParams
   .strCmpPNames <- tolower(names(.strCmpP))
   .lvls <- NULL
@@ -7111,6 +7152,19 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## injection is compartment-count guarded, so the smaller pred model solved in
   ## the same loop skips it safely.  Reset on exit.
   .eventSens <- tryCatch(.ret$control$eventSens, error = function(e) "jump")
+  ## adjointGrad: the second-order inner model of the SAME family as the inner model the core registers (the
+  ## closed-form one of a t / cauchy / dnorm endpoint).  The core takes `innerLlik` but the plain `innerHess2`, which
+  ## lacks a parameter the closed-form inner model reads (`pi`); it sizes the solve pool as soon as the outer model
+  ## is the small adjoint model, and the inner model then reads `pi` past the subject's parameter slice: the
+  ## objective of a t / cauchy endpoint changed with the flag (181.77 -> -419.97 on the theophylline t(5) fit).
+  if (
+    exists("model", .ret) &&
+      isTRUE(.ret$control$adjointGrad) &&
+      !is.null(.ret$model$innerLlik) &&
+      !is.null(.ret$model$innerHess2Llik)
+  ) {
+    .ret$model$innerHess2 <- .ret$model$innerHess2Llik
+  }
   ## the model the C++ core registers as the inner slot: innerLlik when present
   ## (an ll() fit), else inner.  Installing another model's shape under the inner
   ## role lets the inner solves compact to a width its dydt overruns.
@@ -7597,8 +7651,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # differences.  (linCmt() models are downgraded below.)
     # Censored data only stays fast when every endpoint is an untransformed Gaussian
     # (.foceiLapCensOk): the outer model then carries the prediction and variance of a
-    # censored row (#1902).  `.foceiLLGradInScope()` only sees the model, so the data
-    # is checked here.
+    # censored row (#1902), and adjointGrad seeds the censored density itself.
+    # `.foceiLLGradInScope()` only sees the model, so the data is checked here.
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||

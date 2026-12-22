@@ -148,6 +148,11 @@ rxUiGet.saemFunctionModPredQuote <- function(x, ...) {
     rxode2::rxLock(.m)
     .locked <- new.env(parent = emptyenv())
     rxode2::rxAllowUnload(FALSE)
+    # the phi1 pool's peers were unloaded after the fit; their registered C
+    # entry points are then stale, and the pool setup calls them
+    for (.p in list(c$saemPhi1Hess2, c$saemPhi1Pred)) {
+      if (!is.null(.p)) rxode2::rxLoad(.p)
+    }
     on.exit({
       .saemPhi1PeersUnlock(.locked)
       rxode2::rxUnlock(.m)

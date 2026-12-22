@@ -9,6 +9,8 @@
   with `.rxSens(share = )` (nlmixr2/rxode2#2221); a fit using `adjointGrad = TRUE` or the
   outer Hessian sweep keeps the unshared text.
 
+- `est = "afoceif"` is `est = "focei"` with `foceiControl(adjointGrad = TRUE)` forced, as `est = "foceif"` forces
+  `fast = TRUE`.
 - The mu-referenced FOCE family (`mfocei`, `mfoce`, `ifocei`, ...) now has an analytic
   outer Hessian for `outerOpt = "trust"` (`outerTrustHessian = "analytic"`/`"hybrid"`) and
   for `nlminb` with `outerTrustHessian = "analytic"` (#2177).  It differentiates the outer
@@ -188,6 +190,9 @@
 
 ## Bug fixes
 
+- `est = "saem"` with `phi1Hessian = TRUE` and a general likelihood (`ll()`) crashed R while computing the
+  Gaussian-quadrature objective after the fit: the post-fit prediction did not load the pooled `innerHess2` and
+  `predNoLhs` models, whose compiled entry points were stale by then.  It now loads them first.
 - `getSplitMuModel` no longer reuses a split model cached for a different `muRefCov` setting, so refitting one model with a changed control gets the matching covariate split (#2148).
 - `est = "saem"` now defines a `lag()`/`lag0()`/`diff()`ged calculated variable in its model even
   without a `tte()` endpoint, instead of failing with "required for solving" (#2296).
@@ -275,6 +280,10 @@
 - `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
   message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
+- `est = "saem"` on a model that combines a 2-compartment `linCmt()` with ODEs
+  (or a `tte()` endpoint) now runs: the event data are translated against the
+  model with every `linCmt()` compartment when rxode2 numbers the endpoints
+  after them (needs the matching rxode2 change).
 - The analytic covariance (`covMethod = "analytic"`) of an estimated
   `boxCox()`/`yeoJohnson()` lambda next to another endpoint with a fixed lambda
   transform charged that endpoint's DV move to the estimated lambda, so its
@@ -659,6 +668,21 @@
   still fails takes the per-subject finite difference.  The counts are said
   once per fit (`fit$env$nAdjCheck`).  Without the check slots such a subject
   is declined as before.
+
+- `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of explicit `ll()`
+  endpoints from the discrete adjoint.  The log-density is the model output; the adjoint model is
+  the FOCEi one plus one contracted second-order state per state (`sum W d2x/deta2`, with `W = -H^-1/2` from the inner
+  Hessian the objective evaluation at the same parameters computed), and one solve and one backward sweep give the
+  log-determinant derivative and the gradient of every structural parameter (residual and distribution parameters
+  included).  The eta predictor of the warm start is the true `d eta-hat / d theta`.  The per-subject reversal check,
+  its tolerance ladder and the per-subject finite difference of a subject that still fails are those of the FOCEI
+  route (one implementation).  An observation at a zero prediction under a proportional error is a constant of the
+  objective and is left out of the gradient.  Censored observations (CENS / LIMIT) of a Gaussian endpoint are covered (the
+  censored normal density is seeded with its partials up to the third order).  An eta in a modeled bioavailability,
+  lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy` or transformed
+  endpoints, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
+  and say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
+  objective.
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
   `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction: one seeded sweep per quadrature node
