@@ -3287,8 +3287,8 @@
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
       .hsWhy <- NULL
       .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
-        if (.foceiHessianSweepScaleCurv(.covMap, .fDirs)) {
-          .hsWhy <- "a theta-dependent extended mu-referenced scale is not covered by the sweep"
+        if (identical(.foceiHessianSweepCurv(.covMap, .fDirs), NA)) {
+          .hsWhy <- "an extended mu-referenced scale that reads a theta and a covariate is not covered by the sweep"
         }
         tryCatch(
           .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
