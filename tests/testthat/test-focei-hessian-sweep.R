@@ -1145,9 +1145,9 @@ nmTest({
         )))
       })
     }
-    .dop <- rxode2::rxControl(method = "dop853")
+    .fixed <- rxode2::rxControl(method = "rk4")
     # the minimal grid, and the full grid a conditional inner Hessian builds
-    for (.f in list(.fit(rxControl = .dop), .fit(innerHessian = "conditional", rxControl = .dop))) {
+    for (.f in list(.fit(rxControl = .fixed), .fit(innerHessian = "conditional", rxControl = .fixed))) {
       expect_identical(.f$env$optReturn$hessianEvaluations, 0L)
     }
     # declines the plan's data facts do not see: an ll() endpoint, and a companion that does not build
@@ -1208,11 +1208,11 @@ nmTest({
     expect_match(.foceiHessianSweepWhy(.prior), "priors is not covered")
   })
 
-  test_that("an explicit covMethod = \"analytic\" says that the sweep's R replaces it, with the option unset", {
+  test_that("an explicit covMethod = \"analytic\" is kept unless the option asks for the sweep", {
     skip_if_not(.foceiSweepEngine())
-    .fit <- function(...) {
+    .fit <- function(opt, ...) {
       .m <- character(0)
-      withr::with_options(list(nlmixr2est.outerHessianSweep = NULL), {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = opt), {
         .f <- withCallingHandlers(
           suppressWarnings(nlmixr2(
             .sweepModel,
@@ -1228,9 +1228,15 @@ nmTest({
       })
       list(fit = .f, msg = .m)
     }
-    .a <- .fit(covMethod = "analytic")
-    skip_if_not(isTRUE(.a$fit$env$covRSweep), "the sweep did not serve this covariance")
-    expect_equal(sum(grepl("R is from the exact sweep Hessian", .a$msg, fixed = TRUE)), 1L)
-    expect_false(any(grepl("R is from the exact sweep Hessian", .fit()$msg, fixed = TRUE)))
+    .said <- "R is from the exact sweep Hessian"
+    # the sweep on by default: the requested observed-information covariance stays
+    .a <- .fit(NULL, covMethod = "analytic")
+    expect_false(isTRUE(.a$fit$env$covRSweep))
+    expect_identical(.a$fit$env$covRSource, "analytic")
+    expect_false(any(grepl(.said, .a$msg, fixed = TRUE)))
+    # the option set explicitly: the sweep's R replaces it, and the fit says so
+    .b <- .fit(TRUE, covMethod = "analytic")
+    skip_if_not(isTRUE(.b$fit$env$covRSweep), "the sweep did not serve this covariance")
+    expect_equal(sum(grepl(.said, .b$msg, fixed = TRUE)), 1L)
   })
 })
