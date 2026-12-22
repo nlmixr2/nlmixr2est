@@ -134,17 +134,29 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.covSweepOk())
-    # the sweep records liblsoda's steps: another solver is not covered
+    # a fixed-step solver's objective is not the ODE solution to a tolerance
     expect_message(
       .f <- .covSweepFit(
         TRUE,
         covMethod = "r,s",
-        rxControl = rxode2::rxControl(method = "dop853")
+        rxControl = rxode2::rxControl(method = "rk4", hmin = 0.1)
       ),
       "covariance R from the sweep: not used"
     )
     expect_false(isTRUE(.f$env$covRSweep))
     expect_true(all(is.finite(.f$cov)))
+  })
+
+  test_that("a dop853 fit takes R from the sweep", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.covSweepOk())
+    .ctl <- rxode2::rxControl(method = "dop853")
+    .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, rxControl = .ctl)
+    .sw <- .covSweepAt(.gr, rxControl = .ctl)
+    expect_true(isTRUE(.sw$env$covRSweep))
+    .expectSameR(.sw, .gr, tol = 1e-5)
+    expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-3)
   })
 
   test_that("covMethod = 'analytic' with the sweep takes R from the sweep", {

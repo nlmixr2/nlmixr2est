@@ -84,6 +84,9 @@
   `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
   `agqLow`/`agqHi`, and with the option the covariance takes its R from the sweep
   too.  These fits used to have no exact Hessian (#1835).
+- `options(nlmixr2est.outerHessianSweep = TRUE)` now also serves a fit on any error-controlled ODE solver
+  (`dop853`, `lsoda`, `ros4`, `cvode`, a composite such as `dop853+ros4`, ...), not only `liblsoda`: the sweep
+  solves its own model by `liblsoda` at the fit's tolerances.  A fixed-step solver keeps the existing Hessian (#1824).
 - A `logitNorm()`/`probitNorm()` + `boxCox()` endpoint (lambda not fixed at 1)
   also warns on uncensored DV at or below the midpoint of its bounds, where the
   logit/probit value Box-Cox is applied to is not positive (#2038).
@@ -746,7 +749,7 @@
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, another solver, a `linCmt()` model (by design: the sweep needs an ODE solve, and solving the model as ODEs instead was no faster for one- and two-compartment models), compartment-off or EVID 7 records, a dosing modifier thatw
+  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, a fixed-step solver, a `linCmt()` model (by design: the sweep needs an ODE solve, and solving the model as ODEs instead was no faster for one- and two-compartment models), compartment-off or EVID 7 records, a dosing modifier thatw
   reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
   time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
   With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with
