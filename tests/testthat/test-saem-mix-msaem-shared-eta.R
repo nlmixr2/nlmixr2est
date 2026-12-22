@@ -209,20 +209,16 @@ nmTest({
           mixProbMethod = "regularized"
         )
       )))
-      expect_equal(.fit$covMethod, "fim", label = .m)
+      # msaem's omega is near 0: too little information is left on it to invert,
+      # so "fim" gives way to linFim rather than understate the SEs (#2360)
+      expect_equal(.fit$covMethod, if (.m == "parallel") "fim" else "linFim", label = .m)
       .w <- .fit$env$saem$mixWeights
       expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.01, label = .m)
       .msaemExpectIdentified(.fit, .m)
       # the fixed eta.v variance has no row (#2328)
       expect_false("om.eta.v" %in% rownames(.fit$cov), label = .m)
       .se <- unname(sqrt(diag(.fit$cov))[.msaemSparseSe])
-      if (.m == "parallel") {
-        .msaemExpectSe(.se, .ref[[.m]], 0.15, .m)
-      } else {
-        # omega is near 0: the draws only partly resolve the little information
-        # left, so the component thetas are bounded (0.34 and 0.38 before #2331)
-        expect_true(all((.se / .ref[[.m]])[1:2] > 0.5), label = .m)
-      }
+      .msaemExpectSe(.se, .ref[[.m]], 0.15, .m)
       # p1 has the kernel's last information row (#2286): its complete-data
       # information less the label variance is the exact observed information
       # (msaem scores each draw at its own responsibilities, #2308, so its
