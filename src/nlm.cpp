@@ -273,6 +273,10 @@ RObject nlmSetup(Environment e) {
                    e["data"],//const RObject &events =
                    R_NilValue, // inits
                    1);//const int setupOnly = 0
+  // the objective solves pred as a peer of the pool (rxode2's rxPeerSolvable())
+  if (!odeSwapPeerOk(odeSlotPred)) {
+    stop(_("the 'predOnly' model cannot share the solve pool"));
+  }
   rx = getRxSolve_();
   nlmOp.nsub = (unsigned int)getRxNsub(rx);
   // Size the per-subject inner-retry counter now that `rx` is valid.

@@ -500,18 +500,18 @@ finite differences, and use the Eq-48 random-effect extrapolation for the
 next inner-problem starting values.  Requires an analytic-scope model.
 Conditionally Gaussian endpoints route through the general (f,R)
 assembler, which covers more than the plain add/prop case -- multiple
-endpoints, combined and power error, both-sides transforms and a single
-estimated boxCox/yeoJohnson lambda.  A single non-Gaussian
+endpoints, combined and power error, both-sides transforms and estimated
+boxCox/yeoJohnson lambdas.  A single non-Gaussian
 (\code{ll()}/generalized) endpoint instead differentiates the
 log-density directly, giving an exact inner Hessian and analytic outer
-gradient.  Out of scope are \code{linCmt()}, \code{fo}, more than
-one estimated lambda, a theta mu-referenced by several random effects,
+gradient.  Out of scope are \code{linCmt()}, \code{fo}, a theta
+mu-referenced by several random effects,
 and (for the non-Gaussian path) multiple endpoints, censoring or
 \code{nAGQ > 1}; those fall back to the finite-difference gradient with
 a message (linCmt() and out-of-scope log-likelihood models downgrade to
 \code{fast=FALSE} up front).  When unspecified,
-the outer optimizer defaults to \code{"trust"} for FOCEi and
-\code{"nlminb"} for the other methods (vs \code{"bobyqa"} for
+the outer optimizer defaults to \code{"trust"} for FOCEi and FOCE and
+\code{"nlminb"} for AGQ and \code{adjointGrad} (vs \code{"bobyqa"} for
 \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 \code{foceif}) default this to \code{TRUE}.  With the default
@@ -907,8 +907,8 @@ Fast \code{"nlminb"} fits use gradients only by default. Set
 for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients only if
 curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 (\pkg{RcppTrust}) built on that same Hessian; see
-\code{outerTrustHessian}; it is the default for fast FOCEi (with the BFGS
-curvature unless \code{outerTrustHessian} says otherwise).  A parameter
+\code{outerTrustHessian}; it is the default for fast FOCEi and FOCE (with
+the BFGS curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 whose steps keep leaving the box is held on its bound.  Other optimizers
 can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
 an optimizer function itself.}
@@ -1690,7 +1690,8 @@ steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
 lag time with steady-state or `ADDL` doses, a modeled rate or duration with
 steady-state doses or an eta, replace/multiply records,
 `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
-parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, ...) says so
+parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, an
+estimated boxCox/yeoJohnson lambda with `LIMIT` (M2/M4) data, ...) says so
 once and keeps the forward gradient.  A fixed `mtime()` (from constants or
 subject-constant covariates) is covered; one that moves would need the
 time-jump term of the switch in the backward sweep, which rxode2's adjoint
@@ -1703,8 +1704,27 @@ formula is verified by rxode2's per-subject check (the reversed
 \code{d x / d eta} against the forward tangents of the same solve); one that
 fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 tighter tolerance, and only one that still fails takes the finite
-difference.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
-subjects declined.  The objective is evaluated with the first-order mode correction (the
+difference.  The tolerance a subject needed is where its later gradients
+start.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
+subjects declined.
+With \code{est = "laplace"} or an \code{ll()} endpoint the exact Laplace gradient is
+formed the same way: the log-density is the model output, the adjoint
+model carries one contracted second-order state per state (weighted by the
+inverse of the inner Hessian the objective computed), and one solve and one
+sweep give the log-determinant derivative and the gradient of every
+structural parameter.  The per-subject reversal check, the tolerance ladder
+and the per-subject finite difference above are the same there.  Censored
+observations of a Gaussian endpoint are covered.  Censored \code{t} / \code{cauchy}
+or transformed endpoints, an eta in a modeled bioavailability, lag, rate
+or duration, steady-state doses the engine does not cross and \code{linCmt()}
+keep the forward gradient there.  An observation at a zero prediction under
+a \code{prop()}-type error is a constant of the objective and is covered; the same
+sd written inside \code{ll()} keeps the forward gradient: the objective takes that
+observation's value from rxode2's protected arithmetic (a constant) but its
+eta derivatives from generated expressions that cancel the zero prediction
+symbolically or meet a protected 0 / 0, so the objective as computed has no
+gradient to match.
+The objective is evaluated with the first-order mode correction (the
 Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 first-order error in the inner mode is cancelled with the multiplier of the
 last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).}

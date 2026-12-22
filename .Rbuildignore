@@ -137,4 +137,5 @@ BinaryFiles$
 ^vignettes/.*\.Rmd\.orig$
 ^tests/ci-core\.txt$
 ^tests/ci-timings\.csv$
+^tests/ci-related\.txt$
 ^inst/validation/tte/runs$
