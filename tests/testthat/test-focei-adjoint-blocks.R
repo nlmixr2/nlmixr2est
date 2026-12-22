@@ -212,7 +212,25 @@ nmTest({
         eff ~ add(add.sd)
       })
     }
-    for (.m in list(.blkMod, .turnover)) {
+    # eta.v is in the output alone: no tangent state, so no block of its own
+    .outEta <- function() {
+      ini({
+        tk <- -2
+        tv <- 2.5
+        eta.k ~ 0.1
+        eta.v ~ 0.1
+        add.sd <- 0.2
+      })
+      model({
+        k <- exp(tk + eta.k)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -depot
+        d/dt(center) <- depot - k * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    for (.m in list(.blkMod, .turnover, .outEta)) {
       .on <- .blkGrad(TRUE, .m, est = "laplace")
       .off <- .blkGrad(FALSE, .m, est = "laplace")
       .fwd <- .blkGrad(TRUE, .m, adjoint = FALSE, est = "laplace")

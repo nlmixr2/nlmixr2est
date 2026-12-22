@@ -23623,8 +23623,11 @@ static void lapAdjRhoRead() {
   _adjLapRho = Rcpp::as<bool>(getOpt("nlmixr2est.adjointLaplaceRho", true));
 }
 // lapCb0's Hessian-row adjoints: the combination Hn of the last set's log-determinant adjoints
-static void lapAdjXComb(const arma::mat &Hn, int neta) {
+// (rxode2 takes block l for eta l: an eta without tangent states declares no block, and the contracted states' block,
+// the last one, would take its place)
+static void lapAdjXComb(const FoceiGradPooledSetup &G, const arma::mat &Hn, int neta) {
   if (nmAdjXComb == NULL || (int)Hn.n_rows != neta || !adjLapRho()) return;
+  if (G.adjBlk.size() != (size_t)(neta + 1) * (size_t)G.adjNbase) return;
   std::vector<double> cf((size_t)neta * neta);
   for (int k = 0; k < neta; ++k) for (int l = 0; l < neta; ++l) cf[(size_t)k * neta + l] = Hn(k, l);
   nmAdjXComb(neta, neta, neta, cf.data());
@@ -23756,7 +23759,7 @@ static int lapCb0Seed(int cSub, int nobs, int nBase, int np, double *outSeed, co
   // the Laplace gradient itself: the weights of the model are Hn^-1 / 2, so the Hessian-row adjoints on the model
   // states are the combination Hn of the log-determinant adjoints the last set carries on the tangent blocks
   // (w_k = sum_l Hn_kl rho_l): the engine does not sweep them (nlmixr2est.adjointLaplaceRho = FALSE: it does)
-  if (plain) lapAdjXComb(S.C, neta);
+  if (plain) lapAdjXComb(G, S.C, neta);
   return nSet;
 }
 // The sweep's rows of sum A (eta quadratures of the a_l sets) must be the objective's: they are not at an
