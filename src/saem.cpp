@@ -1084,6 +1084,7 @@ public:
   // _powerD.  Properly normalized across error models and endpoints (unlike a
   // raw SSR), summed over MCMC chains.  Does NOT touch the AR accumulators /
   // M-step state (unlike arResk), so it is safe to call inside the optimizer.
+  // A censored (M3/M4) row takes its censored likelihood instead.
   // The TBS data jacobian is omitted: it is constant in phi0, so it does not
   // change the argmin.  AR correlation is left to the M-step.
 
@@ -1251,13 +1252,15 @@ public:
     _omegaNonCenteredN++;
   }
 
-  // CENS and transformed LIMIT of solve row r; false for a row scored as observed
+  // CENS and transformed LIMIT of solve row r; false for a row scored as observed.
+  // An M2 row is one of those: the residual M-step does not condition on its
+  // LIMIT, and conditioning only here lets phi0 and the residual SD run away.
   bool phi0CensRow(const mat &fMat, uword r, int b, double &cens, double &lim) const {
     cens = fMat(r, 1);
+    if (cens == 0.0) return false;
     lim = fMat(r, 2);
-    const bool fin = R_FINITE(lim);
-    lim = fin ? _powerD(lim, lambda(b), yj(b), low(b), hi(b)) : R_NegInf;
-    return fin || cens != 0.0;
+    lim = R_FINITE(lim) ? _powerD(lim, lambda(b), yj(b), low(b), hi(b)) : R_NegInf;
+    return true;
   }
 
   double phi0NormalSSR(const mat &fMat, vec *subjectLoss = nullptr) {
