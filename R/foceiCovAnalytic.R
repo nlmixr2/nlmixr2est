@@ -2788,6 +2788,8 @@
                 .sc <- .foceiSEparse(rxode2::rxToSE(.scTxt))
               }
               for (.nd in .sp$nodes) {
+                # the map is proven where nothing is frozen
+                .nd <- .foceiLlMaskOff(.nd, .mask$nodes)
                 .dd <- symengine::expand(.Dn(.nd, .cd) - .sc * .Dn(.nd, .m$etaDir))
                 if (!.rxFoceiCarryIsZero(.dd)) {
                   .sp <- NULL
