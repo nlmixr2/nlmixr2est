@@ -167,6 +167,8 @@
 
 ## Bug fixes
 
+- The outer Hessian sweep's message for a theta-dependent extended mu-referenced scale now names that reason
+  instead of blaming dosing modifiers or unclosed tangent states (#2237).
 - `foceiControl(adjointGrad = TRUE)` no longer serves a wrong gradient for an eta in
   `rate()` or `dur()` that the doses do not use: a fixed rate or duration in the
   data, or `RATE = -1` with the eta in `dur()` (`RATE = -2` with it in `rate()`);
