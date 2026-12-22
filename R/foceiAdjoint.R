@@ -664,7 +664,125 @@
   if (!is.null(.r$why)) {
     return(paste0(.r$why, " (an eta in a bioavailability or lag)"))
   }
-  .foceiAdjointTangentConst(.r, dose, .kind, facts$dose)
+  .r <- .foceiAdjointTangentConst(.r, dose, .kind, facts$dose)
+  if (is.character(.r) || .foceiAdjointDoseTested(.r, dose, facts)) {
+    return(.r)
+  }
+  "this combination of an eta with other dosing modifiers in one compartment is not covered"
+}
+
+#' The combinations of dosing modifiers of one compartment whose tangent jumps are checked against the forward gradient
+#'
+#' One list, by the kind of the compartment's dose records.  Each modifier the compartment declares is `n` (a number),
+#' `x` (an expression without an eta) or `e` (an eta); `same` marks an eta that `f()` shares with `rate()` or `dur()`.
+#' A combination that is not here keeps the forward gradient.
+#' @noRd
+.foceiAdjointDoseList <- list(
+  bolus = c(
+    "f=e",
+    "f=e dur=n",
+    "f=e dur=x",
+    "f=e lag=e",
+    "f=e lag=n",
+    "f=e lag=x",
+    "f=e rate=n",
+    "f=e rate=x",
+    "f=x lag=e",
+    "lag=e",
+    "lag=e dur=n",
+    "lag=e dur=x",
+    "lag=e rate=n",
+    "lag=e rate=x",
+    "rate=e",
+    "dur=e"
+  ),
+  dataDur = c(
+    "f=e",
+    "f=e dur=n",
+    "f=e dur=x",
+    "f=e rate=n",
+    "f=e rate=x",
+    "lag=e",
+    "lag=e rate=n"
+  ),
+  fixRate = c(
+    "f=e",
+    "f=e rate=n",
+    "f=e rate=x",
+    "lag=e",
+    "lag=e rate=n"
+  ),
+  modRate = c(
+    "f=e rate=e",
+    "f=e rate=e same",
+    "f=e rate=n",
+    "f=e rate=x",
+    "f=x rate=e",
+    "rate=e",
+    "rate=e dur=n",
+    "rate=e dur=x"
+  ),
+  modDur = c(
+    "dur=e",
+    "f=e dur=e",
+    "f=e dur=e same",
+    "f=e dur=n",
+    "f=e dur=x",
+    "f=e lag=n dur=e",
+    "f=e lag=n dur=n",
+    "f=e lag=n dur=x",
+    "f=e lag=x dur=x",
+    "f=e rate=n dur=n",
+    "f=x dur=e",
+    "f=x lag=n dur=e",
+    "lag=n dur=e"
+  )
+)
+
+#' How one compartment declares its dosing modifiers, as in `.foceiAdjointDoseList`
+#' @param dose dosing-modifier lines
+#' @param cmt compartment
+#' @return character(1)
+#' @noRd
+.foceiAdjointDoseSignature <- function(dose, cmt) {
+  .re <- "^\\s*(f|alag|lag|rate|dur)\\(\\s*([^ )]+)\\s*\\)\\s*=\\s*(.*)$"
+  .d <- dose[grepl(.re, dose)]
+  .d <- .d[sub(.re, "\\2", .d) == cmt]
+  .mod <- sub("^alag$", "lag", sub(.re, "\\1", .d))
+  .rhs <- sub(.re, "\\3", .d)
+  .eta <- regmatches(.rhs, gregexpr("(?<![A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .rhs, perl = TRUE))
+  .state <- ifelse(lengths(.eta) > 0L, "e", ifelse(is.na(suppressWarnings(as.numeric(.rhs))), "x", "n"))
+  .i <- order(match(.mod, c("f", "lag", "rate", "dur")))
+  .same <- any(unlist(.eta[.mod == "f"]) %in% unlist(.eta[.mod %in% c("rate", "dur")]))
+  paste(c(paste0(.mod, "=", .state)[.i], if (.same) "same"), collapse = " ")
+}
+
+#' Is the compartment the tangent states jump for on the list of checked combinations?
+#' @param jump `.rxAdjointDoseTangents()` result
+#' @param dose dosing-modifier lines
+#' @param facts `.foceiAdjointFacts()`
+#' @return logical
+#' @noRd
+.foceiAdjointDoseTested <- function(jump, dose, facts) {
+  if (!length(jump$lines)) {
+    return(TRUE)
+  }
+  # the split directive's first argument is the compartment
+  .cmt <- trimws(sub("^[^(]*\\(([^,]*),.*$", "\\1", jump$lines[1L]))
+  .sig <- .foceiAdjointDoseSignature(dose, .cmt)
+  .by <- facts$doseCmt[intersect(c(.cmt, ".unknown"), names(facts$doseCmt))]
+  if (!length(facts$doseCmt)) {
+    .by <- list(facts$dose)
+  }
+  .kinds <- c(
+    bolus = "bolus",
+    dataDur = "infDur",
+    fixRate = "infFixed",
+    modRate = "infModelRate",
+    modDur = "infModelDur"
+  )
+  .has <- vapply(.kinds, function(.n) any(vapply(.by, function(.k) isTRUE(.k[[.n]]), logical(1))), logical(1))
+  all(vapply(names(.kinds)[.has], function(.k) .sig %in% .foceiAdjointDoseList[[.k]], logical(1)))
 }
 
 #' Give each tangent copy the constant lag and duration of the dose it differentiates

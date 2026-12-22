@@ -209,6 +209,7 @@
 ## Bug fixes
 
 - `foceiControl(adjointGrad = TRUE)`: fixes a wrong outer gradient with the same eta in `f()` and `dur()` of a modeled-duration infusion, and with a `RATE` or `DUR` column beside a classic `EVID` (rxode2 does not read those).
+- `foceiControl(adjointGrad = TRUE)`: an eta in a dose modifier is served by the adjoint only for combinations of `f()`, `alag()`, `rate()` and `dur()` in one compartment that are checked against the forward gradient; the others (some gave a wrong gradient, e.g. a number as `f()` beside an eta in `alag()`) take the forward gradient.
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong

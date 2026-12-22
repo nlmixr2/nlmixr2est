@@ -33,7 +33,7 @@ nmTest({
     ))
   }
 
-  .same <- function(dose, data) {
+  .same <- function(dose, data, served = TRUE) {
     .grad <- function(adjointGrad) {
       fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod(dose),
@@ -55,7 +55,11 @@ nmTest({
     }
     fwd <- .grad(FALSE)
     adj <- .grad(TRUE)
-    expect_gt(adj$n, 0)
+    if (served) {
+      expect_gt(adj$n, 0)
+    } else {
+      expect_equal(sum(adj$n), 0)
+    }
     expect_equal(adj$grad, fwd$grad, tolerance = 1e-5)
   }
 
@@ -72,5 +76,19 @@ nmTest({
   test_that("adjointGrad: a RATE column beside a classic EVID is not read", {
     skip_on_cran()
     .same("f(depot) <- exp(tx + eta.x)", .dat(0, classic = TRUE))
+  })
+
+  test_that("adjointGrad: a combination of modifiers that is not on the checked list takes the forward gradient", {
+    skip_on_cran()
+    # the same eta in f() and dur() beside a constant lag
+    .same(
+      "f(depot) <- exp(tx + eta.x)\n dur(depot) <- 2 * exp(0.4 * (tx + eta.x))\n alag(depot) <- 0.3",
+      .dat(-2),
+      served = FALSE
+    )
+    # a number as f() beside an eta in another modifier
+    .same("f(depot) <- 0.8\n alag(depot) <- exp(tx + eta.x)", .dat(0), served = FALSE)
+    # a dur() that fixed-rate doses do not use
+    .same("f(depot) <- exp(tx + eta.x)\n dur(depot) <- 2", .dat(150), served = FALSE)
   })
 })
