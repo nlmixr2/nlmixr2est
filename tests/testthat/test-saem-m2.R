@@ -1,0 +1,97 @@
+# M2 (CENS = 0 with a LIMIT) in saem's M-step (#2406).  The models are closed
+# form with one eta, so the reference is the exact marginal optimum (61-node
+# Gauss-Hermite quadrature), pinned here.
+
+# 40 subjects, oral 1-cmt; rows at or under 1.5 are dropped and the rest are M2
+.m2Data <- function(add = 0, prop = 0) {
+  .d <- rxode2::rxWithSeed(42, {
+    .tt <- c(0.5, 1, 4, 12, 24)
+    .k <- rep(3 * exp(rxode2::rxnorm(0, 0.3, 40)) / 24, each = 5)
+    .f <- 100 * 1.5 / (24 * (1.5 - .k)) * (exp(-.k * .tt) - exp(-1.5 * .tt))
+    .g <- sqrt(add^2 + (prop * .f)^2)
+    data.frame(
+      ID = rep(1:40, each = 5),
+      TIME = .tt,
+      AMT = 0,
+      EVID = 0,
+      DV = .f + .g * rxode2::rxnorm(0, 1, 200)
+    )
+  })
+  .d <- .d[.d$DV > 1.5, ]
+  .d$CENS <- 0
+  .d$LIMIT <- 1.5
+  .d
+}
+
+.m2Mod <- function(err, ini) {
+  eval(parse(
+    text = sprintf(
+      "function() {
+      ini({ tka <- log(1.5); tcl <- log(3); tv <- log(24); eta.cl ~ 0.1; %s })
+      model({ ka <- exp(tka); v <- exp(tv); k <- exp(tcl + eta.cl) / v
+        cp <- 100 * ka / (v * (ka - k)) * (exp(-k * t) - exp(-ka * t))
+        cp ~ %s })
+    }",
+      ini,
+      err
+    )
+  ))
+}
+
+.m2Fit <- function(mod, data, seed = 1) {
+  suppressMessages(suppressWarnings(nlmixr2(
+    mod,
+    data,
+    "saem",
+    saemControl(print = 0, seed = seed, calcTables = FALSE, covMethod = "")
+  )))
+}
+
+test_that("a proportional error with M2 rows does not run away (#2406)", {
+  skip_on_cran()
+  .f <- .m2Fit(.m2Mod("prop(prop.sd)", "prop.sd <- 0.2"), .m2Data(prop = 0.6))
+  # without the limit in the residual update prop.sd ended above 1e8
+  expect_equal(fixef(.f)[["prop.sd"]], 0.488, tolerance = 0.15)
+  expect_equal(fixef(.f)[["tv"]], 3.228, tolerance = 0.1)
+})
+
+test_that("ar() with M2 rows recovers the exact optimum (#2406)", {
+  skip_on_cran()
+  .d <- rxode2::rxWithSeed(7, {
+    .n <- 60
+    .tt <- c(1, 2, 4, 6, 8, 12, 16, 24)
+    .k <- exp(rxode2::rxnorm(log(0.12), 0.3, .n))
+    .e <- matrix(rxode2::rxnorm(0, 1, .n * 8), .n)
+    for (.j in 2:8) {
+      .p <- 0.8^(.tt[.j] - .tt[.j - 1])
+      .e[, .j] <- .p * .e[, .j - 1] + sqrt(1 - .p^2) * .e[, .j]
+    }
+    data.frame(
+      ID = rep(seq_len(.n), each = 8),
+      TIME = .tt,
+      AMT = 0,
+      EVID = 0,
+      DV = as.vector(t(5 * exp(-.k %o% .tt) + 0.6 * .e))
+    )
+  })
+  .d <- .d[.d$DV > 1, ]
+  .d$CENS <- 0
+  .d$LIMIT <- 1
+  .mod <- function() {
+    ini({
+      tc <- log(5)
+      tk <- log(0.12)
+      eta.k ~ 0.1
+      add.sd <- 0.6
+      cr <- c(0, 0.5, 1)
+    })
+    model({
+      cp <- exp(tc) * exp(-exp(tk + eta.k) * t)
+      cp ~ add(add.sd) + ar(cr)
+    })
+  }
+  .f <- .m2Fit(.mod, .d)
+  # ignoring the limit gave add.sd 0.70 and cr 0.86
+  expect_lt(abs(fixef(.f)[["add.sd"]] - 0.619), 0.04)
+  expect_lt(abs(fixef(.f)[["cr"]] - 0.799), 0.03)
+})

@@ -219,6 +219,9 @@
 - `est = "vae"`, `"emvi"` and `"fbvi"` fits of an ODE model with an eta in `f()`, `alag()`, `rate()` or
   `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
   the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
+- `est = "saem"` ignored the `LIMIT` of an M2 row (`CENS = 0` with a `LIMIT`) when it updated an `add()` or `prop()`
+  residual SD, or an `ar()` correlation, although it sampled the etas with it.  The SD was biased and a
+  proportional one could run away.  The update now conditions on `LIMIT` (#2406).
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
