@@ -7626,7 +7626,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   any(vapply(
     .cv,
     function(.c) {
-      any(tapply(.d[[.c]], .d$ID, function(.v) length(unique(.v[!is.na(.v)])) > 1L))
+      # factor(): an unused level of a factor ID would give an NA cell
+      any(tapply(.d[[.c]], factor(.d$ID), function(.v) length(unique(.v[!is.na(.v)])) > 1L))
     },
     logical(1)
   ))
@@ -8117,7 +8118,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
           function(.c) {
             all(tapply(
               .rd[[.c]],
-              .rd$ID,
+              factor(.rd$ID), # drops unused levels (an NA cell otherwise)
               function(.v) length(unique(.v[!is.na(.v)])) <= 1L
             ))
           },

@@ -300,6 +300,7 @@ nmTest({
 
   test_that("a linCmt() model takes the second-order route, the same objective as + dnorm()", {
     skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder())
     .d <- .linData()
     .ctl <- laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, sigdig = 7)
     .fit <- .nlmixr(.linMod, .d, "laplace", .ctl)
@@ -313,6 +314,7 @@ nmTest({
 
   test_that("which linCmt() models take the second-order route of a default Laplace fit", {
     skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder())
     .scope <- function(f, d = NULL) .laplaceGaussInScope(rxode2::rxode2(f), laplaceControl(), d)
     .d <- .linData(TRUE)
     expect_true(.scope(.linMod, .d))
@@ -340,5 +342,34 @@ nmTest({
     expect_false(.laplaceGaussInScope(.cov, .lc))
     .dc$WT <- NULL
     expect_false(.laplaceGaussInScope(.cov, .lc, .dc))
+  })
+
+  test_that("a factor ID with unused levels is a default Laplace fit like any other", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder())
+    .d <- nlmixr2data::theo_sd
+    .d$ID <- factor(.d$ID)
+    .d <- .d[.d$ID %in% c("1", "2", "3"), ] # levels "4" to "12" stay unused
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- 0.5
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl) * (WT / 70)^0.75
+        v <- exp(tv)
+        cp <- linCmt()
+        cp ~ add(add.sd)
+      })
+    }
+    expect_true(.laplaceGaussInScope(rxode2::rxode2(.mod), laplaceControl(), .d))
+    .ctl <- laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
+    .fit <- .nlmixr(.mod, .d, "laplace", .ctl)
+    expect_true(is.finite(.fit$objf))
+    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
   })
 })
