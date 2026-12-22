@@ -5726,6 +5726,18 @@ static inline int innerEval(int id){
   return 1;
 }
 
+// innerOpt1() of held ETAs: the objective at them, with innerOpt()'s generalized Cholesky retry
+static inline int innerOptHeld(int id, int likId) {
+  focei_ind *fInd = &(inds_focei[id]);
+  auto eval = [&]() {
+    return !ISNAN(likInner0(fInd->eta, id)) && !ISNAN(LikInner2(fInd->eta, likId, id));
+  };
+  if (eval()) return 1;
+  ScopedRestore<int> _chol(fInd->doChol);
+  fInd->doChol = 0;
+  return eval();
+}
+
 // newuoaPolish: a converged solve can leave eta up to sqrt(trustFterm) short of the
 // mode, and the FOCEi log|H| term carries that to the objective to FIRST order, so the
 // outer objective depended on the warm start (#1152).  Finish a converged solve with
@@ -5814,6 +5826,8 @@ static inline int innerOpt1(int id, int likId) {
       fInd->setup = 0;
     }
   }
+  // held ETAs: no start reset, search, polish or nudge (the finite-difference legs)
+  if (foceiEtasHeld && op_focei.maxInnerIterations <= 0) return innerOptHeld(id, likId);
   bool trustInner = innerOptTrustFamily(op_focei.innerOpt);
   bool n1qn1Inner = !trustInner && op_focei.innerOpt != 2;
   // mceta>=1: the number of Omega draws optimized before the eta=0 pass, and
@@ -26191,9 +26205,8 @@ static bool gpdCore(const FoceiGradPooledSetup &G, const std::vector<double> &th
   // The VAE's encoder etas are not inner modes: the finite-tolerance score
   // correction would extrapolate far from them, so take the plain gradient.
   struct InnerScoreOff {
-    const bool held = foceiEtasHeld;
-    InnerScoreOff() { gradInnerScore = false; foceiEtasHeld = false; }
-    ~InnerScoreOff() { gradInnerScore = true; foceiEtasHeld = held; }
+    InnerScoreOff() { gradInnerScore = false; }
+    ~InnerScoreOff() { gradInnerScore = true; }
   };
   try {
     InnerScoreOff _noScore;
@@ -26261,6 +26274,10 @@ RObject foceiGradPooledDirect_(NumericVector thVals, NumericMatrix ebes,
   if (!gpdLoadDOi(dOiEst, tr28, neta, nom, dOi, tr)) return R_NilValue;
   arma::vec gv;
   arma::vec jacLam;
+  // The VAE's inner problem runs no search of its own, which is not "held": the
+  // M-step's gradient, finite-differenced subjects included, takes them as modes.
+  ScopedRestore<bool> _held(foceiEtasHeld);
+  foceiEtasHeld = false;
   if (!gpdCore(G, thv, eb, oi, dOi, tr, cores, gv, jacLam)) return R_NilValue;
   if (!op_focei.outerFdIds.empty() && !gpdFdSubjects(G, thv, eb, oi, nsubLive, np, gv))
     return R_NilValue;

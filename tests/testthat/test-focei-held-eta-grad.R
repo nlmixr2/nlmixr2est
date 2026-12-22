@@ -97,6 +97,9 @@ nmTest({
       foce.adj = list(.m, "foce", .ctl(foceControl, maxOuterIterations = 0L, fast = TRUE, adjointGrad = TRUE)),
       laplace.adj = list(.m, "laplace", .ctl(laplaceControl, maxOuterIterations = 0L, fast = TRUE, adjointGrad = TRUE))
     )
+    if (!.foceiAdjointRxOk()) {
+      .cases <- .cases[!grepl("adj", names(.cases))]
+    }
     for (.n in names(.cases)) {
       .f <- do.call(.fit, .cases[[.n]])
       .g <- nlmixr2ObjGrad(.f)
@@ -134,6 +137,19 @@ nmTest({
       expect_true(.f$env$nAnalyticGrad > 0)
       expect_equal(.f$env$nFDGradFast, 0L)
     }
+  })
+
+  test_that("a finite-differenced subject keeps its held etas", {
+    # mceta = 0 starts every inner search at eta = 0, which held etas must not see
+    .f <- .fit(.m, "focei", .ctl(foceiControl, maxOuterIterations = 0L, mceta = 0L))
+    .g <- nlmixr2ObjGrad(.f)
+    withr::local_envvar(NLMIXR2EST_OUTER_FAIL_ID = "2")
+    expect_equal(nlmixr2ObjGrad(.f)$gradient, .g$gradient, tolerance = 2e-3)
+  })
+
+  test_that("FO does not hold etas", {
+    expect_false(.foceiEtasHeld(foceiControl(fo = TRUE, maxInnerIterations = 0L)))
+    expect_true(.foceiEtasHeld(foceiControl(maxInnerIterations = 0L)))
   })
 
   test_that("a refit that holds a fit's modes keeps d eta-hat / d theta", {

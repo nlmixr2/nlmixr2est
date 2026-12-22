@@ -420,6 +420,7 @@ bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
   // held ETAs do not move: no multiplier (foceiAdjGrad then reads the mu scores from rhs)
   K.heldRhs.reset();
   if (foceiEtasHeld) {
+    if (!rhs.is_finite()) return false;   // this subject alone is finite-differenced
     K.heldRhs = rhs;
     K.mu.zeros(q);
   } else if (!(live ? arma::solve(K.mu, H.t(), rhs) : arma::solve(K.mu, H, rhs)) || !K.mu.is_finite()) {

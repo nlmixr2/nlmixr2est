@@ -8546,13 +8546,16 @@ attr(nlmixr2Est.focei, "iov") <- TRUE
 #' TRUE for `maxInnerIterations = 0`: the objective is evaluated at those ETAs,
 #' which are not its conditional modes.  The refits that only report a fit's
 #' modes say so with `covMaxInnerIterations` (`.setCovRefit()`,
-#' `.foceiObjGradRefit()`) and are not held.  The C++ gradient uses the same
+#' `.foceiObjGradRefit()`) and are not held.  Neither is FO (`fo = TRUE`),
+#' which takes no inner search by design.  The C++ gradient uses the same
 #' rule (`foceiEtasHeld`).
 #' @param control a `foceiControl()`
 #' @return logical
 #' @noRd
 .foceiEtasHeld <- function(control) {
-  identical(as.integer(control$maxInnerIterations), 0L) && is.null(control$covMaxInnerIterations)
+  !isTRUE(as.logical(control$fo)) &&
+    identical(as.integer(control$maxInnerIterations), 0L) &&
+    is.null(control$covMaxInnerIterations)
 }
 
 #' Warn that a fit's finite-difference covariance held its ETAs fixed
