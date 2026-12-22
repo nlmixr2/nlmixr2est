@@ -847,7 +847,7 @@
     return(list(what = .what, error = conditionMessage(attr(.fit2, "condition"))))
   }
   if (is.null(.fit2$cov)) {
-    return(list(what = .what))
+    return(list(what = .what, why = .fit2$env$covExactWhy))
   }
   .env2 <- .fit2$env
   # The base-model re-fit rendered a correct parameter table (SEs computed from its
@@ -1148,10 +1148,13 @@
   # exact routes only: when the sweep and the differenced exact gradient both decline at run time
   # the covariance step ends at once, not after a stencil on the (slow) fast-gradient model
   .oldOpt <- options(nlmixr2est.covExactOnly = TRUE)
-  .r <- tryCatch(.foceiRecomputeCov(fit, est, .ctl), error = function(e) list(error = conditionMessage(e)))
-  options(.oldOpt)
+  .r <- tryCatch(
+    .foceiRecomputeCov(fit, est, .ctl),
+    error = function(e) list(error = conditionMessage(e)),
+    finally = options(.oldOpt)
+  )
   if (is.null(.r$cov) || !isTRUE(.r$extras$covRGrad)) {
-    .why <- if (!is.null(.r$error)) .r$error else "the analytic gradient model does not cover this fit"
+    .why <- c(.r$error, .r$why, "the analytic gradient model does not cover this fit")[[1L]]
     .foceiExactCovSay(.env, .why)
     return(invisible(.foceiExactCovStencil(fit, est, .env, .control)))
   }

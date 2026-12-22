@@ -15557,7 +15557,8 @@ void setupAq0_(Environment e) {
 }
 
 
-// thrown by the full stage of an exact-only covariance recompute when no exact route served
+// thrown by the full stage of an exact-only covariance recompute when no exact route served; caught
+// by the catch-all of foceiCalcCov() (covMethod "failed"), always on the main thread
 struct CovExactDeclined {};
 static bool foceiFdFullMerge(Environment e);
 // calcGrad as the covariance step found it (CovCalcGradGuard), for the full stage, which
@@ -16587,7 +16588,7 @@ static bool foceiCovSweepAsked() {
 }
 // options(nlmixr2est.covExactOnly = TRUE): the exact-covariance recompute asks for the exact routes only.  When
 // both decline, the covariance step ends at once (no stencil on the fast model, which costs minutes) and
-// e$covSweepWhy says why; the caller then runs the stencil on the plain model.
+// e$covExactWhy says why; the caller then runs the stencil on the plain model.
 static bool foceiCovExactOnly() {
   SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.covExactOnly"));
   return o != R_NilValue && TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 1;
@@ -16659,18 +16660,25 @@ static bool foceiFdFullTryGrad(Environment e, const FdFullCtx &c, const std::vec
   e["covRGrad"] = true;
   return true;
 }
+// e$covExactWhy: why neither exact route served
+static void foceiCovExactWhy(Environment e) {
+  std::string why = "the analytic gradient model does not cover this fit";
+  if (foceiFdFullFastOn()) {
+    why = "the sweep Hessian and the differenced exact gradient both declined";
+    if (e.exists("covSweepWhy")) why += " (sweep: " + as<std::string>(e["covSweepWhy"]) + ")";
+  }
+  e["covExactWhy"] = why;
+}
 // The exact routes in turn; on an exact-only recompute (covExactOnly) a decline of both ends the covariance
 // step (CovExactDeclined) instead of running the stencil.
 static bool foceiFdFullTryExact(Environment e, const FdFullCtx &c, const std::vector<double> &x0, bool needS,
                                 FdFullResult &res) {
   if (foceiFdFullTrySweep(e, c, x0, needS, res) || foceiFdFullTryGrad(e, c, x0, needS, res)) return true;
-  if (foceiCovExactOnly()) throw CovExactDeclined();
+  if (foceiCovExactOnly()) {
+    foceiCovExactWhy(e);
+    throw CovExactDeclined();
+  }
   return false;
-}
-// foceiCalcCov(), except that an exact-only recompute whose exact routes all declined leaves the covariance failed
-static void foceiCalcCovExact(Environment e) {
-  try { foceiCalcCov(e); }
-  catch (CovExactDeclined&) { e["covMethod"] = CharacterVector::create("failed"); }
 }
 // The full stage about the fit: a step search per coordinate (the estimation's settings,
 // or with covKnobs the covariance stage's), R = H/2 by the shared stencil (a coordinate
@@ -19548,7 +19556,7 @@ Environment foceiFitCpp_(Environment e){
     std::fill_n(_covEvals, (int)covStN, 0);
     _fdFullDone = false;
     _covThetaAxis.clear();
-    foceiCalcCovExact(e);
+    foceiCalcCov(e);
     _covThetaAxis.clear();
     // covType="fd" + covFull=TRUE: the full theta+sigma+Omega FD covariance (installed by
     // .foceiInstallFdFullCov).  Also runs when covType="analytic" DECLINED (analytic out of
