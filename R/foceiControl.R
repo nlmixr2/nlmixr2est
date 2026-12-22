@@ -1505,7 +1505,8 @@
 #'   `d x / d eta` against the forward tangents of the same solve); one that
 #'   fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 #'   tighter tolerance, and only one that still fails takes the finite
-#'   difference.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
+#'   difference.  The tolerance a subject needed is where its later gradients
+#'   start.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
 #'   subjects declined.
 #'   The objective is evaluated with the first-order mode correction (the
 #'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
