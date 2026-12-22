@@ -717,10 +717,6 @@
   once per fit (`fit$env$nAdjCheck`).  Without the check slots such a subject
   is declined as before.
 
-- With an rxode2 that has the one-pass adjoint sweep, the adjoint gradients and the one-sweep outer Hessian declare which
-  states of their models repeat the layout of the model's own states, so rxode2 sweeps adjoints of the model states only.
-  On five models the adjoint solve needs 17 to 45 percent fewer instructions.  An older rxode2 works as before.
-
 - `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of explicit `ll()`
   endpoints from the discrete adjoint.  The log-density is the model output; the adjoint model is
   the FOCEi one plus one contracted second-order state per state (`sum W d2x/deta2`, with `W = -H^-1/2` from the inner
@@ -745,13 +741,14 @@
   the solver tolerance (2.5e-11 to 1.6e-8 at tolerance 1e-10) and takes 1.15 to 1.5 times as long on the models
   tried.  The route is opt-in and the forward gradient stays the default.  Every `agqCenter`, a finite `llikLow` /
   `llikHi`, `cholSEOpt = TRUE`, an estimated `boxCox()` / `yeoJohnson()` lambda and held etas
-  (`maxInnerIterations = 0`) are covered.  `nAGQ = 1` is the Laplace route above; censored data say why once and keep
+  (`maxInnerIterations = 0`) are covered.  `nAGQ = 1` is the Laplace route above
+  (`agqCenter = "mode"` only); censored data, or a Hessian that `cholSEOpt` had to repair, say why once and keep
   the forward gradient (finite differences for an `ll()` endpoint).  A subject refused or not
   verified by the per-subject check in one of the solves makes the fit start again on the forward gradient, said once.
 
 - `agqControl(adjointGrad = TRUE)` also covers `ll()` endpoints (including est = "agq" on a Gaussian endpoint written as
   `ll()`), where the forward route has no analytic gradient for `nAGQ > 1`: that fit used a finite-difference gradient,
-  2 to 10 seconds per gradient on the models measured and 4e-3 off the true gradient.  The adjoint gradient reuses the
+  0.9 to 4.1 seconds per gradient on the models measured and 2.5e-4 off the true gradient.  The adjoint gradient reuses the
   second-order eta model and the backward sweep of the Laplace adjoint: every quadrature node trajectory gets one
   first-order sweep weighted by the node's softmax weight, and the contraction with the exact inner Hessian is the
   Laplace one with the inverse Hessian replaced by the fixed matrix of the quadrature.  The gradient agrees with the finite

@@ -1561,8 +1561,9 @@
 #'   the objective no longer moves with the conditional etas (the integrating
 #'   stage of NONMEM's `STIELTJES`).
 #'   `"prior"` uses one grid on `N(0, Omega)` for every subject, which needs
-#'   a fine grid when the data are informative.  Only `"mode"` has an
-#'   analytic gradient and covariance.
+#'   a fine grid when the data are informative.  Only `"mode"` has a
+#'   forward analytic gradient and an analytic covariance; `adjointGrad = TRUE`
+#'   gives the gradient of the others with `nAGQ > 1`.
 #'
 #' @param agqCheck When `TRUE`, an `est="agq"` fit's objective is
 #'   re-evaluated at the final estimates with `nAGQ` and `nAGQ + 2` nodes

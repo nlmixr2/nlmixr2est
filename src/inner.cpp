@@ -4797,6 +4797,18 @@ static void etaHessKeepLap(double *eta, int likId, int id, rx_solving_options_in
   }
 }
 
+// AGQ adjoint: this subject's determinant Hessian and eta, kept for the gradient at the same theta.  It is the
+// matrix before any repair (nearest positive definite, generalized Cholesky): the gradient declines a repaired one, and
+// a repaired matrix factors like one that needed no repair
+static void aqKeepHessian(int likId, int id, const arma::mat &H, const double *eta) {
+  const size_t q = (size_t)op_focei.neta;
+  if (_aqn > 1 && likId == 0 && (size_t)(id + 1) * q * q <= _aqHWork.size() &&
+      (size_t)(id + 1) * q <= _aqEWork.size()) {
+    std::copy(H.begin(), H.end(), _aqHWork.begin() + (size_t)id * q * q);
+    std::copy(eta, eta + q, _aqEWork.begin() + (size_t)id * q);
+  }
+}
+
 bool calcEtaHessian(double *eta, int likId, int id,
                     focei_ind *fInd,
                     rx_solving_options_ind *ind,
@@ -4824,6 +4836,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
   if (conditional && forOptimization && innerOptTrustFamily(op_focei.innerOpt)) return H.is_finite();
   // the factorizations below throw on a non-finite H, and this runs on worker threads
   if (!H.is_finite()) return false;
+  if (!forOptimization) aqKeepHessian(likId, id, H, eta);
   etaHessNearPd(H);
   if (fInd->doChol) {
     arma::mat Hout, Hin = H;
@@ -5081,16 +5094,6 @@ static void lagCorrApply(bool lagUse, const arma::vec &lagLp, int id, double &li
   }
 }
 
-// AGQ adjoint: this subject's determinant Hessian and eta, kept for the gradient at the same theta
-static void aqKeepHessian(int likId, int id, const arma::mat &H, const double *eta) {
-  const size_t q = (size_t)op_focei.neta;
-  if (_aqn > 1 && likId == 0 && (size_t)(id + 1) * q * q <= _aqHWork.size() &&
-      (size_t)(id + 1) * q <= _aqEWork.size()) {
-    std::copy(H.begin(), H.end(), _aqHWork.begin() + (size_t)id * q * q);
-    std::copy(eta, eta + q, _aqEWork.begin() + (size_t)id * q);
-  }
-}
-
 // Size of the Newton step H^-1 g scaled by 1 / lambda_min(H): how far log det H is from its value at the
 // mode.  NaN when H is not positive definite, is singular to its own finite-difference noise
 // (lambda_min <= 1e-6 lambda_max, e.g. a zeroed Hessian column), or the solve fails.
@@ -5200,7 +5203,6 @@ double LikInner2(double *eta, int likId, int id) {
         op_focei.maxInnerIterations > 0) {
       etaNewtonPolishLag(eta, id, fInd, ind, likId, H, H0, lik, lagUse);
     }
-    aqKeepHessian(likId, id, H, eta);
     if (_finalObfCalc) {
       std::copy(H.begin(), H.end(),
                 op_focei.gH + id*op_focei.neta*op_focei.neta);
@@ -24332,7 +24334,7 @@ static bool lapAgqHessians(LapAgqW &W) {
     const size_t k = (size_t)i;
     if (!_lapH.has(i, W.ebes->row(i), *W.thVals)) return declineHere(40);
     W.Hn[k] = arma::symmatu(*W.Oi + _lapH.get(i));
-    if (!W.Hn[k].is_finite() || !arma::inv_sympd(W.Hi[k], W.Hn[k])) return declineHere(18);
+    if (!W.Hn[k].is_finite() || !arma::inv_sympd(W.Hi[k], W.Hn[k])) return lapAgqRefused(18);
   }
   return true;
 }
@@ -24341,9 +24343,9 @@ static bool lapAgqFixedGridOne(LapAgqW &W, int i) {
   const size_t k = (size_t)i;
   if (op_focei.aqCenter == 2) {
     W.ctr[k].zeros(W.neta);
-    return arma::inv(W.scl[k], arma::trimatu(W.Uch)) || declineHere(20);
+    return arma::inv(W.scl[k], arma::trimatu(W.Uch)) || lapAgqRefused(20);
   }
-  if (i >= (int)_aqStartSet.size() || !_aqStartSet[k]) return declineHere(18);
+  if (i >= (int)_aqStartSet.size() || !_aqStartSet[k]) return lapAgqRefused(18);
   W.ctr[k] = arma::vec(&_aqStartCenter[k * W.neta], W.neta);
   W.scl[k] = arma::mat(&_aqStartScale[k * W.neta * W.neta], W.neta, W.neta);
   return true;
@@ -24352,19 +24354,19 @@ static bool lapAgqFixedGridOne(LapAgqW &W, int i) {
 static bool lapAgqCholOne(LapAgqW &W, int i) {
   const size_t k = (size_t)i;
   arma::mat ch;
-  if (!arma::chol(ch, W.Hn[k])) return declineHere(18);
+  if (!arma::chol(ch, W.Hn[k])) return lapAgqRefused(18);
   if (op_focei.cholSEOpt != 0.0) {
     // the objective's generalized Cholesky is the plain factor unless it had to repair the matrix (then not smooth)
     const arma::mat chSE = cholSE__(W.Hn[k], op_focei.cholSEtol);
-    if (!chSE.is_finite() || arma::abs(chSE - ch).max() > 1e-9 * (1.0 + arma::abs(ch).max())) return declineHere(41);
+    if (!chSE.is_finite() || arma::abs(chSE - ch).max() > 1e-9 * (1.0 + arma::abs(ch).max())) return lapAgqRefused(41);
   }
-  if (!R_finite(arma::rcond(W.Hn[k])) || arma::rcond(W.Hn[k]) < 1e-10) return declineHere(19);
-  return arma::inv(W.Ginv[k], arma::trimatu(ch)) || declineHere(20);
+  if (!R_finite(arma::rcond(W.Hn[k])) || arma::rcond(W.Hn[k]) < 1e-10) return lapAgqRefused(19);
+  return arma::inv(W.Ginv[k], arma::trimatu(ch)) || lapAgqRefused(20);
 }
 // the grid of every subject: the stored Hessians, then the centre and scale of the nodes
 static bool lapAgqGrid(LapAgqW &W) {
   if ((!W.fixedGrid || gradWantEtaP) && !lapAgqHessians(W)) return false;
-  if (W.fixedGrid && op_focei.aqCenter == 2 && !arma::chol(W.Uch, *W.Oi)) return declineHere(18);
+  if (W.fixedGrid && op_focei.aqCenter == 2 && !arma::chol(W.Uch, *W.Oi)) return lapAgqRefused(18);
   for (int i = 0; i < W.nsub; ++i)
     if (!(W.fixedGrid ? lapAgqFixedGridOne(W, i) : lapAgqCholOne(W, i))) return false;
   return true;
@@ -25026,7 +25028,11 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   // evaluated at these same etas
   _gradEtaHat = ebesIn;
   _gradIndKer.reset();
-  if (G.lapOn) return lapAdjGradAny(G, thVals, ebesIn, Oi, dOiEst, tr28, cores, op, nsub, gOut, etaPOut);
+  if (G.lapOn) {
+    std::vector<char> pen;
+    foceiPenalSubjects(nsub, pen);   // counted for the warning: their gradient is zero
+    return lapAdjGradAny(G, thVals, ebesIn, Oi, dOiEst, tr28, cores, op, nsub, gOut, etaPOut);
+  }
   // Prefer the eta-only 2nd-order model for the 2*(nth+nom) perturbation solves; fall
   // back to the full augmented model when it is unavailable or cannot pool.
   const bool useHess2 = llGradUseHess2(op, censData);

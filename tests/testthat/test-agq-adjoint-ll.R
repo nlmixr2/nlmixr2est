@@ -660,4 +660,17 @@ nmTest({
     on.exit(Sys.unsetenv("NLMIXR2EST_AGQ_ZNODES"), add = TRUE)
     .chk("prior")
   })
+
+  test_that("Laplace (nAGQ = 1) with a clamp or a grid off the mode says why it is not on the adjoint", {
+    .why <- function(...) {
+      .ui <- list2env(list(control = agqControl(nAGQ = 1L, ...)))
+      list(
+        clamp = .foceiLapAdjTable$control$clamp(list(ui = .ui)),
+        center = .foceiLapAdjTable$control$center(list(ui = .ui))
+      )
+    }
+    expect_equal(.why(), list(clamp = NULL, center = NULL))
+    expect_match(.why(llikLow = -30)$clamp, "finite llikLow / llikHi with nAGQ = 1")
+    expect_match(.why(agqCenter = "prior")$center, "agqCenter = \"prior\" with nAGQ = 1")
+  })
 })

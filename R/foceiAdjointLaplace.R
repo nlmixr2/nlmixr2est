@@ -36,6 +36,13 @@ NULL
         "etaPolish is not covered (etaPolish = \"none\")"
       }
     },
+    clamp = function(x) if (.llikClampLaplace(x$ui)) "a finite llikLow / llikHi with nAGQ = 1 is not covered",
+    center = function(x) {
+      .c <- rxode2::rxGetControl(x$ui, "agqCenter", "mode")[1L]
+      if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 1L)) == 1L && !identical(.c, "mode")) {
+        paste0("agqCenter = \"", .c, "\" with nAGQ = 1 is not covered")
+      }
+    },
     # the weights come from the exact inner Hessian: a conditional log-determinant is another objective
     det = function(x) .foceiAdjointTable$control$det(x),
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",

@@ -222,6 +222,75 @@ nmTest({
     expect_lt(max(abs(.r$gradient - .ref)) / max(abs(.ref)), 5e-4)
   })
 
+  test_that("a Hessian the generalized Cholesky repaired is declined, on the Gaussian and the ll() route", {
+    .skipAdj()
+    # late samples and a small error: eta.v is known very well, eta.ka hardly (condition number above 1.6e5)
+    .gauss <- function() {
+      ini({
+        tka <- 0.4
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 1
+        eta.v ~ 0.1
+        add.sd <- 0.003
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .ll <- function() {
+      ini({
+        tka <- 0.4
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 1
+        eta.v ~ 0.1
+        add.sd <- 0.003
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        ll(err) ~ -0.5 * log(2 * pi) - log(add.sd) - 0.5 * ((DV - cp) / add.sd)^2
+      })
+    }
+    .t <- seq(20, 60, length.out = 40)
+    .dR <- do.call(
+      rbind,
+      lapply(1:3, function(i) {
+        .ka <- exp(0.4 + 0.1 * i)
+        .v <- exp(3.45 + 0.1 * (i - 2))
+        .k <- exp(1) / .v
+        .y <- 320 * .ka / .v / (.ka - .k) * (exp(-.k * .t) - exp(-.ka * .t)) + 0.003 * sin(7 * i * seq_along(.t))
+        rbind(
+          data.frame(ID = i, TIME = 0, DV = NA, AMT = 320, EVID = 1, CMT = 1),
+          data.frame(ID = i, TIME = .t, DV = .y, AMT = 0, EVID = 0, CMT = 2)
+        )
+      })
+    )
+    for (.m in list(.gauss, .ll)) {
+      .msg <- character(0)
+      .f <- withCallingHandlers(
+        suppressWarnings(nlmixr2(.m, .dR, "agq", .ctl(TRUE, iter = 1L, cholSEOpt = TRUE))),
+        message = function(m) {
+          .msg <<- c(.msg, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+      expect_equal(sum(grepl("the quadrature grid or its weights of a subject", .msg)), 1L)
+      expect_equal(.f$env$nAdjSeeded, 0L)
+    }
+  })
+
   test_that("a refused quadrature grid starts the fit again on the forward gradient, like a refused solve", {
     .x <- try(
       stop("adjointGrad: the quadrature grid or its weights of a subject could not be differentiated (site #18)"),
