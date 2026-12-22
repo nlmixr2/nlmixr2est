@@ -1,0 +1,13 @@
+# Extra pull-request test selection for .github/scripts/ci-related.R, for
+# changes whose affected tests do not share the changed file's name.  One rule
+# per line: "<changed-path regex> <test-name regex>" (perl regexes; test names
+# without "test-" and ".R").  A pull request changing a path that matches the
+# first runs every non-core test whose name matches the second.
+
+# inner eta mode and its Hessian: the Laplace/AGQ objective and the shi21
+# eta differences are pinned on them (#2234: #1851 moved test-shi21.R)
+^src/(inner\.(cpp|h)|likInner0Trial\.h|fdHess\.h|newtonStep\.h|trustHessianUpdate\.h)$ ^(focei-)?(shi21|laplace|agq)(-|$)
+^src/shi21\.(cpp|h)$ (^|-)(hessian|laplace|agq)(-|$)
+# shared Newton and trust steps
+^src/(newtonStep|trustHessianUpdate)\.h$ (^|-)(newton|trust)(-|$)
+^R/trust\.R$ (^|-)trust(-|$)

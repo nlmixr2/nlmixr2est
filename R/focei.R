@@ -581,13 +581,13 @@ is.latex <- function() {
       })
     }
   }
-  run <- function(hessian) {
+  run <- function(hessian, start = par, ctl = .ctl) {
     stats::nlminb(
-      start = par,
+      start = start,
       objective = fn,
       gradient = gr,
       hessian = hessian,
-      control = .ctl,
+      control = ctl,
       lower = lower,
       upper = upper
     )
@@ -599,12 +599,62 @@ is.latex <- function() {
     warning("Outer Hessian unavailable; restarting gradient-only nlminb", call. = FALSE)
     run(NULL)
   })
+  if (isTRUE(control$fast) && (is.null(hessian) || .state$failed)) {
+    .ret <- .nlminbStallCheck(.ret, .ctl, function(start, ctl) run(NULL, start, ctl))
+  }
   .ret$hessianEvaluations <- .state$calls
   .ret$hessianFallback <- .state$failed
   .ret$x <- .ret$par
   ## .ret$message   already there.
   ## .ret$convergence already there.
   .ret
+}
+
+#' Re-enter a gradient-only `nlminb` that stopped on relative convergence
+#'
+#' That test trusts the BFGS model's predicted decrease, which an ill-conditioned
+#' fit makes tiny well short of the minimum (#2099).  A re-entry at a 1000 times
+#' tighter `rel.tol` that lowers the objective by more than `rel.tol` (relative)
+#' replaces the result and is reported; otherwise the first result stands.  The
+#' re-entry shares the `iter.max` and `eval.max` budgets.
+#' @param ret `stats::nlminb()` result
+#' @param ctl the `stats::nlminb()` control it ran with
+#' @param rerun `function(start, ctl)` re-running the same gradient-only `nlminb`
+#' @return `ret`, or the re-entry's result with the iterations and evaluations of both
+#' @noRd
+.nlminbStallCheck <- function(ret, ctl, rerun) {
+  if (!grepl("relative convergence", ret$message, fixed = TRUE)) {
+    return(ret)
+  }
+  # the re-entry shares the iteration and objective-evaluation budgets (stats::nlminb defaults)
+  .iterMax <- if (is.null(ctl$iter.max)) 150L else ctl$iter.max
+  .evalMax <- if (is.null(ctl$eval.max)) 200L else ctl$eval.max
+  .left <- .iterMax - ret$iterations
+  .evalLeft <- .evalMax - ret$evaluations[[1]]
+  if (.left < 1L || .evalLeft < 1L) {
+    return(ret)
+  }
+  .relTol <- if (is.null(ctl$rel.tol)) 1e-10 else ctl$rel.tol
+  ctl$rel.tol <- .relTol * 1e-3
+  ctl$iter.max <- .left
+  ctl$eval.max <- .evalLeft
+  .r2 <- rerun(ret$par, ctl)
+  .drop <- ret$objective - .r2$objective
+  if (!is.finite(.drop) || .drop <= .relTol * max(abs(ret$objective), 1)) {
+    return(ret)
+  }
+  warning(
+    sprintf("nlminb stalled: a tighter rel.tol lowered the objective by %s", format(signif(.drop, 3))),
+    call. = FALSE
+  )
+  if (.r2$convergence != 0L) {
+    # a stop the tighter tolerance alone caused (e.g. ODE noise) does not undo the convergence asked for
+    .r2$convergence <- ret$convergence
+    .r2$message <- ret$message
+  }
+  .r2$iterations <- ret$iterations + .r2$iterations
+  .r2$evaluations <- ret$evaluations + .r2$evaluations
+  .r2
 }
 
 #' Damped-BFGS update of the outer trust region's curvature
@@ -2239,6 +2289,61 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   paste(.lines, collapse = "\n")
 }
 
+#' Move each `mtime()` declaration above the first line that reads its variable
+#'
+#' `rxode2::rxS()` binds an mtime variable only from its declaration on, so a
+#' switch `t >= t1` read before `mtime(t1)` is declared becomes a separate
+#' switch at a fixed `t1` instead of the moving modeled time (#2290).  The
+#' declaration goes right after the last top-level line that assigns a name
+#' its right hand side reads; it stays put when that is not above the use.
+#'
+#' @param newmod normalized rxode2 model text
+#' @return the same text with the declarations moved
+#' @author Matthew L. Fidler
+#' @noRd
+.rxMtimeHoist <- function(newmod) {
+  .lines <- unlist(strsplit(paste(newmod, collapse = "\n"), "\n", fixed = TRUE))
+  .vars <- sub(.rxMtimeRe, "\\1", grep(.rxMtimeRe, .lines, value = TRUE))
+  .moved <- FALSE
+  for (.v in .vars) {
+    .i <- grep(paste0("^\\s*mtime\\s*\\(\\s*", gsub(".", "\\.", .v, fixed = TRUE), "\\s*\\)"), .lines)[1L]
+    .use <- grep(paste0("(^|[^A-Za-z0-9_.])", gsub(".", "\\.", .v, fixed = TRUE), "($|[^A-Za-z0-9_.])"), .lines)
+    .use <- .use[.use < .i]
+    if (length(.use) == 0L) {
+      next
+    }
+    .lhs <- .rxLineLhs(.lines)
+    .mt <- grepl(.rxMtimeRe, .lines)
+    .lhs[.mt] <- sub(.rxMtimeRe, "\\1", .lines[.mt])
+    .rhs <- sub(.rxMtimeRe, "\\3", .lines[.i])
+    if (inherits(try(str2lang(.rhs), silent = TRUE), "try-error")) {
+      next
+    }
+    # every name the value relies on, through the assignments before it, so none is reassigned below
+    .dep <- .rxMtimeDeps(.lines, .lhs, .i, .rhs)
+    .def <- which(!is.na(.lhs) & .lhs %in% .dep & seq_along(.lhs) < .i)
+    # nesting depth before each line: never land inside an if/else block
+    .open <- cumsum(
+      lengths(regmatches(.lines, gregexpr("\\{", .lines))) -
+        lengths(regmatches(.lines, gregexpr("\\}", .lines)))
+    )
+    .depth <- c(0L, .open[-length(.open)])
+    .to <- if (length(.def) == 0L) 1L else max(.def) + 1L
+    while (.to < .i && .depth[.to] != 0L) {
+      .to <- .to + 1L
+    }
+    if (.to > min(.use)) {
+      next
+    }
+    .lines <- c(.lines[seq_len(.to - 1L)], .lines[.i], .lines[-c(seq_len(.to - 1L), .i)])
+    .moved <- TRUE
+  }
+  if (!.moved) {
+    return(newmod)
+  }
+  paste(.lines, collapse = "\n")
+}
+
 #' Store the model's `mtime()` declarations on its symengine environment
 #'
 #' The right hand side is expanded THROUGH the symengine environment so it
@@ -2438,6 +2543,7 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   # loaded as an ordinary assignment (see .rxMtimeToAssign).  Either way the
   # declaration itself is restored by .rxMtimeAssign() below.
   .loadsMtime <- .rxSLoadsMtime() && .rxSHasTimeSwitch()
+  newmod <- .rxMtimeHoist(newmod)
   .mod <- if (.loadsMtime) newmod else .rxMtimeToAssign(newmod)
   # A sensitivity load (timeSwitch) has rxS() write any other comparison of
   # time with an expression of the parameters (`t >= tsw + 1`,
@@ -4875,7 +4981,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # rxode2 model at top level (`outer`) so rxUiGet.foceiModel's rxLoad reloads
   # it; the direction metadata travels separately in `outerMeta`.
   .undoOuter <- if (!is.null(plainOuter)) plainOuter()
-  .skipOuter <- "outer" %in% skip
+  # SAEM's phi1 step reads no outer gradient
+  .skipOuter <- "outer" %in% skip || identical(.analyticGradCaller(ui), "saem")
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
@@ -5321,8 +5428,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 22: a modeled f()/alag()/rate()/dur() uses the minimal grid (symmetric dose jumps).
   ## Version 23: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
   ## Version 24: the key carries propZero (zero-variance guard) and the mu-model gate.
-  ## Version 25: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
-  .cacheFormat <- 25L
+  ## Version 25: a log-density with more than five arguments goes through the chain rule too.
+  ## Version 26: an mtime() declared after its use is hoisted above it, so the switch moves with it (#2290).
+  ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
+  .cacheFormat <- 27L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
