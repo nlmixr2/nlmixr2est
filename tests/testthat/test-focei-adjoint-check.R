@@ -33,12 +33,16 @@ nmTest({
   }
   .nsub <- 8L
   .ts <- c(0.25, 0.5, 1, 2, 4, 6, 8, 12.5, 14, 16, 20, 24)
+  # the first dose of the even subjects is at 0.2: the states are at rest (exactly 0) before it, so liblsoda's steps grow far
+  # past the stability limit of the formula and these subjects need the check, whatever the solver does at a restart
+  .t0 <- function(i) if (i %% 2 == 0) 0.2 else 0
+  .dv <- function(i) 4 * exp(-0.1 * .ts) * (1 + 0.05 * i)
   .d <- do.call(
     rbind,
     lapply(seq_len(.nsub), function(i) {
       rbind(
-        data.frame(ID = i, TIME = c(0, 12), AMT = 320 * (1 + 0.02 * i), EVID = 1L, CMT = "depot", DV = 0),
-        data.frame(ID = i, TIME = .ts, AMT = 0, EVID = 0L, CMT = "depot", DV = 4 * exp(-0.1 * .ts) * (1 + 0.05 * i))
+        data.frame(ID = i, TIME = .t0(i) + c(0, 12), AMT = 320 * (1 + 0.02 * i), EVID = 1L, CMT = "depot", DV = 0),
+        data.frame(ID = i, TIME = .ts, AMT = 0, EVID = 0L, CMT = "depot", DV = .dv(i))
       )
     })
   )

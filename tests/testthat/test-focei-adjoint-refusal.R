@@ -117,7 +117,16 @@ nmTest({
   }
   # one maxsteps: the properties; returns what happened
   .check <- function(ms, ref) {
-    .a <- .one(TRUE, ms)
+    .a <- tryCatch(.one(TRUE, ms), error = function(e) {
+      if (!grepl("failed for every subject at the initial estimates", conditionMessage(e), fixed = TRUE)) {
+        stop(e)
+      }
+      NULL
+    })
+    if (is.null(.a)) {
+      # too few steps for every subject: the fit stops with that error and gives no gradient
+      return(list(again = 1L, refused = 0L, err = Inf, info = paste0("maxsteps ", ms, ": the fit stopped")))
+    }
     .again <- sum(grepl("the fit starts again", .a$msg))
     .fin <- all(is.finite(.a$g))
     .err <- if (.fin) max(abs(.a$g - ref$g)) / max(abs(ref$g)) else Inf
@@ -146,8 +155,15 @@ nmTest({
     expect_lte(.again, 1L, label = info)
     expect_true(.fin, info = info)
     if (.again == 0L) {
-      # never a wrong gradient without the message
-      expect_lt(.err, 2e-2, label = info)
+      # never a wrong gradient without the message.  (When the objective's own solves of some subjects run out of steps, the
+      # objective is another function: the reference is then its forward gradient, at the same maxsteps.)
+      .same <- .one(FALSE, ms)
+      if (isTRUE(all.equal(.same$env$objective, ref$env$objective, tolerance = 1e-2))) {
+        expect_lt(.err, 2e-2, label = info)
+      } else {
+        expect_equal(.a$env$objective, .same$env$objective, tolerance = 1e-8, info = info)
+        expect_lt(max(abs(.a$g - .same$g)) / max(abs(.same$g)), 2e-2, label = info)
+      }
     } else {
       # the restart is on the forward gradient of the same maxsteps, exactly
       .fwd <- .one(FALSE, ms)
