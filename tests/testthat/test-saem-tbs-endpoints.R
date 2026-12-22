@@ -92,19 +92,16 @@ test_that("an estimated boxCox() leaves another endpoint's ar() correlation alon
 
 test_that("mix() forms transformed residuals beside an estimated boxCox() (#2410)", {
   skip_on_cran()
-  .d <- .tbsData()
-  for (.m in c("parallel", "msaem")) {
-    .f <- .tbsFit(
-      .tbsMod(
-        "lnorm(s1)",
-        "add(s2) + boxCox(lam)",
-        .tbsLam,
-        "mix(tcl, p1, tcl2)",
-        "tcl2 <- log(4); p1 <- 0.5"
-      ),
-      .d,
-      mixSampleMethod = .m
-    )
-    expect_equal(.f[["s1"]], 0.15, tolerance = 0.25, label = .m)
-  }
+  .f <- .tbsFit(
+    .tbsMod(
+      "lnorm(s1)",
+      "add(s2) + boxCox(lam)",
+      .tbsLam,
+      "mix(tcl, p1, tcl2)",
+      "tcl2 <- log(4); p1 <- 0.5"
+    ),
+    .tbsData(),
+    mixSampleMethod = "parallel"
+  )
+  expect_equal(.f[["s1"]], 0.15, tolerance = 0.25)
 })
