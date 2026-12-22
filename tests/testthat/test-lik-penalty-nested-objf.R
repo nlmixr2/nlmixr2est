@@ -16,7 +16,10 @@
     ka <- exp(tka + eta.ka)
     cl <- exp(tcl + eta.cl)
     v <- exp(tv + eta.v)
-    linCmt() ~ add(add.sd)
+    d / dt(depot) <- -ka * depot
+    d / dt(center) <- ka * depot - cl / v * center
+    cp <- center / v
+    cp ~ add(add.sd)
   })
 }
 # nolint end
@@ -45,4 +48,34 @@ test_that("inObjf = FALSE takes a constant penalty off the objective once", {
     expect_equal(.in$objDf$OBJF - .out$objDf$OBJF, rep(100, nrow(.in$objDf)), tolerance = 1e-6, label = .est)
     expect_equal(.out$likPenalty$population, 100, label = .est)
   }
+})
+
+test_that("a fit run after the estimation takes its penalty off too", {
+  skip_on_cran()
+  .fit <- function(est, control, inObjf = FALSE, mod = .likPenNestedMod) {
+    .pen <- list(nlmixr2LikPenaltySpec("thetaL2", thetas = "tka", par = c(0, 0, 100), inObjf = inObjf))
+    suppressWarnings(nlmixr2(mod, nlmixr2data::theo_sd, est = est, control = control, likPenalty = .pen))
+  }
+  # odeSettleCheck compares the fit with a refit at tighter tolerances
+  .ctl <- foceiControl(print = 0L, covMethod = "", maxOuterIterations = 1L, odeSettleCheck = TRUE)
+  .f <- .fit("focei", .ctl)
+  expect_equal(.f$env$odeSettleObjf, .f$objf, tolerance = 1e-3)
+  # agqRefine replaces the fit with a refit (single-eta models only)
+  .mod1 <- suppressMessages(rmEta(.likPenNestedMod, c("eta.cl", "eta.v")))
+  .ctl <- agqControl(
+    print = 0L,
+    covMethod = "",
+    nAGQ = 2L,
+    maxOuterIterations = 1L,
+    agqCheck = TRUE,
+    agqRefine = TRUE,
+    agqCheckTol = 1e-8
+  )
+  .out <- .fit("agq", .ctl, mod = .mod1)
+  .in <- .fit("agq", .ctl, inObjf = TRUE, mod = .mod1)
+  expect_gt(.out$control$nAGQ, 2L)
+  expect_equal(.in$objf - .out$objf, 100, tolerance = 1e-6)
+  expect_equal(.out$likPenalty$population, 100)
+  expect_null(nlmixr2global$likPenaltyActive)
+  expect_false(isTRUE(nlmixr2global$likPenaltyInMethod))
 })
