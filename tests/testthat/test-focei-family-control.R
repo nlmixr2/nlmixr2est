@@ -111,8 +111,8 @@ test_that("foce, focep, laplace and agq convert a family control by what its cal
 test_that("a fast control converted to another family method keeps its outer optimizer", {
   # nlminb and bobyqa share outerOpt = -1L, so only outerOptFun survives the
   # conversion; foceiControl() used to leave outerOpt as its choice vector
-  .ctl <- suppressMessages(getValidNlmixrControl(foceControl(fast = TRUE, outerOpt = "nlminb"), "mfocei"))
-  expect_s3_class(.ctl, "mfoceiControl", exact = TRUE)
+  .ctl <- suppressMessages(getValidNlmixrControl(foceControl(fast = TRUE, outerOpt = "nlminb"), "mfoce"))
+  expect_s3_class(.ctl, "mfoceControl", exact = TRUE)
   expect_identical(.ctl$outerOpt, -1L)
   expect_identical(.ctl$outerOptTxt, "nlminb")
   expect_false(.ctl$outerOptDefault)
