@@ -181,6 +181,9 @@
 
 ## Bug fixes
 
+- `est = "saem"` with `phi1Hessian = TRUE` and a general likelihood (`ll()`) crashed R while computing the
+  Gaussian-quadrature objective after the fit: the post-fit prediction did not load the pooled `innerHess2` and
+  `predNoLhs` models, whose compiled entry points were stale by then.  It now loads them first.
 - `getSplitMuModel` no longer reuses a split model cached for a different `muRefCov` setting, so refitting one model with a changed control gets the matching covariate split (#2148).
 - `est = "saem"` now defines a `lag()`/`lag0()`/`diff()`ged calculated variable in its model even
   without a `tte()` endpoint, instead of failing with "required for solving" (#2296).
