@@ -7197,6 +7197,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     exists("model", .ret) &&
       isTRUE(.ret$control$adjointGrad) &&
       !is.null(.ret$model$innerLlik) &&
+      # (a bundle built with the closed-form set alone has that model as its `innerHess2`; asking for `innerHess2Llik`
+      # would build the whole set a second time)
+      !isTRUE(attr(.ret$model, "nlmixr2estLazyPlain", exact = TRUE)) &&
       !is.null(.ret$model$innerHess2Llik)
   ) {
     .ret$model$innerHess2 <- .ret$model$innerHess2Llik
