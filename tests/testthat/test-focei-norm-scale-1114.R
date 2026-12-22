@@ -330,4 +330,14 @@ nmTest({
     expect_false(.foceiFinalOfvWorse(824, Inf, Inf))
     expect_false(.foceiFinalOfvWorse(824, 2.1e244, NA_real_))
   })
+
+  test_that("fast FOCE defaults to trust, reaching the minimum gradient-only nlminb stalls short of (#2099)", {
+    .ctl <- foceControl(print = 0, fast = TRUE, covMethod = "", calcTables = FALSE)
+    expect_equal(.ctl$outerOptTxt, "trust")
+    .fit <- suppressWarnings(suppressMessages(nlmixr(.m1114, .d1114, est = "foce", control = .ctl)))
+    expect_equal(.fit$control$outerOptTxt, "trust")
+    expect_true(.fit$control$fast)
+    # bobyqa (fast = FALSE) reaches 813.54; gradient-only nlminb stopped on relative convergence at 820.29
+    expect_equal(.fit$objf, 813.54, tolerance = 0.05 / 813.54)
+  })
 })
