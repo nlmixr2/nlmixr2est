@@ -31,10 +31,12 @@
     .n <- .env$nodes[[.k]]$name
     symengine::S(.n[1L]) * new + symengine::S(.n[2L])
   }
+  # a linCmt() call of fixed parameters still moves with an eta in f() or alag()
+  .moves <- function(e) .foceiLlFlatMoves(e, moving) || grepl("linCmt", symengine::get_str(e), fixed = TRUE)
   # a divisor of parameters alone is only 0 at a singular value of a parameter: it stays as it is, which
   # keeps `f = state / theta` recognizable to the builders
   .freezes <- function(e) {
-    .foceiLlFlatMoves(e, moving) &&
+    .moves(e) &&
       !all(grepl("^(THETA|ETA)_[0-9]+_$", vapply(symengine::free_symbols(e), symengine::get_str, "")))
   }
   .num <- function(e) symengine::get_type(e) %in% c("Integer", "RealDouble", "Rational")
@@ -85,7 +87,7 @@
   # rebuilt node by node: subs() of one power also rewrites the other powers of its base
   .walk <- function(e) {
     .t <- symengine::get_type(e)
-    if (.t %in% c("Symbol", "Integer", "RealDouble", "Rational", "Constant") || !.foceiLlFlatMoves(e, moving)) {
+    if (.t %in% c("Symbol", "Integer", "RealDouble", "Rational", "Constant") || !.moves(e)) {
       return(e)
     }
     .a <- as.list(symengine::get_args(e))

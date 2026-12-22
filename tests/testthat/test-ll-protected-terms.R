@@ -232,6 +232,29 @@ nmTest({
     }
   })
 
+  test_that("a frozen linCmt() term is masked when only f() or alag() moves the concentration", {
+    skip_on_cran()
+    .m <- function() {
+      ini({
+        tb <- -1
+        eta.f ~ 0.1
+      })
+      model({
+        ka <- 1.57
+        cl <- 2.72
+        v <- 31.5
+        f(depot) <- 0.8 * exp(eta.f)
+        cp <- linCmt()
+        haz <- 0.3 * cp * ON
+        ll(err) ~ DV * log(haz) - exp(tb) * cp
+      })
+    }
+    .f <- .fit(.m)
+    .f0 <- .fit(.ref(.m))
+    expect_equal(.f$eta$eta.f, .f0$eta$eta.f, tolerance = 1e-6)
+    expect_equal(.f$objf, .f0$objf, tolerance = 1e-8)
+  })
+
   test_that("a lag()ged variable's frozen term has no derivative", {
     skip_on_cran()
     .m <- function() {
