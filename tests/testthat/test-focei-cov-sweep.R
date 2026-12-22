@@ -203,6 +203,9 @@ nmTest({
     expect_gt(abs(.sw$objf - .free$objf), 1)
     expect_true(isTRUE(.sw$env$covRSweep))
     expect_identical(.sw$env$covRSource, "sweep")
+    # at one point: under the clamp the two fits stop at different optima
+    .sw <- .covSweepAt(.gr, nlmixr2, agqControl, "agq", nAGQ = 2L, agqLow = -9)
+    expect_true(isTRUE(.sw$env$covRSweep))
     expect_lt(max(abs(.sw$env$.fdFullR - .gr$env$.fdFullR)) / max(abs(.gr$env$.fdFullR)), 1e-4)
     expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-3)
   })

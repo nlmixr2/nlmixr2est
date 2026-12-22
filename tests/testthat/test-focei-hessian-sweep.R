@@ -1062,10 +1062,12 @@ nmTest({
   test_that("a theta-dependent extended mu-reference decline names that reason, not the dosing one", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     skip_on_cran()
+    # the scale exp(lemax) * WT / (1 + exp(lemax) * WT) moves with lemax and reads a covariate: not covered
     .m <- function() {
       ini({
         tka <- 0.45
-        tcl <- 2.7
+        tcl <- 1
+        lemax <- -4
         tv <- 3.45
         add.sd <- 0.7
         eta.ka ~ 0.6
@@ -1073,7 +1075,7 @@ nmTest({
       })
       model({
         ka <- exp(tka + eta.ka)
-        cl <- tcl * exp(eta.cl)
+        cl <- exp(tcl + eta.cl) * (1 + exp(lemax) * WT)
         v <- exp(tv)
         d/dt(depot) <- -ka * depot
         d/dt(center) <- ka * depot - cl / v * center
@@ -1308,7 +1310,8 @@ test_that("the cached model of an adjointGrad fit tells trust (sweep serves, no 
       function() {
         ini({
           tka <- 0.45
-          tcl <- 2.7
+          tcl <- 1
+          lemax <- -4
           tv <- 3.45
           add.sd <- 0.7
           eta.ka ~ 0.6
@@ -1316,7 +1319,7 @@ test_that("the cached model of an adjointGrad fit tells trust (sweep serves, no 
         })
         model({
           ka <- exp(tka + eta.ka)
-          cl <- tcl * exp(eta.cl)
+          cl <- exp(tcl + eta.cl) * (1 + exp(lemax) * WT)
           v <- exp(tv)
           d/dt(depot) <- -ka * depot
           d/dt(center) <- ka * depot - cl / v * center
@@ -1379,7 +1382,7 @@ test_that("the cached model of an adjointGrad fit tells trust (sweep serves, no 
   .c <- fit(FALSE, probe)
   skip_if(!isTRUE(.c$env$nAdjSeeded > 0L), "the adjoint was not seeded (rxode2 without the matching slots)")
   expect_gt(unlist(.c$env$nAdjSeeded)[1], 0)
-  # a sweep that declines the model (the moving scale of tcl * exp(eta)) leaves no adjoint model without a Hessian
+  # a sweep that declines the model (a moving scale that reads a covariate) leaves no adjoint model without a Hessian
   .s <- fit(TRUE, probe)
   expect_equal(unlist(.s$env$nAdjSeeded)[1], 0)
   # the declined fit starts again as the plain call: it reads the same exact Hessian (no status -4) and gives the same fit

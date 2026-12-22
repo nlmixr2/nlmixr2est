@@ -911,6 +911,8 @@
   .p <- .foceiHessianSweepPlan(ui)
   isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
     identical(rxode2::rxGetControl(ui, "outerOptTxt", ""), "trust") &&
+    # the Laplace adjoint has no sweep Hessian
+    !.foceiLapAdjScope(ui) &&
     .p$ask &&
     is.null(.p$why)
 }
