@@ -137,7 +137,8 @@
   .r
 }
 
-.evFit <- function(f, dat, adj, cores = 1L, fd = FALSE) {
+# eta: etas to hold fixed (no inner iterations)
+.evFit <- function(f, dat, adj, cores = 1L, fd = FALSE, eta = NULL) {
   .res <- new.env()
   .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
     .x <- par + 0.01 * rep_len(c(1, -1), length(par))
@@ -175,6 +176,9 @@
         fast = TRUE,
         adjointGrad = adj,
         etaPolish = "none",
+        etaMat = eta,
+        maxInnerIterations = if (is.null(eta)) 1000L else 0L,
+        resetEtaP = if (is.null(eta)) 0.15 else 0,
         rxControl = .rc,
         outerOpt = .hook,
         sigdig = 8
@@ -185,11 +189,17 @@
       invokeRestart("muffleMessage")
     }
   )
-  list(g = .res$g, fd = .res$fd, n = .fit$env$nAdjSeeded, msg = grep("adjoint|declin|forward", .msg, value = TRUE))
+  list(
+    g = .res$g,
+    fd = .res$fd,
+    eta = as.matrix(.fit$eta[, -1]),
+    n = .fit$env$nAdjSeeded,
+    msg = grep("adjoint|declin|forward", .msg, value = TRUE)
+  )
 }
 
-# the forward linCmtB() sensitivities, which the inner problem uses, do not follow a replace or multiply record: with
-# them no linCmt() gradient matches the ODE model's, so these cases only check that the fit serves them
+# the forward linCmtB() sensitivities, which the inner problem uses, do not follow a replace or multiply record, so the
+# etas of these fits differ from the ODE model's: both gradients are taken at the ODE model's etas
 .evFwdWrong <- "replace|multiply"
 
 test_that("adjointGrad serves dosing events of linCmt() models with the ODE model's forward gradient", {
@@ -201,14 +211,12 @@ test_that("adjointGrad serves dosing events of linCmt() models with the ODE mode
     .cs <- .evCases(.s[1], .s[2])
     for (.n in names(.cs)) {
       .d <- do.call(.evData, c(list(oral = .s[2]), .cs[[.n]]))
-      .a <- .evFit(.m, .d, TRUE, .s[3])
+      .eta <- if (grepl(.evFwdWrong, .n, ignore.case = TRUE)) .evFit(.mo, .d, FALSE)$eta
+      .a <- .evFit(.m, .d, TRUE, .s[3], eta = .eta)
       .l <- paste(.n, "ncmt", .s[1], "oral", .s[2])
       expect_gt(.a$n, 0L, label = .l)
       expect_false(any(grepl("declin", .a$msg)), label = .l)
-      if (grepl(.evFwdWrong, .n, ignore.case = TRUE)) {
-        next
-      }
-      .f <- .evFit(.mo, .d, FALSE, .s[3])
+      .f <- .evFit(.mo, .d, FALSE, .s[3], eta = .eta)
       expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .l)
     }
   }
