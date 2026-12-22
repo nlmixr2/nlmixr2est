@@ -282,6 +282,8 @@
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
+- A `npag`/`npb` Newton step-halving trial on the regressor thetas whose ODE solves fail no longer
+  loosens the solve tolerances for the rest of the fit either (#2114).
 - SAEM fits of a general-likelihood `mix()` model (e.g. `+ dt()`) now sample
   during burn-in.  The mixture chains scored the current state as a zero loss,
   so every proposal was rejected and the omegas and mixture probabilities did
