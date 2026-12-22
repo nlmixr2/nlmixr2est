@@ -775,6 +775,9 @@
     return(.why)
   }
   modTxt <- .foceiAdjointMtimeInline(modTxt, mtime)
+  if (!is.null(mask)) {
+    mask <- lapply(mask, function(.t) vapply(.t, .foceiAdjointMtimeInline, "", mtime = mtime))
+  }
   .sens <- function(.x, .p) paste0("rx__sens_", .x, "_BY_", .p, "__")
   .ren <- character(0)
   for (.x in st) {

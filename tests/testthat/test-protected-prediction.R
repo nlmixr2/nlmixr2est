@@ -124,11 +124,23 @@ nmTest({
 
   test_that("the adjoint gradient takes the frozen prediction as a constant", {
     skip_on_cran()
-    .f <- .fit(.mod(.prop, .propIni), fast = TRUE, adjointGrad = TRUE)
-    skip_if_not(isTRUE(.f$control$adjointGrad))
-    .f0 <- .fit(.mod(.prop, .propIni, ref = TRUE), fast = TRUE)
-    .same(.f, .f0, "adjoint")
-    .grad(.f, .f0, "adjoint")
+    skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
+    # the prediction can also read a fixed mtime() variable
+    for (.pred in c("log(center / v)", "log(center / v) + 0.1 * (t > t1)")) {
+      .m <- lapply(c(FALSE, TRUE), function(ref) {
+        .t <- paste(deparse(.mod(.prop, .propIni, .pred, ref)), collapse = "\n")
+        if (grepl("t1", .pred, fixed = TRUE)) {
+          .t <- sub("lcp <- ", "mtime(t1) <- 3\nlcp <- ", .t, fixed = TRUE)
+        }
+        eval(parse(text = .t))
+      })
+      .f <- .fit(.m[[1]], fast = TRUE, adjointGrad = TRUE)
+      expect_true(.f$control$adjointGrad)
+      expect_gt(.f$env$nAdjSeeded, 0)
+      .f0 <- .fit(.m[[2]], fast = TRUE)
+      .same(.f, .f0, .pred)
+      .grad(.f, .f0, .pred)
+    }
   })
 
   test_that("the exact outer Hessian, swept or not, takes the frozen prediction as a constant", {
@@ -150,7 +162,15 @@ nmTest({
     expect_true(is.matrix(.h0) && all(is.finite(.h0)))
     expect_equal(.hess(.mod(.prop, .propIni), FALSE), .h0, tolerance = 1e-5)
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    .swept <- FALSE
+    .orig <- .foceiHessianSweepSetup
+    local_mocked_bindings(.foceiHessianSweepSetup = function(am) {
+      .r <- .orig(am)
+      .swept <<- .swept || !is.null(.r$hsTrans)
+      .r
+    })
     expect_equal(.hess(.mod(.prop, .propIni), TRUE), .h0, tolerance = 1e-5)
+    expect_true(.swept)
   })
 
   test_that("the outer model's sweep and adjoint companions define the masks", {
