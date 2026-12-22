@@ -94,15 +94,11 @@
         .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy, ui)
         .foceiAdjointUndo(ui)
       }
-      .adjList <- if (!is.null(am[["adj"]])) {
-        .a <- .foceiAdjointSetup(am, ui)
-        if (!is.null(.a) && !is.null(am[["adj"]]$lap)) {
-          c(.a, list(lapKap = am[["adj"]]$lap$kap, lapCens = am[["adj"]]$lap$cens))
-        } else {
-          .a
-        }
+      .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am, ui)
+      if (!is.null(.adjList) && !is.null(am$adj$lap)) {
+        .adjList <- c(.adjList, list(lapKap = am$adj$lap$kap, lapCens = am$adj$lap$cens))
       }
-      if (!is.null(am[["adj"]]) && is.null(.adjList)) {
+      if (!is.null(am$adj) && is.null(.adjList)) {
         # the solve pool holds the adjoint's model, which has no covariate scaling for the forward kernel: C++
         # refuses the fit and it runs again as adjointGrad = FALSE
         .adjList <- list(adjLost = TRUE)

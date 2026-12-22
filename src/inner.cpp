@@ -10117,9 +10117,9 @@ static void loadGradPooledSetup(Environment e) {
   if (so.isNULL()) return;
   List st = as<List>(so);
   loadGradPooledSetupList(st);
+  lapHArm();
   // the fit runs again as adjointGrad = FALSE (.foceiAdjointRefused), never on finite differences
   if (adjLayoutLost(st, _gradPooled)) stop("adjointGrad: the adjoint gradient was refused (its layout did not load)");
-  lapHArm();
 }
 
 //' Install the pooled analytic-gradient setup for a non-focei caller
