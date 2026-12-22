@@ -4641,6 +4641,16 @@ attr(rxUiGet.getEBEEnv, "rstudio") <- emptyenv()
     isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))
 }
 
+#' Is the bundle's inner model the adjoint model itself?
+#'
+#' @param model the focei model bundle
+#' @return logical(1)
+#' @noRd
+.foceiInnerIsAdjoint <- function(model) {
+  .lib <- function(m) rxode2::rxModelVars(m)$trans[["lib.name"]]
+  isTRUE(model$outerMeta$innerUnified) && identical(.lib(model$inner), .lib(model$outer))
+}
+
 #' Does the unified model keep the inner model's output layout?
 #'
 #' The inner solves read the eta derivatives of `rx_pred_` and `rx_r_` at fixed offsets, so the inner outputs must
@@ -5082,6 +5092,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # SAEM's phi1 step reads no outer gradient
   .skipOuter <- "outer" %in% skip || identical(.analyticGradCaller(ui), "saem")
   .innerMv <- if (.unifyInner) rxode2::rxModelVars(inner)
+  # (on exit too: an interrupt is not an error, and a later build must not read this model)
+  on.exit(nlmixr2global$foceiUnifyInner <- NULL, add = TRUE)
   nlmixr2global$foceiUnifyInner <- .innerMv
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   nlmixr2global$foceiUnifyInner <- NULL
@@ -7190,6 +7202,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     return(invisible(FALSE))
   }
   if (isTRUE(esLoaded)) {
+    return(invisible(FALSE))
+  }
+  # the adjoint model serving as the inner model has no shape to load: its own tangent states carry the dose jumps
+  if (.foceiInnerIsAdjoint(model)) {
     return(invisible(FALSE))
   }
   .eta <- model$eventEtaAll
