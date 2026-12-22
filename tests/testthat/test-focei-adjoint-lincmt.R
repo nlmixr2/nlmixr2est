@@ -138,8 +138,13 @@ test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced 
   .d <- .dat(FALSE, FALSE)
   .d$CMT <- 1
   for (.cs in list(
-    list(.fEta, "a modeled dose with the linCmt\\(\\) costate sweep"),
-    list(.nonMu, "not mu-referenced")
+    # (the fast gradient itself does not serve the first model, which the adjoint's message then says)
+    list(
+      .fEta,
+      "a modeled dose with the linCmt\\(\\) costate sweep",
+      "adjointGrad: the adjoint gradient needs fast = TRUE"
+    ),
+    list(.nonMu, "not mu-referenced", "adjointGrad: a linCmt\\(\\) model is not covered \\(.*not mu-referenced")
   )) {
     .m <- .cs[[1]]
     .ui <- rxode2::rxode2(.m)
@@ -156,7 +161,7 @@ test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced 
       }
     )
     .f <- .gr(.m, .d, FALSE)
-    expect_true(any(grepl(.cs[[2]], .msg)))
+    expect_true(any(grepl(.cs[[3]], .msg)))
     expect_equal(.a$g, .f$g, tolerance = 1e-12)
     expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
   }
