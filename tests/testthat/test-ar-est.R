@@ -98,7 +98,7 @@ nmTest({
       })
     }
     .ev <- rxode2::et(rxode2::et(amt = 100), seq(0.5, 24, by = 1))
-    # two well separated clearance subpopulations of 30 subjects
+    # two clearance subpopulations of 30 subjects
     .group <- function(cl, seed, id0) {
       .s <- rxode2::rxWithSeed(
         seed,
@@ -115,7 +115,9 @@ nmTest({
       .d$EVID[.d$AMT > 0] <- 1
       .d
     }
-    .dat <- rbind(.group(0.2, 2026, 0), .group(1, 2027, 30))
+    # separated groups give 0/1 responsibilities, overlapping ones fractional
+    .sep <- rbind(.group(0.2, 2026, 0), .group(1, 2027, 30))
+    .ovl <- rbind(.group(0.2, 2026, 0), .group(0.3, 2027, 30))
 
     .mF <- function() {
       ini({
@@ -140,11 +142,16 @@ nmTest({
       })
     }
 
-    # hard labels (the default) and msaem's soft responsibilities
-    for (.a in list(c("regress", "parallel"), c("annealed", "msaem"))) {
+    .mO <- .mF |> rxode2::ini(tcl1 = log(0.18), tcl2 = log(0.33))
+
+    for (.a in list(
+      list(.mF, .sep, "regress", "parallel"),
+      list(.mF, .sep, "annealed", "msaem"),
+      list(.mO, .ovl, "regularized", "parallel")
+    )) {
       .f <- .nlmixr(
-        .mF,
-        .dat,
+        .a[[1]],
+        .a[[2]],
         est = "saem",
         control = saemControl(
           nBurn = 150,
@@ -152,12 +159,12 @@ nmTest({
           print = 0,
           seed = 42,
           covMethod = "",
-          mixProbMethod = .a[1],
-          mixSampleMethod = .a[2]
+          mixProbMethod = .a[[3]],
+          mixSampleMethod = .a[[4]]
         )
       )
       .cor <- .f$parFixedDf["ar1.cor", "Estimate"]
-      # counting every component's rows gave 0.43 and add.sd 0.32
+      # counting every component's rows gave about 0.45 and add.sd 0.31
       expect_gt(.cor, 0.58)
       expect_lt(.cor, 0.75)
       expect_gt(.f$parFixedDf["add.sd", "Estimate"], 0.35)
