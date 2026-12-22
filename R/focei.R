@@ -8309,10 +8309,6 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .foceiAdjointUndo(ui)
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
   }
-  # ($control keeps adjointGrad = TRUE, so the run says that no adjoint is solved)
-  if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && isTRUE(.env$model$outerMeta$adjSweepServes)) {
-    message("adjointGrad: the sweep Hessian's solve serves the gradient; no adjoint is run")
-  }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {
     .fit0 <- if (getOption("nlmixr2.retryFocei", TRUE)) {
