@@ -904,3 +904,71 @@ test_that("a non-mu covariate effect in f(depot) converges near the truth (#1229
   expect_gt(fixef(.f)[["e_cov_f"]], 0.3)
   expect_gt(.f$parHistData$e_cov_f[150], 0.1)
 })
+
+test_that("the newton step does not run away along a direction the data do not inform (nimo)", {
+  skip_on_cran()
+  # the likelihood is flat along tkint + tkdeg (fast target turnover)
+  .nimo <- function() {
+    ini({
+      tcl <- log(0.001)
+      tv1 <- log(1.45)
+      tQ <- log(0.004)
+      tv2 <- log(44)
+      tkss <- log(12)
+      tkint <- log(0.3)
+      tksyn <- log(1)
+      tkdeg <- log(7)
+      eta.cl ~ 2
+      eta.v1 ~ 2
+      eta.kss ~ 2
+      add.err <- 10
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      v1 <- exp(tv1 + eta.v1)
+      Q <- exp(tQ)
+      v2 <- exp(tv2)
+      kss <- exp(tkss + eta.kss)
+      kint <- exp(tkint)
+      ksyn <- exp(tksyn)
+      kdeg <- exp(tkdeg)
+      k <- cl / v1
+      k12 <- Q / v1
+      k21 <- Q / v2
+      eff(0) <- ksyn / kdeg
+      conc <- 0.5 * (central / v1 - eff - kss) +
+        0.5 * sqrt((central / v1 - eff - kss)^2 + 4 * kss * central / v1)
+      d/dt(central) <- -(k + k12) * conc * v1 + k21 * peripheral -
+        kint * eff * conc * v1 / (kss + conc)
+      d/dt(peripheral) <- k12 * conc * v1 - k21 * peripheral
+      d/dt(eff) <- ksyn - kdeg * eff - (kint - kdeg) * conc * eff / (kss + conc)
+      lconc <- log(conc)
+      lconc ~ add(add.err)
+    })
+  }
+  .n0 <- saemPhi0NewtonN_()
+  .fit <- suppressWarnings(nlmixr2(
+    .nimo,
+    nlmixr2data::nimoData,
+    est = "saem",
+    control = saemControl(
+      nBurn = 40,
+      nEm = 5,
+      print = 0,
+      calcTables = FALSE,
+      covMethod = "",
+      seed = 99,
+      nonMuThetaOpt = "newton"
+    )
+  ))
+  .n <- saemPhi0NewtonN_() - .n0
+  expect_gt(.n[["step"]], 20)
+  expect_gt(.n[["damped"]], 0)
+  # undamped, both thetas move by the full trust radius (0.75) on nearly every
+  # iteration and end more than 6 log units from their starts
+  .h <- .fit$parHistData
+  .h <- .h[.h$iter > 10, ]
+  expect_lt(mean(abs(diff(.h$tkint)) > 0.7), 0.1)
+  expect_lt(abs(fixef(.fit)[["tkint"]] - log(0.3)), 3)
+  expect_lt(abs(fixef(.fit)[["tkdeg"]] - log(7)), 3)
+})

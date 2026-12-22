@@ -213,6 +213,10 @@
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
   objective is fixed in rxode2 (nlmixr2/rxode2#2637).  When the first analytic outer gradient declines, the
   message now names the site and the reason.
+- `est = "saem"` with the default `nonMuThetaOpt = "newton"` no longer runs away when the data do not
+  inform a combination of non-mu-referenced thetas.  The nimotuzumab TMDD example ended with `kint`
+  and `kdeg` several thousand times too large, since each Newton step along their flat direction was
+  MCMC noise clipped at the trust radius.  A step that leaves the trust radius is now damped.
 - `est = "saem"` with the default `nonMuTheta = "regress"` estimated a
   covariate effect on a theta without an eta as 0: in
   `f <- exp(tf + f.cov * COV)` with no eta on `tf`, `f.cov` went to about
