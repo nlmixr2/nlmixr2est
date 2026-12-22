@@ -11,3 +11,5 @@
 # shared Newton and trust steps
 ^src/(newtonStep|trustHessianUpdate)\.h$ (^|-)(newton|trust)(-|$)
 ^R/trust\.R$ (^|-)trust(-|$)
+# sensitivities through lagged variables, the previous ar() residual included
+^R/foceiLag(Sens|Ode)\.R$ (^|-)(lag|nlm-ar)(-|$)

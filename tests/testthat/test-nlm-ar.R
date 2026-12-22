@@ -113,6 +113,24 @@ nmTest({
     })
   })
 
+  test_that("ar() with matExp() (issue 2450)", {
+    skip_on_cran()
+    .expectArGrad(function() {
+      ini({
+        tk <- -2
+        tv <- 3.45
+        add.sd <- 0.7
+        rho <- 0.5
+      })
+      model({
+        matExp()
+        k_center_output <- exp(tk)
+        cp <- center / exp(tv)
+        cp ~ add(add.sd) + ar(rho)
+      })
+    })
+  })
+
   test_that("ar() on both of two endpoints (issue 2450)", {
     skip_on_cran()
     .two <- function() {
