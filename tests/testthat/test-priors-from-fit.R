@@ -415,12 +415,14 @@ nmTest({
 
   test_that("est= checks the priors against the method (#2078)", {
     expect_s3_class(priorsFromFit(.mod, .fit, est = "focei", verbose = FALSE), "rxUi")
-    expect_error(priorsFromFit(.mod, .fit, est = "saem", verbose = FALSE), "prior")
+    expect_error(priorsFromFit(.mod, .fit, est = "nlme", verbose = FALSE), "prior")
+    ## saem takes priors since #1988
+    expect_s3_class(priorsFromFit(.mod, .fit, est = "saem", verbose = FALSE), "rxUi")
     expect_error(priorsFromFit(.mod, .fit, est = "notAMethod", verbose = FALSE), "unknown estimation method")
-    ## nothing imported: no prior for saem to refuse
+    ## nothing imported: no prior for nlme to refuse
     .all <- c("tka", "tcl", "tv", "add.sd", "eta.ka", "eta.cl", "eta.v")
     expect_s3_class(
-      suppressWarnings(priorsFromFit(.mod, .fit, exclude = .all, est = "saem", verbose = FALSE)),
+      suppressWarnings(priorsFromFit(.mod, .fit, exclude = .all, est = "nlme", verbose = FALSE)),
       "rxUi"
     )
   })
@@ -451,7 +453,7 @@ nmTest({
     expect_equal(.fit2$finalUi$iniDf$prior, .ui$iniDf$prior)
     ## a method without prior support refuses the model instead of ignoring it
     expect_error(
-      suppressMessages(nlmixr2(.ui, nlmixr2data::theo_sd, "saem", control = saemControl(print = 0))),
+      suppressMessages(nlmixr2(.ui, nlmixr2data::theo_sd, "nlme", control = nlmeControl(verbose = FALSE))),
       "prior"
     )
   })
