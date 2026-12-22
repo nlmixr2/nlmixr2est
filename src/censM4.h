@@ -141,29 +141,32 @@ static inline CensPart censM4LogLik(double cens, double dv, double lim, double f
     // an interval in the upper tail is the reflected one in the lower tail
     const double s = mid > 0.0 ? -1.0 : 1.0;
     const CensPart a = censPartAdd(censPartConst(0.0), z1, s), b = censPartAdd(censPartConst(0.0), z2, s);
-    const CensPart &hi = a.v > b.v ? a : b, &lo = a.v > b.v ? b : a;
+    const bool aHi = s * cens * (dv - lim) > 0.0;
+    const CensPart &hi = aHi ? a : b, &lo = aHi ? b : a;
     const CensPart gHi = censPartLogPhi(hi);
     const CensPart ratio = censPartLogRatio(lo, hi, gHi);
     if (logD != NULL) *logD = censPartAdd(gHi, ratio, 1.0);
     // reflected with the LIMIT the nearer bound, Phi(hi) is the conditioning tail and cancels
-    if (mid > 0.0 && b.v > a.v) return ratio;
+    if (mid > 0.0 && !aHi) return ratio;
     return censPartAdd(censPartAdd(gHi, ratio, 1.0), tail, -1.0);
   }
   if (logD != NULL) *logD = width == 0.0 ? censPartConst(R_PosInf) : d;
   return censPartAdd(d, tail, -1.0);
 }
 
-// Partials of rho = -logLik (censNormalPartials' M4 row; order < 3 fills out[0..4])
+// Partials of rho = -logLik (censNormalPartials' M4 row; order < 3 fills out[0..4]).  A NaN f or r stays NaN, so
+// that a caller sees the bad solve.
 static inline void censM4Partials(double cens, double dv, double lim, double f, double r, int order, double *out) {
-  const CensPart ll = censM4LogLik(cens, dv, lim, f, r > 0.0 ? r : DBL_EPSILON);
+  const CensPart ll = censM4LogLik(cens, dv, lim, f, r <= 0.0 ? DBL_EPSILON : r);
+  const bool bad = ISNAN(f) || ISNAN(r);
   const int n = order >= 3 ? 9 : 5;
-  for (int i = 0; i < n; ++i) out[i] = R_FINITE(ll.d[i]) ? -ll.d[i] : 0.0;
+  for (int i = 0; i < n; ++i) out[i] = bad ? R_NaN : (R_FINITE(ll.d[i]) ? -ll.d[i] : 0.0);
 }
 
 // rho_dv, the partial of the same rho in the observed bound
 static inline double censM4DvPartial(double cens, double dv, double lim, double f, double r) {
   CensPart logD;
-  if (!(r > 0.0)) r = DBL_EPSILON;
+  if (r <= 0.0) r = DBL_EPSILON;
   (void)censM4LogLik(cens, dv, lim, f, r, &logD);
   const double z1 = (dv - f) / sqrt(r), sgn = cens * (dv - lim) >= 0.0 ? 1.0 : -1.0;
   return -sgn * cens * exp(-0.5 * z1 * z1 - M_LN_SQRT_2PI - logD.v) / sqrt(r);
@@ -172,7 +175,7 @@ static inline double censM4DvPartial(double cens, double dv, double lim, double 
 // rho_L, rho_fL, rho_rL, rho_ffL, rho_frL, rho_rrL (censNormalLimPartials' M4 row)
 static inline void censM4LimPartials(double cens, double dv, double lim, double f, double r, double *out) {
   CensPart logD;
-  if (!(r > 0.0)) r = DBL_EPSILON;
+  if (r <= 0.0) r = DBL_EPSILON;
   (void)censM4LogLik(cens, dv, lim, f, r, &logD);
   const CensPart z2 = censPartZ(lim, f, r, cens);
   const CensPart tail = censPartLogPhi(censPartAdd(censPartConst(0.0), z2, -1.0));
@@ -196,25 +199,28 @@ static inline double censM4LogLikT(double cens, double dv, double lim, double f,
   const double x0 = 0.5 * (dv + lim);
   const double z1 = cens * (dv - f) / sd, z2 = cens * (lim - f) / sd, mid = cens * (x0 - f) / sd;
   const double width = fabs(dv - lim) / sd, tail = Rf_pt(z2, nu, 0, 1);
-  double logD, dLogD = 0.0;
-  bool cancels = false;
+  const double dTail = -exp(Rf_dt(z2, nu, 1) - tail) * dz(lim);
   if (width == 0.0) {
-    logD = log(DBL_MIN);
-  } else if (width < 1e-6 * fmax(1.0, fabs(mid))) {
-    logD = Rf_dt(mid, nu, 1) + log(width);
-    dLogD = -(nu + 1.0) * mid / (nu + mid * mid) * dz(x0) - dsd / sd;
-  } else {
-    // an interval in the upper tail is the reflected one in the lower tail
-    const double s = mid > 0.0 ? -1.0 : 1.0;
-    const double l1 = Rf_pt(s * z1, nu, 1, 1), l2 = Rf_pt(s * z2, nu, 1, 1);
-    logD = censLogOneMinusExp(-fabs(l1 - l2));
-    cancels = mid > 0.0 && l2 > l1;   // the larger cdf is the conditioning tail
-    const double lMax = fmax(l1, l2), sgn = z1 > z2 ? 1.0 : -1.0;
-    dLogD = sgn * (exp(Rf_dt(z1, nu, 1) - lMax - logD) * dz(dv) - exp(Rf_dt(z2, nu, 1) - lMax - logD) * dz(lim));
-    if (!cancels) logD += lMax;
+    if (dll != NULL) *dll = -dTail;
+    return log(DBL_MIN) - tail;
   }
-  if (dll != NULL) *dll = dLogD + exp(Rf_dt(z2, nu, 1) - tail) * dz(lim);
-  return cancels ? logD : logD - tail;
+  const double q = -(nu + 1.0) * mid / (nu + mid * mid);   // d log density
+  if (width < 1e-6 * fmax(1.0, fabs(mid)) && width * fabs(q) < 1e-6) {
+    if (dll != NULL) *dll = q * dz(x0) - dsd / sd - dTail;
+    return Rf_dt(mid, nu, 1) + log(width) - tail;
+  }
+  // an interval in the upper tail is the reflected one in the lower tail
+  const double s = mid > 0.0 ? -1.0 : 1.0;
+  const bool hi1 = s * cens * (dv - lim) > 0.0;
+  const double l1 = Rf_pt(s * z1, nu, 1, 1), l2 = Rf_pt(s * z2, nu, 1, 1);
+  const double lHi = hi1 ? l1 : l2, u = (hi1 ? l2 : l1) - lHi;
+  const bool cancels = mid > 0.0 && !hi1;   // cdf(hi) is the conditioning tail
+  if (dll != NULL) {
+    const double d1 = s * exp(Rf_dt(z1, nu, 1) - l1) * dz(dv), d2 = s * exp(Rf_dt(z2, nu, 1) - l2) * dz(lim);
+    const double dHi = hi1 ? d1 : d2, dRatio = -((hi1 ? d2 : d1) - dHi) / expm1(-u);
+    *dll = cancels ? dRatio : dRatio + dHi - dTail;
+  }
+  return cancels ? censLogOneMinusExp(u) : censLogOneMinusExp(u) + lHi - tail;
 }
 
 #endif

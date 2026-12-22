@@ -27,7 +27,8 @@ nmTest({
       # relative where the value has a size, absolute where the exact value is negligible
       err <- abs(got - want) / pmax(abs(want), 1)
       expect_lt(max(err), 1e-7)
-      expect_equal(got[1:3], want[1:3], tolerance = 1e-7)
+      # the log-likelihood and its first two orders keep their digits however small they are
+      expect_lt(max(abs(got[1:6] / want[1:6] - 1)), 1e-6)
     }
   })
 
@@ -44,6 +45,33 @@ nmTest({
       p <- do.call(censRowPartials_, as.list(ref[i, 1:6]))
       expect_equal(p$ll, ref[i, 7], tolerance = 1e-9)
       expect_lt(max(abs(p$dll - ref[i, 8:9])), 1e-7)
+    }
+    # wide intervals: 1 - F(z1) / F(z2) with a ratio of about 1e-20 and 1e-9
+    # fmt: skip
+    wide <- rbind(
+      c(1, 100000.0, 0, -10, 1, 5, -1.109746486e-20, 5.321346302e-21, -1.134156545e-21),
+      c(1, 500, 0, -10, 1, 5, -3.217897052e-9, 1.511627475e-9, -3.287352652e-10),
+      c(-1, -300, 2, 15, 0.3, 4, -2.935251046e-6, -8.605747836e-7, -1.148094926e-7),
+      c(1, 3, 0, 20, 1, 5, -12.5471948, -0.3243324045, 2.455422671)
+    )
+    for (i in seq_len(nrow(wide))) {
+      p <- do.call(censRowPartials_, as.list(wide[i, 1:6]))
+      expect_lt(max(abs(c(p$ll, p$dll) / wide[i, 7:9] - 1)), 1e-6)
+    }
+  })
+
+  test_that("a t with many degrees of freedom takes the normal M4 form", {
+    # width 0.009 is narrow against the t's scale, not against the density's slope there
+    a <- censRowPartials_(1, 0.009, 0, -100, 1, 1e12)
+    b <- censRowPartials_(1, 0.009, 0, -100, 1, 0)
+    expect_equal(a$ll, b$ll, tolerance = 1e-4)
+    expect_equal(a$dll, b$dll, tolerance = 1e-4)
+  })
+
+  test_that("a failed solve's NaN reaches the M4 partials", {
+    for (nu in c(0, 5)) {
+      expect_true(all(is.nan(censRowPartials_(1, 2, 0, NaN, 1, nu)$dll)))
+      expect_true(all(is.nan(censRowPartials_(1, 2, 0, 1, NaN, nu)$dll)))
     }
   })
 
@@ -116,8 +144,8 @@ nmTest({
     th <- f$theta
     g <- .ob(th)
     expect_gt(attr(g, "nAnalyticGradDirect"), 0L)
-    # the clamp added about 2 * 708 for subject 2's row
-    expect_lt(g$objective, 1e6)
+    # the floor moved this by about 1400
+    expect_lt(abs(g$objective), 500)
     fd <- vapply(
       names(th),
       function(nm) {
