@@ -2,6 +2,10 @@
 
 ## New features
 
+- A repeated `nlmixr2ObjGrad()` call (and other refits of the same model) reuses the gradient
+  models built on request instead of building them again, which about halves the time per call of
+  a Laplace fit with `adjointGrad = TRUE`.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
