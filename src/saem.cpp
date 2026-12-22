@@ -2620,6 +2620,19 @@ public:
     return resk;
   }
 
+  // Endpoint b's observations, sorted like ys, on the transformed scale the
+  // residuals are formed on.  hasFixedObsTransform is off for every endpoint
+  // once any of them estimates its lambda, so ysTrans cannot be assumed (#2410).
+  vec endpntYt(int b) const {
+    const span rows(y_offset(b), y_offset(b + 1) - 1);
+    if (hasFixedObsTransform) return ysTrans(rows);
+    vec yt = ys(rows);
+    for (uword i = 0; i < yt.n_elem; ++i) {
+      yt[i] = _powerD(yt[i], lambda(b), yj(b), low(b), hi(b));
+    }
+    return yt;
+  }
+
   // Data augmentation for the M-step residual SSR (see #916): return a copy of
   // this chain/endpoint's transformed observation vector with every censored
   // (M3/M4) row replaced by a draw from the truncated normal implied by this
@@ -2628,20 +2641,7 @@ public:
   // cens_cur/limit_cur are RAW (untransformed), same length/order as y_cur/
   // f_cur (chain-sliced, ix_sorting-applied, endpoint span).
   //
-  // y_cur is on whatever scale the caller's hasFixedObsTransform branch put
-  // it on (ysTrans, i.e. already transformed, when the TBS transform is
-  // fixed; the raw ys when it is estimated -- see arResk()'s own read of
-  // y_cur a few lines below every call site).  simCensDv() itself works
-  // entirely on the TRANSFORMED scale (that is what f/sd/the truncation
-  // bounds are in), so both the limDv fed to it and the value it returns are
-  // converted between that scale and y_cur's ambient one via _powerD()/
-  // _powerDi() -- a no-op when hasFixedObsTransform is true.  This keeps a
-  // censored row's simulated replacement on the SAME scale as its
-  // uncensored neighbors in the returned vector; it does not touch the
-  // separate, pre-existing mismatch between y_cur and f_cur that arResk()
-  // itself has for EVERY row (censored or not) when the transform is
-  // estimated, which traces to #914 (the saem lambda member never actually
-  // updates from its initial value) and is out of scope here.
+  // y_cur and the returned vector are on the TRANSFORMED scale (endpntYt()).
   vec augmentCensY(int b, const vec &f_cur, const vec &y_cur,
                     const vec &cens_cur, const vec &limit_cur,
                     int kiter, int k, int mixIdx) {
@@ -2662,12 +2662,8 @@ public:
       else if (sd < double_xmin) sd = double_xmin;
       else if (sd > xmax) sd = xmax;
       double limT = _powerD(limit_cur[i], lambda(b), yj(b), low(b), hi(b));
-      double limDvT = hasFixedObsTransform ? y_cur[i] :
-        _powerD(y_cur[i], lambda(b), yj(b), low(b), hi(b));
       nmSeqSeedSet(saemSeed, seedOff, i);
-      double simT = simCensDv(cens_cur[i], limDvT, limT, ft, sd);
-      y_aug[i] = hasFixedObsTransform ? simT :
-        _powerDi(simT, lambda(b), yj(b), low(b), hi(b));
+      y_aug[i] = simCensDv(cens_cur[i], y_cur[i], limT, ft, sd);
     }
     setRxThreadId(-1);
     return y_aug;
@@ -4613,12 +4609,7 @@ public:
               vec fk = fsave_hyp(mHyp).subvec(k * ntotal, (k + 1) * ntotal - 1);
               fk = fk(ix_sorting);
               vec f_cur = fk(span(y_offset(b), y_offset(b+1)-1));
-              vec y_cur;
-              if (hasFixedObsTransform) {
-                y_cur = ysTrans(span(y_offset(b), y_offset(b+1)-1));
-              } else {
-                y_cur = ys(span(y_offset(b), y_offset(b+1)-1));
-              }
+              vec y_cur = endpntYt(b);
               vec censK = cens_hyp(mHyp).subvec(k * ntotal, (k + 1) * ntotal - 1);
               censK = censK(ix_sorting);
               vec limitK = limit_hyp(mHyp).subvec(k * ntotal, (k + 1) * ntotal - 1);
@@ -4950,12 +4941,7 @@ public:
               vec fk = fsave_mix(jMix).subvec(k * ntotal, (k + 1) * ntotal - 1);
               fk = fk(ix_sorting);
               vec f_cur = fk(span(y_offset(b), y_offset(b+1)-1));
-              vec y_cur;
-              if (hasFixedObsTransform) {
-                y_cur = ysTrans(span(y_offset(b), y_offset(b+1)-1));
-              } else {
-                y_cur = ys(span(y_offset(b), y_offset(b+1)-1));
-              }
+              vec y_cur = endpntYt(b);
               vec censK = cens_mix(jMix).subvec(k * ntotal, (k + 1) * ntotal - 1);
               censK = censK(ix_sorting);
               vec limitK = limit_mix(jMix).subvec(k * ntotal, (k + 1) * ntotal - 1);
@@ -5139,11 +5125,7 @@ public:
           // downstream predictions)
           if (distribution != 4)
           for(int b=0; b<nendpnt; ++b) {
-            if (hasFixedObsTransform) {
-              y_cur = ysTrans(span(y_offset(b), y_offset(b+1)-1));
-            } else {
-              y_cur = ys(span(y_offset(b), y_offset(b+1)-1));
-            }
+            y_cur = endpntYt(b);
             f_cur = fk(span(y_offset(b), y_offset(b+1)-1));
             // #916: data augmentation -- replace censored (M3/M4) rows with a
             // simulated draw before building the residual SSR below.

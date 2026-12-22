@@ -208,6 +208,9 @@
 
 ## Bug fixes
 
+- `est = "saem"` with an estimated `boxCox()`/`yeoJohnson()` lambda on one endpoint compared the untransformed
+  observations with the transformed predictions when it updated the residual SD of every other transformed `add()`
+  or `prop()` endpoint, such as `lnorm()`, and any `ar()` correlation.  The SD could be far too large (#2410).
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
