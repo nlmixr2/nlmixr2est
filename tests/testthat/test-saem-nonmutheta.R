@@ -866,3 +866,36 @@ test_that("nonMuTheta='regress' estimates a covariate on a theta without an eta"
   expect_true(is.finite(.fit$parFixedDf["v.wt", "SE"]))
   expect_true(all(is.finite(.fit$IPRED)))
 })
+
+test_that("a non-mu covariate effect in f(depot) converges near the truth (#1229, #1688)", {
+  skip_on_cran()
+  .d <- nlmixr2data::theo_sd
+  .d$COV <- .d$ID %% 2
+  .obs <- .d$EVID == 0 & .d$COV == 1
+  .d$DV[.obs] <- .d$DV[.obs] * 1.5
+  .mod <- function() {
+    ini({
+      tka <- 0.45; tcl <- 1; tv <- 3.45; e_cov_f <- 0.1
+      eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+      f(depot) <- exp(e_cov_f * COV)
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - cl / v * central
+      cp <- central / v
+      cp ~ add(add.sd)
+    })
+  }
+  .f <- suppressWarnings(nlmixr2(
+    .mod,
+    .d,
+    est = "saem",
+    control = saemControl(print = 0, calcTables = FALSE, covMethod = "", seed = 99)
+  ))
+  # truth log(1.5), FOCEi 0.406; seeds give 0.34-0.39 where nonMuThetaStart =
+  # "half" ends near 0.03 (0.025 at the burn-in's iteration 150)
+  expect_gt(fixef(.f)[["e_cov_f"]], 0.3)
+  expect_gt(.f$parHistData$e_cov_f[150], 0.1)
+})
