@@ -63,7 +63,7 @@ extern "C" void nelder_fn_abs(fn_ptr func, int n, double *start, double *step,
 double *_saemYptr;
 double *_saemFptr;
 int _saemLen;
-// per-row weights of the residual objectives (msaem mixtures), else nullptr
+// per-row weights of the residual objectives (mixtures), else nullptr
 double *_saemWptr = nullptr;
 static inline double saemObsW(int i) { return _saemWptr == nullptr ? 1.0 : _saemWptr[i]; }
 int _saemYj;
@@ -4456,7 +4456,7 @@ public:
       mat D2 = zeros<mat>(nb_param, nb_param);
       mat d2logk = zeros<mat>(nb_param, nb_param);
       mat resy(nendpnt, nmc);  // resy(b, k): endpoint b's residual SSR for chain k
-      vec fsM, wsM; // predictions and (msaem) row weights
+      vec fsM, wsM; // predictions and (mixture) row weights
 
       if (nMix > 1 && mixSampleMethod == 1) {
         // MSAEM (Lavielle & Mbogning 2014): S-step uses a single MCMC trajectory per
@@ -4665,19 +4665,7 @@ public:
           }
           D2 = D2 + d2logk;
         }
-        // the optimized residual models see every component's prediction,
-        // weighted by the subject's responsibility
-        for (int k = 0; k < nmc; k++) {
-          for (int mHyp = 0; mHyp < nMix; mHyp++) {
-            vec fk = fsave_hyp(mHyp).subvec(k * ntotal, (k + 1) * ntotal - 1);
-            fsM = join_cols(fsM, vec(fk(ix_sorting)));
-            vec wk(ntotal);
-            for (int i = 0; i < ntotal; i++) {
-              wk(i) = mixWeights(obs_subject(ix_sorting(i)), mHyp);
-            }
-            wsM = join_cols(wsM, wk);
-          }
-        }
+        fillMixResidRows(fsave_hyp, fsM, wsM);
       } else if (nMix > 1) {
         field<mat> DYF_mix(nMix);
         field<vec> U_y_mix(nMix);
@@ -5013,19 +5001,7 @@ public:
           }
           D2 = D2 + d2logk;
         }
-        for (int k = 0; k < nmc; k++) {
-          vec fk_w(ntotal, fill::zeros);
-          for (int jMix = 0; jMix < nMix; jMix++) {
-            vec fk_j = fsave_mix(jMix).subvec(k * ntotal, (k + 1) * ntotal - 1);
-            fk_j = fk_j(ix_sorting);
-            for (int i = 0; i < ntotal; i++) {
-              int idx_orig = ix_sorting(i);
-              int i_subj = obs_subject(idx_orig);
-              fk_w[i] += mixWeights(i_subj, jMix) * fk_j[i];
-            }
-          }
-          fsM = join_cols(fsM, fk_w);
-        }
+        fillMixResidRows(fsave_mix, fsM, wsM);
       } else {
         vec f = fsave;
         fsave = f;
@@ -6965,6 +6941,24 @@ private:
     cut(mcmcAccTrace); cut(mcmcStuckTrace); cut(phiSdTrace); cut(phiAcfTrace);
     cut(mcmcAccColTrace);
     niter = (int)nStop;
+  }
+
+  // Fill the optimized residual models' rows for a mixture: one ntotal block per
+  // chain and component (endpoint sorted), weighted by the subject's membership.
+  void fillMixResidRows(const field<vec> &fComp, vec &fsM, vec &wsM) const {
+    const uword nObs = (uword)ntotal;
+    const uvec subj = obs_subject(ix_sorting);
+    fsM.set_size(nObs * (uword)(nmc * nMix));
+    wsM.set_size(fsM.n_elem);
+    uword at = 0;
+    for (int k = 0; k < nmc; k++) {
+      for (int j = 0; j < nMix; j++, at += nObs) {
+        const vec fk = fComp(j).subvec(k * nObs, (k + 1) * nObs - 1);
+        const vec wj = mixWeights.col(j);
+        fsM.subvec(at, at + nObs - 1) = fk(ix_sorting);
+        wsM.subvec(at, at + nObs - 1) = wj(subj);
+      }
+    }
   }
 
   // Build fsb (predictions in every ntotal block of fsM) and ysb (observations
