@@ -1013,16 +1013,17 @@
   .auto <- .opt == "trust" &&
     .cur == "auto" &&
     .foceiOuterAutoExact() &&
-    (if (is.null(auto)) {
-      .p <- .foceiHessianSweepPlan(ui)
-      .p$ask && is.null(.p$why)
-    } else {
-      auto
-    })
+    (if (is.null(auto)) .foceiHessianSweepServes(ui) else auto)
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     (.opt == "custom" ||
       (.opt == "nlminb" && .cur == "analytic") ||
       (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || .auto)))
+}
+
+# Is the fit trust with outerTrustHessian = "auto" (BFGS whenever the sweep does not serve it)?
+.foceiOuterAutoTrust <- function(ui) {
+  .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
+  identical(rxode2::rxGetControl(ui, "outerOptTxt", ""), "trust") && (is.null(.cur) || identical(.cur, "auto"))
 }
 
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
@@ -1081,9 +1082,9 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
   # ("auto" keeps the minimal model without the sweep: the optimizer falls back to the BFGS update)
-  .autoTrust <- identical(rxode2::rxGetControl(.ui, "outerOptTxt", ""), "trust") &&
-    identical(rxode2::rxGetControl(.ui, "outerTrustHessian", "auto"), "auto")
-  if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs) && !.autoTrust) {
+  .kept <- "keeping the exact Hessian from finite-differenced third-order sensitivities"
+  # (a decline the plan already named keeps its reason)
+  if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs) && (is.null(.plan$why) || !.foceiOuterAutoTrust(.ui))) {
     .plan$why <- if (!is.null(.am$hsWhy)) {
       .am$hsWhy
     } else {
@@ -1093,10 +1094,14 @@ rxUiGet.foceiOuter <- function(x, ...) {
         "or the model's tangent states are not closed)"
       )
     }
-    .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
+    if (.foceiOuterAutoTrust(.ui)) {
+      .kept <- "keeping the BFGS update"
+    } else {
+      .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
+    }
   }
   if (.plan$ask && !is.null(.plan$why)) {
-    .foceiHessianSweepSay(.ui, .plan$why)
+    .foceiHessianSweepSay(.ui, .plan$why, .kept)
   }
   if (!is.null(.am) && !is.null(.why)) {
     .am$adjWhy <- .why

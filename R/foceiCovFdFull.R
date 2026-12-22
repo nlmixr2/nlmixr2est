@@ -361,6 +361,10 @@
   }
   if (isTRUE(.ret$covRSweep)) {
     .src <- "sweep"
+    # an explicit covMethod = "analytic" is replaced on a fit the sweep serves (covSweepTakesR)
+    if (identical(.control$covType, "analytic") && isTRUE(.control$covMethodExplicit)) {
+      message("covMethod = \"analytic\": R is from the exact sweep Hessian instead (\"r,s\" shape)")
+    }
   } else if (!(is.numeric(.control$covMethod) && identical(as.integer(.control$covMethod), 0L))) {
     .why <- get0("covSweepWhy", envir = .ret, inherits = FALSE)
     if (is.null(.why)) {
@@ -369,14 +373,15 @@
     if (is.null(.why)) {
       .why <- "the fit is outside its scope"
     }
-    if (.foceiSweepExplicit()) {
-      .foceiDecline(
-        .ret,
-        "covSweep",
-        .why,
-        paste0("covariance R from the sweep: not used, ", .why, "; using the ", .src, " covariance")
-      )
-    }
+    .foceiDecline(
+      .ret,
+      "covSweep",
+      .why,
+      paste0("covariance R from the sweep: not used, ", .why, "; using the ", .src, " covariance"),
+      # (the sweep is the default: said only when it, or a covMethod = "analytic" it would replace, was asked for)
+      say = .foceiSweepExplicit() ||
+        (identical(.control$covType, "analytic") && isTRUE(.control$covMethodExplicit))
+    )
   }
   assign("covRSource", .src, envir = .ret)
   invisible(.src)

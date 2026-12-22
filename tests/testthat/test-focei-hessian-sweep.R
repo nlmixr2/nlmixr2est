@@ -1104,4 +1104,133 @@ nmTest({
       expect_lt(max(abs(.sweep - .main)) / max(abs(.main)), 1e-7)
     }
   })
+
+  test_that("by default a trust fit the sweep declines keeps BFGS: no exact Hessian, even on the full grid", {
+    skip_if_not(.foceiSweepEngine())
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .fit <- function(..., model = one, sweep = NULL) {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
+        suppressMessages(suppressWarnings(nlmixr2(
+          model,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 3L,
+            fast = TRUE,
+            outerOpt = "trust",
+            maxOuterIterations = 3L,
+            ...
+          )
+        )))
+      })
+    }
+    .dop <- rxode2::rxControl(method = "dop853")
+    # the minimal grid, and the full grid a conditional inner Hessian builds
+    for (.f in list(.fit(rxControl = .dop), .fit(innerHessian = "conditional", rxControl = .dop))) {
+      expect_identical(.f$env$optReturn$hessianEvaluations, 0L)
+    }
+    # declines the plan's data facts do not see: an ll() endpoint, and a companion that does not build
+    .ll <- rxode2::model(one, cp ~ add(add.sd) + dnorm())
+    .time <- rxode2::model(one, cl <- exp(tcl + eta.cl) * (1 + 0.01 * t))
+    for (.m in list(.ll, .time)) {
+      .f <- .fit(model = .m)
+      expect_identical(.f$env$optReturn$hessianEvaluations, 0L)
+      expect_equal(.f$objf, .fit(model = .m, sweep = FALSE)$objf)
+    }
+    # a fit the sweep serves reads its exact Hessian
+    .served <- .fit()
+    expect_gt(.served$env$optReturn$hessianEvaluations, 0L)
+    expect_false(isTRUE(.served$env$optReturn$hessianFallback))
+  })
+
+  test_that("the model key separates trust 'auto' from 'analytic' when the sweep is asked for", {
+    .ui <- function(h) {
+      .u <- rxode2::rxUiDecompress(rxode2::rxode2(function() {
+        ini({
+          tcl <- 1
+          eta.cl ~ 0.3
+          add.sd <- 0.7
+        })
+        model({
+          cl <- exp(tcl + eta.cl)
+          cl ~ add(add.sd)
+        })
+      }))
+      rxode2::rxAssignControlValue(.u, "outerOptTxt", "trust")
+      rxode2::rxAssignControlValue(.u, "outerTrustHessian", h)
+      .u
+    }
+    expect_true(.foceiOuterAutoTrust(.ui("auto")))
+    expect_true(.foceiOuterAutoTrust(.ui(NULL)))
+    expect_false(.foceiOuterAutoTrust(.ui("analytic")))
+  })
+
+  test_that("the sweep's plan declines what the Hessian entry refuses: priors and an estimated lambda", {
+    .ui <- function(model) rxode2::rxUiDecompress(rxode2::rxode2(model))
+    .m <- function() {
+      ini({
+        tcl <- 1
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+        lambda <- c(-2, 1, 2)
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        cl ~ add(add.sd) + boxCox(lambda)
+      })
+    }
+    expect_match(.foceiHessianSweepWhy(.ui(.m)), "boxCox / yeoJohnson lambda is not covered")
+    .fixed <- rxode2::ini(.ui(.m), lambda <- fix(1))
+    expect_false(grepl("lambda", paste0("", .foceiHessianSweepWhy(.fixed))))
+    .prior <- .ui(.m)
+    rxode2::rxAssignControlValue(.prior, "priorSpec", list(1))
+    expect_match(.foceiHessianSweepWhy(.prior), "priors is not covered")
+  })
+
+  test_that("an explicit covMethod = \"analytic\" says that the sweep's R replaces it, with the option unset", {
+    skip_if_not(.foceiSweepEngine())
+    .fit <- function(...) {
+      .m <- character(0)
+      withr::with_options(list(nlmixr2est.outerHessianSweep = NULL), {
+        .f <- withCallingHandlers(
+          suppressWarnings(nlmixr2(
+            .sweepModel,
+            nlmixr2data::theo_sd,
+            "focei",
+            foceiControl(print = 0L, calcTables = FALSE, fast = TRUE, ...)
+          )),
+          message = function(m) {
+            .m <<- c(.m, conditionMessage(m))
+            invokeRestart("muffleMessage")
+          }
+        )
+      })
+      list(fit = .f, msg = .m)
+    }
+    .a <- .fit(covMethod = "analytic")
+    skip_if_not(isTRUE(.a$fit$env$covRSweep), "the sweep did not serve this covariance")
+    expect_equal(sum(grepl("R is from the exact sweep Hessian", .a$msg, fixed = TRUE)), 1L)
+    expect_false(any(grepl("R is from the exact sweep Hessian", .fit()$msg, fixed = TRUE)))
+  })
 })
