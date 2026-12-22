@@ -4007,6 +4007,8 @@ public:
   // Components with the same initial predictions are a stationary point of EM
   // that only sampling noise leaves, and not reliably.  Spread their thetas on a
   // shared eta one eta SD apart.
+  // (The predictions are at the initial draws, so another mixed parameter with
+  // its own column per component makes them differ and is not spread.)
   void mixSpreadEqualStart() {
     const rowvec start = mprior_phi0.row(0);
     for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {

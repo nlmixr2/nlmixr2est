@@ -276,8 +276,9 @@
   a few noisy draws, which flattened them; the likelihood behind them is now
   averaged over iterations.  A fit that samples a theta without an eta (other
   than the component thetas), as normal endpoints do, is not averaged and can
-  still merge.  Components on a shared eta that start at the same value are now
-  spread apart (#2361).
+  still merge.  Components that share an eta and start out identical are now
+  spread apart, unless another mixed parameter has its own eta or theta column
+  per component (#2361).
 - `fast = TRUE` FOCE (`interaction = FALSE`, `foce = "nonmem"`) with a variance that does not
   depend on the prediction (e.g. additive error on a fixed `boxCox()` scale) now applies the
   objective-Lagrangian mode correction (forward and `adjointGrad = TRUE` routes), so its objective
