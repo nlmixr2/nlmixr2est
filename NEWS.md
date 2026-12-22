@@ -114,6 +114,11 @@
 - FOCEi reads each record's model outputs from rxode2's store of the solve instead of evaluating the model a
   second time, so a `linCmt()` objective evaluation is faster.  Results are unchanged.  Needs an rxode2 whose
   `rxLhsStoreSet()` keeps peer-model rows and transform values.
+- The exact-gradient covariance (`foceiControl(covGrad = TRUE)`, the default of `fast = TRUE`) now
+  takes AGQ and exact Laplace (`ll()`) gradients at individual modes predicted to first order, as it did
+  for FOCEI and FOCE, instead of re-solving the inner problem at each perturbed parameter (#1799).  At the
+  default tolerances the standard errors are closer to the exact ones, so they can move slightly;
+  `fit$env$covRGradModes` says how the modes were found (`"predicted"` or `"re-converged"`).
 
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `dropZeroSens`, `etaPolish`) now says why once per fit, and the

@@ -883,7 +883,8 @@
     "parFixedDf",
     "parFixed",
     "se",
-    "covRGrad"
+    "covRGrad",
+    "covRGradModes"
   )) {
     if (exists(.n, envir = .env2, inherits = FALSE)) .extras[[.n]] <- get(.n, envir = .env2)
   }
