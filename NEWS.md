@@ -161,6 +161,10 @@
 
 ## Bug fixes
 
+- `fast = TRUE` FOCE (`interaction = FALSE`, `foce = "nonmem"`) with a variance that does not
+  depend on the prediction (e.g. additive error on a fixed `boxCox()` scale) now applies the
+  objective-Lagrangian mode correction (forward and `adjointGrad = TRUE` routes), so its objective
+  matches its analytic gradient (#2060).
 - `saemControl(phi1Hessian = TRUE)` now uses the analytic eta-Hessian model in
   a `dnorm()`/`dt()`/`dcauchy()` fit and with a bounded theta (such as a
   residual `add.sd`), where it fell back to a finite-difference Hessian.  It is
