@@ -266,6 +266,8 @@
   `rx_diffv<i>_` snapshot is defined, and its sensitivity carries the `diff()`
   term.  The nlm-family prediction model and saem's `tte()` fit and table
   models now define it before an ODE that reads it (#2284).
+- `foceiControl(stateTrim =)` had no effect.  It is now deprecated and passed to
+  `rxControl(stateTrim =)`, which bounds the ODE states (#1835).
 - `fast = TRUE` Laplace (`nAGQ = 1`) with a clamp (`llikLow`/`llikHi`) that binds
   used the gradient of the unclamped objective, and `covMethod = "analytic"` its
   covariance; both now use finite differences (#1835).
