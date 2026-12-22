@@ -700,9 +700,10 @@
   reversed `d x / d eta` with the forward tangents the same solve carries
   (needs rxode2's check slots; `options(nlmixr2est.adjointCheck = FALSE)`
   switches it off).  A subject that fails the check is solved again with the
-  same solver at 10, 100, ... up to 100000 times tighter tolerance; only one that
-  still fails takes the per-subject finite difference.  The counts are said
-  once per fit (`fit$env$nAdjCheck`).  Without the check slots such a subject
+  same solver at 10, 100, ... up to 100000 times tighter tolerance; one that
+  still fails takes the forward analytic gradient, and the per-subject finite
+  difference only if that refuses it too.  The counts are said once per fit
+  (`fit$env$nAdjCheck`).  Without the check slots such a subject
   is declined as before.
 
 - `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of explicit `ll()`
@@ -710,9 +711,9 @@
   the FOCEi one plus one contracted second-order state per state (`sum W d2x/deta2`, with `W = -H^-1/2` from the inner
   Hessian the objective evaluation at the same parameters computed), and one solve and one backward sweep give the
   log-determinant derivative and the gradient of every structural parameter (residual and distribution parameters
-  included).  The eta predictor of the warm start is the true `d eta-hat / d theta`.  The per-subject reversal check,
-  its tolerance ladder and the per-subject finite difference of a subject that still fails are those of the FOCEI
-  route (one implementation).  An observation at a zero prediction under a proportional error is a constant of the
+  included).  The eta predictor of the warm start is the true `d eta-hat / d theta`.  The per-subject reversal check
+  and its tolerance ladder are those of the FOCEI route (one implementation); a subject that still fails sends the fit
+  to the forward gradient.  An observation at a zero prediction under a proportional error is a constant of the
   objective and is left out of the gradient.  Censored observations (CENS / LIMIT) of a Gaussian endpoint are covered (the
   censored normal density is seeded with its partials up to the third order).  An eta in a modeled bioavailability,
   lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy` or transformed

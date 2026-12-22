@@ -147,20 +147,24 @@ nmTest({
       skip_if_not(all(.rxode2Optional()[c("adjCheckSet", "adjCheckStat")]), "this rxode2 has no reversal check slots")
       on.exit(Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE"), add = TRUE)
       .m <- .lamCases[[.n]]()
-      # FOCEI only: under FOCE a refused subject is skipped by the eta Newton step and takes the finite difference
-      Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE")
-      .r0 <- .fitMsg(.m, .ctl(FALSE, TRUE))
-      # two subjects refused (0-based ids): they take the forward gradient, the others stay on the adjoint
-      Sys.setenv(NLMIXR2EST_ADJ_CHECK_FORCE = "1:99,4:99")
-      .r1 <- .fitMsg(.m, .ctl(TRUE, TRUE))
-      .g1 <- .foceiGradDirect(.r1$fit)
-      Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE")
-      expect_equal(.r1$fit$env$nAdjFwdInd, 2L)
-      expect_equal(.r1$fit$env$nOuterFdInd, 0L)
-      expect_gt(.r1$fit$env$nAdjSeeded, 0L)
-      expect_equal(.g1, .foceiGradDirect(.r0$fit), tolerance = 1e-6)
-      # the refused subjects' Jacobian term is in the lambda's gradient
-      expect_equal(.g1[["lam"]], .fdTheta(.r0$fit, "lam"), tolerance = 1e-4)
+      # under FOCE the eta Newton step meets the refusal first
+      for (.int in c(TRUE, FALSE)) {
+        Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE")
+        .r0 <- .fitMsg(.m, .ctl(FALSE, .int))
+        # two subjects refused (0-based ids): they take the forward gradient, the others stay on the adjoint
+        Sys.setenv(NLMIXR2EST_ADJ_CHECK_FORCE = "1:99,4:99")
+        .r1 <- .fitMsg(.m, .ctl(TRUE, .int))
+        .g1 <- .foceiGradDirect(.r1$fit)
+        Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE")
+        expect_equal(.r1$fit$env$nAdjFwdInd, 2L)
+        expect_equal(.r1$fit$env$nOuterFdInd, 0L)
+        expect_gt(.r1$fit$env$nAdjSeeded, 0L)
+        expect_equal(.g1, .foceiGradDirect(.r0$fit), tolerance = 1e-6)
+        # the refused subjects' Jacobian term is in the lambda's gradient
+        expect_equal(.g1[["lam"]], .fdTheta(.r0$fit, "lam"), tolerance = 1e-4)
+        .chk <- .r1$msg[grepl("reversal check ran on", .r1$msg)]
+        expect_match(.chk, "by the forward analytic gradient, 0 by the per-subject finite difference")
+      }
     })
   }
 

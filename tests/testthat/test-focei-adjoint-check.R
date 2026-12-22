@@ -184,6 +184,8 @@ nmTest({
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
     expect_false(any(grepl("the fit starts again", .r$msg)))
     expect_equal(length(.chkMsg(.r)), 1L)
+    # the message names what served the failed ones
+    expect_match(.chkMsg(.r), paste0(.n[["failed"]], " by the forward analytic gradient, 0 by the per-subject"))
     # without the forced subjects failing the counts are the plain ones
     .setForce("4:0")
     .r2 <- .fitMsg(.ctl(TRUE, iter = 2L))
@@ -225,6 +227,8 @@ nmTest({
     .r2 <- .fitMsg(.ctl(TRUE, tol = 1e-10, iter = 2L))
     expect_equal(.r2$fit$env$nAdjFwdInd, 0L)
     expect_gt(.r2$fit$env$nOuterFdInd, 0L)
+    expect_match(.chkMsg(.r2), paste0(.r2$fit$env$nAdjCheck[["failed"]], " by the per-subject finite difference"))
+    expect_false(grepl("forward analytic gradient", .chkMsg(.r2)))
   })
 
   test_that("a subject that needed a tighter tolerance starts there at the next gradient (#1830)", {

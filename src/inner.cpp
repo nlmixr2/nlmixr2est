@@ -786,6 +786,9 @@ struct focei_options {
   int nAdjChkSolve = 0, nAdjChkResolve = 0;
   std::vector<double> adjTolTight[2];
   std::vector<int> adjChkFailedIds;   // the subjects counted in nAdjChkFailed (0-based), named in the one message
+  size_t adjChkEvalStart = 0;         // where this adjoint gradient evaluation's entries of adjChkFailedIds start
+  int nAdjChkFwd = 0;                 // of nAdjChkFailed, those the forward analytic gradient then served
+  std::vector<int> adjNewtonRefused;  // subjects FOCE's Newton skipped because rxode2 refused their adjoint solve
   int warnedAdjCheck = 0;      // the per-fit message was given
   // Subjects whose augmented solve produced a non-finite read and was RESCUED by the
   // per-individual tolerance relaxation instead of being written off to the finite
@@ -10172,6 +10175,14 @@ static std::string adjChkFailedNames() {
   return r + ")";
 }
 
+// what served the subject gradients that still failed rxode2's reversal check
+static std::string adjChkFailedText() {
+  const int fwd = op_focei.nAdjChkFwd, fd = op_focei.nAdjChkFailed - fwd;
+  const std::string byFd = std::to_string(fd) + " by the per-subject finite difference";
+  if (fwd == 0) return byFd;
+  return std::to_string(fwd) + " by the forward analytic gradient, " + byFd;
+}
+
 // #1051 refusal: record the site, and say why once per fit.
 static inline bool contribDeclineAnalyticGrad(void) {
   if (!op_focei.warnedContribFallback &&
@@ -14333,6 +14344,7 @@ Environment foceiOuter(Environment e){
   op_focei.nAdjChkSticky=0; op_focei.adjTolTight[0].clear(); op_focei.adjTolTight[1].clear();
   op_focei.nAdjChkSolve=0; op_focei.nAdjChkResolve=0;
   op_focei.adjChkFailedIds.clear(); op_focei.outerFdFitTol=0;
+  op_focei.adjChkEvalStart=0; op_focei.nAdjChkFwd=0; op_focei.adjNewtonRefused.clear();
   op_focei.nOuterSolveRelaxed=0;
   solveCountsReset();
   op_focei.outerFdIds.clear();
@@ -17021,7 +17033,7 @@ static void foceiFinalizeAdjCounts(Environment e) {
       "adjointGrad: rxode2's reversal check ran on " + std::to_string(op_focei.nAdjChkNeed) +
       " subject gradients: " + std::to_string(op_focei.nAdjChkVerified) + " verified, " +
       std::to_string(op_focei.nAdjChkRetight) + " re-solved at a tighter tolerance (and then verified), " +
-      std::to_string(op_focei.nAdjChkFailed) + " by the per-subject finite difference" + adjChkFailedNames()));
+      adjChkFailedText() + adjChkFailedNames()));
   }
   adjChkWarnCost();
 }
@@ -22604,6 +22616,12 @@ static void foceEbeKeepSolve(std::vector<VaeOuterE> *esKeep, const arma::mat &so
   if (arma::all(arma::vectorise(solvedEta == etaOut))) *esKeep = std::move(Es);
 }
 
+// a subject without a solve at this iteration; on the adjoint route that is a refusal (adjRefusedFlag counts it)
+static void foceNewtonNoSolve(const FoceiGradPooledSetup &G, int i) {
+  op_focei.nNewtonSolve++;
+  if (G.adjOn) op_focei.adjNewtonRefused.push_back(i);
+}
+
 static bool foceEbeNewton(const FoceiGradPooledSetup &G,
                           const std::vector<double> &thVals, const arma::mat &ebes,
                           const arma::mat &Oi, const std::vector<VaeOuterE> *E0all,
@@ -22698,7 +22716,7 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
     for (int i = 0; i < nsub; ++i) {
       if (!active[(size_t)i]) continue;
       const VaeOuterE &E = Es[(size_t)i];
-      if (!E.ok) { op_focei.nNewtonSolve++; skipSub(i); continue; }
+      if (!E.ok) { foceNewtonNoSolve(G, i); skipSub(i); continue; }
       const int nobs = E.nobs;
       if (nobs <= 0) { op_focei.nNewtonSolve++; skipSub(i); continue; }
       const arma::vec &R0v = fp ? E.R : (*E0all)[(size_t)i].R;
@@ -23820,8 +23838,8 @@ static void adjChkFirstFill(const FoceiGradPooledSetup &G, const std::vector<dou
 }
 // a subject that failed rxode2's reversal check is solved again at a tighter tolerance (the same solver: fewer
 // unresolved steps, so a reversal that verifies), one adjChkFactor rung at a time down to adjChkMinFactor(); what
-// still fails takes the per-subject finite difference (FOCEI) or the whole-fit restart (Laplace / AGQ) and keeps no
-// tightening.  The tightening that verified is kept for the subject's next pass of this kind.
+// still fails takes the forward analytic gradient, or the per-subject finite difference when that refuses it too
+// (FOCEI, FOCE), or the whole-fit restart (Laplace / AGQ), and keeps no tightening.  The tightening that verified is kept for the subject's next pass of this kind.
 static void adjChkLadder(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                          int cores, rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es,
                          std::vector<AdjSub> &S, std::vector<char> &pre, std::vector<int> &ok, double fMin,
@@ -25313,6 +25331,20 @@ static int adjRefusedNoFwd(const FoceiGradPooledSetup &G, int n, int nsub) {
   if (!G.adjFwdAsked) return 34;
   return adjRefusedTooMany(G, n, nsub) ? 33 : 0;
 }
+// the subjects rxode2 refused: without a solve, or skipped by FOCE's Newton for want of one.  (A subject that Newton
+// skipped for another reason takes the per-subject finite difference on either route: not rxode2's refusal.)
+static int adjRefusedCount(int nsub, const std::vector<char> &foceSkip, const std::vector<VaeOuterE> &Es) {
+  std::vector<char> ref((size_t)nsub, 0);
+  for (int i = 0; i < nsub; ++i) ref[(size_t)i] = !foceSkip[(size_t)i] && !Es[(size_t)i].ok;
+  for (int id : op_focei.adjNewtonRefused) if (id >= 0 && id < nsub) ref[(size_t)id] = 1;
+  return (int)std::count(ref.begin(), ref.end(), 1);
+}
+// a new adjoint gradient evaluation: its own failed checks and Newton refusals
+static void adjEvalStart(const FoceiGradPooledSetup &G) {
+  if (!G.adjOn) return;
+  op_focei.adjChkEvalStart = op_focei.adjChkFailedIds.size();
+  op_focei.adjNewtonRefused.clear();
+}
 // a subject the engine refused (in any of the solves) has no adjoint pieces: it is flagged and takes the
 // per-subject finite difference of a failed subject below, the other subjects keep the adjoint gradient.  The site
 // to decline at (0: none)
@@ -25321,9 +25353,7 @@ static int adjRefusedFlag(const FoceiGradPooledSetup &G, bool needE0, int nsub, 
                           std::vector<VaeOuterE> &Es) {
   int site = 0;
   for (int i = 0; i < nsub; ++i) if (needE0 && G.adjNp > neta && !Epop[(size_t)i].ok) Es[(size_t)i].ok = false;
-  int n = 0;
-  // (a subject FOCE's Newton skipped takes the per-subject finite difference on either route: not rxode2's refusal)
-  for (int i = 0; i < nsub; ++i) if (!foceSkip[(size_t)i] && !Es[(size_t)i].ok) n++;
+  const int n = adjRefusedCount(nsub, foceSkip, Es);
   // the forward analytic gradient serves them (gradDirectAdjFwd); without that model the fit goes forward (as at any
   // other decline) when most subjects are refused, or any subject of a modeled rate or duration at a steady state
   // (the finite difference of its subject is not exact either)
@@ -25425,6 +25455,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // `only`: the subjects of this call (an adjointGrad fit's forward gradient of the subjects rxode2 refused); the
   // others are neither solved nor assembled
   _gradIndKer.reset();
+  adjEvalStart(G);
   if (!G.ok) return declineHere(1);
   // Shape gate.  .foceiGradPooledSetup reports interaction = 0 for an ll() fit as well as
   // for FOCE, so isLL is tested FIRST -- an ll() endpoint has no variance model and its
@@ -25821,6 +25852,8 @@ static void gradDirectAdjFwdMerge(const std::vector<int> &refused, int nsub, con
     etaP.slice((arma::uword)id) = etaP2.slice((arma::uword)id);
     if (sameShape) gInd.col((arma::uword)id) = _gradIndKer.col((arma::uword)id);
     op_focei.nAdjFwdInd++;
+    op_focei.nAdjChkFwd += (int)std::count(op_focei.adjChkFailedIds.begin() + op_focei.adjChkEvalStart,
+                                           op_focei.adjChkFailedIds.end(), id);
   }
   _gradIndKer = gInd;
 }
