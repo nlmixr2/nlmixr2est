@@ -75,6 +75,96 @@ nmTest({
     expect_equal(.sdF, 0.4, tolerance = 0.05)
   })
 
+  test_that("saem mix() counts each ar() row once, not once per component (#2340)", {
+    skip_on_cran()
+
+    .sim <- function() {
+      ini({
+        tka <- log(1.2)
+        tcl <- log(0.2)
+        tv <- log(5)
+        eta.cl ~ 0.04
+        add.sd <- 0.4
+        ar1.cor <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        cp <- central / v
+        cp ~ add(add.sd) + ar(ar1.cor)
+      })
+    }
+    .ev <- rxode2::et(rxode2::et(amt = 100), seq(0.5, 24, by = 1))
+    # two well separated clearance subpopulations of 30 subjects
+    .group <- function(cl, seed, id0) {
+      .s <- rxode2::rxWithSeed(
+        seed,
+        rxode2::rxSolve(.sim, .ev, params = c(tcl = log(cl)), nSub = 30, returnType = "data.frame", addDosing = TRUE)
+      )
+      .id <- .s[[if ("sim.id" %in% names(.s)) "sim.id" else "id"]]
+      .d <- data.frame(
+        ID = .id + id0,
+        TIME = .s$time,
+        EVID = ifelse(is.na(.s$evid), 0, .s$evid),
+        AMT = ifelse(is.na(.s$amt), 0, .s$amt),
+        DV = ifelse(is.na(.s$evid) | .s$evid == 0, .s$sim, NA)
+      )
+      .d$EVID[.d$AMT > 0] <- 1
+      .d
+    }
+    .dat <- rbind(.group(0.2, 2026, 0), .group(1, 2027, 30))
+
+    .mF <- function() {
+      ini({
+        tka <- log(1)
+        tcl1 <- log(0.25)
+        tcl2 <- log(0.8)
+        tv <- log(6)
+        p1 <- 0.5
+        eta.cl1 ~ 0.1
+        eta.cl2 ~ 0.1
+        add.sd <- 0.6
+        ar1.cor <- 0.3
+      })
+      model({
+        ka <- exp(tka)
+        cl <- mix(exp(tcl1 + eta.cl1), p1, exp(tcl2 + eta.cl2))
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        cp <- central / v
+        cp ~ add(add.sd) + ar(ar1.cor)
+      })
+    }
+
+    # hard labels (the default) and msaem's soft responsibilities
+    for (.a in list(c("regress", "parallel"), c("annealed", "msaem"))) {
+      .f <- .nlmixr(
+        .mF,
+        .dat,
+        est = "saem",
+        control = saemControl(
+          nBurn = 150,
+          nEm = 150,
+          print = 0,
+          seed = 42,
+          covMethod = "",
+          mixProbMethod = .a[1],
+          mixSampleMethod = .a[2]
+        )
+      )
+      .cor <- .f$parFixedDf["ar1.cor", "Estimate"]
+      # counting every component's rows gave 0.43 and add.sd 0.32
+      expect_gt(.cor, 0.58)
+      expect_lt(.cor, 0.75)
+      expect_gt(.f$parFixedDf["add.sd", "Estimate"], 0.35)
+      expect_lt(.f$parFixedDf["add.sd", "Estimate"], 0.45)
+    }
+  })
+
   test_that("ar() combines with the log-likelihood residuals (+dnorm/+dt/+dcauchy) under focei", {
     skip_on_cran()
 
