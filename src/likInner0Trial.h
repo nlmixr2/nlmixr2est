@@ -1,6 +1,8 @@
 #ifndef NLMIXR2EST_LIKINNER0TRIAL_H
 #define NLMIXR2EST_LIKINNER0TRIAL_H
 
+#include <vector>
+
 // While a LikInner0TrialScope is alive, a likInner0() bad-solve retry loosens only
 // that subject's tolerance and restores it afterwards, so a rejected trial point
 // cannot loosen rxode2's shared tolerances for the rest of the fit (#1940).
@@ -17,5 +19,7 @@ struct LikInner0TrialScope {
 int likTrialRelaxN();
 // Trial scopes opened (odeSwapInfo_()$likTrialScopeN).
 int likTrialScopeN();
+// rxode2's live atol/rtol and each subject's tolerance factor (test hooks).
+void likTolState(double& atol, double& rtol, std::vector<double>& tolFactor);
 
 #endif

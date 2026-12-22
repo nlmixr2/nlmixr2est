@@ -39,6 +39,8 @@ NULL
     agq = function(x) {
       if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 1L)) > 1L) "adaptive quadrature (nAGQ > 1) is not covered"
     },
+    # the weights come from the exact inner Hessian: a conditional log-determinant is another objective
+    det = function(x) .foceiAdjointTable$control$det(x),
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
     events = function(x) {
@@ -194,6 +196,9 @@ NULL
   rxode2::.rxJacobian(.s, c(.st, .eta, if (sweep) split$adjTheta))
   # the states, in the order of the inner Hessian model (its pool peers read this model's states by position)
   .s1 <- as.character(.nmRxSens(.s, .eta))
+  # (the first-order layout's fingerprint line is not the augmented model's: rxode2() would refuse the adjoint states
+  # and contracted states as "other d/dt()" and the fit would fall back to the forward route)
+  .s1 <- paste(grep("^rx__sensEvFp__", unlist(strsplit(.s1, "\n")), value = TRUE, invert = TRUE), collapse = "\n")
   .toRx <- function(.l) {
     force(.l)
     rxode2::rxFromSE(.l)
@@ -352,11 +357,7 @@ NULL
   # the shared parameters in the solve pool's order, the weights LAST: they are set per subject in a private copy
   # of the subject's parameter vector (OdeSwapParScope)
   .modTxt <- .foceiPoolParamLine(.modTxt, .wNames)
-  .augMod <- local({
-    .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
-    on.exit(options(.oO))
-    .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
-  })
+  .augMod <- .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
   if (!identical(utils::tail(rxode2::rxModelVars(.augMod)$params, length(.wNames)), .wNames)) {
     return(.foceiAnalyticNote("the weight parameters of the contracted model are not its last parameters"))
   }

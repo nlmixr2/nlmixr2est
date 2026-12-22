@@ -43,7 +43,7 @@ nmTest({
     })
   )
   .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
-  .ctl <- function(adj, iter = 0L, tol = 1e-5, cores = 1L, ...) {
+  .ctl <- function(adj, iter = 0L, tol = 1e-5, cores = 1L, inner = 300L, ...) {
     foceiControl(
       print = 0L,
       covMethod = "",
@@ -53,7 +53,7 @@ nmTest({
       outerOpt = "nlminb",
       sigdig = 3,
       maxOuterIterations = iter,
-      maxInnerIterations = 300L,
+      maxInnerIterations = inner,
       rxControl = rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, cores = cores),
       ...
     )
@@ -89,6 +89,84 @@ nmTest({
     .f0 <- suppressMessages(suppressWarnings(nlmixr2(.stiff, .d, "focei", .ctl(FALSE, iter = 3L, etaPolish = "none"))))
     .g0 <- .foceiGradDirect(.f0)
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-3)
+  })
+
+  test_that("the objective at fixed etas is the same solve with the adjoint on and off", {
+    .skipAdj()
+    skip_if(
+      all(is.na(.odeSwapInfo()$models$peerNState)),
+      "this rxode2 takes no peer state names"
+    )
+    # the objective comes from the inner model, 7 states in both modes (the outer model has 7 states with the adjoint,
+    # 20 forward); without the objective Lagrangian (its multiplier comes from each route's own second-order terms) the
+    # numbers are identical, not just close
+    withr::local_options(nlmixr2est.objLagrangian = FALSE)
+    .f <- .fitMsg(.ctl(TRUE, iter = 3L))$fit
+    .ui <- .uiPinTheta(.f$ui, .f)
+    for (.tol in c(1e-5, 6e-6)) {
+      .rc <- rxode2::rxControl(method = "liblsoda", atol = .tol, rtol = .tol, cores = 1L)
+      .o <- function(adj) .foceiObjGradRefit(.f, .ui, update = list(adjointGrad = adj, rxControl = .rc))
+      .o1 <- .o(TRUE)
+      .o0 <- .o(FALSE)
+      # a refit that fails returns NULL in both modes
+      expect_true(is.finite(.o1$objective))
+      expect_true(is.finite(.o0$objective))
+      expect_identical(.o1$objective, .o0$objective)
+      expect_identical(.o1$etaObf$OBJI, .o0$etaObf$OBJI)
+    }
+  })
+
+  test_that("at fixed EBEs (no inner step) the adjoint gradient is the forward gradient (#2093)", {
+    .skipAdj()
+    # where the 3-iteration adjoint fit above stopped on f7ebcdf14: there its post-fit
+    # gradient (.foceiGradDirect, maxInnerIterations = 0) was off by 14%
+    .ui <- rxode2::ini(
+      .stiff,
+      tka = 1.57819649415411156,
+      tcl = 1.66883923527148248,
+      tv = 4.07065063951773354,
+      add.sd = 1.31769129598532486,
+      prop.sd = 0.11219100839840629,
+      eta.cl ~ 1.49999246594200164,
+      eta.v ~ 0.10360107149348849
+    )
+    .eta <- cbind(
+      eta.cl = c(
+        1.2231010623863956,
+        1.1980183001107862,
+        1.1727079645924949,
+        1.1518219047173941,
+        1.1296037457314001,
+        1.1090958172905740,
+        1.0889811091358057,
+        1.0696160283948792
+      ),
+      eta.v = c(
+        0.25253386206764067,
+        0.23731335909923260,
+        0.22286272196548151,
+        0.20678241791159740,
+        0.19202139734138440,
+        0.17699955102233600,
+        0.16239076864319235,
+        0.14799452522280501
+      )
+    )
+    .g <- function(adj) {
+      .f <- .fitMsg(.ctl(adj, etaMat = .eta, inner = 0L), mod = .ui)$fit
+      list(fit = .f, g = .foceiGradDirect(.f))
+    }
+    .a <- .g(TRUE)
+    .f <- .g(FALSE)
+    expect_gt(.a$fit$env$nAdjCheck[["need"]], 0L)
+    expect_gt(.a$fit$env$nAdjSeeded, 0L)
+    # no subject fell back to the finite difference, which would match the forward gradient anyway
+    expect_equal(.a$fit$env$nAdjCheck[["failed"]], 0L)
+    expect_equal(.a$fit$env$nOuterFdInd, 0L)
+    # the post-fit re-entry is the counted adjoint evaluation, not a forward fallback
+    expect_equal(unname(.a$g), as.numeric(.a$fit$env$.gradDirectFirst), tolerance = 1e-8)
+    # the adjoint differs from the forward gradient by its solver error (7e-4 at rtol 1e-5)
+    expect_lt(max(abs(.a$g - .f$g)) / max(abs(.f$g)), 2e-3)
   })
 
   test_that("a subject forced to fail the check is solved again at a tighter tolerance, one that never verifies takes the finite difference", {

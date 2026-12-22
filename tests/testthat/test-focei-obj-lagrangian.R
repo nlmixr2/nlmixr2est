@@ -133,12 +133,11 @@ nmTest({
       fn(par)
       gr(par)
       fn(par)
-      set.seed(1)
       .out <- NULL
       for (.id in c(1L, 4L, 9L)) {
         .p0 <- .foceiLagProbe(numeric(0), .id, 0L)
         .st <- .p0$eta
-        .dir <- rnorm(length(.st))
+        .dir <- rxode2::rxWithSeed(.id, rxode2::rxnorm(n = length(.st)))
         .dir <- .dir / sqrt(sum(.dir^2))
         .e <- .st + 1e-6 * .dir # this data's inner Hessian is large (~5e3): delta^2 H is below the first-order term only for delta <= 1e-5
         .out <- rbind(

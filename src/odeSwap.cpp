@@ -30,6 +30,12 @@ struct OdeModelReg {
   rx_peer_fns peer;
   // the model's splitBolus() targets (peer.splitBolus points here)
   std::vector<int> splitBolus;
+#ifdef NLMIXR2EST_PEER_STATE
+  // the model's state names (peer.state points here): its own forward-sensitivity layout in a solve on a pool another
+  // model sized, whichever model that is
+  std::vector<std::string> stateNames;
+  std::vector<const char *> statePtrs;
+#endif
 #endif
   bool peerOk = false;
   const char *name = NULL;
@@ -412,6 +418,21 @@ static void odeSwapRegisterPeerSplit(OdeModelReg &r, const List &mv) {
   r.peer.splitBolus = r.splitBolus.empty() ? NULL : r.splitBolus.data();
   r.peer.splitBolusN = (int)r.splitBolus.size();
 }
+
+#ifdef NLMIXR2EST_PEER_STATE
+// the model's states by name: liblsoda's chord matrix of a peer is built from its own layout.  Without them the peer
+// that is the installed model solves with that layout and another one with the dense matrix, so the same model gave
+// different step sequences (objective differences at the solver tolerance) depending on which model sized the pool.
+static void odeSwapRegisterPeerState(OdeModelReg &r, const List &mv) {
+  CharacterVector st = as<CharacterVector>(mv["state"]);
+  r.stateNames.resize((size_t)st.size());
+  r.statePtrs.resize((size_t)st.size());
+  for (int i = 0; i < st.size(); ++i) r.stateNames[(size_t)i] = as<std::string>(st[i]);
+  for (size_t i = 0; i < r.stateNames.size(); ++i) r.statePtrs[i] = r.stateNames[i].c_str();
+  r.peer.state = r.statePtrs.empty() ? NULL : r.statePtrs.data();
+  r.peer.nState = (int)r.statePtrs.size();
+}
+#endif
 #endif
 
 #ifdef RXODE2_SUBJCONST_API
@@ -443,6 +464,9 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
 #ifdef RXODE2_PEER_SOLVE_SLOT
   odeSwapRegisterPeer(_odeReg[slot], as<SEXP>(mv["trans"]), fns);
   odeSwapRegisterPeerSplit(_odeReg[slot], mv);
+#ifdef NLMIXR2EST_PEER_STATE
+  odeSwapRegisterPeerState(_odeReg[slot], mv);
+#endif
 #endif
   odeSwapCheckInnerFamilyLayouts();
   for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) _odeReg[slot].adjLay[i] = -1;
@@ -644,6 +668,9 @@ void odeSwapClear(int slot) {
   m.parNames.clear();
   // the adjoint layout and the model facts of an earlier fit do not stay with a cleared slot
   m.parRead.clear(); m.nTan = 0; m.hasAdj = false;
+#ifdef NLMIXR2EST_PEER_STATE
+  m.stateNames.clear(); m.statePtrs.clear();
+#endif
   for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) m.adjLay[i] = -1;
   if (_odeModels != R_NilValue) SET_VECTOR_ELT(_odeModels, slot, R_NilValue);
   if (_odeTrans != R_NilValue) SET_VECTOR_ELT(_odeTrans, slot, R_NilValue);
@@ -899,7 +926,8 @@ OdeSwapParScope::OdeSwapParScope(int slot, rx_solve *rx, rx_solving_options_ind 
   const OdeModelReg &m = _odeReg[slot];
   const int nShared = m.npars - m.nPriv;
   if (nShared > getRxNpars(rx)) return;
-  buf_.assign((size_t)m.npars, 0.0);
+  // (at least the pool's width: rxode2 refreshes covariates in par_ptr at the pool's indices)
+  buf_.assign((size_t)std::max(m.npars, getRxNpars(rx)), 0.0);
   std::copy(ind->par_ptr, ind->par_ptr + nShared, buf_.begin());
   ind_ = ind; saved_ = ind->par_ptr; nShared_ = nShared;
   ind->par_ptr = buf_.data();
@@ -1678,7 +1706,7 @@ List odeSwapInfo_() {
   const OdePoolPlan &p = odeSwapPlan();
   CharacterVector nm(odeSlotN);
   IntegerVector neq(odeSlotN), nlhs(odeSlotN), npars(odeSlotN), deny(odeSlotN),
-    esActive(odeSlotN), ndiff(odeSlotN);
+    esActive(odeSlotN), ndiff(odeSlotN), peerNState(odeSlotN, NA_INTEGER);
   LogicalVector loaded(odeSlotN), sizesPool(odeSlotN), parLayoutOk(odeSlotN),
     ndiffSet(odeSlotN);
   rx_solve *_rxl = getRxSolve_();
@@ -1694,13 +1722,18 @@ List odeSwapInfo_() {
     esActive[s] = _odeReg[s].esActive;
     ndiff[s] = _odeReg[s].ndiff;
     ndiffSet[s] = _odeReg[s].ndiffSet;
+#ifdef NLMIXR2EST_PEER_STATE
+    // NA: this rxode2 takes no peer state names
+    peerNState[s] = _odeReg[s].peer.nState;
+#endif
   }
   List models = List::create(_["slot"] = seq_len(odeSlotN) - 1, _["name"] = nm,
                              _["neq"] = neq, _["nlhs"] = nlhs, _["npars"] = npars,
                              _["loaded"] = loaded, _["sizesPool"] = sizesPool,
                              _["parLayoutOk"] = parLayoutOk,
                              _["deny"] = deny, _["esActive"] = esActive,
-                             _["ndiff"] = ndiff, _["ndiffSet"] = ndiffSet);
+                             _["ndiff"] = ndiff, _["ndiffSet"] = ndiffSet,
+                             _["peerNState"] = peerNState);
   models.attr("class") = "data.frame";
   models.attr("row.names") = IntegerVector::create(NA_INTEGER, -odeSlotN);
   // op->neq / op->nlhs are only meaningful once a solve pool exists.

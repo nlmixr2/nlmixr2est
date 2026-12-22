@@ -53,14 +53,13 @@ nmTest({
     })
   }
   .poisData <- function() {
-    set.seed(1)
     .n <- 8L
     .t <- c(0.5, 1, 2, 4, 8, 12, 24)
     .d <- rbind(
       data.frame(ID = rep(seq_len(.n), each = 1L), TIME = 0, DV = 0, AMT = 320, EVID = 1L, CMT = 1L),
       data.frame(ID = rep(seq_len(.n), each = length(.t)), TIME = rep(.t, .n), DV = 0, AMT = 0, EVID = 0L, CMT = 2L)
     )
-    .d$DV[.d$EVID == 0L] <- rpois(sum(.d$EVID == 0L), 2)
+    .d$DV[.d$EVID == 0L] <- rxode2::rxWithSeed(1, rxode2::rxpois(2, n = sum(.d$EVID == 0L)))
     .d[order(.d$ID, .d$TIME, -.d$EVID), ]
   }
   .ctl <- function(adj, iter = 0L, cores = 1L, ...) {
@@ -117,6 +116,19 @@ nmTest({
     .skipAdj()
     .g <- .grads(.gaussMod, nlmixr2data::theo_sd)
     .expectAdjIsFwd(.g)
+  })
+
+  # rxode2's sensitivity fingerprint (rx__sensEvFp__) belongs to the first-order layout: the augmented model must not
+  # carry it, or rxode2 refuses the adjoint states and the fit silently falls back to the forward route
+  test_that("the Laplace adjoint model is served (nAdjSeeded > 0), not refused by the sensitivity fingerprint", {
+    .skipAdj()
+    .th <- nlmixr2data::theo_sd
+    .th <- .th[.th$ID <= 4, ]
+    .g <- .grads(.gaussMod, .th)
+    .expectAdjIsFwd(.g)
+    .m <- .fitMsg(.gaussMod, .th, .ctl(TRUE, iter = 1L))
+    expect_gt(.m$fit$env$nAdjSeeded, 0L)
+    expect_false(any(grepl("other .*d/dt|pruned sensitivities", .m$msg)))
   })
 
   # a covariate coefficient on a mu-referenced parameter (its entry is the covariate times the eta's score) and one
@@ -189,9 +201,9 @@ nmTest({
     .f <- .fit(.gaussMod, nlmixr2data::theo_sd, TRUE, iter = 1L)
     expect_gt(.f$env$nAdjSeeded, 0L)
     .s <- .f$env$.foceiGradPooledSetup
-    # 2 states, 2 etas: x, dx/deta, sigma = 2 * (2 + 2) base states (the full second-order block has 14) and the
+    # 2 states, 2 etas, structurally zero sensitivities pruned: x (2), dx/deta (center, 2 etas: 2), sigma (2) = 6 and the
     # outputs L, a_1, a_2, kappa
-    expect_equal(.s$adjNbase, 8L)
+    expect_equal(.s$adjNbase, 6L)
     expect_equal(.s$adjNout, 4L)
     # the weights W_kl (k <= l), the model's last parameters
     expect_identical(.foceiLapWNames(2L), c("rx_lw_1_1_", "rx_lw_1_2_", "rx_lw_2_2_"))
@@ -245,8 +257,7 @@ nmTest({
     .d$dvid <- "cp"
     .o <- .d[.d$evid == 0 & .d$time > 0, ]
     .o$dvid <- "cnt"
-    set.seed(3)
-    .o$dv <- rpois(nrow(.o), exp(1.5 - 0.1 * .o$dv))
+    .o$dv <- stats::qpois(rxode2::rxWithSeed(3, rxode2::rxunif(n = nrow(.o))), exp(1.5 - 0.1 * .o$dv))
     .d <- rbind(.d, .o)
     .d <- .d[order(.d$id, .d$time, -.d$evid), ]
     .g <- .grads(.two, .d)
@@ -373,7 +384,7 @@ nmTest({
     .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
     expect_length(.m, 1L)
     expect_match(.m, "an eta in a bioavailability, lag, rate or duration is not covered", fixed = TRUE)
-    expect_match(.m, "using the forward analytic gradient", fixed = TRUE)
+    expect_match(.m, "fitting as with adjointGrad = FALSE", fixed = TRUE)
     expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
     # adaptive quadrature
     .r <- .fitMsg(.gaussMod, nlmixr2data::theo_sd, .ctl(TRUE, nAGQ = 3L))
@@ -549,6 +560,11 @@ nmTest({
     expect_null(.foceiLapAdjTable$control$censoring(.x))
     .x$facts$evBad <- TRUE
     expect_match(.foceiLapAdjTable$control$events(.x), "replace, multiply", fixed = TRUE)
+    # the weights are the exact inner Hessian's: a conditional log-determinant keeps the forward gradient
+    .x$ui <- new.env()
+    expect_null(.foceiLapAdjTable$control$det(.x))
+    .x$ui$control <- list(detHessian = "conditional")
+    expect_match(.foceiLapAdjTable$control$det(.x), "detHessian", fixed = TRUE)
     expect_match(
       .foceiLapAdjDeclines(
         "text",
@@ -795,5 +811,70 @@ nmTest({
     expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
     # the covariate coefficients' entries are not zero (a dropped covariate scale would zero or mis-scale them)
     expect_true(all(abs(.g$adj$gradient[c("wcl", "wv")]) > 1e-8))
+  })
+
+  # an ll() endpoint with a protected term that no random effect enters (DV * log(DV) at DV = 0): the observation
+  # is not a constant of the objective, its theta derivative (here of tb) is
+  .llPartMod <- function() {
+    ini({
+      tcl <- 0.5
+      tb <- 1
+      eta.cl ~ 0.3
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      d/dt(center) <- -cl * center
+      x <- center
+      ll(err) ~ -0.5 * (DV - tb - x)^2 + DV * log(DV)
+    })
+  }
+  .llPartData <- function(ids = 4L, dv = 0) {
+    do.call(
+      rbind,
+      lapply(seq_len(ids), function(i) {
+        rbind(
+          data.frame(ID = i, TIME = 0, DV = dv, AMT = 0, EVID = 0L, CMT = 1L),
+          data.frame(ID = i, TIME = 1, DV = 0, AMT = 10, EVID = 1L, CMT = 1L),
+          data.frame(ID = i, TIME = c(2, 3, 5), DV = c(5, 3, 1) + i * 0.1, AMT = 0, EVID = 0L, CMT = 1L)
+        )
+      })
+    )
+  }
+
+  test_that("an observation whose protected term has no eta derivative keeps its theta derivatives (ll())", {
+    .skipAdj()
+    .g <- .grads(.llPartMod, .llPartData())
+    .expectAdjIsFwd(.g)
+    expect_true(abs(.g$adj$gradient[["tb"]]) > 1e-3)
+  })
+
+  # only the VALUE of L is non-finite without the protections (log(0) = -Inf; DV * log(DV) = NaN), the eta and
+  # theta derivatives stay finite: not a constant of the objective, the adjoint gradient is the forward one
+  test_that("an observation whose log-density alone is non-finite without protection is seeded (ll())", {
+    .skipAdj()
+    .mod <- function() {
+      ini({
+        tcl <- 0.5
+        tb <- 1
+        eta.cl ~ 0.3
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        d/dt(center) <- -cl * center
+        x <- center
+        ll(err) ~ -0.5 * (DV - tb - x)^2 + log(DV)
+      })
+    }
+    .g <- .grads(.mod, .llPartData())
+    .expectAdjIsFwd(.g)
+    expect_true(abs(.g$adj$gradient[["tb"]]) > 1e-3)
+  })
+
+  test_that("two subjects beyond the log-density limit decline together on two threads (the refusal flag)", {
+    .skipAdj()
+    .d <- .llPartData(2L, dv = 2e5)
+    .r <- .fitMsg(.llPartMod, .d, .ctl(TRUE, cores = 2L))
+    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
+    expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 1L)
   })
 })
