@@ -328,7 +328,7 @@ extern "C" {
     {"adjCheckStat", 139, "rxode2AdjCheckStat", (DL_FUNC *) &nmAdjCheckStat},
     // remove with test-dependency-workarounds.R's slot-146 block
     {"peerSolvable", 146, "rxPeerSolvable", (DL_FUNC *) &nmPeerSolvable},
-    {"linCmtAdjSet", 149, "rxode2LinCmtAdjSet", (DL_FUNC *) &nmLinCmtAdjSet},
+    {"linCmtAdjSet", 149, "rxode2LinCmtAdjArm", (DL_FUNC *) &nmLinCmtAdjSet},
   };
   static const int rxode2OptionalN =
     (int)(sizeof(rxode2OptionalSlots) / sizeof(rxode2OptionalSlots[0]));
@@ -23170,6 +23170,20 @@ static rx_solving_options *innerEtaPolishGate(const FoceiGradPooledSetup &G, boo
   return op;
 }
 
+// The eta = 0 solve of every subject, FOCE's frozen R: its R and dR/deta.  A linCmt() model of the adjoint route has
+// 0 in its first-order columns, so it is solved with the callback armed, which fills them from the tape.
+static void foceE0Solve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &Oi, int cores,
+                        rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &E0s) {
+  const arma::mat zeroEta((unsigned int)nsub, (unsigned int)neta, arma::fill::zeros);
+  E0s.resize((size_t)nsub);
+  if (!G.lcOn) {
+    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, zeroEta, G, cores, op, nsub, neta, E0s);
+    return;
+  }
+  std::vector<AdjSub> S;
+  adjSolve(G, thVals, zeroEta, Oi, cores, op, nsub, neta, E0s, S, AdjMode{adjPop, true});
+}
+
 // The polished etas: frozen-variance Newton for FOCE "nonmem", exact inner Newton otherwise
 static void innerEtaPolishSolve(const FoceiGradPooledSetup &G, bool isFoce,
                                 const std::vector<double> &thVals, const arma::mat &ebes,
@@ -23184,9 +23198,7 @@ static void innerEtaPolishSolve(const FoceiGradPooledSetup &G, bool isFoce,
   const bool needE0 = G.dependsF0;
   P.foceSkip.assign((size_t)nsub, 0);
   if (needE0) {
-    const arma::mat zeroEta((unsigned int)nsub, (unsigned int)neta, arma::fill::zeros);
-    P.E0s.resize((size_t)nsub);
-    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, zeroEta, G, cores, op, nsub, neta, P.E0s);
+    foceE0Solve(G, thVals, Oi, cores, op, nsub, neta, P.E0s);
     for (int i = 0; i < nsub; ++i)
       if (!P.E0s[(size_t)i].ok) { op_focei.nDeclineE0++; P.foceSkip[(size_t)i] = 1; }
   }
@@ -24966,6 +24978,7 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
   if (nSl && S.lcRows != nobs) return false;   // the read-back and the record walk disagree on the observations
   S.floored = arma::find(S.rawR < foceiRFloor);
+  if (nSl) for (arma::uword o : S.floored) S.lcRf[o] = S.lcRff[o] = 0.0;   // a constant R (d2R/df2 may be Inf at f = 0)
   if (X.mode.kind == adjPop) { (*X.pre)[(size_t)cSub] = 1; return true; }
   GradPooledBlocks B;
   B.a.zeros(nobs, G.nd); B.y.zeros(nobs); B.hasLam = false;
@@ -25733,9 +25746,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
     if (!anyOk) { op_focei.nDeclineNewton++; return declineHere(10); }
   } else {
     if (needE0) {
-      E0s.resize((size_t)nsub);
-      arma::mat zeroEta((unsigned int)nsub, (unsigned int)neta, arma::fill::zeros);
-      outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, zeroEta, G, cores, op, nsub, neta, E0s);
+      foceE0Solve(G, thVals, Oi, cores, op, nsub, neta, E0s);
       for (int i = 0; i < nsub; ++i)
         if (!E0s[(size_t)i].ok) { op_focei.nDeclineE0++; foceSkip[(size_t)i] = 1; }
     }
