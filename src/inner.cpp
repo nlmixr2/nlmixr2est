@@ -35048,7 +35048,8 @@ static std::string foceiHessianScopeWhy(int n) {
   if (w != NULL) return w;
   if (!foceiHessianObjectiveSupport())
     return "the objective is outside the sweep Hessian's scope (a prior, penalty, likelihood contributor, fixed etas "
-      "(maxInnerIterations = 0), mixture, the FO objective, or a sweep model the solve pool cannot hold)";
+      "(maxInnerIterations = 0), mu-referenced regression (muModel), a frozen ODE, mixture, the FO objective, "
+      "or a sweep model the solve pool cannot hold)";
   return "the observations are outside the sweep Hessian's scope (censoring)";
 }
 static int foceiOuterHessianRun(const double *theta, int n, double relStep, double *out);
