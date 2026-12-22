@@ -208,6 +208,10 @@
 
 ## Bug fixes
 
+- The covariance recomputed after a fit (the mu-referenced FOCEi families, `nlme`, `imp`,
+  `npag`) now finds a `backTransform()` function defined where the fit was called; the
+  parameter table silently showed `exp()` values instead.
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong

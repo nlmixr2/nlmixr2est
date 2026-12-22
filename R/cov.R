@@ -829,6 +829,9 @@
   # gate bypassed (#938) -- .baseEst (e.g. "focei") declares no prior support,
   # and the try() below would otherwise silently swallow the gate error and
   # abort the covariance step of a prior-carrying fit
+  # nlmixr2() looks up user functions (backTransform("fun")) where the fit was called from
+  .envir <- nlmixr2global$nlmixrEvalEnv$envir
+  on.exit(nlmixr2global$nlmixrEvalEnv$envir <- .envir, add = TRUE)
   .fit2 <- try(
     suppressMessages(suppressWarnings(
       .nlmixr2PriorGateBypass(
@@ -837,7 +840,8 @@
           data = getData(fit),
           est = .baseEst,
           control = .control,
-          likPenalty = .likPenaltyRefitSpecs(fit)
+          likPenalty = .likPenaltyRefitSpecs(fit),
+          envir = .envir
         )
       )
     )),
