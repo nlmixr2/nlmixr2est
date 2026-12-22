@@ -5103,6 +5103,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
       if (is.null(.outerAm[["adj"]])) rxUiGet.foceiOuterNode(list(ui)),
       error = function(e) NULL
     )
+  }
   # adjointGrad fit that asks for the sweep Hessian: the sweep runs on the forward minimal model of its own
   # (a model that already carries the sweep, the adjoint not derived, serves it)
   .sweepAm <- if (.skipOuter || isTRUE(.outerAm$adjSweepServes)) {
