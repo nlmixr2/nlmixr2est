@@ -2309,12 +2309,18 @@
 #' The forward outer model (the third-order one of an ll() / Laplace fit above all) repeats the same factors in
 #' every sensitivity right-hand side and output line.  With sharing, rxode2 writes each distinct sub-expression once
 #' (`rxode2:::.rxSeShare()`) and the text needs no `rxOptExpr()` pass; the values equal the unshared ones to
-#' round-off.  `options(nlmixr2est.outerShare = TRUE)` turns it on (default off).  Needs an rxode2 whose `.rxSens()`
-#' takes `share`.
+#' round-off.  Set by `foceiControl(outerShare=)`; a control without it (saem, nlm, vae) does not share.  Needs an
+#' rxode2 whose `.rxSens()` takes `share`.
+#'
+#' The adjoint gradient and the outer Hessian sweep drop the shared definitions from their companion models
+#' (nlmixr2/nlmixr2est#2217), so a fit asking for either keeps the unshared text.
+#' @param ui model UI holding the fit's control
 #' @return logical
 #' @noRd
-.foceiOuterShare <- function() {
-  isTRUE(getOption("nlmixr2est.outerShare", FALSE)) &&
+.foceiOuterShare <- function(ui) {
+  isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE)) &&
+    !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
+    !isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
     "share" %in% names(formals(rxode2::.rxSens)) &&
     exists(".rxSeShare", envir = asNamespace("rxode2"), inherits = FALSE)
 }
@@ -2425,7 +2431,7 @@
       rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L),
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk",
-      if (.foceiOuterShare()) "|shr",
+      if (.foceiOuterShare(ui)) "|shr",
       if (minimal) "|min",
       if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
@@ -2524,7 +2530,7 @@
       # .g1/.g2 below reduce to plain symbolic derivatives when .st is empty, which is exactly
       # right.  Bailing on the empty expansion made every such model fall back to finite
       # differences.
-      .s1 <- .nmRxSens(.s, .tDirs, share = .foceiOuterShare())
+      .s1 <- .nmRxSens(.s, .tDirs, share = .foceiOuterShare(ui))
       # (sensPrune leaves every state out when none of them depends on the directions: that expansion is
       # empty by design, and the symbolic derivatives below are then exact)
       if (length(.st) > 0L && length(.s1) == 0L && !(isTRUE(.s$..nmSensPrune) && length(.s$..sensZero) > 0L)) {
@@ -2612,7 +2618,7 @@
       # Shared text (see .foceiOuterShare()): the heavy expressions (prediction / variance derivatives) are
       # collected as symengine expressions, each right-hand side stays a token until all are written at once
       # from one expression graph, every distinct sub-expression once.
-      .shr <- .foceiOuterShare()
+      .shr <- .foceiOuterShare(ui)
       .shBox <- new.env(parent = emptyenv())
       .shBox$expr <- list()
       .toRxS <- function(.l) {
@@ -2754,13 +2760,13 @@
       .s2 <- if (order < 2L) {
         character(0)
       } else if (.symL) {
-        .nmRxSens(.s, .tDirs, .e3t, symmetric = TRUE, share = .foceiOuterShare())
+        .nmRxSens(.s, .tDirs, .e3t, symmetric = TRUE, share = .foceiOuterShare(ui))
       } else if (minimal) {
         # minimal grid: the gradient kernel reads only S_eta,dir, so integrate the eta x dir pairs
         # (eta-eta once, theta-eta once) instead of the full ordered d x d grid
-        .nmRxSens(.s, c(.etaM, setdiff(.tDirs, .etaM)), .etaM, symmetric = TRUE, share = .foceiOuterShare())
+        .nmRxSens(.s, c(.etaM, setdiff(.tDirs, .etaM)), .etaM, symmetric = TRUE, share = .foceiOuterShare(ui))
       } else {
-        .nmRxSens(.s, .tDirs, .tDirs, symmetric = .symF, share = .foceiOuterShare())
+        .nmRxSens(.s, .tDirs, .tDirs, symmetric = .symF, share = .foceiOuterShare(ui))
       }
       # f2_i_j == f2_j_i, so only the i<=j triangle is differentiated/compiled (~2x off
       # the dominant model-build cost); the reader mirrors A[,i,j]=A[,j,i].
@@ -2830,9 +2836,9 @@
         .s3 <- if (!length(.e3t)) {
           character(0)
         } else if (.symL) {
-          .nmRxSens(.s, .tDirs, .e3t, .e3t, symmetric = TRUE, share = .foceiOuterShare())
+          .nmRxSens(.s, .tDirs, .e3t, .e3t, symmetric = TRUE, share = .foceiOuterShare(ui))
         } else {
-          .nmRxSens(.s, .e3t, .e3t, c(.e3t, setdiff(.tDirs, .e3t)), share = .foceiOuterShare())
+          .nmRxSens(.s, .e3t, .e3t, c(.e3t, setdiff(.tDirs, .e3t)), share = .foceiOuterShare(ui))
         }
         .P3 <- expand.grid(i = .e3, j = .e3, k = .k3, stringsAsFactors = FALSE)
         .o3 <- function(.v) match(.v, .k3)

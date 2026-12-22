@@ -5321,7 +5321,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 22: a modeled f()/alag()/rate()/dur() uses the minimal grid (symmetric dose jumps).
   ## Version 23: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
   ## Version 24: the key carries propZero (zero-variance guard) and the mu-model gate.
-  .cacheFormat <- 24L
+  ## Version 25: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
+  .cacheFormat <- 25L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -5365,8 +5366,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .fast,
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
-    # the forward outer model text is written shared (a different compiled model)
-    if (.fast && .foceiOuterShare()) "outerShare",
+    # the forward outer model text is written shared, and every model's pi as M_PI (different compiled models)
+    if (.foceiOuterShare(.ui)) "outerShare",
     # a fit that reads the analytic outer Hessian needs the full second-order grid, a
     # gradient-only fit the minimal one: the two must not share a cached model
     if (.foceiOuterWantsHessian(.ui)) "outerHessianFullGrid",

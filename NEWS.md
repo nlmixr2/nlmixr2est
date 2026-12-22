@@ -2,6 +2,13 @@
 
 ## New features
 
+- The forward outer model of a `fast = TRUE` fit is now written from a shared expression
+  graph, which cuts the set-up time of large models (warfarin PK/PD Laplace: 181 to 61.5 s).
+  The gradient is unchanged to round-off, but a fit can take a slightly different optimizer
+  path.  `foceiControl(outerShare = FALSE)` restores the previous text.  It needs an rxode2
+  with `.rxSens(share = )` (nlmixr2/rxode2#2221); a fit using `adjointGrad = TRUE` or the
+  outer Hessian sweep keeps the unshared text.
+
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
   rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
   installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic
