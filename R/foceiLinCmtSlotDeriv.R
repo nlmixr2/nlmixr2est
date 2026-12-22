@@ -49,7 +49,8 @@
     any(grepl("^mtime\\(", get0("..mtime", envir = s, inherits = FALSE))) ||
       any(vapply(
         c("..mtimeOrd", "..mtimeVars", "..eventVars"),
-        function(.n) length(get0(.n, envir = s, inherits = FALSE)) > 0L,
+        # (..eventVars also lists the dose parameters, which are served)
+        function(.n) length(setdiff(get0(.n, envir = s, inherits = FALSE), .foceiAnalyticDoseVars(s))) > 0L,
         logical(1)
       ))
   ) {
