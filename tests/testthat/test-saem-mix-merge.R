@@ -79,4 +79,63 @@ nmTest({
     .fit <- .mixMergeFit(.mod, .d, 2)
     expect_equal(sort(unname(.fit$theta[c("tcl1", "tcl2")])), log(c(1.2, 6)), tolerance = 0.1)
   })
+
+  test_that("averaging does not hold components at equal or near-equal starts (#2361)", {
+    skip_on_cran()
+    # averaging from the first iteration merged both of these seeds
+    .d <- .mixMergeData(c(1.2, 6), c(0.5, 1, 2, 4, 8, 12, 24), 0.1)
+    .split <- function() {
+      ini({
+        tka <- fix(log(1.5))
+        tcl1 <- log(3)
+        tcl2 <- log(3)
+        tv <- log(24)
+        p1 <- 0.5
+        eta.cl1 ~ 0.1
+        eta.cl2 ~ 0.1
+        eta.v ~ 0.01
+        add.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka)
+        cl <- mix(exp(tcl1 + eta.cl1), p1, exp(tcl2 + eta.cl2))
+        v <- exp(tv + eta.v)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .two <- function() {
+      ini({
+        tka <- fix(log(1.5))
+        tcl1 <- log(3)
+        tcl2 <- log(3)
+        tv1 <- log(20)
+        tv2 <- log(28)
+        p1 <- 0.5
+        eta.cl ~ 0.1
+        eta.v ~ 0.01
+        add.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka)
+        cl <- mix(exp(tcl1 + eta.cl), p1, exp(tcl2 + eta.cl))
+        v <- mix(exp(tv1 + eta.v), p1, exp(tv2 + eta.v))
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    for (.m in list(list("split eta", .split, 1), list("two parameters", .two, 2))) {
+      .fit <- .mixMergeFit(.m[[2]], .d, .m[[3]])
+      expect_equal(
+        sort(unname(.fit$theta[c("tcl1", "tcl2")])),
+        log(c(1.2, 6)),
+        tolerance = 0.1,
+        label = .m[[1]]
+      )
+    }
+  })
 })
