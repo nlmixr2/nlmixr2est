@@ -480,7 +480,8 @@
 #'   statistics are rescaled together.  With `muNonCentered` this is a
 #'   parameter-expanded SAEM update (PX-SAEM; Lavielle and Meza 2007) with a
 #'   diagonal scale, which helps most when `Omega` starts far from its
-#'   estimate.  Not used by the same fits as `muNonCentered`.
+#'   estimate.  Like `muNonCentered`, not used by a mixture or inter-occasion
+#'   variability fit.
 #'
 #' @param nonCenteredPhase When `muNonCentered`/`omegaNonCentered` run:
 #'   `"all"` (every iteration) or `"burnin"` (only while the stochastic
