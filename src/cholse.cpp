@@ -168,7 +168,7 @@ bool cholSE0(arma::mat &Ao, arma::mat &E, arma::mat A, double tol) {
 }
 
 // The last 2x2 step of cholSE0 on the Schur complement S (tangents dS, one slice per direction): the shared
-// delta and its tangent.  Equal eigenvalues (two etas without data) take the central derivative.
+// delta and its tangent.  Equal eigenvalues (two etas without data) take the mean of their derivatives.
 static bool cholSELastDelta(const arma::mat &S, const arma::cube &dS, double tol, double gamma,
                             const arma::vec &dGamma, double &delta, arma::vec &dDelta) {
   const int j = (int)S.n_rows - 2, nq = (int)dS.n_slices;
@@ -202,7 +202,7 @@ static void cholSEStepDelta(const arma::mat &S, const arma::cube &dS, int j, dou
   for (int q = 0; q < nq; q++) {
     double d = useNorm ? 0.0 : tol * dGamma[q];
     for (int i = j + 1; i < n && useNorm; i++)
-      d += S(i, j) < 0 ? -dS(i, j, q) : dS(i, j, q);
+      d += arma::sign(S(i, j)) * dS(i, j, q);
     dDelta[q] = d - dS(j, j, q);
   }
 }
@@ -230,7 +230,7 @@ struct CholSEReplay {
   arma::vec dGamma, dDelta;
   CholSEReplay(const arma::mat &A, double tol) : S(arma::symmatl(A)), tol(tol), gamma(A.diag().max()) {
     const int n = (int)A.n_rows, nq = n * (n + 1) / 2;
-    // tied largest diagonals share dGamma: the central derivative, exact when they move together
+    // tied largest diagonals share dGamma, which is exact when they move together
     const double nTop = (double)arma::accu(A.diag() == gamma);
     dS.zeros(n, n, nq);
     dGamma.zeros(nq);
@@ -266,6 +266,7 @@ static arma::cube cholSEWeights(const arma::mat &dEq) {
 // cholSE0's added diagonal E of a positive definite A, and its derivative along a symmetric dA:
 // dE_j = accu(dE.slice(j) % dA) (dE is empty when nothing was added).  The steps that added something are
 // replayed with their tangents.  False when the replay does not reproduce E.
+// Where two of cholSE0's rules tie, E has a kink and dE is one of its one-sided values or their mean.
 bool cholSE0Deriv(const arma::mat &A, double tol, arma::vec &E, arma::cube &dE) {
   const int n = (int)A.n_rows;
   arma::mat U, Em;
