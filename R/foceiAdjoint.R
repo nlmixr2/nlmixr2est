@@ -140,10 +140,17 @@
   .rate <- .col("RATE")
   .rate[is.na(.rate)] <- 0
   .ss <- .col("SS")
-  # (a steady-state constant infusion, SS = 1 or 3: AMT = 0 with a rate)
+  .amt <- .col("AMT")
+  .amt[is.na(.amt)] <- 0
+  # (a steady-state constant infusion, SS = 1 or 3: AMT = 0 with a fixed or modeled (-1) rate; as a classic EVID
+  # a modeled one has no rate, only the digit of the modeled rate and the flag of the constant infusion)
+  .constModel <- !is.na(.evid) &
+    .evid > 100 &
+    (.evid %/% 10000) %% 10 %in% c(7, 9) &
+    .foceiClassicDoseFlag(.evid) %in% 40
   .dose <- !is.na(.evid) &
     (.evid == 1 | .evid == 4 | .evid > 100) &
-    (.col("AMT") != 0 | (.rate > 0 & .ss %in% c(1, 3)))
+    (.amt != 0 | ((.rate > 0 | .rate == -1) & .ss %in% c(1, 3)) | .constModel)
   .dur <- .col("DUR")
   .dur[is.na(.dur)] <- 0
   # classic EVIDs (> 100) carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
@@ -151,7 +158,7 @@
   .cls <- .dose & .evid > 100
   .whI <- ifelse(.cls, (.evid %/% 10000) %% 10, 0)
   .wh0 <- ifelse(.cls, .foceiClassicDoseFlag(.evid), 0)
-  .cFixed <- .cls & (.whI == 1 | .wh0 == 40)
+  .cFixed <- .cls & (.whI == 1 | (.wh0 == 40 & .whI == 0))
   .cDur <- .cls & .whI == 2
   .cModel <- .cls & .whI %in% 6:9
   # (9 / 7 start and stop a modeled rate, 8 / 6 a modeled duration)
