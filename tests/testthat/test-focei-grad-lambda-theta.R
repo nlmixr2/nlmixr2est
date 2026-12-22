@@ -58,21 +58,37 @@ nmTest({
     }
   })
 
-  test_that("an estimated lambda next to another lambda-transformed endpoint keeps the finite-difference gradient", {
-    skip_on_cran()
-    .two <- function(lam2) {
-      .f <- function() {
-        ini({
+  # each lambda takes only its own endpoint's rows: dy/dlambda and the transform Jacobian (#2054)
+  .twoLamCase <- function(lam2Fixed) {
+    test_that(
+      paste0(
+        "two lambda-transformed endpoints get the analytic gradient (second lambda ",
+        if (lam2Fixed) "fixed" else "estimated",
+        ")"
+      ),
+      {
+        skip_on_cran()
+        skip_if_not_installed("nlmixr2data")
+        .d <- nlmixr2data::theo_sd
+        .d <- .d[.d$EVID != 0 | .d$TIME > 0, ]
+        .o <- .d[.d$EVID == 0, ]
+        .o$CMT <- "ef"
+        .o$DV <- 2 * .o$DV
+        .d <- rbind(transform(.d, CMT = ifelse(.d$EVID == 0, "cp", "depot")), .o)
+        .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+        .m <- function() {
+          ini({
           tka <- log(1.5)
           tcl <- log(2.7)
           tv <- log(31.5)
           eta.cl ~ 0.3
           eta.v ~ 0.1
           add.sd <- 0.7
-          add.sd2 <- 0.3
+          add.sd2 <- 0.5
           lam <- 0.5
+          lam2 <- 0.3
         })
-        model({
+          model({
           ka <- exp(tka)
           cl <- exp(tcl + eta.cl)
           v <- exp(tv + eta.v)
@@ -81,18 +97,43 @@ nmTest({
           cp <- center / v
           ef <- 2 * cp
           cp ~ add(add.sd) + boxCox(lam)
-          ef ~ add(add.sd2)
+          ef ~ add(add.sd2) + boxCox(lam2)
         })
+        }
+        if (lam2Fixed) {
+          .m <- suppressMessages(rxode2::assertRxUi(.m) |> ini(lam2 <- fix(0.3)))
+        }
+        .fit <- suppressMessages(suppressWarnings(nlmixr2(
+          .m,
+          .d,
+          "focei",
+          foceiControl(
+            print = 0L,
+            covMethod = "",
+            calcTables = FALSE,
+            fast = TRUE,
+            etaPolish = "none",
+            sigdig = 8,
+            maxOuterIterations = 0L,
+            maxInnerIterations = 300L,
+            rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, cores = 1L)
+          )
+        )))
+        .og <- function(th = .fit$theta) suppressMessages(suppressWarnings(nlmixr2ObjGrad(.fit, theta = th)))
+        .g <- .og()
+        expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
+        .h <- 1e-4
+        for (.p in c(if (lam2Fixed) "lam" else c("lam", "lam2"), "add.sd", "add.sd2", "tcl")) {
+          .up <- .fit$theta
+          .dn <- .fit$theta
+          .up[.p] <- .up[.p] + .h
+          .dn[.p] <- .dn[.p] - .h
+          .fd <- (.og(.up)$objective - .og(.dn)$objective) / (2 * .h)
+          expect_equal(.g$gradient[[.p]], .fd, tolerance = 1e-4)
+        }
       }
-      .ui <- rxode2::assertRxUi(.f)
-      if (lam2) {
-        .ui <- suppressMessages(.ui |> model(ef ~ add(add.sd2) + boxCox(lam2)) |> ini(lam2 <- fix(0.3)))
-      }
-      .idf <- .ui$iniDf
-      .th <- setNames(.idf$est[!is.na(.idf$ntheta)], .idf$name[!is.na(.idf$ntheta)])
-      !is.null(.foceiAnalyticGradSetup(.ui, .th, .ui$omega, caller = "focei"))
-    }
-    expect_true(.two(FALSE))
-    expect_false(.two(TRUE))
-  })
+    )
+  }
+  .twoLamCase(TRUE)
+  .twoLamCase(FALSE)
 })

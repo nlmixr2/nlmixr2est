@@ -1706,8 +1706,10 @@
 #' Symbolic error machinery (rho/p f-derivatives + sigma partials) for one
 #' Gaussian add/prop endpoint; `NULL` for anything else (multi-endpoint, lnorm,
 #' propT/propF, a DV transform, combined1, or pure proportional) -> FD fallback.
+#' @param ui rxode2 ui
+#' @param multiLam `TRUE` when the caller handles several estimated lambdas (the gradient)
 #' @noRd
-.foceiAnalyticErrFull <- function(ui) {
+.foceiAnalyticErrFull <- function(ui, multiLam = FALSE) {
   # Distribution guard (Gaussian-only).  The analytic gradient AND covariance assemble a
   # conditional-GAUSSIAN observed information (rho = 0.5*((y-f)^2/R + log R)).  A non-normal
   # endpoint (t, cauchy, poisson, binomial, ordinal, ...) is built on the SAME norm-form
@@ -1752,11 +1754,9 @@
   if (!all(.trans == "untransformed")) {
     .lamRows <- ini[!is.na(ini$err) & ini$err %in% c("boxCox", "yeoJohnson"), , drop = FALSE]
     .estLam <- any(!.lamRows$fix)
-    # Multiple estimated per-endpoint lambdas need an endpoint->lambda DV mapping that is not
-    # wired (the gradient gates this at foceiGradAnalytic.R; without the same gate the covariance
-    # would recycle one endpoint's dy'/dlambda chain across every lambda column -- silently
-    # wrong).  A single estimated lambda is the ported case; more than one falls back to FD.
-    if (sum(!.lamRows$fix) > 1L) {
+    # the gradient maps each row to its own lambda (rx_tlamd<n>_); the covariance does not yet, and would
+    # recycle one endpoint's dy'/dlambda chain across every lambda column
+    if (!multiLam && sum(!.lamRows$fix) > 1L) {
       return(.foceiAnalyticFallback("multiple estimated boxCox/yeoJohnson lambdas"))
     }
   }
@@ -2368,6 +2368,19 @@
 #'   `P2`/`P2r` are empty, so `cols$f2`/`cols$rvar2` are `character(0)` and the A/AR fill
 #'   loops never execute.
 #' @noRd
+#' The estimated boxCox/yeoJohnson lambdas, by theta number
+#'
+#' In the order the gradient setup appends their directions (`lamDir`).  Not filtered by the
+#' augmented model's directions: the adjoint model carries the eta directions only.
+#' @param ui rxode2 ui
+#' @return integer theta numbers
+#' @noRd
+.foceiAnalyticLamThetas <- function(ui) {
+  .ini <- ui$iniDf
+  .r <- !is.na(.ini$ntheta) & !is.na(.ini$err) & .ini$err %in% c("boxCox", "yeoJohnson") & !.iniIsFixed(.ini, .ini$name)
+  sort(as.integer(.ini$ntheta[.r]))
+}
+
 .foceiAnalyticAugModelDirs <- function(
   ui,
   dirs,
@@ -3052,6 +3065,19 @@
         if (!is.null(.tval)) .tvarL <- c(.tvarL, paste0("rx_t", .tv, "_=", .toRx(.tval)))
       }
       .hasTrans <- length(.tvarL) > 0L && !identical(as.character(ui$predDf$transform), "untransformed")
+      # d lambda / d (each estimated lambda) per row: which estimated lambda, if any, transforms that row
+      .lamD <- character(0)
+      if (.hasTrans) {
+        .lamTh <- .foceiAnalyticLamThetas(ui)
+        .lamV <- tryCatch(get("rx_lambda_", .s), error = function(e) NULL)
+        if (length(.lamTh) && !is.null(.lamV)) {
+          .lamD <- paste0("rx_tlamd", .lamTh, "_")
+          .tvarL <- c(
+            .tvarL,
+            paste0(.lamD, "=", vapply(.lamTh, function(.n) .toRx(.Dn(.lamV, paste0("THETA_", .n, "_"))), ""))
+          )
+        }
+      }
       .baseOde <- vapply(
         .st,
         function(.x) paste0("d/dt(", .x, ")=", .toRx(get(paste0("rx__d_dt_", .x, "__"), .s))),
@@ -3256,6 +3282,7 @@
         sigTh = .sigTh,
         csTh = .csTh,
         hasTrans = .hasTrans,
+        lamD = .lamD,
         cols = c(
           within(
             .foceiAnalyticCols(dirs, .fDirs, .P2, .P2r, .sigTh, .csTh),

@@ -202,6 +202,52 @@ nmTest({
     }
   })
 
+  # a second endpoint, ef = 2 * cp, with its own transform: each lambda takes only its own endpoint's rows
+  .lamPairs <- list(
+    "two estimated lambdas" = function() {
+      .lamCases$boxCox() |>
+        model(ef <- 2 * cp, append = TRUE) |>
+        model(ef ~ add(add.sd2) + yeoJohnson(lam2), append = TRUE) |>
+        ini(add.sd2 <- 0.5, lam2 <- 0.8)
+    },
+    "an estimated lambda next to a fixed-lambda endpoint" = function() {
+      .lamCases$boxCox() |>
+        model(ef <- 2 * cp, append = TRUE) |>
+        model(ef ~ add(add.sd2) + boxCox(lam2), append = TRUE) |>
+        ini(add.sd2 <- 0.5, lam2 <- fix(0.3))
+    }
+  )
+  .d2 <- local({
+    .o <- .d[.d$EVID == 0, ]
+    .o$CMT <- "ef"
+    .o$DV <- 2 * .o$DV
+    .r <- rbind(transform(.d, CMT = ifelse(.d$EVID == 0, "cp", "depot")), .o)
+    .r[order(.r$ID, .r$TIME, -.r$EVID), ]
+  })
+
+  for (.n in names(.lamPairs)) {
+    test_that(paste0(.n, " take the adjoint route, FOCEI and FOCE"), {
+      .skipAdj()
+      .m <- suppressMessages(.lamPairs[[.n]]())
+      .est <- .m$iniDf$name[.m$iniDf$name %in% c("lam", "lam2") & !.m$iniDf$fix]
+      for (.int in c(TRUE, FALSE)) {
+        .r1 <- .fitMsg(.m, .ctl(TRUE, .int), dat = .d2)
+        .r0 <- .fitMsg(.m, .ctl(FALSE, .int), dat = .d2)
+        expect_false(any(grepl("fitting as with adjointGrad = FALSE", .r1$msg)))
+        expect_gt(.r1$fit$env$nAdjSeeded, 0L)
+        expect_equal(.r1$fit$env$nAdjCheck[["failed"]], 0L)
+        .g1 <- .foceiGradDirect(.r1$fit)
+        .g0 <- .foceiGradDirect(.r0$fit)
+        expect_false(is.null(.g1))
+        expect_false(is.null(.g0))
+        expect_equal(.g1, .g0, tolerance = 1e-6)
+        for (.p in .est) {
+          expect_equal(.g1[[.p]], .fdTheta(.r0$fit, .p), tolerance = 1e-4)
+        }
+      }
+    })
+  }
+
   test_that("an estimated lambda with M2 rows (CENS = 0, finite LIMIT) is declined", {
     .skipAdj()
     # the bound moves with lambda too, by d tbs(LIMIT) / d lambda, which the route does not carry
@@ -254,10 +300,10 @@ nmTest({
 
   test_that("an estimated lambda the route does not cover is named", {
     .why <- function(lam, ...) .foceiAdjointLambdaWhy(list(dir = list(lamNames = lam), facts = list(...)))
-    expect_null(.why(character(0), nLamEndpoints = 0L, limit = FALSE))
-    expect_null(.why("lam", nLamEndpoints = 1L, limit = FALSE))
-    expect_match(.why(c("lam1", "lam2"), nLamEndpoints = 2L, limit = FALSE), "more than one estimated")
-    expect_match(.why("lam", nLamEndpoints = 2L, limit = FALSE), "another lambda-transformed endpoint")
-    expect_match(.why("lam", nLamEndpoints = 1L, limit = TRUE), "LIMIT \\(M2/M4\\)")
+    expect_null(.why(character(0), limit = FALSE))
+    expect_null(.why("lam", limit = FALSE))
+    expect_null(.why(c("lam1", "lam2"), limit = FALSE))
+    expect_match(.why("lam", limit = TRUE), "LIMIT \\(M2/M4\\)")
+    expect_match(.why(c("lam1", "lam2"), limit = TRUE), "LIMIT \\(M2/M4\\)")
   })
 })
