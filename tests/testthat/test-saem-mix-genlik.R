@@ -38,4 +38,27 @@ nmTest({
       expect_gt(length(unique(.ph[["p1"]][1:5])), 1L, label = .info)
     }
   })
+
+  test_that("the mix() probe sees an eta on a general-likelihood residual parameter (#1924)", {
+    skip_on_cran()
+    skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
+    .ui <- rxode2::rxode2(.genLikMixMod)
+    .ui <- .saemAddPseudoEtas(.ui, .saemPseudoEtaThetas(.ui))
+    .m <- suppressMessages(.uninformativeEtas(.ui, data = nlmixr2data::theo_sd, model = NULL))
+    # the probe scored the mean prediction, which add.sd does not change
+    expect_true(all(.m[, "rxBoundedTr.add.sd"] == 1))
+    expect_true(all(.m[, "eta.cl"] == 1))
+  })
+
+  test_that("a stochastic residual theta of a general-likelihood mix() fit moves (#1924)", {
+    skip_on_cran()
+    skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
+    for (.ctl in list(list(), list(mixSampleMethod = "msaem"))) {
+      .f <- do.call(.genLikMixFit, .ctl)
+      .info <- paste(names(.ctl), unlist(.ctl))
+      expect_true(any(grepl("stochastic: add.sd", .f$runInfo, fixed = TRUE)), info = .info)
+      expect_gt(length(unique(.f$parHistData[["add.sd"]])), 1L, label = .info)
+      expect_gt(abs(fixef(.f)[["add.sd"]] - 0.7), 0.01, label = .info)
+    }
+  })
 })

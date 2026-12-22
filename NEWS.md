@@ -212,6 +212,11 @@
   during burn-in.  The mixture chains scored the current state as a zero loss,
   so every proposal was rejected and the omegas and mixture probabilities did
   not move until the numerical refinement began (#1924).
+- A residual-error theta of a general-likelihood `mix()` SAEM fit (e.g.
+  `add.sd` with `+ dt()`) is now estimated instead of staying at its `ini()`
+  value.  The mixture probe for uninformative etas scored the mean prediction
+  rather than the log-likelihood, so it never sampled that theta's temporary
+  eta (#1924).
 - With an rxode2 that has `rxPeerSolvable()` (rxode2#2300), the shared solve pool
   asks it whether each peer model can be solved with the installed model's
   `linCmt()` layout.  A peer it refuses is declined, and the analytic gradient
