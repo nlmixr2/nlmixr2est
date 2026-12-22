@@ -46,8 +46,10 @@ nmTest({
         # the LIMIT moves only the tail, with f: rho_L = rho_f of the density less that of the row
         expect_equal(p$lim[1], dens[1] - want[1], tolerance = 1e-9)
         expect_equal(p$lim[2:3], c(1, 0) / x[5] + c(0, (x[2] - x[4]) / x[5]^2) - want[3:4], tolerance = 1e-9)
-        third <- c(0, -1 / x[5]^2, -2 * (x[2] - x[4]) / x[5]^3) - want[6:8]
-        expect_lt(max(abs(p$lim[4:6] / third - 1)), 1e-7)
+        dens3 <- c(0, -1 / x[5]^2, -2 * (x[2] - x[4]) / x[5]^3)
+        third <- dens3 - want[6:8]
+        # (relative to the terms of the reference, which cancel where the tail probability is near 1)
+        expect_lt(max(abs(p$lim[4:6] - third) / pmax(abs(third), abs(dens3))), 1e-7)
       } else {
         expect_equal(p$lim, rep(0, 6))
       }
