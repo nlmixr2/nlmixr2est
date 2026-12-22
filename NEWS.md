@@ -87,6 +87,11 @@
 
 ## Performance
 
+- The eta-mode polish (`etaPolish = "newton"`) solves only the subjects that are still polishing in
+  each iteration, instead of the whole population.  Converged subjects keep their etas, so
+  estimates and objective are unchanged; the cost per objective evaluation drops with the
+  number of converged subjects.
+
 - `est = "laplace"` / `ll()` with `fast = TRUE` and a floored residual model (`prop()`, `add()` +
   `prop()`) builds its outer and inner Hessian models much faster: a derivative of the floored
   standard deviation is now taken piece by piece (`ifelse(c, da, db)`), not through symengine's
