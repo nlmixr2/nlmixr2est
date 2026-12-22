@@ -133,4 +133,17 @@ nmTest({
       expect_equal(sort(unname(.fit$theta[c("tcl1", "tcl2")])), log(c(1.2, 6)), tolerance = 0.1, label = .m[[1]])
     }
   })
+
+  test_that("saem warns when the components nearly merge, not when they are apart (#2361)", {
+    skip_on_cran()
+    .d <- .mixMergeData(c(2, 3.5), c(4, 24), 0.3)
+    .warn <- function(fit) grep("nearly merged", fit$runInfo, value = TRUE)
+    # component clearances held 10% apart: no subject is classified
+    .near <- rxode2::ini(.mixMergeMod, tcl1 = fix(log(2.6)), tcl2 = fix(log(2.86)))
+    expect_equal(
+      .warn(.mixMergeFit(.near, .d, 1)),
+      "mixture classes 1 and 2 nearly merged; their SEs are unreliable"
+    )
+    expect_length(.warn(.mixMergeFit(.mixMergeMod, .d, 1)), 0L)
+  })
 })
