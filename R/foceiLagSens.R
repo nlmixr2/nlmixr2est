@@ -188,7 +188,7 @@
 #'   lagged variables, `hist(e)`, `e` with its `nHist` history calls as
 #'   `rx_hist_<j>_` (whose sensitivity `txt()` writes for `rx_hsens_<j>_`),
 #'   `defVar`/`rhs`, the variable and (history-substituted) value of each
-#'   definition, `histVar`, the variable of each history call, and
+#'   definition (`rhsMask`: as differentiated, see `.foceiLlMask()`), `histVar`, the variable of each history call, and
 #'   `histOf(j, v)`, the text of history call `j` applied to `v`
 #' @noRd
 .foceiLagSens <- function(s, stateVars, pars, exprs = "rx_pred_", statePars = pars) {
@@ -276,6 +276,7 @@
     .txt
   }
   .rhsSE <- lapply(.rhsSE, .subsHist)
+  .rhsMask <- .rhsSE
   .lines <- unlist(lapply(seq_along(.defRhs), function(d) {
     .rhs <- .rhsSE[[d]]
     .ml <- character(0)
@@ -286,7 +287,7 @@
         c(stateVars, .vars, sprintf("rx_hist_%d_", seq_along(.histSE))),
         paste0("rx_llv", d, "_")
       )
-      .rhs <- .m$pred
+      .rhs <- .rhsMask[[d]] <<- .m$pred
       .ml <- .foceiLlMaskLines(.m$nodes, function(e) .unsub(e, ""))
     }
     c(
@@ -308,6 +309,7 @@
     nHist = length(.histSE),
     defVar = match(.defVar, .vars),
     rhs = .rhsSE,
+    rhsMask = .rhsMask,
     histVar = vapply(.calls, function(x) match(as.character(str2lang(x)[[2]]), .vars), 1L, USE.NAMES = FALSE),
     histOf = function(j, v) {
       .e <- str2lang(.calls[j])

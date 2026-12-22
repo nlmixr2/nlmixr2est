@@ -137,6 +137,13 @@
 #' @noRd
 .foceiLlMaskLines <- function(nodes, toRx = function(e) rxode2::rxFromSE(e)) {
   unlist(lapply(nodes, function(.n) {
+    if (.n$type == "log") {
+      # log(1 + u), log(beta(a, b)), ... are written as log1p(u), lbeta(a, b), ..., which are not protected
+      .log <- log(.n$arg)
+      if (!startsWith(toRx(.log), "log(")) {
+        return(paste0(.n$name, "~", c("1", "0")))
+      }
+    }
     .arg <- toRx(.n$arg)
     .hit <- if (.n$type == "log") paste0("(", .arg, "<=0)") else paste0("(", .arg, "==0)")
     if (!is.null(.n$pow)) {
