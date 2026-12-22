@@ -35,24 +35,26 @@ nmTest({
     data.frame(TIME = time, EVID = evid, AMT = amt, CMT = cmt, RATE = rate, DUR = dur, SS = 0L, II = 0, DV = NA_real_)
   }
   .dat <- function(..., cmts = "center") {
-    .t <- c(0.25, 0.9, 1.3, 2.45, 3.1, 4.7, 6.3, 7.6, 9.1, 12.3)
-    .ev <- rbind(...)
-    set.seed(4)
-    do.call(
+    .o <- do.call(
       rbind,
-      lapply(1:4, function(.i) {
-        .o <- do.call(
-          rbind,
-          lapply(cmts, function(.c) {
-            .x <- .rec(.t, 0, .c, evid = 0L)
-            .x$DV <- round(3 * exp(-0.09 * .t * exp(stats::rnorm(1, 0, 0.3))) + stats::rnorm(length(.t), 0, 0.3), 3)
-            .x
-          })
-        )
-        .r <- rbind(.ev, .o)
-        cbind(ID = .i, .r[order(.r$TIME, .r$EVID == 0L), ])
-      })
+      lapply(cmts, function(.c) .rec(c(0.25, 0.9, 1.3, 2.45, 3.1, 4.7, 6.3, 7.6, 9.1, 12.3), 0, .c, evid = 0L))
     )
+    .r <- rbind(..., .o)
+    .r <- .r[order(.r$TIME, .r$EVID == 0L), ]
+    do.call(rbind, lapply(1:4, function(.i) cbind(ID = .i, .r)))
+  }
+  # the observations come from the model: with others the inner problem has several modes and no usable differences
+  .sim <- function(mod, dat) {
+    set.seed(11)
+    rxode2::rxSetSeed(11)
+    .s <- suppressMessages(suppressWarnings(rxode2::rxSolve(
+      mod,
+      dat[, names(dat) != "DV"],
+      nStud = 1L,
+      returnType = "data.frame"
+    )))
+    dat$DV[dat$EVID == 0L] <- round(.s$sim, 4)
+    dat
   }
   .fit <- function(mod, dat, adj, cores = 1L) {
     .msg <- character(0)
@@ -83,6 +85,7 @@ nmTest({
     list(fit = .f, msg = grep("adjointGrad:", .msg, value = TRUE))
   }
   .served <- function(mod, dat, fd = character(0), ...) {
+    dat <- .sim(mod, dat)
     .a <- .fit(mod, dat, TRUE, ...)
     .g0 <- .foceiGradDirect(.fit(mod, dat, FALSE, ...)$fit)
     expect_equal(.a$msg, character(0))
