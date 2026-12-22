@@ -7803,6 +7803,12 @@ static void innerOptOmegaRefresh() {
 
 static void adjKeepBegin();
 static void adjKeepEnd();
+static void adjKeepRelease();
+// no kept record survives the outer optimizer (over when the final objective starts) or the fit
+struct AdjKeepReleaseScope {
+  AdjKeepReleaseScope() { adjKeepRelease(); }
+  ~AdjKeepReleaseScope() { adjKeepRelease(); }
+};
 struct AdjKeepScope {
   AdjKeepScope() { adjKeepBegin(); }
   ~AdjKeepScope() { adjKeepEnd(); }
@@ -13648,6 +13654,7 @@ static double foceiEbeRestart(double *x, double fmin, const std::vector<double> 
 }
 
 void foceiOuterFinal(double *x, Environment e){
+  AdjKeepReleaseScope adjKeepFree;
   // reset the optimal step size to have reproducible likelihoods with
   // generalized log-likelihood focei
   std::fill_n(op_focei.getahh, op_focei.gEtaGTransN, 0.0);
@@ -19021,6 +19028,7 @@ static void lagModeFromOption() {
 //' @export
 //[[Rcpp::export]]
 Environment foceiFitCpp_(Environment e){
+  AdjKeepReleaseScope adjKeepFree;   // (also when the fit stops with an error)
   focei_wall_clock::time_point wallT0 = focei_wall_clock::now();
   _foceiProgInPlace = nmProgressInPlace();
   _etaPolish = 0;
@@ -25122,13 +25130,15 @@ static bool adjKeepOptionOff() {
 }
 static bool adjKeepEligible(const FoceiGradPooledSetup &G) {
   if (nmAdjKeepCtl == NULL || adjKeepOptionOff()) return false;
+  // only the outer optimizer asks for gradients: not the final objective, nor the covariance step
+  if (!op_foceiUseAnalyticGrad || _finalObfCalc || _covStage >= 0) return false;
   if (!G.ok || !G.adjOn || G.isLL || G.adjMethod != 202) return false;
   // (the kept arrays are sized from the setup and filled with the fit's etas)
   if (G.neta <= 0 || G.neta != op_focei.neta || op_focei.covFdDirect) return false;
   return rxInner.dydt_liblsoda != NULL && rxInner.dydt_liblsoda == rxVaeOuter.dydt_liblsoda &&
     rxInner.calc_lhs == rxVaeOuter.calc_lhs;
 }
-static void adjPairSetBlocks(const FoceiGradPooledSetup &G);
+static bool adjPairSetBlocks(const FoceiGradPooledSetup &G);
 // the registrations of the gradient's solve, so that the kept record has the form that solve asks for
 static void adjKeepRegister(const FoceiGradPooledSetup &G) {
   nmAdjSeedKSet(adjKeepCbNone, NULL, G.neta + 1);
@@ -25136,6 +25146,12 @@ static void adjKeepRegister(const FoceiGradPooledSetup &G) {
   nmAdjJac2Set(G.adjJacVal.data(), (int)G.adjH2.size() / 4, G.adjH2.data(), G.adjH2Dim[0], G.adjH2Dim[1],
                G.adjH2Dim[2], 0);
   adjPairSetBlocks(G);
+}
+// forgets the kept records and frees rxode2's slots
+static void adjKeepRelease() {
+  _akl.have.clear();
+  _akl.allow.clear();
+  if (nmAdjKeepCtl != NULL) nmAdjKeepCtl(0, 0, NULL);
 }
 // options(nlmixr2est.adjKeepLast): this objective's inner solves keep their forward record for the gradient
 static void adjKeepBegin() {
@@ -25145,7 +25161,7 @@ static void adjKeepBegin() {
   const FoceiGradPooledSetup &G = _gradPooled;
   int lay[ODESWAP_ADJ_LAY_N];
   if (!adjKeepEligible(G) || !odeSwapAdjLay(odeSlotOuter, G.adjMethod, lay)) {
-    if (nmAdjKeepCtl != NULL) nmAdjKeepCtl(4, -1, NULL);
+    adjKeepRelease();
     return;
   }
   rx = getRxSolve_();
@@ -25209,14 +25225,14 @@ static void adjKeepCount(int nsub) {
 // 0, or the decline site (a subject rxode2 refused is counted in adjRefusedSubjects).
 // Output seeds, no pair rows; with the blocks of the base states (hess = 3) the engine sweeps adjoints of the states
 // alone (an engine with that sweep has rxode2AdjXComb; an older one takes the seeds alone)
-static void adjPairSetBlocks(const FoceiGradPooledSetup &G) {
+static bool adjPairSetBlocks(const FoceiGradPooledSetup &G) {
   if (G.adjBlk.empty() || nmAdjXComb == NULL) {
     nmAdjPairSet(NULL, NULL, NULL, 0, G.adjNbase, G.adjNbase, 0, G.adjNout, 2);
-    return;
+    return false;
   }
   nmAdjPairSet(G.adjBlk.data(), NULL, NULL, (int)(G.adjBlk.size() / (size_t)G.adjNbase), G.adjNbase, G.adjNbase, 0,
                G.adjNout, 3);
-  op_focei.nAdjBlock++;
+  return true;
 }
 static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
@@ -25240,7 +25256,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   nmAdjJacSet(G.adjJacFn, G.adjJacN, (int)G.adjJacRow.size(), G.adjJacRow.data(), G.adjJacCol.data());
   nmAdjJac2Set(G.adjJacVal.data(), (int)G.adjH2.size() / 4, G.adjH2.data(), G.adjH2Dim[0], G.adjH2Dim[1],
                G.adjH2Dim[2], 0);
-  adjPairSetBlocks(G);
+  if (adjPairSetBlocks(G)) op_focei.nAdjBlock++;
   OdeSwapAdjScope lay(odeSlotOuter, op, G.adjMethod);
   if (!lay.on()) return 34;
   // rxode2's check of the reversal: with the tangent map a subject that needs it is verified (else it comes back

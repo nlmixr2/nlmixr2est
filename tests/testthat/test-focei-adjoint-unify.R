@@ -83,6 +83,75 @@ nmTest({
     expect_equal(.on$objf, .off$objf, tolerance = 1e-10)
     expect_equal(unname(.on$theta), unname(.off$theta), tolerance = 1e-6)
   })
+  test_that("an eta in a dosing modifier gives no missing-sensitivity warning with the one model", {
+    .skipAdj()
+    .m <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tlag <- -2
+        eta.cl ~ 0.3
+        eta.lag ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        alag(depot) <- exp(tlag + eta.lag)
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .d$EVID[.d$EVID == 101] <- 1L
+    .w <- character(0)
+    .f <- withCallingHandlers(
+      suppressMessages(nlmixr2(
+        .m,
+        .d,
+        "focei",
+        foceiControl(print = 0L, covMethod = "", calcTables = FALSE, adjointGrad = TRUE, maxOuterIterations = 1L)
+      )),
+      warning = function(w) {
+        .w <<- c(.w, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }
+    )
+    expect_identical(.dll(.f$env$foceiModel$inner), .dll(.f$env$foceiModel$outer))
+    expect_false(any(grepl("event sensitivities not loaded", c(.w, unlist(.f$env$runInfo)))))
+  })
+  test_that("an interrupted build does not leave its inner model to the next one", {
+    .skipAdj()
+    .m <- function() {
+      ini({
+        tkint <- 0.45
+        eta.kint ~ 0.2
+        add.sd <- 0.7
+      })
+      model({
+        kint <- exp(tkint + eta.kint)
+        d/dt(central) <- -kint * central
+        cp <- central
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .d$EVID[.d$EVID == 101] <- 1L
+    testthat::local_mocked_bindings(rxUiGet.foceiOuter = function(x, ...) rlang::interrupt())
+    .hit <- tryCatch(
+      {
+        suppressMessages(suppressWarnings(nlmixr2(.m, .d, "focei", foceiControl(print = 0L, adjointGrad = TRUE))))
+        FALSE
+      },
+      interrupt = function(e) TRUE
+    )
+    expect_true(.hit)
+    expect_null(nlmixr2global$foceiUnifyInner)
+  })
   test_that("the unified model serves the inner solves only with the inner outputs in one run, in order", {
     .inner <- rxode2::rxModelVars("param(a);rx_pred_=a;rx_r_=a")
     expect_true(.foceiUnifyLhsOk("param(a);rx_predf_=a;rx_pred_=a;rx_r_=a", .inner))

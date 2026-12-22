@@ -6,7 +6,7 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
     skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
-    skip_if(!isTRUE(nlmixr2est:::.rxode2Optional()[["adjKeepCtl"]]), "this rxode2 has no kept forward record")
+    skip_if(!isTRUE(.rxode2Optional()[["adjKeepCtl"]]), "this rxode2 has no kept forward record")
   }
   .mod <- function() {
     function() {
@@ -71,7 +71,7 @@ nmTest({
     expect_identical(.on$objf, .off$objf)
   })
   # the gradients of an optimizer's calls in an unusual order: twice at one point, after a trial at another point
-  .grads <- function(keep, cores, d) {
+  .grads <- function(keep, cores, d, interaction = TRUE) {
     withr::local_options(list(nlmixr2est.adjKeepLast = keep))
     .g <- list()
     .opt <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
@@ -99,6 +99,7 @@ nmTest({
         calcTables = FALSE,
         fast = TRUE,
         adjointGrad = TRUE,
+        interaction = interaction,
         etaPolish = "none",
         outerOpt = .opt,
         sigdig = 6,
@@ -140,6 +141,42 @@ nmTest({
     .off <- .grads(FALSE, 1L, .d)
     expect_gt(.on$keep[3], 0)
     expect_identical(.on$g, .off$g)
+  })
+  test_that("FOCE's eta = 0 solve is not served the record of the inner solve", {
+    .skipAdj()
+    .d <- nlmixr2data::theo_sd
+    .d$EVID[.d$EVID == 101] <- 1L
+    withr::local_envvar(c(NLMIXR2EST_ADJ_CHECK_FORCE = "1:2,4:1"))
+    .on <- .grads(TRUE, 1L, .d, interaction = FALSE)
+    .off <- .grads(FALSE, 1L, .d, interaction = FALSE)
+    expect_gt(.on$seeded[1], 0)
+    expect_gt(.on$keep[3], 0)
+    expect_identical(.on$g, .off$g)
+  })
+  test_that("the final objective and the covariance step keep no records and count no sweeps", {
+    .skipAdj()
+    .d <- nlmixr2data::theo_sd
+    .d$EVID[.d$EVID == 101] <- 1L
+    # (an evaluation: the only gradient is the post-hoc one, and nothing after it may record or declare blocks)
+    .run <- function(cov) {
+      .f <- suppressMessages(suppressWarnings(nlmixr2(
+        .mod(),
+        .d,
+        "focei",
+        foceiControl(
+          print = 0L,
+          covMethod = cov,
+          calcTables = FALSE,
+          adjointGrad = TRUE,
+          maxOuterIterations = 0L
+        )
+      )))
+      list(kept = unlist(.f$env$nAdjKeep)[1], seeded = unlist(.f$env$nAdjSeeded)[1], block = unlist(.f$env$nAdjBlock))
+    }
+    .none <- .run("")
+    .rs <- .run("r,s")
+    expect_equal(unname(.rs$kept), unname(.none$kept))
+    expect_equal(unname(.none$block), unname(.none$seeded))
   })
   test_that("a second fit in the session starts without the first fit's setup", {
     .skipAdj()
