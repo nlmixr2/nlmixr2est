@@ -793,6 +793,8 @@ static std::vector<int> gPhi1FreeIx;
 // the mechanism executed rather than infer it from matching estimates alone
 // (evaluation criterion #2 in the plan).
 static long _saemPhi1RefineN = 0;
+// Diagnostic: refinements scored with the analytic innerHess2 (odeSlotHess2).
+static long _saemPhi1AnalyticHessN = 0;
 // Diagnostic: cached-prediction refreshes after a phi0 change (cumulative), and
 // the largest stale-vs-fresh prediction difference they replaced (last fit).
 static long _saemFsaveRefreshN = 0;
@@ -1693,6 +1695,31 @@ public:
     }
   }
 
+  // Objective, gradient and Gauss-Newton Hessian (before penalty) at par0;
+  // false when the solve or the mixture likelihood fails.
+  bool phi0NewtonModel(const Rcpp::NumericVector &par0, bool doFreeze,
+                       vec &grad, mat &H, double &f0) {
+    if (distribution == 4 && nMix > 1) {
+      f0 = phi0NewtonLikMix(par0, grad, H);
+      return !ISNA(f0);
+    }
+    mat phiCur = phiM;
+    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
+    _saemFreezeOde = false;
+    vec f = user_fn(phiCur, evt, optM).col(0);
+    mat S = _saemPhi0SensG;
+    _saemFreezeOde = doFreeze;
+    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return false;
+    if (distribution == 4) {
+      phi0NewtonLik(S, grad, H);
+      f0 = -accu(f);
+    } else {
+      phi0NewtonNormal(f, S, grad, H);
+      f0 = phi0NormalSSR(f);
+    }
+    return true;
+  }
+
   // nonMuThetaOpt="newton": one Newton step on the free phi0 coordinates from
   // the exact sensitivities of the solve at the current phi0, projected into
   // [lo, hi] and step-halved until the objective decreases (at most
@@ -1717,31 +1744,6 @@ public:
     }
     if (!newtonRidgeSolveSaem(H, grad, step)) return;
     phi0NewtonLineSearch(par0, lo, hi, step, f0, p, xmin);
-  }
-
-  // The unpenalized objective, gradient and Hessian at par0 from one solve's
-  // exact sensitivities; false when the solve or the mixture objective fails.
-  bool phi0NewtonModel(const Rcpp::NumericVector &par0, bool doFreeze,
-                       vec &grad, mat &H, double &f0) {
-    if (distribution == 4 && nMix > 1) {
-      f0 = phi0NewtonLikMix(par0, grad, H);
-      return !ISNA(f0);
-    }
-    mat phiCur = phiM;
-    for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
-    _saemFreezeOde = false;
-    vec f = user_fn(phiCur, evt, optM).col(0);
-    mat S = _saemPhi0SensG;
-    _saemFreezeOde = doFreeze;
-    if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return false;
-    if (distribution == 4) {
-      phi0NewtonLik(S, grad, H);
-      f0 = -accu(f);
-    } else {
-      phi0NewtonNormal(f, S, grad, H);
-      f0 = phi0NormalSSR(f);
-    }
-    return true;
   }
 
   // Projected step-halving: accept the first step that lowers the objective.
@@ -2431,6 +2433,7 @@ public:
     }
     phi1BackSolveMCOV();
     _saemPhi1RefineN++;
+    if (_saemPhi1WantHessian && _saemPhi1UseAnalyticHess) _saemPhi1AnalyticHessN++;
   }
 
   void set_fn(user_funct f) {
@@ -3846,7 +3849,8 @@ public:
       _saemPhi1DvColHess2 = opt.containsElementNamed("saemPhi1DvColHess2") ?
         as<int>(opt["saemPhi1DvColHess2"]) : -1;
       _saemPhi1PredOffset = odeSwapLhsIndex(odeSlotPred, "rx_pred_");
-      bool haveHess2 = odeSwapLoaded(odeSlotHess2);
+      // a refused hess2 peer leaves the finite-difference Hessian over pred
+      bool haveHess2 = odeSwapLoaded(odeSlotHess2) && odeSwapPeerOk(odeSlotHess2);
       _saemPhi1H2PredOffset = haveHess2 ? odeSwapLhsIndex(odeSlotHess2, "rx_pred_") : -1;
       _saemPhi1H2HessOffset = haveHess2 ? odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__") : -1;
       _saemPhi1UseAnalyticHess = haveHess2 && _saemPhi1H2PredOffset >= 0 &&
@@ -4231,11 +4235,15 @@ public:
     if (nSaCov > 0) {
       HaSa = zeros<mat>(nb_param, nb_param); HaSaG = HaSa; covD1 = zeros<vec>(nb_param); covCount = 0;
     }
-    // the stop window only sees the EM phase, after the phi0 variance starts
-    // annealing and (msaem) the split-ETA separation phase ends
+    // the stop window only sees the EM phase, after the sampled phi0 variance
+    // starts annealing, the phi1 refinement starts and (msaem) the split-ETA
+    // separation phase ends; a phi0 refined from the first iteration is never
+    // sampled, so it need not wait
     autoStopIter = -1;
     int autoStopStart = std::max(nPhase1, 0);
-    if (nphi0 > 0) autoStopStart = std::max(autoStopStart, niter_phi0);
+    if (nphi0 > 0 && (!phi0Refined(0) || _saemPhi1PoolReady)) {
+      autoStopStart = std::max(autoStopStart, niter_phi0);
+    }
     if (nMix > 1 && mixSampleMethod == 1) autoStopStart = std::max(autoStopStart, (int)(0.8 * niter));
     if (autoStopOn) {
       _autoStop.init(autoStopWindow, autoStopConsec, autoStopRtol, autoStopAtol,
@@ -4428,7 +4436,7 @@ public:
               DYFhyp(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
             }
           } else if (distribution == 4) {
-            genLikDYF(DYFhyp, fHyp);
+            genLikDYF(fHyp, indio, DYFhyp);
           }
           vec U_y_hyp = sum(DYFhyp, 0).t();
           for (int i = 0; i < N; i++) {
@@ -4648,7 +4656,7 @@ public:
               cur_DYF(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
             }
           } else if (distribution == 4) {
-            genLikDYF(cur_DYF, f);
+            genLikDYF(f, indio, cur_DYF);
           }
 
           vec U_y = sum(cur_DYF, 0).t();
@@ -4995,7 +5003,7 @@ public:
           // either traps the chain there or makes every subsequent acceptance
           // test's deltu meaningless (both sides dominated by the same
           // ~-1e99 sentinel).
-          genLikDYF(DYF, f);
+          genLikDYF(f, indio, DYF);
         }
         else {
           RSprintf("unknown distribution (id=%d)\n", distribution);
@@ -6937,15 +6945,15 @@ private:
   static constexpr double _saemGenLikCeiling = 700.0;
   static constexpr double _saemGenLikBadSolvePenalty = -1.0e10;
 
-  // General-likelihood observation loss (-ll per observation) of every chain,
-  // with do_mcmc's case-4 sentinel/ceiling clamp.
-  void genLikDYF(mat &DYF, const vec &f) {
+  // General likelihood: the prediction column is the per-observation loglik,
+  // so the loss is -ll, clamped as above.
+  void genLikDYF(const vec &f, const uvec &indioBase, mat &DYF) {
+    const arma::uword stride = (arma::uword)N * (arma::uword)mlen;
     for (int k = 0; k < nmc; k++) {
       vec fk = f.subvec(k * ntotal, (k + 1) * ntotal - 1);
       fk.elem(find(fk >= 1.0e99)).fill(_saemGenLikBadSolvePenalty);
       fk.elem(find(fk > _saemGenLikCeiling)).fill(_saemGenLikCeiling);
-      uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-      DYF(indio_k) = -fk;
+      DYF(indioBase + (arma::uword)k * stride) = -fk;
     }
   }
 
@@ -7557,39 +7565,8 @@ private:
           break;
         case 4:
           {
-            // general log-likelihood: model prediction is the per-obs loglik
-            const arma::uword stride = (arma::uword)N * (arma::uword)mlen;
-            // Case 1 (closed-form normal/etc.) clamps its own scale (g) to
-            // [double_xmin, xmax] before scoring, specifically so a candidate
-            // that collapses the residual scale toward zero cannot blow up
-            // that observation's contribution -- log N(x;mu,sigma) -> +Inf as
-            // sigma -> 0.  A general-likelihood fck IS the log-likelihood
-            // already (no separate scale to clamp), so it needs the same kind
-            // of finite ceiling directly, or a scale-collapsing candidate
-            // (e.g. driving Vc, and hence cp=centr/Vc, toward 0 in a
-            // proportional-error MM model) gets an unboundedly large reward
-            // and the acceptance test (deltu < -log(accU)) takes it almost
-            // unconditionally.  (Checked directly for the U009 MM corpus
-            // model's own divergence: this clamp never actually fires there,
-            // so it is not what drives that specific case -- it is still a
-            // real, principled gap for models where a candidate genuinely
-            // does collapse the residual scale, and mirrors case 1's own
-            // clamp on structural grounds, not as an attempted fix for U009.)
-            // saemReadRowsPooled also flags a failed/NaN solve with the
-            // shared +1e99 sentinel (see its own comment): for every OTHER
-            // distribution fc is a predicted VALUE compared against data, so
-            // a huge fc naturally penalizes a bad solve via the residual --
-            // here fc IS the log-likelihood, so left unrecognized the
-            // sentinel flows into DYF=-fck as an unboundedly NEGATIVE (i.e.
-            // rewarded) contribution, exactly backwards. Detect and invert it
-            // to a strongly penalized value before applying the ceiling.
-            for (int k = 0; k < nmc; k++) {
-              vec fck = fc.subvec(k * ntotal, (k + 1) * ntotal - 1);
-              fck.elem(find(fck >= 1.0e99)).fill(_saemGenLikBadSolvePenalty);
-              fck.elem(find(fck > _saemGenLikCeiling)).fill(_saemGenLikCeiling);
-              _scratch_indio = mx.indio + (arma::uword)k * stride;
-              DYF(_scratch_indio) = -fck;
-            }
+            // clamped so a scale collapse or a failed solve cannot win (see genLikDYF)
+            genLikDYF(fc, mx.indio, DYF);
           }
           break;
         }
@@ -7802,13 +7779,7 @@ private:
         break;
       case 4:
         {
-          // general log-likelihood: model prediction is the per-obs loglik
-          const arma::uword stride = (arma::uword)N * (arma::uword)mlen;
-          for (int k = 0; k < nmc; k++) {
-            vec fck = fc.subvec(k * ntotal, (k + 1) * ntotal - 1);
-            _scratch_indio = mx.indio + (arma::uword)k * stride;
-            DYFm(_scratch_indio) = -fck;
-          }
+          genLikDYF(fc, mx.indio, DYFm);
         }
         break;
       }
@@ -8163,6 +8134,9 @@ static double gPhi1Obj(const double *p) {
 
 //[[Rcpp::export]]
 long saemPhi1RefineN_() { return _saemPhi1RefineN; }
+
+//[[Rcpp::export]]
+long saemPhi1AnalyticHessN_() { return _saemPhi1AnalyticHessN; }
 
 //[[Rcpp::export]]
 Rcpp::NumericVector saemFsaveRefresh_() {
@@ -8781,6 +8755,10 @@ static void setupRxPhi1Pool(List &opt, RObject &evt, int nmc, int N) {
   // globals and corrupts the solve (see odeSwap.h).
   if (haveHess2) odeSwapRegister(odeSlotHess2, "hess2", opt["saemPhi1Hess2"], &rxHess2);
   odeSwapRegister(odeSlotPred, "pred", opt["saemPhi1Pred"], &rxPred);
+  // phi1's objective solves pred as a peer of the pool (rxPeerSolvable())
+  if (!odeSwapPeerOk(odeSlotPred)) {
+    stop(_("the 'predNoLhs' model cannot share the solve pool"));
+  }
 }
 
 // Standard setup: solve SAEM's own model with its .pars layout.
