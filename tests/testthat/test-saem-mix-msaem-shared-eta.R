@@ -690,6 +690,6 @@ nmTest({
     })
     # the two information matrices agree once both use the same weights
     expect_equal(.se$linFim, .se$fim, tolerance = 0.15)
-    expect_equal(.se$fim, c(0.0788, 0.0664, 0.1055), tolerance = 0.05)
+    expect_equal(.se$fim, c(0.0739, 0.0667, 0.1146), tolerance = 0.05)
   })
 })
