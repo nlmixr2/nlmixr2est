@@ -8,7 +8,7 @@ nmTest({
     expect_error(foceiControl(outerShare = NA))
   })
 
-  test_that("the outer model is shared unless the control or a reverse route says otherwise", {
+  test_that("the outer model is shared unless the control says otherwise", {
     .mod <- function() {
       ini({
         tke <- 0.5
@@ -27,11 +27,10 @@ nmTest({
       .u
     }
     .can <- "share" %in% names(formals(rxode2::.rxSens))
-    withr::local_options(list(nlmixr2est.outerHessianSweep = NULL))
     expect_identical(.foceiOuterShare(.ui()), .can)
     expect_false(.foceiOuterShare(.ui(outerShare = FALSE)))
-    # the adjoint and sweep companions lose the shared definitions (#2217)
-    expect_false(.foceiOuterShare(.ui(adjointGrad = TRUE)))
+    # the reverse sweeps keep the shared definitions they read, so adjointGrad does not switch sharing off
+    expect_identical(.foceiOuterShare(.ui(adjointGrad = TRUE)), .can)
     # other methods' models stay as they are
     .saem <- .ui()
     assign("control", saemControl(), envir = .saem)
@@ -41,8 +40,6 @@ nmTest({
       rxUiGet.foceiModelDigest(list(.ui())),
       rxUiGet.foceiModelDigest(list(.ui(outerShare = FALSE)))
     ))
-    withr::local_options(list(nlmixr2est.outerHessianSweep = TRUE))
-    expect_false(.foceiOuterShare(.ui()))
   })
 
   test_that("pi in shared text is the constant, not a parameter", {
