@@ -24237,9 +24237,8 @@ static bool lapAgqNodes(LapAgqW &W) {
     std::vector<AdjSub> Sk;
     bool moved = false;
     int site = lapAgqNodeSolve(W, N, etaK, Ek, Sk, moved);
-    const bool check = k == 0 || moved;
     if (moved) site = lapAgqNodeSolve(W, N, etaK, Ek, Sk, moved);
-    if (site == 0 && (moved || (check && lapAgqFlatFollows(W, N, etaK, Ek)))) site = 38;
+    if (site == 0 && (moved || lapAgqFlatFollows(W, N, etaK, Ek))) site = 38;
     if (site != 0) return lapAgqRefused(site);
     lapAgqNodeStore(W, k, etaK, Ek, Sk);
   }
