@@ -57,7 +57,7 @@ nmTest({
     }
   })
 
-  test_that("an M3 row far above the LLOQ moves the eta and the outer gradient", {
+  test_that("an M3 row that stays far above the LLOQ moves the eta and the outer gradient", {
     skip_on_cran()
     m <- function() {
       ini({
@@ -74,7 +74,7 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    # the last row is below 0.05, the prediction at the start is about 0.22: more than 8 SD above
+    # the last row is below 0.05; the other rows hold the prediction near 0.2
     d <- data.frame(
       ID = rep(1:2, each = 4),
       TIME = rep(c(0, 0.5, 1, 1.5), 2),
@@ -83,27 +83,32 @@ nmTest({
       DV = c(NA, 0.6, 0.38, 0.05, NA, 0.62, 0.36, 0.05),
       CENS = rep(c(0, 0, 0, 1), 2)
     )
-    f <- suppressMessages(suppressWarnings(nlmixr2(
-      m,
-      d,
-      "focei",
-      foceiControl(print = 0L, covMethod = "", maxOuterIterations = 0L, calcTables = FALSE, fast = TRUE)
-    )))
-    .ob <- function(th) nlmixr2ObjGrad(f, theta = th, omega = f$omega)
-    th <- f$theta
-    g <- .ob(th)
-    expect_gt(attr(g, "nAnalyticGradDirect"), 0L)
-    fd <- vapply(
-      names(th),
-      function(nm) {
-        h <- 1e-5
-        tp <- tm <- th
-        tp[[nm]] <- tp[[nm]] + h
-        tm[[nm]] <- tm[[nm]] - h
-        (.ob(tp)$objective - .ob(tm)$objective) / (2 * h)
-      },
-      numeric(1)
-    )
-    expect_equal(unname(g$gradient[names(fd)]), unname(fd), tolerance = 1e-3)
+    # 9 and 22 SD at the start values: the etas stayed at 0 and the gradient was wrong
+    for (.c in list(list("laplace", laplaceControl, 0.02), list("focei", foceiControl, 0.008))) {
+      .m <- suppressMessages(rxode2::ini(m, add.sd = !!.c[[3]]))
+      f <- suppressMessages(suppressWarnings(nlmixr2(
+        .m,
+        d,
+        .c[[1]],
+        .c[[2]](print = 0L, covMethod = "", maxOuterIterations = 0L, calcTables = FALSE, fast = TRUE)
+      )))
+      expect_true(all(abs(f$eta$eta.v) > 0.2))
+      .ob <- function(th) nlmixr2ObjGrad(f, theta = th, omega = f$omega)
+      th <- f$theta
+      g <- .ob(th)
+      expect_gt(attr(g, "nAnalyticGradDirect"), 0L)
+      fd <- vapply(
+        names(th),
+        function(nm) {
+          h <- 1e-5
+          tp <- tm <- th
+          tp[[nm]] <- tp[[nm]] + h
+          tm[[nm]] <- tm[[nm]] - h
+          (.ob(tp)$objective - .ob(tm)$objective) / (2 * h)
+        },
+        numeric(1)
+      )
+      expect_equal(unname(g$gradient[names(fd)]), unname(fd), tolerance = 1e-3)
+    }
   })
 })
