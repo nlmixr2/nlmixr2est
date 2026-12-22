@@ -5099,13 +5099,13 @@ static double etaNewtonCondStep(const mat &H, const arma::vec &g, arma::vec &s) 
 // when it shrinks the Newton step and does not raise the inner objective, so noise in the solve
 // cannot make it walk away.  H, H0 and lik are updated at the polished eta.
 static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind,
-                            int likId, mat &H, mat &H0, double &lik) {
+                            int likId, mat &H, mat &H0, double &lik, const arma::vec &g) {
   const int neta = op_focei.neta;
   // below 1e-4 the Hessian's own finite-difference noise (a few 1e-4 of the objective) decides, not the mode
   const double tol = std::max(op_focei.epsilon, 1e-4);
   if (!R_FINITE(tol) || tol <= 0.0) return;
   arma::vec s, etaOld(eta, neta);
-  const double size0 = etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s);
+  const double size0 = etaNewtonCondStep(H, g, s);
   if (!(size0 > tol)) return;
   double f = -lik;
   etaNewtonPolishLoop(
@@ -5123,11 +5123,12 @@ static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_opt
       return etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s1);
     },
     [&](double &size) {
+      const arma::vec gk(fInd->lp, neta); // the trial's score, before the Hessian's probes move lp
       mat Hn(neta, neta, fill::zeros), Hn0(neta, neta, fill::zeros);
       if (!calcEtaHessian(eta, likId, id, fInd, ind, Hn, Hn0)) return false;
       H = Hn;
       H0 = Hn0;
-      size = etaNewtonCondStep(H, arma::vec(fInd->lp, neta), s);
+      size = etaNewtonCondStep(H, gk, s);
       return true;
     },
     [&]() {
@@ -5221,10 +5222,10 @@ static bool etaRidgeKeep(double *eta, int id, focei_ind *fInd, rx_solving_option
 }
 
 // Looks for a lower inner mode on both sides of the flat direction of one subject's Hessian, so the mode the
-// objective is taken at does not depend on where the inner search started.  eta, H, H0, lik and the score lagLp (when
-// taken) follow the lower one.
+// objective is taken at does not depend on where the inner search started.  eta, H, H0, lik and the scores g and
+// lagLp (when taken) follow the lower one.
 static void etaRidgeSearch(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind, int likId,
-                           mat &H, mat &H0, double &lik, arma::vec &lagLp) {
+                           mat &H, mat &H0, double &lik, arma::vec &g, arma::vec &lagLp) {
   if (!etaRidgeApplies(eta, likId, fInd)) return;
   const int neta = op_focei.neta;
   const mat &Oi = curOmegaInv();
@@ -5250,7 +5251,9 @@ static void etaRidgeSearch(double *eta, int id, focei_ind *fInd, rx_solving_opti
   moved = moved && etaRidgeKeep(eta, id, fInd, ind, likId, best, H, H0, lik);
   // the solve state (lp, a, c, ...) back at the eta kept
   likInner0(eta, id);
-  if (moved && !lagLp.is_empty()) lagLp = arma::vec(fInd->lp, neta);
+  if (!moved) return;
+  g = arma::vec(fInd->lp, neta);
+  if (!lagLp.is_empty()) lagLp = g;
 }
 
 double LikInner2(double *eta, int likId, int id) {
@@ -5272,6 +5275,8 @@ double LikInner2(double *eta, int likId, int id) {
     // print(wrap(lik));
     arma::vec lagLp;
     const bool lagUse = lagScoreTake(likId, fInd, lagLp);
+    // the score at eta, before the Hessian's finite differences move lp
+    arma::vec g0(fInd->lp, op_focei.neta);
     rx = getRxSolve_();
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
     rx_solving_options *op = getSolvingOptions(rx);
@@ -5288,13 +5293,14 @@ double LikInner2(double *eta, int likId, int id) {
     if (!calcEtaHessian(eta, likId, id, fInd, ind, H, H0)) {
       return NA_REAL;
     }
-    etaRidgeSearch(eta, id, fInd, ind, likId, H, H0, lik, lagLp);
+    etaRidgeSearch(eta, id, fInd, ind, likId, H, H0, lik, g0, lagLp);
     // A subject whose inner Hessian is nearly singular carries an objective error of about
     // |H^-1 g| / lambda_min (log det H moves with the mode as 1/lambda), however small the
     // inner optimizer's own stopping test was.
     if (_aqn <= 1 && likId == 0 && eta == fInd->eta && op_focei.needOptimHess &&
         op_focei.maxInnerIterations > 0) {
-      etaNewtonPolish(eta, id, fInd, ind, likId, H, H0, lik);
+      // g0, not lp: the finite-difference Hessian leaves lp at its last probe
+      etaNewtonPolish(eta, id, fInd, ind, likId, H, H0, lik, g0);
     }
     if (_finalObfCalc) {
       std::copy(H.begin(), H.end(),

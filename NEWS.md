@@ -236,6 +236,8 @@
   nearly flat in some direction, and use the lower one.  Such a subject's log-determinant depended on where the
   inner search started, so the reported objective could differ from a fresh evaluation at the final estimates.
   `fit$env$nEtaRidge` counts these searches (`flat`) and the modes they moved (`moved`) (#1811).
+- The inner-mode Newton polish of an `ll()`/Laplace subject with a nearly singular eta Hessian used the score of the
+  Hessian's last finite-difference probe instead of the score at the eta, so it could step away from the mode (#1811).
 - The inner-mode Newton polish of an `ll()`/Laplace subject is skipped when its eta Hessian is singular to
   its own finite-difference noise (`lambda_min <= 1e-6 lambda_max`), instead of running for every subject (#2235).
 - The outer Hessian sweep's message for a theta-dependent extended mu-referenced scale now names that reason
