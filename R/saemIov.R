@@ -461,6 +461,43 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
   ui
 }
 
+#' Occasion levels in force on the records the fit scores
+#'
+#' A missing occasion is filled the way the expansion's `locf()` reads it:
+#' carried forward in time within the subject (back from its first value before
+#' that).
+#'
+#' @param data estimation data
+#' @param occVar name of the occasion variable
+#' @return the distinct non-missing occasion levels on observation records
+#' @noRd
+.saemIovObsLevels <- function(data, occVar) {
+  .d <- as.data.frame(data)
+  # an upper-case column wins over a covariate spelled the same in lower case
+  .d <- .d[, order(names(.d) != toupper(names(.d))), drop = FALSE]
+  names(.d) <- toupper(names(.d))
+  .d <- .d[, !duplicated(names(.d)), drop = FALSE]
+  .obs <- if (is.null(.d[["DV"]]) || is.null(.d[["TIME"]])) {
+    .nlmixrDataObsRows(data)
+  } else {
+    .nmObsRows(.nmWithEvid(.d))
+  }
+  .occ <- data[[occVar]]
+  .id <- if (is.null(.d[["ID"]])) rep(1L, nrow(.d)) else .d[["ID"]]
+  .time <- if (is.null(.d[["TIME"]])) seq_len(nrow(.d)) else .nmAsDouble(.d[["TIME"]])
+  for (.w in split(seq_len(nrow(.d)), .id)) {
+    # in etTrans() order: by time, events before observations at a tie
+    .w <- .w[order(.time[.w], .obs[.w])]
+    .k <- which(!is.na(.occ[.w]))
+    if (length(.k) > 0L) {
+      # the last non-missing record at or before each one
+      .occ[.w] <- .occ[.w][.k[pmax(findInterval(seq_along(.w), .k), 1L)]]
+    }
+  }
+  .occ <- .occ[.obs]
+  unique(.occ[!is.na(.occ)])
+}
+
 #' Two-level IOV expansion, as a pre-processing hook
 #'
 #' Runs at the same point in the pipeline as the shared rewrite it replaces --
@@ -492,7 +529,14 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
     return(NULL)
   }
   if (identical(.m, "collapsed")) {
-    return(list(ui = .saemIovExpandUiCollapsed(ui, .info)))
+    # one observed level cannot split Omega from Psi
+    if (length(.saemIovObsLevels(data, .info$occVar)) >= 2L) {
+      return(list(ui = .saemIovExpandUiCollapsed(ui, .info)))
+    }
+    warning("collapsed IOV needs 2+ observed occasions; used iovMethod='twoLevel'", call. = FALSE)
+    # the collapsed flag also switches the M-step's shared-mean pooling
+    control$iovMethod <- "twoLevel"
+    return(list(ui = .saemIovExpandUi(ui, .info), control = control))
   }
   list(ui = .saemIovExpandUi(ui, .info))
 }

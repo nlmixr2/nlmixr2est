@@ -282,6 +282,9 @@
   mu5/mu6/mu7 rewrites mu-reference (#1724); it fell back to
   `iovMethod = "theta"` because the IOV step read the model before the rewrite.
 
+- `saemControl(iovMethod = "collapsed")` with only one observed occasion level
+  now fits with `iovMethod = "twoLevel"` and a warning; it failed with
+  "lotri syntax errors" (#2005).
 - `saemControl(iovMethod = "collapsed")` now keeps a bounded theta of an
   occasion parameter inside its `ini()` bounds.  The per-occasion copies were
   unbounded, so the estimate could leave the declared range (#2006).
