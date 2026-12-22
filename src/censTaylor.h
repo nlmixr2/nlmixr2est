@@ -101,7 +101,9 @@ static inline void censLin4(double x, double a, double *d) {
   d[0] = x + a; d[1] = 1.0; d[2] = d[3] = d[4] = 0.0;
 }
 
-// Yeo-Johnson and its derivatives (rxode2 _powerD case 1)
+// Yeo-Johnson and its derivatives (rxode2 _powerD case 1).  Orders 0-2 are continuous at x = 0, orders 3 and 4
+// jump there (l != 1): x = 0 takes the right-hand (x >= 0) values, as rxode2's rxTBS() derivatives do.  Not
+// declined: a structural 0 (a sample before absorption) has zero sensitivities, so the side does not matter (#2336)
 static inline void censYj4(double x, double l, double *d) {
   if (l == 1.0) {
     censLin4(x, 0.0, d);
