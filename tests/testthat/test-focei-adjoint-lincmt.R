@@ -425,7 +425,9 @@ test_that("infusion starts and stops at the same time, and observations at a sto
     expect_gt(.r$n, 0L, label = .cs[[1]])
     expect_false(any(grepl("declined", .r$msg, fixed = TRUE)), label = .cs[[1]])
   }
-  # a fixed modeled rate (RATE = -1) or duration (RATE = -2)
+  # a fixed modeled rate (RATE = -1) or duration (RATE = -2): the infusion of `.d0` (100 at rate 50, so 2 h).  The
+  # reference is that infusion given in the data, since the forward gradient of a modeled one is a finite difference.
+  .f <- .gr(.m, .d0, FALSE)
   .mr <- function() {
     ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
     model({
@@ -453,7 +455,6 @@ test_that("infusion starts and stops at the same time, and observations at a sto
         invokeRestart("muffleMessage")
       }
     )
-    .f <- .gr(.cs[[2]], .d, FALSE)
     expect_false(any(grepl("declin|does not apply", .msg)), label = .cs[[1]])
     expect_gt(.a$env$nAdjSeeded, 0L, label = .cs[[1]])
     expect_equal(.a$g, .f$g, tolerance = 1e-8, label = .cs[[1]])
