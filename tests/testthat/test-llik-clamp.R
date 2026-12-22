@@ -116,4 +116,84 @@ nmTest({
     }))
     expect_equal(.clamped$objf, .free$objf, tolerance = 1e-4)
   })
+
+  test_that("saemControl() shares the names, with its own default upper bound", {
+    expect_equal(.llikClamp(saemControl()), c(-Inf, 700))
+    .ctl <- saemControl(llikLow = -20, llikHi = 5)
+    expect_equal(do.call(saemControl, .ctl)[c("llikLow", "llikHi")], list(llikLow = -20, llikHi = 5))
+    expect_equal(eval(rxode2::rxUiDeparse(.ctl, "x"))[c("llikLow", "llikHi")], list(llikLow = -20, llikHi = 5))
+    expect_error(saemControl(llikLow = 2, llikHi = 1), "must be less than")
+    expect_error(saemControl(llikLow = -20, covMethod = "imp"), .clampMsg)
+    # the default bound is not a request; a bound of the user's own is
+    expect_no_error(suppressMessages(getValidNlmixrControl(saemControl(), "focei")))
+    expect_no_error(suppressMessages(getValidNlmixrControl(list(llikHi = 700), "saem")))
+    suppressMessages(expect_error(getValidNlmixrControl(.ctl, "focei"), .clampMsg))
+  })
+
+  .saemMod <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.cl ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      cp <- linCmt()
+      ll(cp) ~ -0.5 * log(2 * pi) - log(add.sd) - 0.5 * ((DV - cp) / add.sd)^2
+    })
+  }
+
+  .saemFit <- function(..., mod = .saemMod) {
+    suppressMessages(suppressWarnings(nlmixr2(
+      mod,
+      nlmixr2data::theo_sd,
+      "saem",
+      saemControl(nBurn = 6, nEm = 4, print = 0, calcTables = FALSE, covMethod = "", seed = 1042, ...)
+    )))
+  }
+
+  test_that("saem refuses the clamp without a log-likelihood endpoint", {
+    skip_on_cran()
+    .norm <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    expect_error(.saemFit(llikLow = -20, mod = .norm), "non-normal endpoint")
+    expect_error(.saemFit(llikHi = 5, mod = .norm), "non-normal endpoint")
+  })
+
+  test_that("saem bounds the ll() rows in the sampler and the theta steps", {
+    skip_on_cran()
+    skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")
+    .free <- .saemFit()
+    # bounds no row reaches run the bounded code and change nothing
+    expect_equal(fixef(.saemFit(llikLow = -1e8, llikHi = 1e8)), fixef(.free))
+    expect_gt(max(abs(fixef(.saemFit(llikLow = -1.5)) - fixef(.free))), 1e-3)
+    # the score of the phi0 step is that of the bounded objective
+    for (.args in list(list(llikLow = -1.5), list(llikHi = -0.8))) {
+      saemPhi0NewtonCheck_(TRUE)
+      do.call(
+        .saemFit,
+        c(.args, list(nonMuThetaOpt = "newton", rxControl = rxode2::rxControl(rtol = 1e-10, atol = 1e-10)))
+      )
+      .r <- saemPhi0NewtonCheck_(FALSE)
+      expect_gt(length(.r$grad), 0)
+      expect_equal(as.vector(.r$grad), as.vector(.r$fd), tolerance = 1e-3)
+    }
+  })
 })

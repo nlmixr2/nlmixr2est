@@ -74,13 +74,25 @@
   control
 }
 
+#' The clamp a control asks for, without saem's default upper bound
+#' @param control a control
+#' @return `c(low, high)`, infinite where nothing is asked for
+#' @noRd
+.llikClampAsked <- function(control) {
+  .ask <- .llikClamp(control)
+  if (inherits(control, "saemControl") && .ask[2] == .saemLlikHi) {
+    .ask[2] <- Inf
+  }
+  .ask
+}
+
 #' Stop when a control asks for a clamp its method does not apply
 #' @param control a control
 #' @param method the method, as named in the message
 #' @return nothing, called for the error
 #' @noRd
 .llikClampRefuse <- function(control, method) {
-  if (any(is.finite(.llikClamp(control)))) {
+  if (any(is.finite(.llikClampAsked(control)))) {
     stop("'llikLow'/'llikHi' are not supported by ", method, call. = FALSE)
   }
   invisible(NULL)
@@ -102,10 +114,7 @@
   if (!is.list(control) || est[1] %in% .llikClampNotEst) {
     return(invisible(NULL))
   }
-  .ask <- .llikClamp(control)
-  if (inherits(control, "saemControl") && .ask[2] == .saemLlikHi) {
-    .ask[2] <- Inf # saem's default, not a request
-  }
+  .ask <- .llikClampAsked(control)
   .got <- if (is.list(valid)) .llikClamp(valid) else c(-Inf, Inf)
   if (any(is.finite(.ask) & .ask != .got)) {
     if (is.list(valid) && isTRUE(valid$nAGQ > 0)) {
