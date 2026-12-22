@@ -79,3 +79,21 @@ test_that("a fit run after the estimation takes its penalty off too", {
   expect_null(nlmixr2global$likPenaltyActive)
   expect_false(isTRUE(nlmixr2global$likPenaltyInMethod))
 })
+
+test_that("saem's focei objective fallback takes the penalty off once", {
+  skip_on_cran()
+  testthat::local_mocked_bindings(calc.2LL = function(...) stop("no quadrature"), .package = "nlmixr2est")
+  .objf <- function(inObjf) {
+    .pen <- list(nlmixr2LikPenaltySpec("thetaL2", thetas = "tka", par = c(0, 0, 100), inObjf = inObjf))
+    .ctl <- saemControl(print = 0L, seed = 42L, nBurn = 10L, nEm = 10L, covMethod = "")
+    suppressWarnings(nlmixr2(
+      .likPenNestedMod,
+      nlmixr2data::theo_sd,
+      est = "saem",
+      control = .ctl,
+      table = tableControl(cwres = FALSE),
+      likPenalty = .pen
+    ))$objf
+  }
+  expect_equal(.objf(TRUE) - .objf(FALSE), 100, tolerance = 1e-6)
+})
