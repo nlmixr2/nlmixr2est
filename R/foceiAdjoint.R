@@ -1054,7 +1054,8 @@
     paste0("the gradient setup failed (", .foceiAnalyticClip(.foceiAnalyticOneLine(err)), ")")
   } else if (is.null(setup)) {
     "the analytic gradient setup declined this model"
-  } else if (is.null(setup$adjType) && is.null(setup$adjLost)) {
+  } else if (is.null(setup$adjType) && is.null(setup$adjLost) && !isTRUE(setup$adjSweepOnly)) {
+    # (a fit on the sweep Hessian takes its gradient from the sweep's solve and builds no companion)
     "the adjoint companion did not build"
   }
   if (is.null(.why) || identical(.foceiAdjointWhy$noted, .why)) {

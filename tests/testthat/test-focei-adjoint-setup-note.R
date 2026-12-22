@@ -72,7 +72,7 @@ nmTest({
     .real <- .foceiAdjointSetup
     # only the gradient setup's call (it passes the ui) loses the layout; the model build keeps it
     testthat::local_mocked_bindings(
-      .foceiAdjointSetup = function(am, ui = NULL) if (is.null(ui)) .real(am) else NULL
+      .foceiAdjointSetup = function(am, ui = NULL, ...) if (is.null(ui)) .real(am, ...) else NULL
     )
     .r <- .fit()
     expect_true(any(grepl(
@@ -88,8 +88,8 @@ nmTest({
     .skipDisc()
     .real <- .foceiAdjointSetup
     testthat::local_mocked_bindings(
-      .foceiAdjointSetup = function(am, ui = NULL) {
-        .s <- .real(am, ui)
+      .foceiAdjointSetup = function(am, ui = NULL, ...) {
+        .s <- .real(am, ui, ...)
         if (!is.null(ui)) {
           .s$adjJacRow <- integer(0)
         }
