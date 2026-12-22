@@ -274,6 +274,7 @@ nmTest({
     # what rxode2 does not form next to such a modifier: an ss = 2 bolus, a constant infusion
     expect_false(.foceiHessianSweepFacts(NULL, .d)$ssOther)
     .d$RATE <- 0
+    .d$SS <- ifelse(.dose, 2, 0)
     expect_true(.foceiHessianSweepFacts(NULL, .d)$ssOther)
     .d$SS <- as.integer(.dose)
     expect_false(.foceiHessianSweepFacts(NULL, .d)$ssOther)
