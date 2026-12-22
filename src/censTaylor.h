@@ -212,22 +212,16 @@ struct CensKern {
     const double w = nu + z * z;
     return 2.0 * (nu + 1.0) * (z / w) * ((3.0 * nu - z * z) / w) / w;
   }
-  // derivatives of the pdf scaled by exp(-ls): {., pdf, pdf', pdf'', pdf'''} * exp(-ls)
-  void pdfScaled(double z, double ls, double *g) const {
-    const double p = exp(lpdf(z) - ls), qq = q(z), q1 = dq(z);
-    g[0] = 0.0; g[1] = p; g[2] = p * qq; g[3] = p * (q1 + qq * qq);
-    g[4] = p * (d2q(z) + 3.0 * qq * q1 + qq * qq * qq);
-  }
 };
 
-// log Phi(z) far in the lower tail, as a polynomial in z: -z^2/2 - log sqrt(2 pi) + log M(x), x = -z, with the
+// log M(x) far in the lower tail, x = -z, of log Phi(z) = -z^2/2 - log sqrt(2 pi) + log M(x), with the
 // Mills ratio's asymptotic series M(x) = (1 - 1/x^2 + 3/x^4 - 15/x^6 ...)/x.  The ratio phi/Phi recurrence cancels
 // there (z + phi/Phi is tiny), and its higher derivatives lose every digit.
 // The series' terms, the same for every x past the switch (x > 7, x^2 > 2 * 24 - 1, so every term is smaller than
 // the one before; its error is at most about exp(-24.5)): a count that moved with x would make the derivatives jump
 #define CENS_TAY_TAIL_Z (-7.0)
 #define CENS_TAY_TAIL_K 24
-static inline CensTay censTayLogPhiTail(const CensTay &z) {
+static inline CensTay censTayLogMills(const CensTay &z) {
   CensTay x = censTayScale(z, -1.0);
   const CensTay ix = censTayRecip(x), ix2 = censTayMul(ix, ix);
   CensTay S(1.0), t(1.0);
@@ -235,8 +229,11 @@ static inline CensTay censTayLogPhiTail(const CensTay &z) {
     t = censTayScale(censTayMul(t, ix2), -(2.0 * k - 1.0));
     S = censTayAdd(S, t);
   }
-  CensTay ll = censTayAdd(censTayLog(S), censTayLog(x), -1.0);
-  ll = censTayAdd(ll, censTayMul(z, z), -0.5);
+  return censTayAdd(censTayLog(S), censTayLog(x), -1.0);
+}
+
+static inline CensTay censTayLogPhiTail(const CensTay &z) {
+  CensTay ll = censTayAdd(censTayLogMills(z), censTayMul(z, z), -0.5);
   ll.c[0][0] -= M_LN_SQRT_2PI;
   return ll;
 }
@@ -256,42 +253,52 @@ static inline CensTay censTayLogCdf(const CensKern &K, const CensTay &z) {
 // log(1 - exp(u)), u < 0, as a polynomial; w = e^u / (1 - e^u) is the derivatives' building block
 static inline CensTay censTayLog1mExp(const CensTay &u) {
   const double u0 = u.c[0][0], w = 1.0 / expm1(-u0), w1 = 1.0 + w;
-  const double g[5] = {censLog1mExp(u0), -w, -w * w1, -w * w1 * (1.0 + 2.0 * w),
+  const double g[5] = {censLogOneMinusExp(u0), -w, -w * w1, -w * w1 * (1.0 + 2.0 * w),
                        -w * w1 * (1.0 + 6.0 * w + 6.0 * w * w)};
   return censTayCompose(g, u);
 }
 
-// log|Phi(z1) - Phi(z2)| with both arguments far in the lower tail: log Phi(hi) + log(1 - Phi(lo) / Phi(hi)) from the
-// tail series (the scaled-density increments cancel there).  False: the difference is not negative (the bounds
-// too close for the series)
-static inline bool censTayLogPhiDiffTail(const CensTay &z1, const CensTay &z2, CensTay &out) {
-  const bool first = z1.c[0][0] > z2.c[0][0];
-  const CensTay hi = censTayLogPhiTail(first ? z1 : z2), u = censTayAdd(censTayLogPhiTail(first ? z2 : z1), hi, -1.0);
-  if (!(u.c[0][0] < 0.0)) return false;
-  out = censTayAdd(hi, censTayLog1mExp(u));
-  return true;
+// log(1 - cdf(lo)/cdf(hi)), lo < hi and hi - lo = w; lHi is log cdf(hi)
+static inline CensTay censTayLogRatio(const CensKern &K, const CensTay &lo, const CensTay &hi, const CensTay &w,
+                                      const CensTay &lHi) {
+  if (K.nu > 0.0 || hi.c[0][0] >= CENS_TAY_TAIL_Z) return censTayLog1mExp(censTayAdd(censTayLogCdf(K, lo), lHi, -1.0));
+  // (hi^2 - lo^2)/2 from the width: the two log cdfs are large and close here
+  const CensTay sq = censTayScale(censTayMul(w, censTayAdd(hi, lo)), 0.5);
+  return censTayLog1mExp(censTayAdd(sq, censTayAdd(censTayLogMills(lo), censTayLogMills(hi), -1.0)));
 }
 
-// log|cdf(z1) - cdf(z2)| as a polynomial (logspace_sub orders the two, as doCensNormal1 does)
-static inline CensTay censTayLogCdfDiff(const CensKern &K, const CensTay &z1, const CensTay &z2) {
-  const double l1 = K.lcdf(z1.c[0][0]), l2 = K.lcdf(z2.c[0][0]);
-  const double ld = logspace_sub(l1, l2);
-  // indistinguishable cdfs: finite_log_prob clamps the term to a constant in likInner0
-  if (!R_FINITE(ld)) return CensTay(log(DBL_MIN));
-  // both in the upper tail: |cdf(z1) - cdf(z2)| = |cdf(-z1) - cdf(-z2)|, whose cdfs are not near 1
-  if (z1.c[0][0] + z2.c[0][0] > 0.0) return censTayLogCdfDiff(K, censTayScale(z1, -1.0), censTayScale(z2, -1.0));
-  CensTay tail;
-  if (K.nu <= 0.0 && fmax(z1.c[0][0], z2.c[0][0]) < CENS_TAY_TAIL_Z && censTayLogPhiDiffTail(z1, z2, tail)) return tail;
-  double g1[5], g2[5];
-  K.pdfScaled(z1.c[0][0], ld, g1);
-  K.pdfScaled(z2.c[0][0], ld, g2);
-  // |cdf(z1) - cdf(z2)| / exp(ld) = 1 + increments
-  CensTay r = censTayAdd(censTayCompose(g1, z1), censTayCompose(g2, z2), -1.0);
-  if (l2 > l1) r = censTayScale(r, -1.0);
-  r.c[0][0] = 1.0;
-  CensTay l = censTayLog(r);
-  l.c[0][0] = ld;
+// log|cdf(z1) - cdf(z2)| of a narrow interval, by the density at its midpoint (censM4.h's forms)
+static inline CensTay censTayLogNarrow(const CensKern &K, const CensTay &m, const CensTay &w) {
+  const CensTay m2 = censTayMul(m, m);
+  CensTay l = censTayLog(w);
+  if (K.nu > 0.0) {
+    l = censTayAdd(l, censTayLog(censTayAdd(CensTay(1.0), m2, 1.0 / K.nu)), -0.5 * (K.nu + 1.0));
+  } else {
+    const CensTay w2 = censTayMul(w, w);
+    l = censTayAdd(l, m2, -0.5);
+    l = censTayAdd(l, censTayAdd(censTayMul(m2, w2), w2, -1.0), 1.0 / 24.0);
+  }
+  l.c[0][0] += K.lpdf(0.0);
   return l;
+}
+
+// The M4 term log|cdf(z1) - cdf(z2)| - log(1 - cdf(z2)), with doCensNormal1's/doCensT1's branches (censM4.h);
+// w = |z1 - z2| as a polynomial.  An interval of no width keeps the objective's floor, a constant.
+static inline CensTay censTayM4(const CensKern &K, const CensTay &z1, const CensTay &z2, const CensTay &w) {
+  const CensTay tail = censTayLogCdf(K, censTayScale(z2, -1.0));
+  const CensTay m = censTayScale(censTayAdd(z1, z2), 0.5);
+  const double mid = m.c[0][0], w0 = w.c[0][0], size = fmax(1.0, fabs(mid));
+  if (w0 == 0.0) return censTayAdd(CensTay(log(DBL_MIN)), tail, -1.0);
+  if (K.nu > 0.0 ? w0 < 1e-6 * size : w0 * size < CENS_M4_NARROW) {
+    return censTayAdd(censTayLogNarrow(K, m, w), tail, -1.0);
+  }
+  const double s = mid > 0.0 ? -1.0 : 1.0;   // the upper tail reflected into the lower one
+  const CensTay a = censTayScale(z1, s), b = censTayScale(z2, s);
+  const bool first = a.c[0][0] > b.c[0][0];
+  const CensTay &hi = first ? a : b, &lo = first ? b : a;
+  const CensTay lHi = censTayLogCdf(K, hi), ratio = censTayLogRatio(K, lo, hi, w, lHi);
+  if (mid > 0.0 && !first) return ratio;     // cdf(hi) is the conditioning tail
+  return censTayAdd(censTayAdd(lHi, ratio), tail, -1.0);
 }
 
 // The log-likelihood of a censored row (doCensNormal1/doCensT1 orientation) as a polynomial in the
@@ -329,8 +336,7 @@ static inline bool censTaylorLl(double cens, double dv, double lim, const double
     ll = censTayAdd(ll, censTayLog(isd));
     ll = censTayAdd(ll, censTayLogCdf(K, zOf(lim, lim <= dv ? -1.0 : 1.0)), -1.0);
   } else if (finLim) {
-    const CensTay z1 = zOf(dv, cens), z2 = zOf(lim, cens);
-    ll = censTayAdd(censTayLogCdfDiff(K, z1, z2), censTayLogCdf(K, censTayScale(z2, -1.0)), -1.0);
+    ll = censTayM4(K, zOf(dv, cens), zOf(lim, cens), censTayScale(isd, fabs(dv - lim)));
   } else {
     ll = censTayLogCdf(K, zOf(dv, cens));
   }

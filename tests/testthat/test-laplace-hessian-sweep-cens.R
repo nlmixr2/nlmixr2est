@@ -93,4 +93,20 @@ nmTest({
       2e-5
     )
   })
+
+  test_that("Laplace sweep Hessian: M4 rows far in either tail (#2338)", {
+    skip_if_not(.on())
+    # one row far above its interval (both cdfs near 0), one far below it (both near 1)
+    .d <- .cens(nlmixr2data::theo_sd)
+    .far <- function(id, dv, lim) {
+      i <- which(.d$ID == id & .d$EVID == 0 & .d$TIME > 3 & .d$TIME < 6)[1]
+      .d$CENS[i] <<- 1L
+      .d$DV[i] <<- dv
+      .d$LIMIT[i] <<- lim
+    }
+    .far(1, 1, 0.5)
+    .far(2, 400, 300)
+    .ok(.lapSweepProbe(.m(quote(cp ~ lnorm(add.sd))), .d), 1e-4)
+    .ok(.lapSweepProbe(.m(quote(cp ~ add(add.sd))), .d), 1e-4)
+  })
 })
