@@ -596,6 +596,23 @@ attr(rxUiGet.nlmParams, "rstudio") <- "params()"
   list(f_line = .f_line, r_line = .r_line, nu_line = .nu_line)
 }
 
+#' The nls output flagging an observation whose variance the zero rule replaced
+#'
+#' @param .s symengine environment
+#' @return list with `zero_line`, or an empty list without a zero guard
+#' @noRd
+.nlsZeroVarLine <- function(.s) {
+  # a constant rx_r_ (add()) replaces no variance; an earlier guard is then stale
+  if (
+    !exists("rx_r_zg_lt_", envir = .s, inherits = FALSE) ||
+      length(symengine::free_symbols(get("rx_r_", envir = .s))) == 0L
+  ) {
+    return(list())
+  }
+  .lt <- get("rx_r_zg_lt_", envir = .s)
+  list(zero_line = paste0("rx_zeroVar_=", rxode2::rxFromSE(.lt)))
+}
+
 #' Flag the THETAs that dosing parameters (alag/F/rate/dur) depend on
 #'
 #' @param s symengine environment
@@ -748,7 +765,7 @@ rxUiGet.nlmRxModel <- function(x, ...) {
   # may read an rxode2 `rx_diffv<i>_` snapshot (#2284).
   .lagDefs <- .foceiLagDefs(.s)
   # rx_pred_f_/rx_r_/rx_nu_ outputs for censoring support
-  .fr <- if (.spec$censFR) .nlmGetFRLines(.s) else list()
+  .fr <- if (.spec$censFR) .nlmGetFRLines(.s) else .nlsZeroVarLine(.s)
   .ret <- paste(
     c(
       .lhs,
@@ -760,6 +777,7 @@ rxUiGet.nlmRxModel <- function(x, ...) {
       .fr$f_line,
       .fr$r_line,
       .fr$nu_line,
+      .fr$zero_line,
       ""
     ),
     collapse = "\n"
@@ -987,7 +1005,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
     .sens <- character(0)
   }
   # rx_pred_f_/rx_r_/rx_nu_ outputs for censoring support
-  .fr <- if (.spec$censFR) .nlmGetFRLines(.s) else list()
+  .fr <- if (.spec$censFR) .nlmGetFRLines(.s) else .nlsZeroVarLine(.s)
   .grad <- paste(
     c(
       .s$params,
@@ -1013,6 +1031,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
       .fr$f_line,
       .fr$r_line,
       .fr$nu_line,
+      .fr$zero_line,
       .s$..stateInfo["statef"],
       .s$..stateInfo["dvid"],
       ""
@@ -1042,6 +1061,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
       .fr$f_line,
       .fr$r_line,
       .fr$nu_line,
+      .fr$zero_line,
       .s$..stateInfo["statef"],
       .s$..stateInfo["dvid"],
       ""

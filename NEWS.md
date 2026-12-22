@@ -208,6 +208,10 @@
 
 ## Bug fixes
 
+- `est = "nls"` counted observations whose zero residual variance was replaced (for example a
+  zero prediction with a `prop()` error) in its residual SD, covariance, logLik, AIC, BIC and
+  `nobs`.  They are now left out, as if the rows were not in the data (#1793).
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong

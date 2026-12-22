@@ -730,12 +730,11 @@ attr(rxUiGet.nlsFormula, "rstudio") <- quote(~ nlmixr2est::.nlmixrNlsFunValGrad(
       ))
     }
     .ret <- eval(.ret)
+    .ret$zeroVar <- .Call(`_nlmixr2est_nlsZeroVar_`, as.double(.ret$par))
     .ret <- .nlmFinalizeList(.env, .ret, par = "par", printLine = TRUE, hessianCov = TRUE)
-    .ret$sd <- .nlsSigma(.ret$fvec, length(.ret$par))
-    # the normal log-likelihood at the maximum-likelihood residual variance
-    # RSS / n, as logLik() of a stats::nls() fit
-    .n <- length(.ret$fvec)
-    .ret$logLik <- -.n / 2 * (log(2 * pi) + 1 - log(.n) + log(sum(.ret$fvec^2)))
+    .kept <- .nlsKept(.ret$fvec, .ret$zeroVar)
+    .ret$sd <- .nlsSigma(.kept, length(.ret$par))
+    .ret$logLik <- .nlsLogLik(.kept)
   } else {
     nlmixr2global$nlsEnv$dataNls <- dataSav[dataSav$EVID == 0, ]
     .nls.control <- stats::nls.control(
@@ -760,7 +759,9 @@ attr(rxUiGet.nlsFormula, "rstudio") <- quote(~ nlmixr2est::.nlmixrNlsFunValGrad(
       upper = .(.env$upper)
     ))
     .ret <- eval(.ret)
+    .ret$zeroVar <- .Call(`_nlmixr2est_nlsZeroVar_`, as.double(stats::coef(.ret)))
     .ret <- .nlmFinalizeList(.env, .ret, printLine = TRUE, hessianCov = FALSE)
+    .ret$logLik <- .nlsLogLik(.nlsKept(as.vector(stats::residuals(.ret)), .ret$zeroVar))
   }
   .ret
 }
@@ -780,13 +781,36 @@ attr(rxUiGet.nlsFormula, "rstudio") <- quote(~ nlmixr2est::.nlmixrNlsFunValGrad(
   sqrt(sum(resid^2) / .df)
 }
 
+#' The residuals of the observations the zero-variance rule did not replace
+#'
+#' @param resid the residuals, `NULL` when not a least-squares fit
+#' @param zeroVar logical flag per residual (`NULL` without a zero guard)
+#' @return the kept residuals; all of them when every one was replaced
+#' @noRd
+.nlsKept <- function(resid, zeroVar) {
+  if (is.null(zeroVar) || all(zeroVar)) {
+    return(resid)
+  }
+  resid[!zeroVar]
+}
+
+#' The normal log-likelihood at the maximum-likelihood residual variance
+#' `RSS / n`, as `logLik()` of a `stats::nls()` fit
+#' @param resid the residuals
+#' @return the log-likelihood
+#' @noRd
+.nlsLogLik <- function(resid) {
+  .n <- length(resid)
+  -.n / 2 * (log(2 * pi) + 1 - log(.n) + log(sum(resid^2)))
+}
+
 .nlsGetTheta <- function(nls, ui) {
   .iniDf <- ui$iniDf
   .theta0 <- nls$par
   if (inherits(nls, "nls.lm")) {
     .sd <- nls$sd
   } else {
-    .sd <- .nlsSigma(stats::residuals(nls), length(stats::coef(nls)))
+    .sd <- .nlsSigma(.nlsKept(as.vector(stats::residuals(nls)), nls$zeroVar), length(stats::coef(nls)))
   }
   setNames(
     vapply(
@@ -839,7 +863,11 @@ attr(rxUiGet.nlsFormula, "rstudio") <- quote(~ nlmixr2est::.nlmixrNlsFunValGrad(
         }
         .ret$objective <- -2 * .ret$nls$logLik
       } else {
-        .ret$objective <- -2 * as.numeric(stats::logLik(.ret$nls))
+        .ret$objective <- -2 * .ret$nls$logLik
+      }
+      # logLik's nobs, BIC and the OBJF constant count the kept observations
+      if (any(.ret$nls$zeroVar) && !all(.ret$nls$zeroVar)) {
+        .ret$nobs2 <- sum(!.ret$nls$zeroVar)
       }
       .ret
     }

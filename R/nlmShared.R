@@ -236,14 +236,14 @@
   if (!any(names(.ctl) == "covMethod")) {
     .ctl$covMethod <- "r"
   }
-  # the residual degrees of freedom of a least-squares (nls) fit, NA otherwise
-  .rdf <- if (inherits(lst, "nls")) {
-    length(stats::residuals(lst)) - length(.parScaled)
+  # the residuals and degrees of freedom of a least-squares (nls) fit
+  .resid <- if (inherits(lst, "nls")) {
+    as.vector(stats::residuals(lst))
   } else if (inherits(lst, "nls.lm")) {
-    length(lst$fvec) - length(lst$par)
-  } else {
-    NA_integer_
+    lst$fvec
   }
+  .kept <- .nlsKept(.resid, lst$zeroVar)
+  .rdf <- if (is.null(.resid)) NA_integer_ else length(.kept) - length(.parScaled)
   if (!is.na(.rdf) && .rdf <= 0 && (inherits(lst, "nls") || (hessianCov && .ctl$covMethod != ""))) {
     # sigma^2 = RSS / (n - p) does not exist
     .covWarn(sprintf("%d residual degrees of freedom; covariance step failed", as.integer(.rdf)))
@@ -252,7 +252,9 @@
     # sigma^2 (J'J)^-1, the residual variance times summary()$cov.unscaled
     .g <- .covGuard(stats::vcov(lst))
     if (.g$ok) {
-      .ret$cov.scaled <- .g$cov
+      # vcov() counts every residual in sigma^2
+      .s2 <- .nlsSigma(.kept, length(.parScaled))^2 / .nlsSigma(.resid, length(.parScaled))^2
+      .ret$cov.scaled <- if (length(.kept) < length(.resid)) .g$cov * .s2 else .g$cov
       .ret$cov <- .Call(`_nlmixr2est_nlmAdjustCov`, .ret$cov.scaled, .parScaled)
       .ret$covMethod <- "nls"
     } else {
@@ -281,7 +283,7 @@
     if (inherits(lst, "nls.lm")) {
       # minpack.lm's hessian is J'J of the residuals; the information is
       # J'J / sigma^2, sigma^2 = RSS / (n - p) as in its vcov.nls.lm()
-      .r <- .r / (lst$deviance / (length(lst$fvec) - length(lst$par)))
+      .r <- .r / .nlsSigma(.kept, length(lst$par))^2
     }
     .rc <- .nlmCovFromHessian(.r)
     if (!is.null(.rc$warning)) {

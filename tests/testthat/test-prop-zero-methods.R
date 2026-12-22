@@ -228,4 +228,29 @@ nmTest({
     # the legacy rule divided by DBL_EPSILON there, which wrecks the fit
     expect_gt(.fit(.d, "legacy")$theta[["prop.sd"]], 1e6)
   })
+
+  test_that("nls leaves replaced-variance rows out of its residual SD and logLik (#1793)", {
+    for (.alg in c("LM", "port", "default")) {
+      .fit <- function(d) {
+        suppressMessages(nlmixr2(
+          .mod,
+          d,
+          est = "nls",
+          control = nlsControl(algorithm = .alg, print = 0, calcTables = FALSE)
+        ))
+      }
+      .f <- .fit(.d)
+      .r <- .fit(.d[!.pre, ])
+      # the flag marks the pre-dose rows, one per subject
+      expect_identical(sum(.f$env$nls$zeroVar), sum(.pre), info = .alg)
+      # the replaced rows still enter the optimizer's convergence test
+      expect_equal(.f$theta, .r$theta, tolerance = 1e-4, info = .alg)
+      expect_equal(as.numeric(logLik(.f)), as.numeric(logLik(.r)), tolerance = 1e-6, info = .alg)
+      expect_equal(attr(logLik(.f), "nobs"), attr(logLik(.r), "nobs"), info = .alg)
+      expect_equal(.f$objDf$OBJF, .r$objDf$OBJF, tolerance = 1e-6, info = .alg)
+      expect_equal(BIC(.f), BIC(.r), tolerance = 1e-6, info = .alg)
+      # minpack.lm's J'J is from its last accepted step, which the path moves
+      expect_equal(.f$cov, .r$cov, tolerance = 1e-3, info = .alg)
+    }
+  })
 })

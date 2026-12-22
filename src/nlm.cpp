@@ -714,6 +714,23 @@ arma::vec nlmSolveF(arma::vec &theta) {
   return ret;
 }
 
+// Observations (in residual order) whose variance the zero rule replaced, from
+// the pred model's rx_zeroVar_; NULL when the model has no zero guard.
+//[[Rcpp::export]]
+RObject nlsZeroVar_(arma::vec &theta) {
+  if (!nlmOp.loaded) stop("'nls' problem not loaded");
+  int idx = odeSwapLhsIndex(odeSlotPred, "rx_zeroVar_");
+  if (idx < 0) return R_NilValue;
+  int predOffset = nlmOp.predOffset;
+  nlmOp.predOffset = idx;
+  arma::vec flag = nlmSolveF(theta);
+  nlmOp.predOffset = predOffset;
+  LogicalVector ret(flag.n_elem);
+  // the flag is 0/1; a failed solve's large score is not a flag
+  for (unsigned int i = 0; i < flag.n_elem; ++i) ret[i] = (flag[i] == 1.0);
+  return ret;
+}
+
 //[[Rcpp::export]]
 double nlmSolveR(arma::vec &theta) {
   if (!nlmOp.loaded) stop("'nlm' problem not loaded");

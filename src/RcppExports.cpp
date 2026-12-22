@@ -1264,6 +1264,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// nlsZeroVar_
+RObject nlsZeroVar_(arma::vec& theta);
+RcppExport SEXP _nlmixr2est_nlsZeroVar_(SEXP thetaSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< arma::vec& >::type theta(thetaSEXP);
+    rcpp_result_gen = Rcpp::wrap(nlsZeroVar_(theta));
+    return rcpp_result_gen;
+END_RCPP
+}
 // nlmSolveR
 double nlmSolveR(arma::vec& theta);
 RcppExport SEXP _nlmixr2est_nlmSolveR(SEXP thetaSEXP) {
