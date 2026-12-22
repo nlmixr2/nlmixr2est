@@ -114,6 +114,42 @@ test_that("a fit that keeps the IOV rewrite reports the penalty it used", {
   expect_equal(.f$likPenalty$population, 1000 * (.v - 0.3)^2, tolerance = 1e-6)
 })
 
+test_that("saem's nested focei reads the right pooled occasion variance", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      add.sd <- 0.7
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      iov.cl ~ 0.1 | occ
+      iov.v ~ 0.05 | occ
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl + iov.cl)
+      v <- exp(tv + iov.v)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  # iov.v is ini() eta 4, but the rewrite's omega holds rx.iov.cl.2 there
+  .pen <- list(nlmixr2LikPenaltySpec("omegaL2", par = c(1000, 0.3, 4)))
+  .f <- suppressWarnings(nlmixr2(
+    .mod,
+    .likPenIovData(),
+    est = "saem",
+    control = saemControl(print = 0L, seed = 42L, nBurn = 20L, nEm = 20L, covMethod = "", iovMethod = "twoLevel"),
+    table = tableControl(cwres = TRUE),
+    likPenalty = .pen
+  ))
+  .om <- .omegaMatrix(.f$omega)
+  .v <- .om[colnames(.om) %in% c("iov.v", "rx.iov.v.1"), colnames(.om) %in% c("iov.v", "rx.iov.v.1")]
+  expect_length(.v, 1L)
+  expect_equal(.f$likPenalty$population, 1000 * (.v - 0.3)^2, tolerance = 1e-6)
+})
+
 test_that("the analytic gradient of the occasion variance includes the penalty", {
   skip_on_cran()
   .d <- .likPenIovData()
