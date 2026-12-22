@@ -188,6 +188,27 @@ nmTest({
     expect_equal(.fm$env$nAgqZNode, 0L)
   })
 
+  test_that("a mode whose second-order Hessian is asymmetric is solved again tighter, as on the FOCEI route", {
+    .skipAdj()
+    skip_if_not(all(.rxode2Optional()[c("adjCheckSet", "adjCheckStat")]), "this rxode2 has no reversal check slots")
+    .f <- suppressMessages(suppressWarnings(nlmixr2(
+      rxode2::model(.stiffMod, ke0 <- 20000),
+      .dStiff,
+      "agq",
+      .ctl(TRUE, etaPolish = "none")
+    )))
+    .ui <- .uiPinTheta(.f$ui, .f)
+    .g <- function(adj, tol) {
+      .rc <- rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, cores = 1L)
+      .foceiObjGradRefit(.f, .ui, update = list(adjointGrad = adj, rxControl = .rc))
+    }
+    .ref <- .g(FALSE, 1e-11)$gradient
+    .r <- .g(TRUE, 1e-4)
+    expect_gt(.r$nAdjCheck[["hess"]], 0L)
+    expect_equal(.r$nAdjCheck[["failed"]], 0L)
+    expect_lt(max(abs(.r$gradient - .ref)) / max(abs(.ref)), 5e-4)
+  })
+
   test_that("a refused quadrature grid starts the fit again on the forward gradient, like a refused solve", {
     .x <- try(
       stop("adjointGrad: the quadrature grid or its weights of a subject could not be differentiated (site #18)"),
