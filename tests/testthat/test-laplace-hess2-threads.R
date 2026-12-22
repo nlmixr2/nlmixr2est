@@ -105,6 +105,12 @@ nmTest({
   .h2Track <- function(on) .Call(`_nlmixr2est_nmRxThreadIdTrack`, on, PACKAGE = "nlmixr2est")
   .h2Parallel <- function() .Call(`_nlmixr2est_nmRxThreadIdMissTest`, TRUE, PACKAGE = "nlmixr2est")
 
+  # with an older rxode2 (no per-thread shape) the subject loops stay serial
+  .h2ThreadShape <- any(grepl(
+    "rxode2EventSensThreadShape",
+    readLines(system.file("include", "rxode2ptr.h", package = "rxode2"))
+  ))
+
   for (.case in c("rate", "dur")) {
     test_that(paste("laplace with dose events is the same on 1, 2 and 4 threads:", .case), {
       skip_if_not(.h2Parallel()[3] == 1L, "no OpenMP")
@@ -129,7 +135,9 @@ nmTest({
           .h2Parallel()
           .par <- .h2Eval(.model, .d, .cores)
           .n <- .h2Parallel()
-          expect_gt(.n[1], 0L) # the subject loops did fork
+          if (.h2ThreadShape) {
+            expect_gt(.n[1], 0L) # the subject loops did fork
+          }
           expect_identical(.par$res, .one$res)
           expect_identical(.par$eta, .one$eta)
         }

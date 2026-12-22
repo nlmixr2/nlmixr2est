@@ -660,7 +660,8 @@ static rxode2EventSensThreadShape_t odeSwapThreadShapeFn() {
 
 bool nmHess2EsFork() {
 #ifdef RXODE2_ES_THREAD_SHAPE
-  if (omp_in_parallel()) return true; // taken before the outer loop forked
+  // the outer loop took the snapshot before it forked; without one, stay serial
+  if (omp_in_parallel()) return !_odeEsThreadShape.empty();
   if (odeSwapThreadShapeFn() == NULL) return false;
   // install, copy and put back: the models' libraries may have been reloaded since the last loop
   OdeSwapEsBatch batch(odeSlotHess2);
@@ -720,6 +721,7 @@ void odeSwapClear(int slot) {
 }
 
 void odeSwapClearAll() {
+  _odeEsThreadShape.clear(); // no shape of an earlier fit
   for (int s = 0; s < odeSlotN; ++s) odeSwapClear(s);
   odeSwapSlotListFree(&_odeModels);
   odeSwapSlotListFree(&_odeTrans);
