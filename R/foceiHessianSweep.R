@@ -140,7 +140,8 @@
 #' @param sigTh theta numbers of the residual parameters, in rsig column order
 #' @param doses what the data's doses are (`.foceiHessianSweepDoses()`), which decides whether a dosing
 #'   modifier that reads a direction is covered (rxode2's modifier rows of the companion): letters `m`
-#'   (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), or `NA` (not known)
+#'   (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), then `;` and the
+#'   multiplied states, or `NA` (not known)
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
 .foceiHessianSweepBody <- function(modTxt, st, mfDirs, fDirs, covMap, sigTh, doses = NA_character_) {
@@ -182,7 +183,7 @@
     return(NULL)
   }
   .hvp <- c(mfDirs, sprintf("THETA_%d_", sigTh))
-  .in <- vapply(.hvp, function(.t) any(grepl(paste0("(^|[^A-Za-z0-9_.])", .t, "($|[^A-Za-z0-9_.])"), .rev)), logical(1))
+  .in <- vapply(.hvp, function(.t) any(.foceiReads(.rev, .t)), logical(1))
   if (any(!.in)) {
     .rev <- c(sprintf("param(%s)", paste(.hvp[!.in], collapse = ", ")), .rev)
   }
@@ -199,12 +200,15 @@
   # a dosing modifier that reads a direction has second-order event terms.  The engine forms them for
   # boluses when only bioavailabilities read one (`depBolus`), and for boluses and infusions when no modifier
   # reads a state and the equations do not read time (`depMove`): then not at steady state, but for a bolus
-  # whose lag time reads no direction.  Never with multiply records (their factor is F amt) or ss = 2 doses.
-  .fl <- if (is.na(doses)) NULL else strsplit(doses, "", fixed = TRUE)[[1]]
+  # whose lag time reads no direction.  A multiply record only on compartments whose bioavailability and lag time
+  # read no direction (the engine refuses the others mid-fit, when main's Hessian can no longer serve it).  Never
+  # with ss = 2 doses.
+  .dl <- if (is.na(doses)) NA_character_ else strsplit(doses, ";", fixed = TRUE)[[1]]
+  .fl <- if (is.na(doses)) NULL else strsplit(.dl[1], "", fixed = TRUE)[[1]]
   .bio <- isTRUE(.j$h2$depBolus) &&
     !is.na(doses) &&
-    !("m" %in% .fl) &&
     !("2" %in% .fl) &&
+    (!("m" %in% .fl) || .foceiHessianSweepMultOk(.rev, .hvp, .dl[2])) &&
     if (isTRUE(.j$h2$depMove)) {
       !("s" %in% .fl) || (!("i" %in% .fl) && !isTRUE(.j$h2$depKinds[["lag"]]))
     } else {
@@ -302,6 +306,33 @@
   )
 }
 
+#' Does a line read a symbol (as a whole name)?
+#' @param txt character, the lines
+#' @param sym the symbol
+#' @return logical, per line
+#' @noRd
+.foceiReads <- function(txt, sym) {
+  grepl(paste0("(^|[^A-Za-z0-9_.])", sym, "($|[^A-Za-z0-9_.])"), txt)
+}
+
+#' Can the sweep reverse the data's multiply records?
+#'
+#' Only when no multiplied compartment has a bioavailability or lag time that reads a direction.
+#' @param rev the sweep model's lines (dosing modifiers inlined)
+#' @param dirs the directions
+#' @param cmts the multiplied compartments, comma separated (`NA` when not known)
+#' @return logical
+#' @noRd
+.foceiHessianSweepMultOk <- function(rev, dirs, cmts) {
+  if (is.na(cmts) || !nzchar(cmts)) {
+    return(FALSE)
+  }
+  .re <- "^\\s*(f|alag|lag)\\(\\s*([^) ]+)\\s*\\)\\s*(=|<-)(.*)$"
+  .mod <- rev[grepl(.re, rev)]
+  .rd <- Reduce(`|`, lapply(dirs, function(.t) .foceiReads(sub(.re, "\\4", .mod), .t)), logical(length(.mod)))
+  !any(strsplit(cmts, ",", fixed = TRUE)[[1]] %in% sub(.re, "\\2", .mod[.rd]))
+}
+
 #' What the data say the sweep needs to know
 #'
 #' `evBad`: records the sweep does not transpose; `ss`: steady-state doses it does not cover.  With an
@@ -311,7 +342,7 @@
 #' rxode2 all of them are refused.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, anySs2), or NULL when the data cannot be read
+#' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, multCmt, anySs2), or NULL when the data cannot be read
 #' @noRd
 .foceiHessianSweepFacts <- function(ui, data) {
   .rd <- .foceiEventFrame(data)
@@ -352,8 +383,27 @@
       any(!(.whI %in% c(0, 4, 5))) ||
       any(!(.wh0 %in% c(1, 10))),
     anyMult = any(.evid == 6) || any(.whI == 5),
+    multCmt = if (any(.whI == 5)) NA_character_ else .foceiMultCmt(ui, .cmt[!is.na(.evid) & .evid == 6]),
     anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20))
   )
+}
+
+#' The states the multiply records hit
+#' @param ui model UI
+#' @param cmt the records' `CMT` values (numbers or names)
+#' @return sorted state names, comma separated, or `NA` when one is not known
+#' @noRd
+.foceiMultCmt <- function(ui, cmt) {
+  if (length(cmt) == 0L) {
+    return(NA_character_)
+  }
+  .st <- tryCatch(rxode2::rxModelVars(ui)$state, error = function(e) character(0))
+  .n <- suppressWarnings(as.numeric(as.character(cmt)))
+  .s <- ifelse(is.na(.n), trimws(as.character(cmt)), .st[ifelse(.n >= 1 & .n <= length(.st), .n, NA)])
+  if (anyNA(.s) || !all(.s %in% .st)) {
+    return(NA_character_)
+  }
+  paste(sort(unique(.s)), collapse = ",")
 }
 
 #' The fit's data as the event records it is read as
@@ -448,7 +498,8 @@
 
 #' What the fit's doses are, for a sweep model whose dosing modifiers read a direction
 #' @param ui model UI holding the fit's control (the data facts of a trust fit that asks for the sweep)
-#' @return letters `m` (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions); `NA` when
+#' @return letters `m` (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), then
+#'   `;` and the multiplied states when they are known; `NA` when
 #'   the data facts are not known or the installed rxode2's pair rows do not cross event records
 #' @noRd
 .foceiHessianSweepDoses <- function(ui) {
@@ -461,6 +512,7 @@
     if (isTRUE(.f$anyMult)) "m",
     if (isTRUE(.f$anySs2)) "2",
     if (isTRUE(.f$anySs)) "s",
-    if (isTRUE(.f$anyInf)) "i"
+    if (isTRUE(.f$anyInf)) "i",
+    if (isTRUE(.f$anyMult) && !is.na(.f$multCmt)) paste0(";", .f$multCmt)
   )
 }

@@ -1076,7 +1076,8 @@ rxUiGet.foceiOuter <- function(x, ...) {
     } else {
       paste0(
         "its model did not build (a dosing modifier that reads a direction together with steady-state doses, ",
-        "ss = 2 doses, multiply records or equations that read time; or the model's tangent states are not closed)"
+        "ss = 2 doses, multiply records on a compartment whose F or lag reads one, or equations that read time; ",
+        "or the model's tangent states are not closed)"
       )
     }
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
