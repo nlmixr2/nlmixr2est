@@ -213,6 +213,22 @@ nmTest({
       expect_lt(.rel(.r$h, .r$fd), 1e-6)
       expect_gt(max(abs(.r$h[4L, ])), 1)
     }
+    # a modifier that reads a covariate which varies within the subject: evaluated at each dose's own time
+    .d <- nlmixr2data::theo_md
+    .d <- .d[.d$ID %in% 1:4, ]
+    .d$WT <- .d$WT * (1 + 0.004 * .d$TIME)
+    .r <- .lapSweepProbe(mk("f(depot) <- exp(tf) * WT / 70", "tf <- -0.2;"), .d, adj = TRUE)
+    expect_true(is.matrix(.r$h))
+    expect_gte(.r$n, 1L)
+    expect_lt(.rel(.r$h, .r$fd), 1e-5)
+    # steady-state infusions: declined with the reason
+    .d <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID %in% 1:2, ]
+    .ss <- transform(.d, EVID = ifelse(EVID > 0, 1L, 0L), RATE = ifelse(EVID > 0, -2, 0))
+    .ss$SS <- ifelse(.ss$EVID > 0, 1L, 0L)
+    .ss$II <- ifelse(.ss$EVID > 0, 24, 0)
+    .r <- .lapSweepProbe(mk("dur(depot) <- exp(tl)", "tl <- -1;"), .ss, ref = "none")
+    expect_true(is.character(.r$h))
+    expect_match(.r$why, "steady-state")
     # an eta in the dose modifier stays declined, never answered with a wrong matrix
     for (.adj in c(FALSE, TRUE)) {
       .r <- .lapSweepProbe(mk("f(depot) <- exp(tf + 0.2 * eta.cl)", "tf <- 0.1;"), nlmixr2data::theo_sd, adj = .adj)
