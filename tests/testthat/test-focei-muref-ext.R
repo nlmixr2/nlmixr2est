@@ -205,6 +205,46 @@ nmTest({
     expect_true(all(c("rx_f2_THETA_4__THETA_5_", "rx_f2_THETA_5__THETA_6_") %in% .cols))
   })
 
+  test_that("time-varying covariates: the typical value folds, the covariate effect does not", {
+    # WT varies within the subject: c = 1/tcl folds, c = log(WT/70) for wt.cl does not
+    .tv <- "cl <- tcl * exp(eta.cl) * (WT / 70)^wt.cl"
+    .m <- .extMap(.extUi(.extMod(.tv, "wt.cl <- 0.75", tcl = 2.7), constCovs = "PMA"))
+    expect_named(.m, "THETA_2_")
+    expect_equal(.m$THETA_2_$etaDir, "ETA_2_")
+    # with WT subject-constant both fold
+    .m <- .extMap(.extUi(.extMod(.tv, "wt.cl <- 0.75", tcl = 2.7), constCovs = "WT"))
+    expect_setequal(names(.m), c("THETA_2_", "THETA_4_"))
+    skip_if_not_installed("nlmixr2data")
+    .d <- nlmixr2data::theo_sd
+    .d$PMA <- 30 + 3 * .d$ID
+    .d$WT <- 70 + 10 * sin(.d$ID) + 2 * .d$TIME
+    .cols <- .extCompare(.extMod(.tv, "wt.cl <- 0.75", tcl = 2.7, err = "prop(prop.sd)"), .d, constCovs = "PMA")
+    expect_true(all(c("rx_f1_THETA_2_", "rx_f1_THETA_4_", "rx_f2_THETA_2__THETA_4_") %in% .cols))
+    # a maturation function of a subject-constant covariate next to a time-varying one
+    .cols <- .extCompare(
+      .extMod(paste0(.mat, " * (WT / 70)^wt.cl"), paste0(.matIni, "; wt.cl <- 0.75")),
+      .d,
+      constCovs = "PMA"
+    )
+    expect_true("rx_f2_THETA_4__THETA_6_" %in% .cols)
+  })
+
+  test_that("an eta shared by several parameters folds when the theta moves them as the eta does", {
+    # eta.cl and the maturation thetas both act only through `base`, which drives cl and v
+    .f <- .extMod(
+      "base <- exp(tcl + eta.cl) * PMA^exp(lhill) / (PMA^exp(lhill) + exp(ltm50)^exp(lhill)); cl <- base",
+      .matIni,
+      vLine = "v <- exp(tv + eta.v) * base"
+    )
+    .m <- .extMap(.extUi(.f))
+    expect_setequal(names(.m), c("THETA_4_", "THETA_5_"))
+    expect_true(all(vapply(.m, function(x) x$etaDir, "") == "ETA_2_"))
+    skip_if_not_installed("nlmixr2data")
+    .d <- nlmixr2data::theo_sd
+    .d$PMA <- 30 + 3 * .d$ID
+    .extCompare(.f, .d)
+  })
+
   test_that("reuse through a dosing modifier keeps the jump sensitivities", {
     skip_if_not_installed("nlmixr2data")
     .d <- nlmixr2data::theo_sd
