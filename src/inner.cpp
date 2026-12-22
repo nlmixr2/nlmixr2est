@@ -21905,6 +21905,12 @@ static bool outerETransClamped(const VaeOuterE &E, int nobs) {
   return false;
 }
 
+// the outputs of a record; false on a dose row: its solve advanced, it has no output (and the slots of a costate
+// linCmt() model carry nothing to the next record, so the model is not run there)
+static inline bool outerRowLhs(const OuterCols &C, rxSolveF &fns, int id, double t, double *A, bool obs, double *lhs) {
+  if (obs || !C.lcOn) odeLhs(fns, id, t, A, lhs);
+  return obs;
+}
 // Read a solved subject's observation rows into E (sized by outerAllocE) and judge the
 // values read; `extra`, when given, also sees each observation's lhs row.  Shared by
 // outerSolveFill and the adjoint seed callback.
@@ -21924,10 +21930,7 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
     int kk = getIndIx(ind, q);
     double curT = getTime(kk, ind);
     lhsWalkRecord(ind, q, lhsWalk);
-    // dose rows: no output; the slots of a costate linCmt() model carry nothing from one record to the next
-    if (C.lcOn && getIndEvid(ind, kk) != 0) continue;
-    odeLhs(*fns, _rxId, curT, getOpIndSolve(op, ind, q), lhs);
-    if (getIndEvid(ind, kk) != 0) continue;   // dose rows: solve advanced, no output
+    if (!outerRowLhs(C, *fns, _rxId, curT, getOpIndSolve(op, ind, q), getIndEvid(ind, kk) == 0, lhs)) continue;
     if (ko == 0) {
       E.cs.set_size(C.cs.size());
       for (size_t c = 0; c < C.cs.size(); ++c) E.cs[c] = lhs[C.cs[c]];
@@ -22548,12 +22551,17 @@ struct AdjMode {
   const arma::mat *lapW = nullptr;
 };
 // The per-subject buffers of the linCmt() costate route, kept between the gradients of a fit (the subjects and their
-// sizes stay the same, so nothing is allocated again); rxOptionsFreeFocei() frees them.  Every solve fills what it reads.
+// sizes stay the same, so nothing is allocated again); rxOptionsFreeFocei() frees them.  Every solve fills what it
+// reads.
 static std::vector<VaeOuterE> _adjLinEs;
 static std::vector<AdjSub> _adjLinS;
 static void adjLinBuffersFree() {
   std::vector<VaeOuterE>().swap(_adjLinEs);
   std::vector<AdjSub>().swap(_adjLinS);
+}
+static void adjSubReset(const FoceiGradPooledSetup &G, int nsub, std::vector<AdjSub> &S) {
+  if (!G.lcOn) S.clear();
+  S.resize((size_t)nsub);
 }
 struct AdjLinBuffers {   // lends them to one gradient
   const bool on;
@@ -25311,7 +25319,7 @@ static int adjCbLin(rx_solving_options_ind *ind, int cSub, void *ctx) {
 static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
                     std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S, const AdjMode &mode) {
-  if (G.lcOn) S.resize((size_t)nsub); else S.assign((size_t)nsub, AdjSub());   // lcOn: see AdjLinBuffers
+  adjSubReset(G, nsub, S);
   std::vector<char> pre((size_t)nsub, 0);
   std::vector<int> ok((size_t)nsub, 0);
   AdjCtx X{&G, &ebes, &Oi, op, &Es, &pre, &S, &ok, mode};
