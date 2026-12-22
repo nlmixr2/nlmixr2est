@@ -1,5 +1,6 @@
 # adjointGrad = TRUE on linCmt() models with an estimated f(), alag(), rate() or dur(): no decline, and the forward
-# gradient of the same model written as ODEs (the inner problem with eventSens = "fd").
+# gradient of the same model written as ODEs.  Both gradients are taken at the ODE model's etas (no inner iterations): the
+# inner problem of a linCmt() model has no sensitivity to rate() and dur() yet, so its own etas would differ.
 .dpModel <- function(ncmt, oral, pars, ode = FALSE) {
   .val <- c(f = -0.3, alag = -0.9, rate = 3, dur = 0.6)
   .ini <- c("tcl <- 1", "tv <- 3.45", "eta.cl ~ 0.09", "eta.v ~ 0.05", "add.sd <- 0.7")
@@ -63,12 +64,11 @@
   )
 }
 
-.dpGrad <- function(f, dat, adj, cores = 1L) {
+.dpGrad <- function(f, dat, adj, cores = 1L, eta = NULL) {
   .g <- NULL
   .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
-    .x <- par + 0.01 * rep_len(c(1, -1), length(par))
-    fn(.x)
-    .g <<- gr(.x)
+    fn(par)
+    .g <<- gr(par)
     list(x = par, convergence = 0L, message = "hook")
   }
   .msg <- character(0)
@@ -83,7 +83,10 @@
         calcTables = FALSE,
         fast = TRUE,
         adjointGrad = adj,
-        eventSens = "fd",
+        etaMat = eta,
+        maxInnerIterations = if (is.null(eta)) 1000L else 0L,
+        resetEtaP = if (is.null(eta)) 0.15 else 0,
+        resetThetaP = if (is.null(eta)) 0.05 else 0,
         etaPolish = "none",
         rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = cores),
         outerOpt = .hook,
@@ -95,7 +98,12 @@
       invokeRestart("muffleMessage")
     }
   )
-  list(g = .g, n = .fit$env$nAdjSeeded, declined = any(grepl("declin|does not apply|not covered", .msg)))
+  list(
+    g = .g,
+    eta = as.matrix(.fit$eta[, -1]),
+    n = .fit$env$nAdjSeeded,
+    declined = any(grepl("declin|does not apply|not covered", .msg))
+  )
 }
 
 .dpCases <- function(oral) {
@@ -127,8 +135,10 @@ test_that("adjointGrad serves an estimated f(), alag(), rate() and dur() of linC
     for (.n in names(.cs)) {
       .l <- paste(.n, "ncmt", .s[1], "oral", .s[2])
       .d <- .dpData(.s[2], .cs[[.n]][[2]])
-      .a <- .dpGrad(.dpModel(.s[1], .s[2], .cs[[.n]][[1]]), .d, TRUE, .s[3])
-      .f <- .dpGrad(.dpModel(.s[1], .s[2], .cs[[.n]][[1]], ode = TRUE), .d, FALSE, .s[3])
+      .o <- .dpModel(.s[1], .s[2], .cs[[.n]][[1]], ode = TRUE)
+      .eta <- .dpGrad(.o, .d, FALSE)$eta
+      .f <- .dpGrad(.o, .d, FALSE, .s[3], .eta)
+      .a <- .dpGrad(.dpModel(.s[1], .s[2], .cs[[.n]][[1]]), .d, TRUE, .s[3], .eta)
       expect_false(.a$declined, label = .l)
       expect_gt(.a$n, 0L, label = .l)
       expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .l)
