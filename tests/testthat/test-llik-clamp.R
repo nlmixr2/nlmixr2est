@@ -62,13 +62,15 @@ nmTest({
     expect_error(laplaceControl(llikLow = -5, covMethod = "sa"), "covMethod=\"sa\"")
     # another method's control may be replaced by the defaults of est
     .ctl <- agqControl(llikLow = -5)
-    for (.est in c("focei", "foce", "fo", "mfocei", "saem", "nlm", "bobyqa", "nlme", "imp", "npag", "vae")) {
+    for (.est in c("focei", "foce", "fo", "mfocei", "nlm", "bobyqa", "nlme", "imp", "npag", "vae")) {
       suppressMessages(expect_error(getValidNlmixrControl(.ctl, .est), .clampMsg, info = .est))
     }
     for (.est in c("agq", "agqf", "laplace", "magq", "ilaplace", "posthoc")) {
       expect_equal(suppressMessages(.llikClamp(getValidNlmixrControl(.ctl, .est))), c(-5, Inf), info = .est)
     }
     expect_no_error(suppressMessages(getValidNlmixrControl(.ctl, "rxSolve")))
+    # saem has its own bounds, of an observation instead of a node
+    suppressMessages(expect_error(getValidNlmixrControl(.ctl, "saem"), "do not carry over"))
   })
 
   test_that("a clamped Laplace fit keeps finite differences, and its FOCEi row is unclamped", {
@@ -124,6 +126,7 @@ nmTest({
     expect_equal(eval(rxode2::rxUiDeparse(.ctl, "x"))[c("llikLow", "llikHi")], list(llikLow = -20, llikHi = 5))
     expect_error(saemControl(llikLow = 2, llikHi = 1), "must be less than")
     expect_error(saemControl(llikLow = -20, covMethod = "imp"), .clampMsg)
+    expect_error(saemControl(llikLow = -20, covMethod = "analytic"), .clampMsg)
     # the default bound is not a request; a bound of the user's own is
     expect_no_error(suppressMessages(getValidNlmixrControl(saemControl(), "focei")))
     expect_no_error(suppressMessages(getValidNlmixrControl(list(llikHi = 700), "saem")))
@@ -183,7 +186,12 @@ nmTest({
     .free <- .saemFit()
     # bounds no row reaches run the bounded code and change nothing
     expect_equal(fixef(.saemFit(llikLow = -1e8, llikHi = 1e8)), fixef(.free))
-    expect_gt(max(abs(fixef(.saemFit(llikLow = -1.5)) - fixef(.free))), 1e-3)
+    .clamped <- .saemFit(llikLow = -1.5)
+    expect_gt(max(abs(fixef(.clamped) - fixef(.free))), 1e-3)
+    # these evaluate the likelihood without the bounds
+    for (.m in c("r,s", "analytic", "imp")) {
+      expect_error(setCov(.clamped, .m), .clampMsg)
+    }
     # the score of the phi0 step is that of the bounded objective
     .t <- function() {
       ini({
