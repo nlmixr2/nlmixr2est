@@ -121,6 +121,10 @@
 - `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
   message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
+- The importance-sampling covariance (`covMethod = "imp"`) of a model with
+  `ini({})` priors now includes the prior's curvature, as the FOCEi R-matrix
+  does; it previously used the data likelihood alone.  `est = "its"` follows
+  the FOCEi prior `covMethod` default (see **Changed defaults**) (#1989).
 - FOCEi now includes the gradient of an eta inside a `linCmt()` initial
   amount (`central(0) <- c0 * v`), which was missing, so such fits match the
   equivalent ODE model.  `fast = TRUE` falls back to the finite-difference
