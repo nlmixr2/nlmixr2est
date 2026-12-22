@@ -56,6 +56,9 @@ test_that("saem M-step table classifies each theta", {
   cfg$mixShiftComp <- c(0L, 0L, 2L)
   cfg$mixShiftEta <- c(0L, 0L, 2L)
   expect_equal(.saemMstepTable(ui, cfg)$update[3], "closed-form")
+  # msaem recenters it too (#1977)
+  cfg$mixSampleMethod <- 1L
+  expect_equal(.saemMstepTable(ui, cfg)$update[3], "closed-form")
   # its eta must be a phi1 column
   cfg$i1 <- 0L
   expect_equal(.saemMstepTable(ui, cfg)$update[3], "stochastic")
