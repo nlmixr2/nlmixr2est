@@ -88,6 +88,7 @@ nmTest({
       g = .g,
       nBlock = .fit$env$nAdjBlock,
       nSeeded = .fit$env$nAdjSeeded,
+      declined = .fit$env$declines$adjointGrad,
       map = .map,
       nFd = .fit$env$nOuterFdInd,
       check = .fit$env$nAdjCheck
@@ -177,13 +178,9 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .msg <- character(0)
-    .on <- withCallingHandlers(
-      .blkGrad(TRUE, .kept),
-      message = function(m) .msg <<- c(.msg, conditionMessage(m))
-    )
+    .on <- .blkGrad(TRUE, .kept)
     .fwd <- .blkGrad(TRUE, .kept, adjoint = FALSE)
-    expect_true(any(grepl("a model state is named like an eta-sensitivity state", .msg, fixed = TRUE)))
+    expect_equal(.on$declined, "a model state is named like an eta-sensitivity state")
     expect_equal(sum(.on$nSeeded), 0L)
     expect_equal(.on$g, .fwd$g, tolerance = 1e-5)
   })
