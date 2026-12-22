@@ -6,6 +6,7 @@
   the last inner solve's recorded steps instead of solving each subject again (`liblsoda`, and `dop853`, `ros4` and
   `radauiia5` with an rxode2 in which they record their steps).  Needs an rxode2 with `rxode2AdjKeepCtl`;
   `options(nlmixr2est.adjKeepLast = FALSE)` solves again, with the same gradient.
+
 - With an rxode2 that has the one-pass adjoint sweep (`rxode2AdjXComb`), the FOCEi adjoint gradient
   (`adjointGrad = TRUE`, the Laplace one included) and the one-sweep outer Hessian declare which states of their models repeat the layout
   of the model's own states, so rxode2 sweeps adjoints of the model states only instead of inverting the
