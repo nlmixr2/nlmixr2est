@@ -581,13 +581,13 @@ is.latex <- function() {
       })
     }
   }
-  run <- function(hessian) {
+  run <- function(hessian, start = par, ctl = .ctl) {
     stats::nlminb(
-      start = par,
+      start = start,
       objective = fn,
       gradient = gr,
       hessian = hessian,
-      control = .ctl,
+      control = ctl,
       lower = lower,
       upper = upper
     )
@@ -599,12 +599,62 @@ is.latex <- function() {
     warning("Outer Hessian unavailable; restarting gradient-only nlminb", call. = FALSE)
     run(NULL)
   })
+  if (isTRUE(control$fast) && (is.null(hessian) || .state$failed)) {
+    .ret <- .nlminbStallCheck(.ret, .ctl, function(start, ctl) run(NULL, start, ctl))
+  }
   .ret$hessianEvaluations <- .state$calls
   .ret$hessianFallback <- .state$failed
   .ret$x <- .ret$par
   ## .ret$message   already there.
   ## .ret$convergence already there.
   .ret
+}
+
+#' Re-enter a gradient-only `nlminb` that stopped on relative convergence
+#'
+#' That test trusts the BFGS model's predicted decrease, which an ill-conditioned
+#' fit makes tiny well short of the minimum (#2099).  A re-entry at a 1000 times
+#' tighter `rel.tol` that lowers the objective by more than `rel.tol` (relative)
+#' replaces the result and is reported; otherwise the first result stands.  The
+#' re-entry shares the `iter.max` and `eval.max` budgets.
+#' @param ret `stats::nlminb()` result
+#' @param ctl the `stats::nlminb()` control it ran with
+#' @param rerun `function(start, ctl)` re-running the same gradient-only `nlminb`
+#' @return `ret`, or the re-entry's result with the iterations and evaluations of both
+#' @noRd
+.nlminbStallCheck <- function(ret, ctl, rerun) {
+  if (!grepl("relative convergence", ret$message, fixed = TRUE)) {
+    return(ret)
+  }
+  # the re-entry shares the iteration and objective-evaluation budgets (stats::nlminb defaults)
+  .iterMax <- if (is.null(ctl$iter.max)) 150L else ctl$iter.max
+  .evalMax <- if (is.null(ctl$eval.max)) 200L else ctl$eval.max
+  .left <- .iterMax - ret$iterations
+  .evalLeft <- .evalMax - ret$evaluations[[1]]
+  if (.left < 1L || .evalLeft < 1L) {
+    return(ret)
+  }
+  .relTol <- if (is.null(ctl$rel.tol)) 1e-10 else ctl$rel.tol
+  ctl$rel.tol <- .relTol * 1e-3
+  ctl$iter.max <- .left
+  ctl$eval.max <- .evalLeft
+  .r2 <- rerun(ret$par, ctl)
+  .drop <- ret$objective - .r2$objective
+  if (!is.finite(.drop) || .drop <= .relTol * max(abs(ret$objective), 1)) {
+    return(ret)
+  }
+  warning(
+    sprintf("nlminb stalled: a tighter rel.tol lowered the objective by %s", format(signif(.drop, 3))),
+    call. = FALSE
+  )
+  if (.r2$convergence != 0L) {
+    # a stop the tighter tolerance alone caused (e.g. ODE noise) does not undo the convergence asked for
+    .r2$convergence <- ret$convergence
+    .r2$message <- ret$message
+  }
+  .r2$iterations <- ret$iterations + .r2$iterations
+  .r2$evaluations <- ret$evaluations + .r2$evaluations
+  .r2
 }
 
 #' Damped-BFGS update of the outer trust region's curvature
@@ -1906,21 +1956,25 @@ rxGetDistributionFoceiLines <- function(line) {
   }
   .v <- as.name(var)
   .floor <- if (var == "rx_rll_") sqrt(.foceiRFloor) else .foceiRFloor
-  # rxode2 differentiates a comparison as a tanh step of width ~1/10; scaling its
-  # argument by 1e30 narrows that to the threshold itself, so the guard leaves
-  # every other row's gradient exact
-  .guard <- bquote(
-    if (.(.v) * 1e30 <= 0) {
-      .(.v) ~ 1
-    } else if (.(.v) * 1e30 < .(.floor * 1e30)) {
-      .(.v) ~ .(.floor)
-    }
+  # The rule, in a form that is linear in the residual value:
+  #   v_g = (1 - lt) * v + lt * c, with lt = 1 if v < floor (else 0) and
+  #   c = 1 if v <= 0, otherwise the floor.
+  # lt and c are comparisons whose argument is scaled by 1e30 (a hard switch: the scaling narrows
+  # rxode2's tanh step to the threshold itself); rxode2 differentiates such a comparison as a
+  # constant, so every derivative of v_g is (1 - lt) * dv and the guard adds no derivative text.
+  # The values equal those of `if (v <= 0) 1 else if (v < floor) floor else v`.
+  .lt <- as.name(paste0(var, "zg_lt_"))
+  .c <- as.name(paste0(var, "zg_c_"))
+  .guard <- list(
+    bquote(.(.lt) ~ (.(.v) * 1e30 < .(.floor * 1e30))),
+    bquote(.(.c) ~ .(.floor) + (1 - .(.floor)) * (.(.v) * 1e30 <= 0)),
+    bquote(.(.v) ~ (1 - .(.lt)) * .(.v) + .(.lt) * .(.c))
   )
   .out <- vector("list", 0)
   for (.l in lines) {
     .out[[length(.out) + 1L]] <- .l
     if (is.call(.l) && identical(.l[[1]], quote(`~`)) && identical(.l[[2]], .v) && !is.numeric(.l[[3]])) {
-      .out[[length(.out) + 1L]] <- .guard
+      .out <- c(.out, .guard)
     }
   }
   .out
@@ -2239,6 +2293,61 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   paste(.lines, collapse = "\n")
 }
 
+#' Move each `mtime()` declaration above the first line that reads its variable
+#'
+#' `rxode2::rxS()` binds an mtime variable only from its declaration on, so a
+#' switch `t >= t1` read before `mtime(t1)` is declared becomes a separate
+#' switch at a fixed `t1` instead of the moving modeled time (#2290).  The
+#' declaration goes right after the last top-level line that assigns a name
+#' its right hand side reads; it stays put when that is not above the use.
+#'
+#' @param newmod normalized rxode2 model text
+#' @return the same text with the declarations moved
+#' @author Matthew L. Fidler
+#' @noRd
+.rxMtimeHoist <- function(newmod) {
+  .lines <- unlist(strsplit(paste(newmod, collapse = "\n"), "\n", fixed = TRUE))
+  .vars <- sub(.rxMtimeRe, "\\1", grep(.rxMtimeRe, .lines, value = TRUE))
+  .moved <- FALSE
+  for (.v in .vars) {
+    .i <- grep(paste0("^\\s*mtime\\s*\\(\\s*", gsub(".", "\\.", .v, fixed = TRUE), "\\s*\\)"), .lines)[1L]
+    .use <- grep(paste0("(^|[^A-Za-z0-9_.])", gsub(".", "\\.", .v, fixed = TRUE), "($|[^A-Za-z0-9_.])"), .lines)
+    .use <- .use[.use < .i]
+    if (length(.use) == 0L) {
+      next
+    }
+    .lhs <- .rxLineLhs(.lines)
+    .mt <- grepl(.rxMtimeRe, .lines)
+    .lhs[.mt] <- sub(.rxMtimeRe, "\\1", .lines[.mt])
+    .rhs <- sub(.rxMtimeRe, "\\3", .lines[.i])
+    if (inherits(try(str2lang(.rhs), silent = TRUE), "try-error")) {
+      next
+    }
+    # every name the value relies on, through the assignments before it, so none is reassigned below
+    .dep <- .rxMtimeDeps(.lines, .lhs, .i, .rhs)
+    .def <- which(!is.na(.lhs) & .lhs %in% .dep & seq_along(.lhs) < .i)
+    # nesting depth before each line: never land inside an if/else block
+    .open <- cumsum(
+      lengths(regmatches(.lines, gregexpr("\\{", .lines))) -
+        lengths(regmatches(.lines, gregexpr("\\}", .lines)))
+    )
+    .depth <- c(0L, .open[-length(.open)])
+    .to <- if (length(.def) == 0L) 1L else max(.def) + 1L
+    while (.to < .i && .depth[.to] != 0L) {
+      .to <- .to + 1L
+    }
+    if (.to > min(.use)) {
+      next
+    }
+    .lines <- c(.lines[seq_len(.to - 1L)], .lines[.i], .lines[-c(seq_len(.to - 1L), .i)])
+    .moved <- TRUE
+  }
+  if (!.moved) {
+    return(newmod)
+  }
+  paste(.lines, collapse = "\n")
+}
+
 #' Store the model's `mtime()` declarations on its symengine environment
 #'
 #' The right hand side is expanded THROUGH the symengine environment so it
@@ -2438,6 +2547,7 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   # loaded as an ordinary assignment (see .rxMtimeToAssign).  Either way the
   # declaration itself is restored by .rxMtimeAssign() below.
   .loadsMtime <- .rxSLoadsMtime() && .rxSHasTimeSwitch()
+  newmod <- .rxMtimeHoist(newmod)
   .mod <- if (.loadsMtime) newmod else .rxMtimeToAssign(newmod)
   # A sensitivity load (timeSwitch) has rxS() write any other comparison of
   # time with an expression of the parameters (`t >= tsw + 1`,
@@ -2634,8 +2744,9 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @param ... passed to `rxode2::.rxSens()`
 #' @param prune pruning (default: the env's decision)
 #' @param symmetric store each unordered second-order pair once (only when this rxode2 can)
+#' @param share write the sensitivity text shared (only when this rxode2 can)
 #' @noRd
-.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune), symmetric = FALSE) {
+.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune), symmetric = FALSE, share = FALSE) {
   .f <- names(formals(rxode2::.rxSens))
   .a <- list(s, ...)
   if ("prune" %in% .f) {
@@ -2643,6 +2754,9 @@ rxUiGet.loadPruneSens <- function(x, ...) {
   }
   if (isTRUE(symmetric) && "symmetric" %in% .f) {
     .a$symmetric <- TRUE
+  }
+  if (isTRUE(share) && "share" %in% .f) {
+    .a$share <- TRUE
   }
   do.call(rxode2::.rxSens, .a)
 }
@@ -4870,9 +4984,25 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # Augmented outer-gradient model (fast=TRUE): built here, once, with the compiled
   # rxode2 model at top level (`outer`) so rxUiGet.foceiModel's rxLoad reloads
   # it; the direction metadata travels separately in `outerMeta`.
+  # (the parameter order of the model that sizes the solve pool: a model with private trailing parameters, the
+  # Laplace adjoint model, declares its shared ones in this order)
+  # (a model without etas has no inner model: its table build has nothing to hand over)
+  # (every peer model reads its parameters by position from the pool's vector: the pool model declares each one a peer's
+  # text reads, so a peer's DV, CMT or covariate is not read past the subject's slice)
+  # (cleared on exit too: an interrupted build must not hand this model's order to a later fit)
+  on.exit(nlmixr2global$foceiPoolParams <- NULL, add = TRUE)
+  nlmixr2global$foceiPoolParams <- .foceiPoolParams(
+    if (is.null(innerHess2)) inner else innerHess2,
+    inner,
+    .predOnly,
+    # (a t / cauchy / dnorm endpoint also has the closed-form peers, built after this model: they read DV)
+    extra = if (any(ui$predDfFocei$distribution %in% c("t", "cauchy", "dnorm"))) "DV"
+  )
   .undoOuter <- if (!is.null(plainOuter)) plainOuter()
-  .skipOuter <- "outer" %in% skip
+  # SAEM's phi1 step reads no outer gradient
+  .skipOuter <- "outer" %in% skip || identical(.analyticGradCaller(ui), "saem")
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
+  nlmixr2global$foceiPoolParams <- NULL
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
   .nodeAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
@@ -5317,7 +5447,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 22: a modeled f()/alag()/rate()/dur() uses the minimal grid (symmetric dose jumps).
   ## Version 23: the adjoint set-up carries the tangent states' dosing modifiers for the translation of the event table.
   ## Version 24: the key carries propZero (zero-variance guard) and the mu-model gate.
-  .cacheFormat <- 24L
+  ## Version 25: a log-density with more than five arguments goes through the chain rule too.
+  ## Version 26: an mtime() declared after its use is hoisted above it, so the switch moves with it (#2290).
+  ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
+  .cacheFormat <- 27L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -5361,6 +5494,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .fast,
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
+    # the forward outer model text is written shared, and every model's pi as M_PI (different compiled models)
+    if (.foceiOuterShare(.ui)) "outerShare",
     # a fit that reads the analytic outer Hessian needs the full second-order grid, a
     # gradient-only fit the minimal one: the two must not share a cached model
     if (.foceiOuterWantsHessian(.ui)) "outerHessianFullGrid",
@@ -6751,6 +6886,31 @@ rxUiGet.foceiOptEnv <- function(x, ...) {
 attr(rxUiGet.foceiOptEnv, "desc") <- "Get focei optimization environment"
 attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 
+#' Translate the event data against `ui$mvL` instead of `ui$mv0`?
+#'
+#' `ui$mv0` lists no `linCmt()` peripheral compartment.  With other states (ODEs, a
+#' `tte()` hazard) rxode2 may number the endpoints after every `linCmt()` compartment
+#' (nlmixr2/rxode2#2555); the data must then be translated against `ui$mvL`.  This reads
+#' the numbering rxode2 chose from `ui$predDf$cmt`, so it holds with or without that change.
+#'
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiDataUsesMvL <- function(ui) {
+  if (is.null(ui$mvL)) {
+    return(FALSE)
+  }
+  .n0 <- length(ui$mv0$state)
+  .cmt <- ui$predDf$cmt
+  .cmt <- .cmt[.cmt > .n0]
+  if (length(.cmt) == 0L) {
+    return(FALSE)
+  }
+  .stL <- grep("^rx__sens_", ui$mvL$state, value = TRUE, invert = TRUE)
+  min(.cmt) > length(union(ui$mv0$state, .stL))
+}
+
+
 #' This function process the data for use in focei
 #'
 #' The $origData is the data that is fed into the focei before modification
@@ -6798,7 +6958,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## once here and $dataSav holds the split events for every estimation method.
   ## That is why no generated model re-emits splitBolus() -- a generated model
   ## that declares it splits the already-split doses a second time.
-  .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(ui$mv0$model["normModel"], .foceiToCmtLinesAndDvid(ui), env))
+  .norm <- if (.foceiDataUsesMvL(ui)) ui$mvL$model["normModel"] else ui$mv0$model["normModel"]
+  .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(.norm, .foceiToCmtLinesAndDvid(ui), env))
   .strCmpP <- .mod$strCmpParams
   .strCmpPNames <- tolower(names(.strCmpP))
   .lvls <- NULL
@@ -6995,6 +7156,19 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## injection is compartment-count guarded, so the smaller pred model solved in
   ## the same loop skips it safely.  Reset on exit.
   .eventSens <- tryCatch(.ret$control$eventSens, error = function(e) "jump")
+  ## adjointGrad: the second-order inner model of the SAME family as the inner model the core registers (the
+  ## closed-form one of a t / cauchy / dnorm endpoint).  The core takes `innerLlik` but the plain `innerHess2`, which
+  ## lacks a parameter the closed-form inner model reads (`pi`); it sizes the solve pool as soon as the outer model
+  ## is the small adjoint model, and the inner model then reads `pi` past the subject's parameter slice: the
+  ## objective of a t / cauchy endpoint changed with the flag (181.77 -> -419.97 on the theophylline t(5) fit).
+  if (
+    exists("model", .ret) &&
+      isTRUE(.ret$control$adjointGrad) &&
+      !is.null(.ret$model$innerLlik) &&
+      !is.null(.ret$model$innerHess2Llik)
+  ) {
+    .ret$model$innerHess2 <- .ret$model$innerHess2Llik
+  }
   ## the model the C++ core registers as the inner slot: innerLlik when present
   ## (an ll() fit), else inner.  Installing another model's shape under the inner
   ## role lets the inner solves compact to a width its dydt overruns.
@@ -7481,8 +7655,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # differences.  (linCmt() models are downgraded below.)
     # Censored data only stays fast when every endpoint is an untransformed Gaussian
     # (.foceiLapCensOk): the outer model then carries the prediction and variance of a
-    # censored row (#1902).  `.foceiLLGradInScope()` only sees the model, so the data
-    # is checked here.
+    # censored row (#1902), and adjointGrad seeds the censored density itself.
+    # `.foceiLLGradInScope()` only sees the model, so the data is checked here.
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
@@ -7644,7 +7818,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .minfo("prior distribution(s): S omits the prior -- using covMethod = \"r\"")
     control$covMethod <- 2L
   } else if (identical(.slot, 1L) || identical(.slot, 3L)) {
-    warning("covMethod \"", .covMethodFromSlot(.slot), "\" omits the prior from S; \"r\" includes it", call. = FALSE)
+    .covWarn(paste0("covMethod \"", .covMethodFromSlot(.slot), "\" omits the prior from S; \"r\" includes it"))
   }
   control
 }

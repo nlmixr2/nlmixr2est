@@ -225,7 +225,14 @@ attr(rxUiGet.transUE, "rstudio") <- c(eta.ka = "tka")
     .lst <- attr(class(.trans), ".rxode2.lst")
 
     if (length(ui$mixProbs) > 0) {
-      # Build pruned model and replace mix() with mymixest expression
+      # Build pruned model and replace mix() with mymixest expression; a
+      # general likelihood probes its loglik (as saem's own model does), or an
+      # eta on a residual parameter looks uninformative and is never sampled
+      if (.saemGeneralLik(ui)) {
+        .oldLlik <- nlmixr2global$rxPredLlik
+        nlmixr2global$rxPredLlik <- TRUE
+        on.exit(nlmixr2global$rxPredLlik <- .oldLlik, add = TRUE)
+      }
       .prunedStr <- paste(c(.foceiPrune(list(ui)), "tad=tad()", "dosenum=dosenum()", ""), collapse = "\n")
       parsed <- as.list(parse(text = .prunedStr))
 
