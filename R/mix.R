@@ -278,6 +278,52 @@
   shrink
 }
 
+#' Warn when two classes of a mixture fit are too close for usable SEs
+#'
+#' The classes of a pair carry label information in proportion to how far the
+#' subjects' posteriors spread from their mean: 0 when every subject has the
+#' same posterior (merged classes), 1 when every subject is classified with
+#' certainty.  Near 0 the observed information of the class parameters is close
+#' to singular or indefinite, so no covariance method has a correct SE.
+#'
+#' @param post subjects x classes matrix of posterior class probabilities
+#' @param chk what \code{.mixCollapseCheck()} returned for \code{post}: classes
+#'   and pairs it already reported are skipped
+#' @param infoTol label information (0 to 1) below which a pair is reported
+#' @return invisibly, a two-column matrix of the reported class pairs; called
+#'   for its warnings
+#' @noRd
+#' @author Matthew L. Fidler
+.mixMergeCheck <- function(post, chk, infoTol = 0.1) {
+  .ret <- matrix(integer(0), ncol = 2L)
+  .cls <- setdiff(seq_len(ncol(post)), chk$empty)
+  if (length(.cls) < 2L) {
+    return(invisible(.ret))
+  }
+  .pairs <- t(utils::combn(.cls, 2L))
+  for (.i in seq_len(nrow(.pairs))) {
+    .p <- .pairs[.i, ]
+    if (any(chk$same[, 1L] == .p[1] & chk$same[, 2L] == .p[2])) {
+      next
+    }
+    # the pair's own membership, each subject counted by its share of the pair
+    .n <- post[, .p[1]] + post[, .p[2]]
+    .ok <- is.finite(.n) & .n > 0
+    .n <- .n[.ok]
+    .v <- post[.ok, .p[1]] / .n
+    .m <- sum(.n * .v) / sum(.n)
+    .info <- sum(.n * (.v - .m)^2) / (sum(.n) * .m * (1 - .m))
+    if (is.finite(.info) && .info < infoTol) {
+      .ret <- rbind(.ret, .p, deparse.level = 0)
+      warning(
+        sprintf("mixture classes %d and %d nearly merged; their SEs are unreliable", .p[1], .p[2]),
+        call. = FALSE
+      )
+    }
+  }
+  invisible(.ret)
+}
+
 #' Warn when a mixture fit ends with an empty class or two merged classes
 #'
 #' A class is empty when no subject's posterior probability for it reaches
@@ -616,7 +662,8 @@
   if (!all(.w == 0 | .w == 1)) {
     .ll <- suppressWarnings(log(.w) - rep(log(.mixProbabilities), each = .nSub))
   }
-  .mixCollapseCheck(.w, .ll)
+  .chk <- .mixCollapseCheck(.w, .ll)
+  .mixMergeCheck(.w, .chk)
 
   # Create mixNum: best mixture assignment per subject (1-indexed)
   .mixNum <- data.frame(ID = .etaObf$ID, mixnum = as.integer(.bestMix))
