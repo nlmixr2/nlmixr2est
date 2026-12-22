@@ -746,9 +746,20 @@
 #' @param split `.foceiAdjointSplit()`
 #' @param mtime the model's generated `mtime()` lines
 #' @param outs names of the seeded outputs (`NULL`: the kernel's f, R and their eta derivatives)
+#' @param contracted the contracted second-order state of every model state, in the order of `st` (the Laplace model)
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0), outs = NULL) {
+.foceiAdjointBody <- function(
+  modTxt,
+  st,
+  mfDirs,
+  dose,
+  pastLines,
+  split,
+  mtime = character(0),
+  outs = NULL,
+  contracted = NULL
+) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
@@ -859,8 +870,17 @@
   # the block's copy of base state c, else -1
   # (an eta direction whose tangents are all pruned gets no block: each block costs a seed buffer)
   .blk <- lapply(mfDirs, function(.p) match(paste0("rx_as_", .x$st, "_", .p), .tanSt) - 1L)
+  # (the contracted states of the Laplace model obey the model states' linearized equations too: one more block)
+  if (length(contracted)) {
+    .blk <- c(.blk, list(match(contracted[match(.x$st, st)], .x$st) - 1L))
+  }
   .blk <- unlist(.blk[vapply(.blk, function(.b) !all(is.na(.b)), logical(1))])
   .blk[is.na(.blk)] <- -1L
+  # (rxode2 takes a base state outside every block for a model state and refuses every subject when that is wrong: then
+  # no declaration, the sweep on all base states gives the same gradient)
+  if (!all(.x$st %in% st | seq_along(.x$st) %in% (.blk + 1L))) {
+    .blk <- integer(0)
+  }
   .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
   # (the first-order layout's fingerprint line is not the adjoint model's: rxode2() would refuse the adjoint states as
   # "other d/dt()" and the fit would fall back to the forward route)

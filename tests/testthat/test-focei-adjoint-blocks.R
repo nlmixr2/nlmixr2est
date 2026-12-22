@@ -46,7 +46,7 @@ nmTest({
 
   # one fit with the adjoint gradient evaluated at fixed parameters; the options are set around the fit.  The block
   # map handed to rxode2 (the expansion's `blk`) is read from .foceiAdjointBody().
-  .blkGrad <- function(blocks, mod = .blkMod, adjoint = TRUE, prune = TRUE) {
+  .blkGrad <- function(blocks, mod = .blkMod, adjoint = TRUE, prune = TRUE, est = "focei") {
     .g <- NULL
     .map <- NULL
     .orig <- nlmixr2est:::.foceiAdjointBody
@@ -69,8 +69,8 @@ nmTest({
     .fit <- suppressMessages(suppressWarnings(nlmixr2(
       mod,
       .blkData(),
-      est = "focei",
-      control = foceiControl(
+      est = est,
+      control = (if (est == "laplace") laplaceControl else foceiControl)(
         print = 0L,
         calcTables = FALSE,
         covMethod = "",
@@ -84,7 +84,14 @@ nmTest({
         maxInnerIterations = 1000L
       )
     )))
-    list(g = .g, nBlock = .fit$env$nAdjBlock, nSeeded = .fit$env$nAdjSeeded, map = .map)
+    list(
+      g = .g,
+      nBlock = .fit$env$nAdjBlock,
+      nSeeded = .fit$env$nAdjSeeded,
+      map = .map,
+      nFd = .fit$env$nOuterFdInd,
+      check = .fit$env$nAdjCheck
+    )
   }
 
   test_that("the adjoint gradient declares its blocks to the sweep and keeps its value", {
@@ -154,5 +161,50 @@ nmTest({
     .fwd <- .blkGrad(TRUE, .named, adjoint = FALSE)
     expect_gt(.on$nSeeded, 0L)
     expect_equal(.on$g, .fwd$g, tolerance = 1e-5)
+  })
+
+  test_that("the Laplace adjoint declares its contracted states as a block and serves every subject", {
+    skip_if_not(.rxode2Optional()[["adjXComb"]], "this rxode2 has no rxode2AdjXComb slot")
+    # a turnover response on top of the kinetics: a state that reads another one nonlinearly
+    .turnover <- function() {
+      ini({
+        tcl <- -1
+        tv <- 2.5
+        tkin <- 1
+        tic <- 1
+        eta.cl ~ 0.1
+        eta.v ~ 0.1
+        eta.ic ~ 0.1
+        add.sd <- 0.5
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        kin <- exp(tkin)
+        ic <- exp(tic + eta.ic)
+        d/dt(depot) <- -depot
+        d/dt(center) <- depot - cl / v * center
+        cp <- center / v
+        d/dt(eff) <- kin * (1 - cp / (ic + cp)) - 0.5 * eff
+        eff(0) <- 2 * kin
+        eff ~ add(add.sd)
+      })
+    }
+    for (.m in list(.blkMod, .turnover)) {
+      .on <- .blkGrad(TRUE, .m, est = "laplace")
+      .off <- .blkGrad(FALSE, .m, est = "laplace")
+      .fwd <- .blkGrad(TRUE, .m, adjoint = FALSE, est = "laplace")
+      # the last block holds the contracted state of each model state (rxode2 refused every subject without it)
+      .nSt <- sum(tail(.on$map$blk, .on$map$nBase) >= 0L)
+      expect_equal(.nSt, if (identical(.m, .turnover)) 3L else 2L)
+      expect_gt(.on$nSeeded, 0L)
+      expect_gt(.on$nBlock, 0L)
+      expect_equal(.off$nBlock, 0L)
+      # no subject refused, none on finite differences
+      expect_equal(.on$check[["failed"]], 0L)
+      expect_equal(.on$nFd, 0L)
+      expect_equal(.on$g, .off$g, tolerance = 1e-10)
+      expect_equal(.on$g, .fwd$g, tolerance = 1e-5)
+    }
   })
 })
