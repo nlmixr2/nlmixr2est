@@ -93,7 +93,12 @@ nmTest({
 
   test_that("the ll() AGQ adjoint covers agqCenter start / prior, a node clamp and cholSEOpt (gradient = difference of the objective)", {
     .skipAdj()
-    for (.o in list(list(agqCenter = "start"), list(agqCenter = "prior"), list(llikLow = -30), list(cholSEOpt = TRUE))) {
+    for (.o in list(
+      list(agqCenter = "start"),
+      list(agqCenter = "prior"),
+      list(llikLow = -30),
+      list(cholSEOpt = TRUE)
+    )) {
       .r <- do.call(.grad, c(list(TRUE, k = 3L, fd = TRUE), .o))
       expect_gt(.r$fit$env$nAdjSeeded, 0L)
       expect_lt(max(abs(.r$g - .r$fd)) / max(abs(.r$g)), 1e-4)
@@ -291,5 +296,158 @@ nmTest({
     )
     expect_equal(sum(grepl("adjointGrad: censored observations are not covered with nAGQ > 1", .msg)), 1L)
     expect_equal(.f$env$nAdjSeeded, 0L)
+  })
+
+  # An observation at a zero prediction under an ll()-written sd that follows the prediction (#1838): the objective
+  # scores it with rxode2's protected arithmetic, a constant
+  .llProp <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      prop.sd <- 0.2
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      llsd <- prop.sd * cp
+      ll(err) ~ -0.5 * log(2 * pi) - log(llsd) - 0.5 * ((DV - cp) / llsd)^2
+    })
+  }
+  # DV * log(DV) at DV = 0 is protected too, but no eta enters it: the observation is not a constant
+  .llPart <- function() {
+    ini({
+      tcl <- 0.5
+      tb <- 1
+      eta.cl ~ 0.3
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      d/dt(center) <- -cl * center
+      ll(err) ~ -0.5 * (DV - tb - center)^2 + DV * log(DV)
+    })
+  }
+  .zeroDat <- function(dv = 0) {
+    .z <- nlmixr2data::theo_sd
+    .z$DV[.z$EVID == 0 & .z$TIME == 0] <- dv
+    .z
+  }
+  .zeroFit <- function(mod, dat, center, cores = 2L) {
+    .st <- new.env()
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      fn(par)
+      .st$g <- as.numeric(gr(par))
+      .st$fd <- vapply(
+        seq_along(par),
+        function(i) {
+          .D <- vapply(
+            c(2e-3, 1e-3),
+            function(h) {
+              .e <- numeric(length(par))
+              .e[i] <- h * max(abs(par[i]), 0.1)
+              (fn(par + .e) - fn(par - .e)) / (2 * .e[i])
+            },
+            1
+          )
+          (4 * .D[2] - .D[1]) / 3
+        },
+        1
+      )
+      list(x = par, convergence = 0L, message = "hook")
+    }
+    .msg <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(
+        mod,
+        dat,
+        "agq",
+        agqControl(
+          nAGQ = 3L,
+          agqCenter = center,
+          adjointGrad = TRUE,
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          sigdig = 10,
+          maxInnerIterations = 1000L,
+          rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-10, rtol = 1e-10, cores = cores),
+          outerOpt = .hook
+        )
+      )),
+      message = function(m) {
+        .msg <<- c(.msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    list(fit = .f, g = .st$g, fd = .st$fd, msg = grep("adjointGrad:", .msg, value = TRUE, fixed = TRUE))
+  }
+
+  test_that("a zero prediction under an ll()-written proportional sd is a constant on a fixed grid (#1838)", {
+    .skipAdj()
+    for (.c in c("start", "prior")) {
+      .r <- .zeroFit(.llProp, .zeroDat(), .c)
+      expect_length(.r$msg, 0L)
+      expect_gt(.r$fit$env$nAdjSeeded, 0L)
+      expect_equal(.r$g, .r$fd, tolerance = 1e-5)
+    }
+    # the prior's grid does not move with the data: the gradient is the one without those rows
+    .z <- .zeroDat()
+    .r2 <- .zeroFit(.llProp, .z[!(.z$EVID == 0 & .z$TIME == 0), ], "prior")
+    expect_equal(.r$g, .r2$g, tolerance = 1e-6)
+  })
+
+  test_that("the constant observations at the nodes are the same on 1 and 4 threads (#1838)", {
+    .skipAdj()
+    .r1 <- .zeroFit(.llProp, .zeroDat(), "prior", 1L)
+    .r4 <- .zeroFit(.llProp, .zeroDat(), "prior", 4L)
+    expect_gt(.r4$fit$env$nAdjSeeded, 0L)
+    expect_equal(.r1$g, .r4$g, tolerance = 1e-10)
+  })
+
+  test_that("a zero prediction under an ll()-written proportional sd declines on the mode's grid (#1838)", {
+    .skipAdj()
+    .r <- .zeroFit(.llProp, .zeroDat(), "mode")
+    expect_length(.r$msg, 1L)
+    expect_match(.r$msg, "zero prediction", fixed = TRUE)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+  })
+
+  # DV * v / (prop.sd * center): the protected value follows v, so the observation is not a constant.  It is beyond
+  # 1e10 on the prior's grid; the shipped theo_sd on the start grid (v near 0) is below that
+  test_that("a non-zero observation at a zero prediction declines on a fixed grid (#1838)", {
+    .skipAdj()
+    for (.a in list(list(.zeroDat(0.5), "prior"), list(nlmixr2data::theo_sd, "start"))) {
+      .r <- .zeroFit(.llProp, .a[[1]], .a[[2]])
+      expect_length(.r$msg, 1L)
+      expect_match(.r$msg, "zero prediction", fixed = TRUE)
+      expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    }
+  })
+
+  test_that("a protected term without an eta derivative keeps the observation's seeds at the nodes", {
+    .skipAdj()
+    .dP <- do.call(
+      rbind,
+      lapply(1:4, function(i) {
+        rbind(
+          data.frame(ID = i, TIME = 0, DV = 0, AMT = 0, EVID = 0L, CMT = 1L),
+          data.frame(ID = i, TIME = 1, DV = 0, AMT = 10, EVID = 1L, CMT = 1L),
+          data.frame(ID = i, TIME = c(2, 3, 5), DV = c(5, 3, 1) + i * 0.1, AMT = 0, EVID = 0L, CMT = 1L)
+        )
+      })
+    )
+    for (.c in c("mode", "prior")) {
+      .r <- .zeroFit(.llPart, .dP, .c)
+      expect_length(.r$msg, 0L)
+      expect_gt(.r$fit$env$nAdjSeeded, 0L)
+      expect_equal(.r$g, .r$fd, tolerance = 1e-4)
+    }
   })
 })

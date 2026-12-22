@@ -533,6 +533,9 @@
   finite differences are the limit there) and is about 10 times faster per gradient than the finite-difference one.
   Whatever it does not cover (`agqCenter` other than "mode", finite `llikLow` / `llikHi`, `cholSEOpt`, censored data, another
   solver, `etaPolish` other than "none", ...) is said once at set-up and the fit keeps the finite-difference gradient.
+  An observation at a zero prediction under an `ll()`-written error that depends on the prediction gets no seed at the
+  nodes: with `agqCenter = "start"` or `"prior"` the gradient of such data was off without a message, and with `"mode"`
+  the message blamed rxode2 (#1838).
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
   `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction: one seeded sweep per quadrature node
