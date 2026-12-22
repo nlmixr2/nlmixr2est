@@ -135,7 +135,7 @@ double _saemFixedValue[4] = {0.0, 0.0, 0.0, 0.0};
 // a tiny one, as FOCEi does; 1 ("legacy") is the old rule, a zero prediction taken
 // as 1 in the proportional term
 static int _saemPropZero = 0;
-// sqrt() of FOCEi's variance floor (foceiRFloor = DBL_MIN^0.125, src/inner.cpp)
+// sqrt() of FOCEi's variance floor (foceiRFloor = DBL_MIN^0.125, src/residVar.h)
 static const double saemSdFloor = std::pow(DBL_MIN, 0.0625);
 
 // FOCEi's zero convention applied to a residual SD (a no-op for the legacy rule)
