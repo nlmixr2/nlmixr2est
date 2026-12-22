@@ -53,6 +53,40 @@ nmTest({
     expect_equal(.a, .b, tolerance = 1e-6)
   })
 
+  test_that("so does it for a lag()ged variable", {
+    skip_on_cran()
+    .txt <- function(term) {
+      eval(parse(
+        text = sprintf(
+          "function() {
+            ini({
+              tl <- 0.5
+              tb <- -1
+              eta.l ~ 0.2
+            })
+            model({
+              haz <- exp(tl + eta.l + tb * WT / 70) * ON
+              w <- %s - exp(tb)
+              ll(err) ~ w - exp(tl + eta.l) + 0.3 * lag0(w, 1)
+            })
+          }",
+          term
+        )
+      ))
+    }
+    .sens <- function(m) {
+      .ui <- rxode2::rxUiDecompress(rxode2::assertRxUi(m))
+      .s <- suppressMessages(.impmapThetaSensModel(.ui))
+      .d <- .dat[.dat$EVID == 0, ]
+      .d$FZ <- 1L - .d$ON
+      .r <- rxode2::rxSolve(.s, c("THETA[1]" = 0.5, "THETA[2]" = -1, "ETA[1]" = 0.1), .d, returnType = "data.frame")
+      .r[startsWith(names(.r), "rx__sens_rx_pred__BY_THETA_")]
+    }
+    .a <- .sens(.txt("DV * log(haz)"))
+    expect_true(ncol(.a) > 0L && any(.a != 0))
+    expect_equal(.a, .sens(.txt("DV * (log(haz + FZ) - 36.04365338911715 * FZ)")), tolerance = 1e-8)
+  })
+
   test_that("impmap M-steps are those of the protected log-density, with separate and combined sensitivities", {
     skip_on_cran()
     for (.cs in c(FALSE, TRUE)) {
