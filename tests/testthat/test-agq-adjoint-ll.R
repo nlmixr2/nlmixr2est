@@ -338,7 +338,7 @@ nmTest({
     .z$DV[.z$EVID == 0 & .z$TIME == 0] <- dv
     .z
   }
-  .zeroFit <- function(mod, dat, center, cores = 2L) {
+  .zeroFit <- function(mod, dat, center, cores = 2L, k = 3L) {
     .st <- new.env()
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       fn(par)
@@ -368,7 +368,7 @@ nmTest({
         dat,
         "agq",
         agqControl(
-          nAGQ = 3L,
+          nAGQ = k,
           agqCenter = center,
           adjointGrad = TRUE,
           print = 0L,
@@ -524,5 +524,58 @@ nmTest({
     # before it, it is not, and its seeds are back
     expect_equal(.with[[1]], .with[[3]], tolerance = 1e-8)
     expect_gt(max(abs(.with[[1]] - .st$g[[1]])), 1)
+  })
+
+  # cp^gam * log(cp) at cp = 0: only the eta derivative is protected, the log-density still follows e0 and add.sd
+  test_that("a protected derivative alone does not make an observation a constant (#1838)", {
+    .skipAdj()
+    .hill <- function() {
+      ini({
+        tcl <- 1
+        tv <- 3.45
+        e0 <- 2
+        emax <- 10
+        lec <- 1
+        lgam <- 0.4
+        eta.cl ~ 0.1
+        eta.gam ~ 0.05
+        add.sd <- 0.7
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        ec50 <- exp(lec)
+        gam <- exp(lgam + eta.gam)
+        d/dt(center) <- -cl / v * center
+        cp <- center / v
+        eff <- e0 + emax * cp^gam / (ec50^gam + cp^gam)
+        ll(err) ~ -0.5 * log(2 * pi) - log(add.sd) - 0.5 * ((DV - eff) / add.sd)^2
+      })
+    }
+    .t <- c(2, 3, 5, 9, 13, 25)
+    .dH <- do.call(
+      rbind,
+      lapply(1:6, function(i) {
+        .cp <- 10 * exp(-0.09 * exp(0.2 * sin(i)) * (.t - 1))
+        .e <- 2 + 10 * .cp^1.5 / (exp(1.5) + .cp^1.5) + 0.5 * cos(3 * i * .t)
+        rbind(
+          data.frame(ID = i, TIME = 0, DV = 2.5 + 0.2 * cos(i), AMT = 0, EVID = 0, CMT = 1),
+          data.frame(ID = i, TIME = 1, DV = 0, AMT = 320, EVID = 1, CMT = 1),
+          data.frame(ID = i, TIME = .t, DV = .e, AMT = 0, EVID = 0, CMT = 1)
+        )
+      })
+    )
+    .chk <- function(center, k = 3L) {
+      .r <- .zeroFit(.hill, .dH, center, k = k)
+      expect_length(.r$msg, 0L)
+      expect_gt(.r$fit$env$nAdjSeeded, 0L)
+      expect_equal(.r$g, .r$fd, tolerance = 1e-5)
+    }
+    .chk("mode", 1L) # Laplace
+    .chk("mode")
+    # the nodes on the outer model, which has the eta derivatives
+    Sys.setenv(NLMIXR2EST_AGQ_ZNODES = "1")
+    on.exit(Sys.unsetenv("NLMIXR2EST_AGQ_ZNODES"), add = TRUE)
+    .chk("prior")
   })
 })

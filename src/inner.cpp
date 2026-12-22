@@ -23551,14 +23551,16 @@ static void lapFlatOne(const FoceiGradPooledSetup &G, rx_solving_options *op, in
   outerAllocE(E2, G, E.nobs, G.neta);
   std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
     if ((size_t)ko < cs.size() && cs[(size_t)ko]) return;   // scored by the censored density of (f, r > 0)
-    // A constant of the objective has derivatives the protections change; where only the value of L moves (a
-    // protected term that no random effect enters, as DV * log(DV) at DV = 0), the other terms still carry their
-    // theta derivatives and the observation is seeded
+    // A constant of the objective has a value and derivatives the protections change; where only the value of L moves
+    // (a protected term that no random effect enters, as DV * log(DV) at DV = 0) or only a derivative (cp^gam * log(cp)
+    // of a Hill exponent at cp = 0), the other terms still carry their theta derivatives and the observation is seeded
+    const bool sameVal = R_FINITE(l[G.predf]) && l[G.predf] == E.f[ko];
+    if (val != nullptr) (*val)[(size_t)ko] = !sameVal;
+    if (sameVal) return;
     bool same = true;
     for (int d = 0; same && d < (int)G.f1.size(); ++d)
       same = R_FINITE(l[G.f1[d]]) && l[G.f1[d]] == E.a(ko, G.fDirIdx[d]);
     flat[(size_t)ko] = !same;
-    if (val != nullptr) (*val)[(size_t)ko] = !(R_FINITE(l[G.predf]) && l[G.predf] == E.f[ko]);
   };
   // (the scope's lhs buffer is this thread's only after the read has bound the subject: lhsScope)
   outerReadE(slot, rx, op, ind, i, fns, G, G.neta, E.nobs, nullptr, E2, &grab, &neqGuard);
@@ -23568,8 +23570,8 @@ static void lapFlatOne(const FoceiGradPooledSetup &G, rx_solving_options *op, in
 // density is written).  The objective evaluates the density there with the protected value, which does not move
 // with the prediction: the observation is a CONSTANT of the objective as computed, so its seeds are zero (the
 // (f, R) kernel of FOCEI does the same with its floored variance).  Found by reading the outputs once more with the
-// protections off (flags of the whole solve, set around the parallel loop): flat[i][o] = 1 where the eta derivatives of L do
-// not come back finite and unchanged.  `val` (optional): 1 where L itself does not; the plain node model has no eta
+// protections off (flags of the whole solve, set around the parallel loop): flat[i][o] = 1 where L and its eta derivatives
+// do not come back finite and unchanged.  `val` (optional): 1 where L itself does not; the plain node model has no eta
 // derivatives, so that is all it can say (its `flat` is 0).
 static void lapFlatObs(const FoceiGradPooledSetup &G, int cores, rx_solving_options *op, int nsub,
                        const std::vector<VaeOuterE> &Es, const std::vector<AdjSub> &S, LapFlat &flat,

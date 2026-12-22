@@ -535,7 +535,9 @@
   solver, `etaPolish` other than "none", ...) is said once at set-up and the fit keeps the finite-difference gradient.
   An observation at a zero prediction under an `ll()`-written error that depends on the prediction gets no seed at the
   nodes: with `agqCenter = "start"` or `"prior"` the gradient of such data was off without a message, and with `"mode"`
-  the message blamed rxode2 (#1838).
+  the message blamed rxode2.  An observation whose derivatives alone are undefined, such as a Hill exponent with a random
+  effect at a zero concentration, keeps its seeds: its parts of the Laplace and AGQ adjoint gradients were dropped
+  (#1838).
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
   `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction: one seeded sweep per quadrature node
