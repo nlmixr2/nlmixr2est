@@ -103,4 +103,50 @@ nmTest({
     d <- nlmixr2data::theo_sd
     .expectHess(.lcHess(two, d[!(d$EVID == 0 & d$TIME == 0), ]))
   })
+
+  test_that("events the third-order run does not step keep the differences", {
+    skip_on_cran()
+    skip_if_not(.Call(`_nlmixr2est_lincmtEntry`, "linCmtThird", PACKAGE = "nlmixr2est"))
+    d <- nlmixr2data::theo_sd
+    d$CMT <- ifelse(d$AMT > 0, 1, 2)
+    # a second dose into the peripheral compartment, and a reset
+    extra <- function(evid, amt, cmt) {
+      e <- d[d$EVID != 0, ]
+      e$TIME <- 6
+      e$EVID <- evid
+      e$AMT <- amt
+      e$CMT <- cmt
+      e$DV <- 0
+      x <- rbind(d, e)
+      x[order(x$ID, x$TIME, x$EVID == 0), ]
+    }
+    two <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.2
+        tq <- 0.5
+        tv2 <- 2.5
+        prop.sd <- 0.15
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        q <- exp(tq)
+        v2 <- exp(tv2)
+        cp <- linCmt()
+        cp ~ prop(prop.sd)
+      })
+    }
+    d <- d[!(d$EVID == 0 & d$TIME == 0), ]
+    r <- .lcHess(two, extra(1, 100, 3))
+    expect_equal(r$n, 0L)
+    expect_lt(max(abs(r$h - r$fd)) / max(abs(r$fd)), 1e-4)
+    # after a reset the differences route rests on the forward linCmt() sensitivities (rxode2#2927,
+    # rxode2lincmt#66): only the refusal is this file's business
+    expect_equal(.lcHess(two, extra(3, 0, 2))$n, 0L)
+  })
 })
