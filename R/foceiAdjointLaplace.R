@@ -539,6 +539,8 @@ NULL
   .eta <- split$dirs
   .dirs <- c(.eta, split$adjTheta)
   .dose <- grep("^\\s*(f|alag|lag|rate|dur)\\(", eLines, value = TRUE)
+  # (the dose kinds alone: the multiplied states' names follow the ";")
+  .kinds <- sub(";.*$", "", .foceiHessianSweepDoses(ui))
   if (doseDir) {
     # (the backward sweep refuses a lagged bolus and an infusion of an estimated fraction, in the FOCEi sweep as
     # well: declined here, with the reason)
@@ -546,7 +548,7 @@ NULL
     if (any(grepl("^\\s*(alag|lag)\\(", .dl))) {
       return(.foceiAnalyticNote("a lag time that reads an estimated direction is not covered"))
     }
-    if (any(grepl("^\\s*f\\(", .dl)) && grepl("i", .foceiHessianSweepDoses(ui), fixed = TRUE)) {
+    if (any(grepl("^\\s*f\\(", .dl)) && grepl("i", .kinds, fixed = TRUE)) {
       return(.foceiAnalyticNote("a bioavailability that reads an estimated direction on infusions is not covered"))
     }
   }
@@ -649,7 +651,13 @@ NULL
     error = function(e) NULL
   )
   if (is.null(.hs)) {
-    return(.foceiAnalyticNote("the sweep model's companion did not build"))
+    return(.foceiAnalyticNote(
+      if (doseDir && grepl("2|si", .kinds)) {
+        "a dosing modifier that reads an estimated direction with steady-state infusions or ss = 2 doses is not covered"
+      } else {
+        "the sweep model's companion did not build"
+      }
+    ))
   }
   .modTxt <- .body
   if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))) {

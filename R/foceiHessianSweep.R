@@ -311,7 +311,8 @@
     )),
     z = .zn,
     # the zero equations (the further states' eta tangents): the tangent of such a state along any direction is the
-    # state itself (it stays zero), so a modeled dose time that moves with a theta finds every tangent it reads
+    # state itself, so a modeled dose time that moves with a theta finds every tangent it reads.  (In the solve the
+    # state holds sigma's eta tangent, not zero; nothing reads it here, its costate is zero.)
     zdum = .zn %in% .dum,
     zx = .zx,
     ze = .ze,
