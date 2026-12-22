@@ -1605,6 +1605,22 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// npRegressTrial_
+Rcpp::List npRegressTrial_(arma::mat support, arma::vec w, Rcpp::IntegerVector idx, arma::vec step, double h, int cores);
+RcppExport SEXP _nlmixr2est_npRegressTrial_(SEXP supportSEXP, SEXP wSEXP, SEXP idxSEXP, SEXP stepSEXP, SEXP hSEXP, SEXP coresSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< arma::mat >::type support(supportSEXP);
+    Rcpp::traits::input_parameter< arma::vec >::type w(wSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type idx(idxSEXP);
+    Rcpp::traits::input_parameter< arma::vec >::type step(stepSEXP);
+    Rcpp::traits::input_parameter< double >::type h(hSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    rcpp_result_gen = Rcpp::wrap(npRegressTrial_(support, w, idx, step, h, cores));
+    return rcpp_result_gen;
+END_RCPP
+}
 // nmTextReads
 bool nmTextReads(std::string txt, std::string nm);
 RcppExport SEXP _nlmixr2est_nmTextReads(SEXP txtSEXP, SEXP nmSEXP) {
@@ -1740,6 +1756,16 @@ BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     rcpp_result_gen = Rcpp::wrap(saemPhi1RefineN_());
+    return rcpp_result_gen;
+END_RCPP
+}
+// saemPhi1AnalyticHessN_
+long saemPhi1AnalyticHessN_();
+RcppExport SEXP _nlmixr2est_saemPhi1AnalyticHessN_() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(saemPhi1AnalyticHessN_());
     return rcpp_result_gen;
 END_RCPP
 }
