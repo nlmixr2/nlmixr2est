@@ -67,6 +67,7 @@ nmTest({
     .b <- fit(FALSE, TRUE, "trust", "r")
     expect_gt(.a$f$env$nAdjSeeded, 0L)
     expect_gt(.a$f$env$covCalls[["sweep"]], 0L)
+    expect_gt(.a$f$env$nHessSweep, 0L)
     expect_equal(.a$f$objf, .b$f$objf, tolerance = 1e-6)
     expect_equal(.a$f$parFixedDf$SE, .b$f$parFixedDf$SE, tolerance = 1e-5)
   })
