@@ -55,6 +55,8 @@
     x = rep(NA_real_, .n)
   )
   .nl <- length(.col$levels)
+  # `x` serves both kinds of row: the theta for a copy, Omega + Psi (diagonal)
+  # or Omega (off-diagonal) for a block cell
   for (.g in seq_len(nrow(.col$pars))) {
     .p <- .col$pars[.g, ]
     .w <- nm %in% paste0("rx.", .p$theta, ".", .col$levels)
@@ -82,80 +84,100 @@
   .ret
 }
 
+#' The user's theta/omega cells behind the covariance parameters
+#'
+#' Each cell is linear in the parameters: a per-occasion copy moves its theta
+#' by `1/n`, and a collapsed block's Omega is the off-diagonal mean and Psi the
+#' diagonal mean minus it.  `n` counts a copy the covariance left out (NA row).
+#' @param map `.likPenaltyCovMap()` of the parameters, with the collapsed
+#'   block entries (`grp`, `kind`, `eta`, `iov`, `n`) of
+#'   `.likPenaltyCovCollapsed()` when there is one
+#' @return list of `theta`, `i`, `j` (each cell's place, or `NA`), `block`
+#'   (is it a collapsed variance) and `jac` (cells by parameters)
+#' @noRd
+.likPenaltyCovCells <- function(map) {
+  .np <- length(map$theta)
+  .ret <- list(theta = integer(0), i = integer(0), j = integer(0), block = logical(0), jac = matrix(0, 0L, .np))
+  .add <- function(ret, row, theta = NA_integer_, i = NA_integer_, j = NA_integer_, block = FALSE) {
+    list(
+      theta = c(ret$theta, theta),
+      i = c(ret$i, i),
+      j = c(ret$j, j),
+      block = c(ret$block, block),
+      jac = rbind(ret$jac, row, deparse.level = 0)
+    )
+  }
+  # only a per-occasion copy shares its cell (`n` is NA otherwise)
+  .wt <- if (is.null(map$n)) rep(1, .np) else ifelse(is.na(map$n), 1, 1 / map$n)
+  for (.k in unique(stats::na.omit(map$theta))) {
+    .ret <- .add(.ret, .wt * (map$theta %in% .k), theta = .k)
+  }
+  for (.k in which(!is.na(map$i))) {
+    .ret <- .add(.ret, as.numeric(seq_len(.np) == .k), i = map$i[.k], j = map$j[.k])
+  }
+  for (.g in unique(stats::na.omit(map$grp))) {
+    .w <- map$grp %in% .g
+    .e <- map$eta[.w][1]
+    .i <- map$iov[.w][1]
+    .om <- .wt * (.w & map$kind %in% 2L)
+    .tot <- .wt * (.w & map$kind %in% 1L)
+    .ret <- .add(.ret, .om, i = .e, j = .e, block = TRUE)
+    .ret <- .add(.ret, .tot - .om, i = .i, j = .i, block = TRUE)
+  }
+  .ret
+}
+
 #' Hessian of the `ini({})` prior penalty (-2LL scale) in covariance parameters
 #'
-#' Central differences of the active `"prior"` likelihood penalty.
-#' @param x parameter values
-#' @param map `.likPenaltyCovMap()` of the parameters, with the collapsed
-#'   block entries (`grp`, `kind`, `eta`, `iov`) of
-#'   `.likPenaltyCovCollapsed()` when there is one
+#' Central differences of the active `"prior"` likelihood penalty in the user's
+#' theta/omega cells, carried to the parameters by the (linear) cell map.
+#' Differencing the redundant per-occasion copies themselves would leave an
+#' error in the directions the prior does not see.
+#' @param map see `.likPenaltyCovCells()`
 #' @param theta full natural-scale theta vector
 #' @param omega full omega matrix in ini() eta order
 #' @param h step per parameter
-#' @return the Hessian, or `NULL` when no prior penalty is active
+#' @return the Hessian
 #' @noRd
-.likPenaltyCovPriorHess <- function(x, map, theta, omega, h) {
+.likPenaltyCovPriorHess <- function(map, theta, omega, h) {
   .eta <- matrix(numeric(0), 1L, 0L)
+  .cell <- .likPenaltyCovCells(map)
+  .isTh <- !is.na(.cell$theta)
+  .ij <- cbind(.cell$i, .cell$j)[!.isTh, , drop = FALSE]
+  .x <- numeric(length(.isTh))
+  .x[.isTh] <- theta[.cell$theta[.isTh]]
+  .x[!.isTh] <- omega[.ij]
+  .h <- apply(.cell$jac != 0, 1L, function(w) if (any(w)) min(h[w]) else min(h))
+  # a collapsed variance's step must leave it positive
+  .w <- .cell$block & .x > 0
+  .h[.w] <- pmin(.h[.w], 1e-3 * .x[.w])
   .f <- function(v) {
     .t <- theta
     .o <- omega
-    # per-occasion copies read their mean; one the covariance left out (NA
-    # row) stays at its fitted value
-    .mean <- function(w, x0) {
-      .n <- if (is.null(map$n)) NA_integer_ else map$n[w[1]]
-      if (is.na(.n)) mean(v[w]) else x0 + sum(v[w] - x0) / .n
-    }
-    for (.k in unique(stats::na.omit(map$theta))) {
-      .t[.k] <- .mean(which(map$theta == .k), theta[.k])
-    }
-    for (.k in which(!is.na(map$i))) {
-      .o[map$i[.k], map$j[.k]] <- .o[map$j[.k], map$i[.k]] <- v[.k]
-    }
-    for (.g in unique(stats::na.omit(map$grp))) {
-      .w <- which(map$grp == .g)
-      .e <- map$eta[.w[1]]
-      .i <- map$iov[.w[1]]
-      .dg <- .w[map$kind[.w] == 1L]
-      .od <- .w[map$kind[.w] == 2L]
-      .om <- .o[.e, .e]
-      .tot <- .om + .o[.i, .i]
-      if (length(.od) > 0L) {
-        .om <- .mean(.od, .om)
-      }
-      if (length(.dg) > 0L) {
-        .tot <- .mean(.dg, .tot)
-      }
-      .o[.e, .e] <- .om
-      .o[.i, .i] <- .tot - .om
-    }
+    .t[.cell$theta[.isTh]] <- v[.isTh]
+    .o[.ij] <- v[!.isTh]
+    .o[.ij[, 2:1, drop = FALSE]] <- v[!.isTh]
     .r <- .Call(`_nlmixr2est_likPenaltyEval`, as.double(.t), .eta, .o, 1L)
     sum(.r$population[.r$name == "prior"])
   }
-  .n <- length(x)
+  .n <- length(.x)
   .hs <- matrix(0, .n, .n)
-  .f0 <- .f(x)
-  .e <- function(k, s) {
-    .v <- x
-    .v[k] <- .v[k] + s * h[k]
-    .v
+  .f0 <- .f(.x)
+  # the penalty with cells `k` moved by `s` steps
+  .at <- function(k, s) {
+    .v <- .x
+    .v[k] <- .v[k] + s * .h[k]
+    .f(.v)
   }
   for (.a in seq_len(.n)) {
-    .hs[.a, .a] <- (.f(.e(.a, 1)) - 2 * .f0 + .f(.e(.a, -1))) / h[.a]^2
+    .hs[.a, .a] <- (.at(.a, 1) - 2 * .f0 + .at(.a, -1)) / .h[.a]^2
     for (.b in seq_len(.a - 1L)) {
-      .pp <- x
-      .pp[c(.a, .b)] <- .pp[c(.a, .b)] + h[c(.a, .b)]
-      .pm <- x
-      .pm[.a] <- .pm[.a] + h[.a]
-      .pm[.b] <- .pm[.b] - h[.b]
-      .mp <- x
-      .mp[.a] <- .mp[.a] - h[.a]
-      .mp[.b] <- .mp[.b] + h[.b]
-      .mm <- x
-      .mm[c(.a, .b)] <- .mm[c(.a, .b)] - h[c(.a, .b)]
-      .hs[.a, .b] <- .hs[.b, .a] <- (.f(.pp) - .f(.pm) - .f(.mp) + .f(.mm)) / (4 * h[.a] * h[.b])
+      .k <- c(.a, .b)
+      .d <- .at(.k, c(1, 1)) - .at(.k, c(1, -1)) - .at(.k, c(-1, 1)) + .at(.k, c(-1, -1))
+      .hs[.a, .b] <- .hs[.b, .a] <- .d / (4 * .h[.a] * .h[.b])
     }
   }
-  .hs
+  crossprod(.cell$jac, .hs %*% .cell$jac)
 }
 
 #' The fit's natural-scale thetas and ini()-ordered omega
@@ -212,15 +234,7 @@
   }
   .map <- lapply(.map, function(v) v[.use])
   .h <- pmax(1e-3 * sqrt(diag(.c))[.use], 1e-6 * pmax(1, abs(.x[.use])))
-  if (!is.null(.map$grp)) {
-    # a collapsed cell's step must leave Omega and Psi positive
-    for (.g in unique(stats::na.omit(.map$grp))) {
-      .w <- which(.map$grp == .g)
-      .lim <- 0.1 * min(pt$omega[.map$eta[.w[1]], .map$eta[.w[1]]], pt$omega[.map$iov[.w[1]], .map$iov[.w[1]]])
-      if (.lim > 0) .h[.w] <- pmin(.h[.w], .lim)
-    }
-  }
-  .hp <- .likPenaltyCovPriorHess(.x[.use], .map, as.double(pt$theta), pt$omega, .h)
+  .hp <- .likPenaltyCovPriorHess(.map, as.double(pt$theta), pt$omega, .h)
   .info <- tryCatch(solve(.c), error = function(e) NULL)
   if (is.null(.info) || !all(is.finite(.hp)) || all(.hp == 0)) {
     return(NULL)

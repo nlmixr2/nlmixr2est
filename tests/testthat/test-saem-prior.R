@@ -296,6 +296,60 @@ nmTest({
     expect_null(.likPenaltyCovCollapsed(.nm, .pt))
   })
 
+  test_that("the prior's curvature on a small collapsed occasion variance is exact (#1996)", {
+    .old <- .uiIovEnv$iovCollapsed
+    withr::defer(.uiIovEnv$iovCollapsed <- .old)
+    .env <- new.env(parent = emptyenv())
+    .env$ui <- .omMod(prior = "prior(iov.cl) ~ invWishart(10)", iov = TRUE)
+    .env$control <- saemControl()
+    class(.env) <- c("saem", "nlmixr2Est")
+    expect_true(.likPenaltyActivate(.env))
+    withr::defer(.likPenaltyDeactivate())
+    .uiIovEnv$iovCollapsed <- list(
+      pars = data.frame(theta = "tcl", eta = "eta.cl", iov = "iov.cl"),
+      levels = 1:2
+    )
+    .theta <- c(tka = 0.45, tcl = 1, tv = 3.45, add.sd = 0.7)
+    .om <- function(psi) diag(c(0.6, 0.3, 0.1, psi))
+    .pen <- function(psi) .Call(`_nlmixr2est_likPenaltyPop`, unname(.theta), .om(psi), 12L)
+    .nm <- c("om.rx.eta.cl.1", "om.rx.eta.cl.2", "cov.rx.eta.cl.2.rx.eta.cl.1")
+    .cov <- diag(0.25, 3)
+    dimnames(.cov) <- list(.nm, .nm)
+    # Psi is the diagonal mean minus the off-diagonal
+    .j <- c(0.5, 0.5, -1)
+    # at 1e-4 a step of 1e-3 SE would take Psi negative
+    for (.psi in c(1e-4, 0.05, 0.1)) {
+      .h <- 1e-3 * .psi
+      .d2 <- (.pen(.psi + .h) - 2 * .pen(.psi) + .pen(.psi - .h)) / .h^2
+      .pt <- list(theta = .theta, omega = .om(.psi), etaNames = c("eta.ka", "eta.cl", "eta.v", "iov.cl"))
+      .new <- .likPenaltyCovPriorAdd(.cov, .pt)
+      # Sherman-Morrison form of solve(solve(.cov) + d2 / 2 * j j')
+      .cj <- drop(.cov %*% .j)
+      .ref <- .cov - tcrossprod(.cj) * (.d2 / 2) / (1 + .d2 / 2 * sum(.j * .cj))
+      expect_equal(.new, .ref, tolerance = 1e-4, label = paste("Psi", .psi))
+    }
+  })
+
+  test_that("covariance parameters map linearly to the user's cells (#1996)", {
+    # tka; one of two tcl copies (the other dropped); a two-occasion block
+    .m <- .likPenaltyCovCells(list(
+      theta = c(1L, 2L, NA, NA, NA),
+      i = rep(NA_integer_, 5),
+      j = rep(NA_integer_, 5),
+      grp = c(NA, NA, 1L, 1L, 1L),
+      kind = c(NA, NA, 1L, 1L, 2L),
+      eta = c(NA, NA, 2L, 2L, 2L),
+      iov = c(NA, NA, 3L, 3L, 3L),
+      n = c(NA, 2L, 2L, 2L, 1L)
+    ))
+    expect_equal(.m$theta, c(1L, 2L, NA, NA))
+    expect_equal(.m$i, c(NA, NA, 2L, 3L))
+    expect_equal(
+      .m$jac,
+      rbind(c(1, 0, 0, 0, 0), c(0, 0.5, 0, 0, 0), c(0, 0, 0, 0, 1), c(0, 0, 0.5, 0.5, -1))
+    )
+  })
+
   test_that(".likPenaltyCovMap() places covariance parameters (#1988)", {
     .m <- .likPenaltyCovMap(
       c("tka", "om.eta.ka", "cov.eta.ka.eta.cl", "add.sd", "nope"),
