@@ -2,15 +2,14 @@
 # (rxode2.compile.async) overlaps that work instead of trailing it.
 nmTest({
   test_that("the events FD model is compiled before the outer model is built", {
-    # a random constant makes the model text new: no cached bundle is reused
-    .k <- signif(runif(1, 0.4, 0.5), 6)
+    # a random constant in model() makes the model new: no bundle cached by an earlier fit of the session is reused
+    # (the cache key holds the model lines, not the initial estimates)
+    .k <- signif(runif(1, 1, 2), 8)
     .f <- eval(parse(
       text = paste0(
         "function() {
       ini({
-        tka <- ",
-        .k,
-        "
+        tka <- 0.45
         tcl <- 1
         tv <- 3.45
         eta.ka ~ 0.6
@@ -24,7 +23,9 @@ nmTest({
         v <- exp(tv + eta.v)
         d/dt(depot) <- -ka * depot
         d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v
+        cp <- center / v * ",
+        .k,
+        "
         cp ~ add(add.sd)
       })
     }"
