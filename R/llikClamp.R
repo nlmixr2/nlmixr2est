@@ -105,6 +105,9 @@
   .ask <- .llikClamp(control)
   .got <- if (is.list(valid)) .llikClamp(valid) else c(-Inf, Inf)
   if (any(is.finite(.ask) & .ask != .got)) {
+    if (is.list(valid) && isTRUE(valid$nAGQ > 0)) {
+      stop("'llikLow'/'llikHi' of ", class(control)[1], "() do not carry over to est=\"", est[1], "\"", call. = FALSE)
+    }
     .llikClampRefuse(control, paste0("est=\"", est[1], "\""))
   }
   invisible(NULL)
