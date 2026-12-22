@@ -86,3 +86,100 @@ test_that("an observation between two moving stops takes a smaller step or says 
   h <- movingStopHessians(2.000001, doses = c(0, 2e-6), steps = 1e-3)
   expect_match(h[[1]], "between two event times")
 })
+
+# DV is such that eta = 0 is the inner optimum, with a residual at the observation next to the stop
+movingStopGradient <- function(model, near, dv, ...) {
+  data <- data.frame(
+    ID = 1L,
+    TIME = c(0, 0.7, 1.4, near, 2.6, 4, 7, 11),
+    DV = c(NA, dv),
+    AMT = c(100, rep(0, 7)),
+    RATE = c(-2, rep(0, 7)),
+    EVID = c(1L, rep(0L, 7))
+  )
+  out <- NULL
+  probe <- function(par, fn, gr, lower, upper, control) {
+    fn(par)
+    analytic <- as.numeric(gr(par))
+    h <- 5e-6
+    difference <- vapply(
+      seq_along(par),
+      function(j) {
+        at <- function(s) {
+          x <- par
+          x[j] <- x[j] + s
+          fn(x)
+        }
+        (at(h) - at(-h)) / (2 * h)
+      },
+      numeric(1)
+    )
+    out <<- list(analytic = analytic, difference = difference)
+    list(x = par, convergence = 0L, message = "probe")
+  }
+  fit <- .nlmixr(
+    model,
+    data,
+    "focei",
+    control = foceiControl(
+      fast = TRUE,
+      outerOpt = probe,
+      print = 0,
+      covMethod = "",
+      calcTables = FALSE,
+      maxInnerIterations = 2000L,
+      epsilon = 1e-11,
+      sigdig = 8,
+      etaPolish = "none",
+      rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12),
+      ...
+    )
+  )
+  expect_gt(fit$env$nAnalyticGradDirect, 0)
+  out
+}
+
+movingStopData <- list(
+  list(
+    near = 1.9999,
+    dv = c(3.2172518309, 6.4778464032, 7.9903378780, 7.2296955295, 5.7173191856, 2.9517396267, 1.3398688977)
+  ),
+  list(
+    near = 2.00003,
+    dv = c(3.0315541750, 6.1324951896, 7.7086322723, 7.3288891188, 5.7992315239, 3.0048597249, 1.3686293827)
+  )
+)
+
+test_that("the gradient with detHessian = 'conditional' is right next to an estimated infusion stop", {
+  skip_on_cran()
+  for (d in movingStopData) {
+    g <- movingStopGradient(movingStopModel, d$near, d$dv, detHessian = "conditional")
+    expect_equal(g$analytic, g$difference, tolerance = 1e-3, info = paste("observation at", d$near))
+  }
+})
+
+test_that("the gradient of an ll() model is right next to an estimated infusion stop", {
+  skip_on_cran()
+  model <- function() {
+    ini({
+      tcl <- log(2)
+      tv <- log(10)
+      tdur <- log(2)
+      add.sd <- 0.5
+      eta.cl ~ 0.1
+      eta.dur ~ 0.1
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      d/dt(central) <- -cl / v * central
+      dur(central) <- exp(tdur + eta.dur)
+      cp <- central / v
+      ll(cp) ~ -log(add.sd) - 0.5 * ((DV - cp) / add.sd)^2
+    })
+  }
+  for (d in movingStopData) {
+    g <- movingStopGradient(model, d$near, d$dv)
+    expect_equal(g$analytic, g$difference, tolerance = 1e-3, info = paste("observation at", d$near))
+  }
+})
