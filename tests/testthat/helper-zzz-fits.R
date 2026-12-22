@@ -28,25 +28,72 @@
 # a branch) automatically invalidates every cached fit instead of silently
 # reusing fits computed under the old code -- see the mfocei muModel/
 # muRefCovAlg regression this masked.
-.fitCacheSrcHash <- local({
+#
+# The key also hashes the INSTALLED build of nlmixr2est and rxode2 (compiled
+# library, lazy-load database, DESCRIPTION), so it is never empty: under
+# load_package = "installed" (no R/ or src/ next to the tests) a fixture
+# written by one build or branch is rejected by another.
+.fitCacheFilesHash <- function(.files) {
+  .files <- sort(.files[file.exists(.files)])
+  if (length(.files) == 0 || !requireNamespace("digest", quietly = TRUE)) {
+    return("nofiles")
+  }
+  .h <- vapply(.files, digest::digest, character(1), file = TRUE, algo = "xxhash32")
+  digest::digest(.h, algo = "xxhash32")
+}
+
+.fitCacheSrcHash <- function() {
   .pkgRoot <- normalizePath(file.path(testthat::test_path(), "..", ".."), mustWork = FALSE)
-  .srcFiles <- sort(list.files(
+  .srcFiles <- list.files(
     file.path(.pkgRoot, c("R", "src")),
     pattern = "\\.(R|cpp|h|hpp)$",
     full.names = TRUE,
     recursive = TRUE
-  ))
-  if (length(.srcFiles) == 0 || !requireNamespace("digest", quietly = TRUE)) {
-    ""
+  )
+  .fitCacheFilesHash(.srcFiles)
+}
+
+.fitCachePkgHash <- function(.pkg) {
+  .path <- tryCatch(find.package(.pkg), error = function(e) "")
+  if (!nzchar(.path)) {
+    return("nopkg")
+  }
+  .files <- c(
+    list.files(file.path(.path, "libs"), pattern = "\\.(so|dll|dylib)$", full.names = TRUE),
+    list.files(file.path(.path, "R"), pattern = "\\.(rdb|rdx)$", full.names = TRUE),
+    file.path(.path, "DESCRIPTION")
+  )
+  .fitCacheFilesHash(.files)
+}
+
+.fitCacheKey <- function() {
+  paste0(
+    "v1.0.3-nlmixr2est-",
+    utils::packageVersion("nlmixr2est"),
+    "-rxode2-",
+    utils::packageVersion("rxode2"),
+    "-",
+    .fitCacheSrcHash(),
+    "-",
+    .fitCachePkgHash("nlmixr2est"),
+    "-",
+    .fitCachePkgHash("rxode2")
+  )
+}
+.fitCacheVersion <- .fitCacheKey()
+
+# Cache directory for fit objects: never the source tree.  Under R CMD check a
+# session temp dir; otherwise the per-user cache (NLMIXR2EST_FIXTURE_DIR overrides).
+.fitCacheDir <- local({
+  .d <- Sys.getenv("NLMIXR2EST_FIXTURE_DIR", "")
+  if (nzchar(.d)) {
+    .d
+  } else if (nzchar(Sys.getenv("_R_CHECK_PACKAGE_NAME_"))) {
+    file.path(tempdir(), "nlmixr2est-fit-fixtures")
   } else {
-    .fileHashes <- vapply(.srcFiles, digest::digest, character(1), file = TRUE, algo = "xxhash32")
-    digest::digest(.fileHashes, algo = "xxhash32")
+    file.path(tools::R_user_dir("nlmixr2est", "cache"), "test-fits")
   }
 })
-.fitCacheVersion <- paste0("v1.0.2-nlmixr2est-", utils::packageVersion("nlmixr2est"), "-", .fitCacheSrcHash)
-
-# Cache directory for fit objects
-.fitCacheDir <- file.path(testthat::test_path(), "fixtures")
 
 # Ensure cache directory exists
 if (!dir.exists(.fitCacheDir)) {
