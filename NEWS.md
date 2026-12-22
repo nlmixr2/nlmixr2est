@@ -208,6 +208,10 @@
 
 ## Bug fixes
 
+- The exact outer Hessian of a `fast = TRUE` fit was wrong when an observation lay within about 0.1 % of the
+  stop of an infusion that moves with an eta (`f()`, `rate()`, `dur()`, `alag()`): its third derivatives were
+  differenced across the stop.  Those rows now use the side of the stop the observation is on.
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
