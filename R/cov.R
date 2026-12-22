@@ -882,7 +882,17 @@
     "covRGrad",
     "covRSweep",
     "covRSource",
-    "covSweepWhy"
+    "covSweepWhy",
+    # the covariance step's own matrices and full-stage stash, as an in-fit step leaves them
+    "R.0",
+    "R.pd",
+    "S0",
+    "S.pd",
+    ".fdFullR",
+    ".fdFullH",
+    ".fdFullX0",
+    ".fdFullS",
+    ".fdFullCov"
   )) {
     if (exists(.n, envir = .env2, inherits = FALSE)) .extras[[.n]] <- get(.n, envir = .env2)
   }
@@ -1065,6 +1075,10 @@
   }
   if (!isTRUE(control$covFull)) {
     return("covFull = FALSE has no exact route")
+  }
+  if (.foceiEtasHeld(control)) {
+    # the exact routes differentiate the eta modes; held etas ask for the conditional covariance
+    return("maxInnerIterations = 0 asks for the covariance conditional on the ETAs, which has no exact route")
   }
   NULL
 }

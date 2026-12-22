@@ -8543,6 +8543,14 @@ attr(nlmixr2Est.focei, "covPresent") <- TRUE
 attr(nlmixr2Est.focei, "unbounded") <- .foUnbounded
 attr(nlmixr2Est.focei, "iov") <- TRUE
 
+#' Are the ETAs held at the values given (`maxInnerIterations = 0`, and no marginal legs asked for)?
+#' @param control the fit's `foceiControl()`
+#' @return logical(1)
+#' @noRd
+.foceiEtasHeld <- function(control) {
+  identical(as.integer(control$maxInnerIterations), 0L) && is.null(control$covMaxInnerIterations)
+}
+
 #' Warn that a fit's finite-difference covariance held its ETAs fixed
 #'
 #' With `maxInnerIterations = 0` a fit evaluates the ETAs it is given instead of

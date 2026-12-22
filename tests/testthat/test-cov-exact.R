@@ -39,11 +39,15 @@ test_that("a default fast = FALSE FOCEi fit takes its covariance from the exact 
   expect_true(all(is.finite(sqrt(diag(fe$cov)))))
   # the fit names the route that served, not the step it left out
   expect_identical(fe$env$covRSource, if (isTRUE(fe$env$covRSweep)) "sweep" else "gradient")
+  # the covariance step's matrices reach the fit, as with an in-fit step
+  expect_true(is.matrix(fe$env$S0) && is.matrix(fe$env$R.0) && isTRUE(fe$env$S.pd))
   # the old behaviour: covExact = FALSE keeps the stencil
   ff <- .fit(covExact = FALSE)
   expect_false(isTRUE(ff$env$covRGrad))
   # same estimates; the two covariances agree to the stencil's error (omega entries about 1-5 %)
   expect_equal(fe$objf, ff$objf)
+  expect_equal(fe$theta, ff$theta)
+  expect_equal(fe$omega, ff$omega)
   .se <- function(f) sqrt(diag(f$cov))
   expect_equal(unname(.se(fe)), unname(.se(ff)), tolerance = 0.06)
   # covFull = FALSE has no exact route: the stencil stays, and one message says so
@@ -284,4 +288,50 @@ test_that("covExact: a theta at its bound gives no covariance, as covExact = FAL
       expect_false(isTRUE(f$env$covRGrad), info = .info)
     }
   }
+})
+
+test_that("covExact: held etas (maxInnerIterations = 0) keep the covariance conditional on them", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  one.cmt <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .fit <- function(.exact) {
+    suppressWarnings(suppressMessages(nlmixr2(
+      one.cmt,
+      nlmixr2data::theo_sd,
+      "focei",
+      foceiControl(
+        print = 0L,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 0L,
+        etaMat = matrix(0, 12, 3),
+        covMethod = "r",
+        covExact = .exact,
+        rxControl = rxode2::rxControl(cores = 1L)
+      )
+    )))
+  }
+  fe <- .fit(TRUE)
+  ff <- .fit(FALSE)
+  expect_false(isTRUE(fe$env$covRGrad))
+  expect_equal(fe$cov, ff$cov)
+  expect_identical(fe$covMethod, ff$covMethod)
 })
