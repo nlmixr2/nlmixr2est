@@ -146,6 +146,9 @@
 
 ## Bug fixes
 
+- `setOfv(fit, "fo")` and `setOfv(fit, "foce")` no longer replace a fit's own
+  `phiC`/`phiH` (`fit$etaC`, `fit$etaH`) with those of the objective pass
+  (for `"fo"`, evaluated at eta = 0).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
@@ -718,9 +721,9 @@
   own MCMC chains over the last half of the `nEm` iterations (the draws
   `addCondDist()` reuses; not IOV fits).  The rows are `NA` for fits with
   neither, mixture models and occasion (IOV) etas; the existing rows are
-  unchanged (#1734).
-  of the EBEs.  They are `NA` for fits without `phiC`, mixture models and
-  occasion (IOV) etas; the existing rows are unchanged (#1734).
+  unchanged (#1734).  After `addCwres()` or `setOfv(fit, "focei")`, a SAEM fit
+  also has `ebv focei var/sd shrinkage (%)` rows (`foce` for
+  `setOfv(fit, "foce")`) from that pass's `phiC`.
 - `agqControl(agqCheck = TRUE)` re-evaluates an `est = "agq"` objective at
   the final estimates with `nAGQ` and `nAGQ + 2` nodes, without
   re-optimizing, and notes in `$runInfo` a change above `agqCheckTol`.  The
