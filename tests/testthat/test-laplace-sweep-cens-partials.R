@@ -4,9 +4,10 @@ nmTest({
   # difference of the analytic third order (#1871).
   .o3 <- function(a) foceiLapCensPartials(a$cens, a$dv, a$lim, a$f, a$r, a$yj, a$lam, a$lo, a$hi, a$nu)
   .o4 <- function(a) foceiLapCensPartials4(a$cens, a$dv, a$lim, a$f, a$r, a$yj, a$lam, a$lo, a$hi, a$nu)
-  .num4 <- function(a) {
+  # `scale`: the length the difference step in f follows (the distance to a bound next to one)
+  .num4 <- function(a, scale = max(1, abs(a$f))) {
     .d <- function(k, i) {
-      e <- 1e-5 * max(1, abs(c(a$f, a$r)[k]))
+      e <- 1e-5 * c(scale, max(1, a$r))[k]
       .s <- function(h) .o3(utils::modifyList(a, if (k == 1L) list(f = a$f + h) else list(r = a$r + h)))[i]
       (.s(e) - .s(-e)) / (2 * e)
     }
@@ -40,6 +41,20 @@ nmTest({
       expect_true(all(is.finite(.x)), info = .info)
       expect_equal(.x[1:9], .o3(a), tolerance = 1e-12, info = .info)
       expect_equal(.x[10:14], .num4(a), tolerance = 1e-6, info = .info)
+    }
+  })
+  test_that("order-4 censored partials of a logit / probit prediction next to a bound (#2337)", {
+    # the transform's derivatives grow like 1 / distance^4: the partials in units of the distance
+    for (yj in c(164, 166)) {
+      for (d in c(1e-3, 1e-4, 1e-5)) {
+        for (side in c("low", "high")) {
+          .f <- if (side == "low") d else 1 - d
+          # censored on the side that keeps the row informative
+          a <- .case(yj, cens = if (side == "low") -1 else 1, dv = 0.3, f = .f, hi = 1)
+          .u <- d^c(4, 3, 2, 1, 0)
+          expect_equal(.o4(a)[10:14] * .u, .num4(a, scale = d) * .u, tolerance = 1e-6, info = paste(yj, d, side))
+        }
+      }
     }
   })
   test_that("order-4 censored partials far in a normal tail: the Mills ratio series, continuous where it starts", {
