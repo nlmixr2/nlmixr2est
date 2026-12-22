@@ -208,6 +208,10 @@
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
+- SAEM fits of a general-likelihood `mix()` model (e.g. `+ dt()`) now sample
+  during burn-in.  The mixture chains scored the current state as a zero loss,
+  so every proposal was rejected and the omegas and mixture probabilities did
+  not move until the numerical refinement began (#1924).
 - With an rxode2 that has `rxPeerSolvable()` (rxode2#2300), the shared solve pool
   asks it whether each peer model can be solved with the installed model's
   `linCmt()` layout.  A peer it refuses is declined, and the analytic gradient

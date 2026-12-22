@@ -4429,7 +4429,7 @@ public:
               DYFhyp(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
             }
           } else if (distribution == 4) {
-            genLikDYF(DYFhyp, fHyp);
+            genLikDYF(fHyp, indio, DYFhyp);
           }
           vec U_y_hyp = sum(DYFhyp, 0).t();
           for (int i = 0; i < N; i++) {
@@ -4649,7 +4649,7 @@ public:
               cur_DYF(indio_k) = -y % log(fk) - (1 - y) % log(1 - fk);
             }
           } else if (distribution == 4) {
-            genLikDYF(cur_DYF, f);
+            genLikDYF(f, indio, cur_DYF);
           }
 
           vec U_y = sum(cur_DYF, 0).t();
@@ -4996,7 +4996,7 @@ public:
           // either traps the chain there or makes every subsequent acceptance
           // test's deltu meaningless (both sides dominated by the same
           // ~-1e99 sentinel).
-          genLikDYF(DYF, f);
+          genLikDYF(f, indio, DYF);
         }
         else {
           RSprintf("unknown distribution (id=%d)\n", distribution);
@@ -6938,15 +6938,15 @@ private:
   static constexpr double _saemGenLikCeiling = 700.0;
   static constexpr double _saemGenLikBadSolvePenalty = -1.0e10;
 
-  // General-likelihood observation loss (-ll per observation) of every chain,
-  // with do_mcmc's case-4 sentinel/ceiling clamp.
-  void genLikDYF(mat &DYF, const vec &f) {
+  // General likelihood: the prediction column is the per-observation loglik,
+  // so the loss is -ll, clamped as above.
+  void genLikDYF(const vec &f, const uvec &indioBase, mat &DYF) {
+    const arma::uword stride = (arma::uword)N * (arma::uword)mlen;
     for (int k = 0; k < nmc; k++) {
       vec fk = f.subvec(k * ntotal, (k + 1) * ntotal - 1);
       fk.elem(find(fk >= 1.0e99)).fill(_saemGenLikBadSolvePenalty);
       fk.elem(find(fk > _saemGenLikCeiling)).fill(_saemGenLikCeiling);
-      uvec indio_k = indio + (arma::uword)k * (arma::uword)(N * mlen);
-      DYF(indio_k) = -fk;
+      DYF(indioBase + (arma::uword)k * stride) = -fk;
     }
   }
 
@@ -7558,39 +7558,8 @@ private:
           break;
         case 4:
           {
-            // general log-likelihood: model prediction is the per-obs loglik
-            const arma::uword stride = (arma::uword)N * (arma::uword)mlen;
-            // Case 1 (closed-form normal/etc.) clamps its own scale (g) to
-            // [double_xmin, xmax] before scoring, specifically so a candidate
-            // that collapses the residual scale toward zero cannot blow up
-            // that observation's contribution -- log N(x;mu,sigma) -> +Inf as
-            // sigma -> 0.  A general-likelihood fck IS the log-likelihood
-            // already (no separate scale to clamp), so it needs the same kind
-            // of finite ceiling directly, or a scale-collapsing candidate
-            // (e.g. driving Vc, and hence cp=centr/Vc, toward 0 in a
-            // proportional-error MM model) gets an unboundedly large reward
-            // and the acceptance test (deltu < -log(accU)) takes it almost
-            // unconditionally.  (Checked directly for the U009 MM corpus
-            // model's own divergence: this clamp never actually fires there,
-            // so it is not what drives that specific case -- it is still a
-            // real, principled gap for models where a candidate genuinely
-            // does collapse the residual scale, and mirrors case 1's own
-            // clamp on structural grounds, not as an attempted fix for U009.)
-            // saemReadRowsPooled also flags a failed/NaN solve with the
-            // shared +1e99 sentinel (see its own comment): for every OTHER
-            // distribution fc is a predicted VALUE compared against data, so
-            // a huge fc naturally penalizes a bad solve via the residual --
-            // here fc IS the log-likelihood, so left unrecognized the
-            // sentinel flows into DYF=-fck as an unboundedly NEGATIVE (i.e.
-            // rewarded) contribution, exactly backwards. Detect and invert it
-            // to a strongly penalized value before applying the ceiling.
-            for (int k = 0; k < nmc; k++) {
-              vec fck = fc.subvec(k * ntotal, (k + 1) * ntotal - 1);
-              fck.elem(find(fck >= 1.0e99)).fill(_saemGenLikBadSolvePenalty);
-              fck.elem(find(fck > _saemGenLikCeiling)).fill(_saemGenLikCeiling);
-              _scratch_indio = mx.indio + (arma::uword)k * stride;
-              DYF(_scratch_indio) = -fck;
-            }
+            // clamped so a scale collapse or a failed solve cannot win (see genLikDYF)
+            genLikDYF(fc, mx.indio, DYF);
           }
           break;
         }
@@ -7803,13 +7772,7 @@ private:
         break;
       case 4:
         {
-          // general log-likelihood: model prediction is the per-obs loglik
-          const arma::uword stride = (arma::uword)N * (arma::uword)mlen;
-          for (int k = 0; k < nmc; k++) {
-            vec fck = fc.subvec(k * ntotal, (k + 1) * ntotal - 1);
-            _scratch_indio = mx.indio + (arma::uword)k * stride;
-            DYFm(_scratch_indio) = -fck;
-          }
+          genLikDYF(fc, mx.indio, DYFm);
         }
         break;
       }
