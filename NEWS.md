@@ -91,8 +91,8 @@
 - `est = "laplace"` (and `ll()` models) with `options(nlmixr2est.outerHessianSweep = TRUE)` now get the exact outer
   Hessian (the observed information of the full Laplace objective, omega block included) from one seeded reverse
   sweep over the solves, as `est = "focei"` already did: `outerOpt = "trust"` with `outerTrustHessian = "analytic"`
-  uses it, and so does the covariance step (R and S).  A model the sweep does not cover says why at set-up and keeps
-  the finite-difference Hessian.  The objective and the gradient are unchanged.
+  uses it, and so does the covariance step (R and S).  A model the sweep does not cover says why at set-up; a
+  trust fit then keeps the quasi-Newton approximation.  The objective and the gradient are unchanged.
 
 ## Performance
 
