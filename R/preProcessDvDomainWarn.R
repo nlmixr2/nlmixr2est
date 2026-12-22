@@ -103,16 +103,23 @@
   if (identical(.tr, "lnorm")) {
     return(TRUE)
   }
-  if (!identical(.tr, "boxCox")) {
-    return(FALSE)
-  }
+  identical(.tr, "boxCox") && !.nlmixrBoxCoxLambdaIsOne(ui, pred1)
+}
+
+#' Is this endpoint's Box-Cox lambda fixed at 1?
+#'
+#' @param ui rxode2 ui
+#' @param pred1 one row of the ui's `predDf`
+#' @return logical
+#' @noRd
+.nlmixrBoxCoxLambdaIsOne <- function(ui, pred1) {
   .lam <- suppressWarnings(as.numeric(as.character(pred1$lambda)))
   if (isTRUE(.lam == 1)) {
-    return(FALSE)
+    return(TRUE)
   }
   .iniDf <- ui$iniDf
   .w <- which(.iniDf$err %in% "boxCox" & .iniDf$condition %in% pred1$cond)
-  !(length(.w) == 1L && isTRUE(.iniDf$fix[.w]) && isTRUE(.iniDf$est[.w] == 1))
+  length(.w) == 1L && isTRUE(.iniDf$fix[.w]) && isTRUE(.iniDf$est[.w] == 1)
 }
 
 #' Is this endpoint's transform bounded to (trLow, trHi)?
@@ -153,10 +160,49 @@
   invisible()
 }
 
+#' Warn when a logit/probit + boxCox endpoint has DV at or below the midpoint
+#'
+#' Box-Cox is applied to the logit/probit value, which is `<= 0` for DV at or
+#' below `(trLow + trHi) / 2`; there Box-Cox (lambda not 1) is undefined (#2038).
+#'
+#' @param ui rxode2 ui
+#' @param pred1 one row of the ui's `predDf`
+#' @param dv the DV column
+#' @param rows the endpoint's uncensored observation rows
+#' @return nothing; called for its warning
+#' @noRd
+.nlmixrBoundedBoxCoxWarn <- function(ui, pred1, dv, rows) {
+  .tr <- as.character(pred1$transform)
+  if (!grepl("boxCox$", .tr) || .nlmixrBoxCoxLambdaIsOne(ui, pred1)) {
+    return(invisible())
+  }
+  .lo <- as.numeric(pred1$trLow)
+  .hi <- as.numeric(pred1$trHi)
+  .mid <- (.lo + .hi) / 2
+  .n <- sum(rows & dv > .lo & dv <= .mid)
+  if (.n > 0L) {
+    warning(
+      .n,
+      " DV <= ",
+      format(.mid),
+      " (",
+      sub(" .*", "", .tr),
+      " <= 0) on ",
+      .tr,
+      " endpoint '",
+      pred1$cond,
+      "'",
+      call. = FALSE
+    )
+  }
+  invisible()
+}
+
 #' Warn when an endpoint has observed DV outside its transform's domain
 #'
 #' A logit/probit endpoint's domain is `(trLow, trHi)`; outside it the
-#' transform is `NaN`, so those DV are counted and warned about (#1674).
+#' transform is `NaN`, so those DV are counted and warned about (#1674).  With
+#' `boxCox()` on top, DV at or below the midpoint are warned about too (#2038).
 #'
 #' `lnorm()` and `boxCox()` clamp a non-positive DV to a tiny positive value,
 #' silently distorting the objective.  With a `dnorm()`, `dt()` or `dcauchy()`
@@ -195,7 +241,9 @@
   for (.i in seq_len(nrow(.predDf))) {
     .pred1 <- .predDf[.i, ]
     if (.nlmixrEndpointBoundedDv(.pred1)) {
-      .nlmixrBoundedDvWarn(.pred1, .dv, .nlmixrDataEndpointRows(data, .predDf, .i, .obs))
+      .rows <- .nlmixrDataEndpointRows(data, .predDf, .i, .obs)
+      .nlmixrBoundedDvWarn(.pred1, .dv, .rows)
+      .nlmixrBoundedBoxCoxWarn(ui, .pred1, .dv, .rows)
       next
     }
     if (!.nlmixrEndpointNeedsPositiveDv(ui, .pred1)) {
