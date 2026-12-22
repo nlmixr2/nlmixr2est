@@ -1083,7 +1083,8 @@ rxUiGet.foceiOuter <- function(x, ...) {
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
   # ("auto" keeps the minimal model without the sweep: the optimizer falls back to the BFGS update)
   .kept <- "keeping the exact Hessian from finite-differenced third-order sensitivities"
-  if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
+  # (a decline the plan already named keeps its reason)
+  if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs) && (is.null(.plan$why) || !.foceiOuterAutoTrust(.ui))) {
     .plan$why <- if (!is.null(.am$hsWhy)) {
       .am$hsWhy
     } else {
