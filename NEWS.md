@@ -988,7 +988,7 @@
   step of more than one prior standard deviation, runs the ordinary search instead.
   A polish also stops earlier, and with `nAGQ > 1` the quadrature nodes are
   evaluated once, at the polished eta.  Default `fast = TRUE` fits therefore change,
-  within the inner tolerance (objective differences of about 1e-5 or less on
+  within the inner tolerance (objective differences of 2e-5 or less on
   theophylline and warfarin).  Fits with `etaPolish = "none"` are unchanged.
 - The analytic FOCEi outer gradient and covariance (`fast = TRUE`) now reuse the
   eta sensitivities for structural thetas that act only through a parameter

@@ -222,6 +222,50 @@ nmTest({
     expect_null(one("none")$env$nAgqNodesDeferred)
   })
 
+  # Two inner modes per subject (f = (eta + ts)^2): the warm Newton runs, the objective guard is counted,
+  # and the objective at a theta is the same after visits elsewhere
+  test_that("etaPolish newton: two inner modes, warm Newton and the objective at a theta", {
+    skip_on_cran()
+    model <- function() {
+      ini({
+        ts <- 0.5
+        add.sd <- 0.3
+        eta.a ~ 1
+      })
+      model({
+        f <- (eta.a + ts)^2
+        f ~ add(add.sd)
+      })
+    }
+    set.seed(1)
+    n <- 40
+    a <- rnorm(n)
+    d <- data.frame(ID = rep(seq_len(n), each = 4), TIME = rep(1:4, n))
+    d$DV <- rep((a + 0.5)^2, each = 4) + rnorm(4 * n, 0, 0.3)
+    res <- NULL
+    optimizer <- function(par, fn, gr, ...) {
+      res <<- vapply(c(0, 1, -1, 2, -2, 3, 0), function(k) fn(par + c(k * 0.7, 0, 0)), double(1))
+      list(x = par, convergence = 0L, message = "history")
+    }
+    fit <- suppressWarnings(suppressMessages(nlmixr2(
+      model,
+      d,
+      "focei",
+      foceiControl(
+        fast = TRUE,
+        outerOpt = optimizer,
+        etaPolish = "newton",
+        mceta = 0,
+        print = 0,
+        covMethod = "",
+        calcTables = FALSE
+      )
+    )))
+    expect_gt(fit$env$nNewtonWarm[2], 0)
+    expect_gte(fit$env$nNewtonWarm[4], 0)
+    expect_equal(res[7], res[1], tolerance = 1e-8)
+  })
+
   # The polish and the deferred nodes do not depend on the thread count
   test_that("etaPolish newton: 1 and 4 threads give identical fits", {
     skip_on_cran()
