@@ -39,11 +39,15 @@
     .ok <- tryCatch(
       {
         loadNamespace("rxode2lincmt")
-        all(vapply(
-          c("linCmtAdjTape", "linCmtAdjObs", "linCmtAdjObsLayout", "linCmtAdjValueOnly"),
-          function(.n) isTRUE(.Call(`_nlmixr2est_lincmtEntry`, .n, PACKAGE = "nlmixr2est")),
-          logical(1)
-        ))
+        # every dosing record is left to the sweep, so an older kernel without event rows is not enough
+        .caps <- get0(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
+        is.function(.caps) &&
+          "adjEvents" %in% .caps() &&
+          all(vapply(
+            c("linCmtAdjTape", "linCmtAdjObs", "linCmtAdjObsLayout", "linCmtAdjValueOnly"),
+            function(.n) isTRUE(.Call(`_nlmixr2est_lincmtEntry`, .n, PACKAGE = "nlmixr2est")),
+            logical(1)
+          ))
       },
       error = function(e) FALSE
     )
@@ -55,7 +59,7 @@
     FALSE,
     reason = paste0(
       "the installed rxode2lincmt has no linCmt() costate entry points ",
-      "(it needs the costate sweep, rxode2lincmt PR 60)"
+      "(it needs the costate sweep with dosing records, rxode2lincmt PRs 60 and 61)"
     )
   )
 }
