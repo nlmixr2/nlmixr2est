@@ -73,8 +73,8 @@ nmTest({
       expect_equal(a$ll, b$ll, tolerance = 1e-4)
       expect_equal(a$dll, b$dll, tolerance = 1e-4)
     }
-    # bounds that round to the same z
-    expect_equal(censRowPartials_(1, 2e-11, 0, -5e5, 1, 1e12)$ll, log(5e5 * 2e-11), tolerance = 1e-3)
+    # bounds that round to the same z: the width times the hazard, about z / (1 + z^2 / nu)
+    expect_equal(censRowPartials_(1, 2e-11, 0, -5e5, 1, 1e12)$ll, log(2e-11 * 5e5 / 1.25), tolerance = 1e-3)
   })
 
   test_that("a failed solve's NaN reaches the M4 partials", {
