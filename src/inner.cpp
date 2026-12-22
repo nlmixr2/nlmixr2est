@@ -25089,6 +25089,18 @@ typedef struct {   // rxode2lincmt's linCmtAdjObsArgs (linCmtAdjApi.h)
   double *H, *p;
   int why;
 } lcAdjObsArgs;
+// rxode2lincmt's LINCMT_ADJ_OBS_LAYOUT for this struct; its entry linCmtAdjObsLayout gives the installed one
+static const int lcAdjObsLayout = 1000 + (int)sizeof(lcAdjObsArgs);
+static int lcAdjObsLayoutInstalled(void) {
+  return ((int (*)(void))R_GetCCallable("rxode2lincmt", "linCmtAdjObsLayout"))();
+}
+extern "C" SEXP _nlmixr2est_lincmtLayout(void) {   // c(installed, needed)
+  SEXP ret = PROTECT(Rf_allocVector(INTSXP, 2));
+  INTEGER(ret)[0] = lcAdjObsLayoutInstalled();
+  INTEGER(ret)[1] = lcAdjObsLayout;
+  UNPROTECT(1);
+  return ret;
+}
 typedef int (*lcAdjObs_t)(rx_solving_options_ind *ind, lcAdjObsArgs *a);
 static lcAdjObs_t lcAdjObsFn = NULL;
 typedef void (*lcAdjValue_t)(int on);
@@ -25272,6 +25284,9 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   } reg;
   if (G.lcOn) {   // pure linCmt(): the forward outer model is solved with the tape on, adjCbLin sweeps it
     // (the model's first-order columns are 0, so the rows are solved for their amounts only)
+    if (lcAdjObsLayoutInstalled() != lcAdjObsLayout)
+      Rcpp::stop("the linCmt() costate sweep of the installed rxode2lincmt has another layout: "
+                 "reinstall rxode2lincmt and nlmixr2est");
     lcAdjValueFn = (lcAdjValue_t)R_GetCCallable("rxode2lincmt", "linCmtAdjValueOnly");
     struct LcReg { ~LcReg() { nmLinCmtAdjSet(NULL, NULL); lcAdjValueFn(0); } } lcReg;
     lcAdjObsFn = (lcAdjObs_t)R_GetCCallable("rxode2lincmt", "linCmtAdjObs");   // here: the main thread

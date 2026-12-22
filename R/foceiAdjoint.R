@@ -25,8 +25,9 @@
 
 #' Does the installed rxode2lincmt register the entry points of the linCmt() costate sweep?
 #'
-#' rxode2 resolves the tape's entries (and `linCmtAdjSweep`) from rxode2lincmt when the callback is armed, nlmixr2est
-#' resolves the sweep itself (`linCmtAdjObs`); an older rxode2lincmt lacks them and the resolution is an error, so the capability check asks first.
+#' rxode2 resolves `linCmtAdjTape` from rxode2lincmt when the callback is armed, nlmixr2est resolves the sweep itself
+#' (`linCmtAdjObs`); an older rxode2lincmt lacks them and the resolution is an error, so the capability check asks
+#' first.  The argument struct of the sweep must have the layout nlmixr2est was built with (`linCmtAdjObsLayout`).
 #' `options(nlmixr2est.lincmtEntries)` (a logical) overrides the answer, for tests.
 #' @return logical; FALSE carries the reason in `attr(, "reason")`
 #' @noRd
@@ -39,7 +40,7 @@
       {
         loadNamespace("rxode2lincmt")
         all(vapply(
-          c("linCmtAdjTape", "linCmtAdjTapeRows", "linCmtAdjSweep", "linCmtAdjObs", "linCmtAdjValueOnly"),
+          c("linCmtAdjTape", "linCmtAdjObs", "linCmtAdjObsLayout", "linCmtAdjValueOnly"),
           function(.n) isTRUE(.Call(`_nlmixr2est_lincmtEntry`, .n, PACKAGE = "nlmixr2est")),
           logical(1)
         ))
@@ -48,13 +49,35 @@
     )
   }
   if (isTRUE(.ok)) {
-    return(TRUE)
+    return(.foceiLinCmtLayoutOk())
   }
   structure(
     FALSE,
     reason = paste0(
       "the installed rxode2lincmt has no linCmt() costate entry points ",
       "(it needs the costate sweep, rxode2lincmt PR 60)"
+    )
+  )
+}
+
+#' Has the costate sweep of the installed rxode2lincmt the argument layout nlmixr2est was built with?
+#'
+#' @param layout c(installed, needed)
+#' @return logical; FALSE carries the reason in `attr(, "reason")`
+#' @noRd
+.foceiLinCmtLayoutOk <- function(layout = .Call(`_nlmixr2est_lincmtLayout`, PACKAGE = "nlmixr2est")) {
+  if (layout[1] == layout[2]) {
+    return(TRUE)
+  }
+  structure(
+    FALSE,
+    reason = sprintf(
+      paste0(
+        "the linCmt() costate sweep of the installed rxode2lincmt has layout %d, this nlmixr2est needs %d ",
+        "(reinstall both)"
+      ),
+      layout[1],
+      layout[2]
     )
   )
 }
