@@ -98,7 +98,7 @@ struct FoceiAdj {
   arma::vec rf, rR, rff, rfR, rRR, mu, R0bar;
   // seeds: nobs x (2 + 2 neta) on (f, R, df/deta, dR/deta): seedA the objective's and log-determinant's,
   // seedS (one slice per inner-score row) the Hessian's, seedLd / seedB the closed-form pieces
-  arma::mat Hti, seedLd, seedA, seedB;
+  arma::mat Hti, Hi, seedLd, seedA, seedB;   // Hi: the inverse of the exact Hessian
   arma::cube seedS;
 };
 bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::ivec& censv,

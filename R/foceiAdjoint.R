@@ -39,7 +39,7 @@
       {
         loadNamespace("rxode2lincmt")
         all(vapply(
-          c("linCmtAdjTape", "linCmtAdjTapeRows", "linCmtAdjSweep", "linCmtAdjObs"),
+          c("linCmtAdjTape", "linCmtAdjTapeRows", "linCmtAdjSweep", "linCmtAdjObs", "linCmtAdjValueOnly"),
           function(.n) isTRUE(.Call(`_nlmixr2est_lincmtEntry`, .n, PACKAGE = "nlmixr2est")),
           logical(1)
         ))
