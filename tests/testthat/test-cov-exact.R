@@ -162,3 +162,76 @@ test_that("an exact-only covariance step ends when no exact route serves, and th
   expect_true(is.matrix(fd$cov) && all(is.finite(fd$cov)))
   expect_null(getOption("nlmixr2est.covExactOnly"))
 })
+
+test_that("covExact: the standard errors of an estimated dosing lag match an independent reference", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  lag.cmt <- function() {
+    ini({
+      ltlag <- -0.14
+      lka <- 0.29
+      lcl <- -2.02
+      lv <- 2.08
+      prop.err <- 0.076
+      add.err <- 0.76
+      eta.tlag ~ 0.3
+      eta.ka ~ 0.6
+      eta.cl ~ 0.075
+      eta.v ~ 0.02
+    })
+    model({
+      tlag <- exp(ltlag + eta.tlag)
+      ka <- exp(lka + eta.ka)
+      cl <- exp(lcl + eta.cl)
+      v <- exp(lv + eta.v)
+      d / dt(gut) <- -ka * gut
+      d / dt(central) <- ka * gut - (cl / v) * central
+      lag(gut) <- tlag
+      cp <- central / v
+      cp ~ prop(prop.err) + add(add.err)
+    })
+  }
+  d <- nlmixr2data::warfarin
+  d <- d[d$dvid == "cp", ]
+  d <- d[d$id %in% unique(d$id)[1:16], ]
+  # evaluated at fixed parameters, so the reference does not depend on where an optimizer stops
+  f <- suppressWarnings(suppressMessages(nlmixr2(
+    lag.cmt,
+    d,
+    "focei",
+    foceiControl(print = 0L, maxOuterIterations = 0L, rxControl = rxode2::rxControl(cores = 1L))
+  )))
+  expect_true(isTRUE(f$env$covRGrad))
+  # Reference: the FOCEi objective in plain R from the closed-form one-compartment solution with a lag, every eta
+  # mode converged to round-off, and Richardson differences of that objective alone (relative steps 0.01 and 0.005).
+  # No observation time is crossed by a subject's lag within the steps.  The stencil of covExact = FALSE gives 0.092
+  # for ltlag here: its etas stop at the inner optimizer's tolerance, and that error is divided by a small step squared.
+  .rs <- c(
+    0.2010743,
+    0.3245756,
+    0.086686,
+    0.06347064,
+    0.04459612,
+    0.691036,
+    0.1964821,
+    0.3420252,
+    0.02314637,
+    0.006188325
+  )
+  .r <- c(
+    0.2438392,
+    0.3183235,
+    0.07237856,
+    0.04536102,
+    0.02388292,
+    0.2443862,
+    0.1977103,
+    0.4040784,
+    0.02065258,
+    0.005221826
+  )
+  expect_match(f$covMethod, "^r,s")
+  # entry by entry: a mean relative difference would hide an error in one small omega entry
+  expect_lt(max(abs(unname(sqrt(diag(f$cov))) / .rs - 1)), 1e-3)
+  expect_lt(max(abs(unname(sqrt(diag(f$env$covR))) / .r - 1)), 1e-3)
+})
