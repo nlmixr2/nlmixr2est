@@ -39,4 +39,26 @@ nmTest({
       expect_equal(.a, .b, tolerance = 1e-12, info = .n)
     }
   })
+
+  test_that(".foceiLapPartials: `moving` drops the partials the chain rule never reads", {
+    skip_if_not_installed("symengine")
+    .S <- symengine::S
+    .G <- .S(paste0(
+      "-0.5*(DV-rx_u1_)^2/(rx_u2_*rx_u1_)^2 - log(rx_u2_*rx_u1_) + rx_u3_^2*rx_u1_^2 + ",
+      "rx_u2_^2*rx_u3_^2*rx_u1_ + rx_u3_^3*rx_u2_"
+    ))
+    .sp <- list(syms = c("rx_u1_", "rx_u2_", "rx_u3_"), G = .G)
+    .lp <- function(moving = NULL) .foceiLapPartials(.sp, 3L, function(e) as.character(e), moving = moving)
+    .all <- .lp()
+    .mv <- .lp(c(TRUE, FALSE, FALSE))
+    # second partials need one moving index, third partials two
+    .keep2 <- c("rx_Lp2_1_1_", "rx_Lp2_1_2_", "rx_Lp2_1_3_")
+    .keep3 <- c("rx_Lp3_1_1_1_", "rx_Lp3_1_1_2_", "rx_Lp3_1_1_3_")
+    expect_setequal(names(.mv)[grepl("^rx_Lp[23]", names(.mv))], c(.keep2, .keep3))
+    expect_setequal(names(.lp(rep(TRUE, 3L))), names(.all))
+    # two moving arguments keep every partial with two moving indices
+    .m2 <- .lp(c(TRUE, TRUE, FALSE))
+    expect_true(all(c("rx_Lp3_1_2_3_", "rx_Lp3_1_1_3_", "rx_Lp3_2_2_3_") %in% names(.m2)))
+    expect_false(any(c("rx_Lp3_1_3_3_", "rx_Lp3_3_3_3_", "rx_Lp2_3_3_") %in% names(.m2)))
+  })
 })
