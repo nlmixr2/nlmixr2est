@@ -578,6 +578,9 @@
   if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fo", FALSE)))) {
     return(NULL)
   }
+  if (.llikClampLaplace(ui)) {
+    return(NULL)
+  } # only the AGQ kernel applies llikLow/llikHi
   # ll()/generalized likelihood (needOptimHess -> interaction=0, EXACT inner
   # Hessian): rx_pred_ is the log-density, so skip the Gaussian ErrFull and set up
   # the direct-log-density core (gradPooledCoreLL in C++).
@@ -623,7 +626,7 @@
   }
   # a centre other than the mode, or the generalized Cholesky (cholSEOpt), moves the grid off
   # etahat + chol(Ht)^-1 x; only the adjoint route (adjointGrad = TRUE, Gaussian endpoints)
-  # differentiates those.  The agqLow/agqHi clamp is handled by the forward node terms.
+  # differentiates those.  The llikLow/llikHi clamp is handled by the forward node terms.
   .agqOpt <- nAGQ > 1L &&
     (!identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode") ||
       isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE))))

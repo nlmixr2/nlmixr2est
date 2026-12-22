@@ -84,6 +84,9 @@
   "foceiMuGroupTol",
   "foceiMuGroupMaxCycles",
   "foceiMuGroupClampRetries",
+  # deprecated names of llikLow / llikHi (.llikClampArgs())
+  "agqLow",
+  "agqHi",
   # derived from covMethod ("analytic" vs the finite-difference
   # formulas); kept internal so a built control round-trips.
   "covType",
@@ -1472,13 +1475,14 @@
 #'   ETAs: once the EBE is found, expect `nAGQ^neta` (even `nAGQ`) or
 #'   `(nAGQ^neta)-1` (odd `nAGQ`) additional evaluations per subject.
 #'
-#' @param agqLow The lower bound for adaptive quadrature
-#'   log-likelihood. By default this is -Inf; in the original nlmixr's
-#'   gnlmm it was -700.
-#'
-#' @param agqHi The upper bound for adaptive quadrature
-#'   log-likelihood.  By default this is Inf; in the original nlmixr's
-#'   gnlmm was 400.
+#' @param llikLow,llikHi Lower and upper bound of a log-likelihood
+#'   contribution (default `-Inf` and `Inf`, no bound).  The quadrature
+#'   methods (`"agq"`, `"laplace"` and their mu-referenced variants) bound
+#'   each node's log value for a subject; the original nlmixr's gnlmm used
+#'   -700 and 400.  A finite bound is an error for a method that does not
+#'   apply it, such as FOCEI (`nAGQ = 0`).  A clamped Laplace fit
+#'   (`nAGQ = 1`) uses finite differences.  These replace `agqLow` and
+#'   `agqHi`, which still work with a warning.
 #'
 #' @param atolCheck When `TRUE` (default), warn before estimating an ODE
 #'   model when an uncensored observation is within `1e3 * atol` of zero.
@@ -1532,7 +1536,7 @@
 #'   keep the forward gradient there.
 #'   With `nAGQ > 1` (adaptive quadrature) the node trajectories each get one backward sweep (on a states-only
 #'   adjoint model for Gaussian endpoints), the dependence of the node placement on the inner Hessian one
-#'   more seed set at the mode, solved once after the nodes; `agqCenter`, `agqLow` / `agqHi` and `cholSEOpt` are
+#'   more seed set at the mode, solved once after the nodes; `agqCenter`, `llikLow` / `llikHi` and `cholSEOpt` are
 #'   differentiated.  An `ll()` endpoint has no forward analytic AGQ gradient: the adjoint is the only one.
 #'   The objective is evaluated with the first-order mode correction (the
 #'   Lagrangian at the computed mode, half the multiplier times the inner score
@@ -1917,8 +1921,8 @@ foceiControl <- function(
   mcetaTrace = FALSE,
   warm = c("calc", "save", "none"),
   nAGQ = 0,
-  agqLow = -Inf,
-  agqHi = Inf,
+  llikLow = -Inf,
+  llikHi = Inf,
   agqRule = c("hermite", "legendre", "stieltjes"),
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
@@ -1945,6 +1949,12 @@ foceiControl <- function(
   sensMethod <- match.arg(sensMethod)
   linCmtSensCarry <- match.arg(linCmtSensCarry)
   checkmate::assertLogical(adjointGrad, any.missing = FALSE, len = 1)
+  .dots <- list(...)
+  if (any(c("agqLow", "agqHi") %in% names(.dots))) {
+    .clamp <- .llikClampArgs(.dots, llikLow, llikHi)
+    llikLow <- .clamp$low
+    llikHi <- .clamp$high
+  }
   # what the caller passed, as it was passed: a decline of the adjoint route rebuilds the control of the same call
   # without the flag (.foceiAdjointUndo()), so the flag leaves no trace in a declined fit
   .adjointPassed <- list(...)$adjointPassed
@@ -1955,7 +1965,7 @@ foceiControl <- function(
         .adjointPassed[.n] <- list(get(.n))
       }
     }
-    .adjointPassed <- c(.adjointPassed, list(...))
+    .adjointPassed <- c(.adjointPassed, .dots[setdiff(names(.dots), c("agqLow", "agqHi"))])
   }
   # the adjoint gradient is the analytic gradient (fast = TRUE) at the inner optimizer's own etas
   if (adjointGrad && missing(fast)) {
@@ -2681,8 +2691,17 @@ foceiControl <- function(
 
   checkmate::assertNumeric(smatPer, any.missing = FALSE, lower = 0, upper = 1, len = 1)
   checkmate::assertIntegerish(nAGQ, lower = 0, len = 1, any.missing = FALSE)
-  checkmate::assertNumeric(agqHi, len = 1, any.missing = FALSE)
-  checkmate::assertNumeric(agqLow, len = 1, any.missing = FALSE)
+  checkmate::assertNumeric(llikHi, len = 1, any.missing = FALSE)
+  checkmate::assertNumeric(llikLow, len = 1, any.missing = FALSE)
+  if (llikLow >= llikHi) {
+    stop("'llikLow' must be less than 'llikHi'", call. = FALSE)
+  }
+  if (nAGQ == 0) {
+    .llikClampRefuse(
+      list(llikLow = llikLow, llikHi = llikHi),
+      "a method without quadrature nodes (nAGQ = 0); use est=\"agq\" or est=\"laplace\""
+    )
+  }
   agqRule <- match.arg(agqRule)
   agqCenter <- match.arg(agqCenter)
   checkmate::assertFlag(agqCheck)
@@ -2945,8 +2964,8 @@ foceiControl <- function(
     mcetaTrace = mcetaTrace,
     warm = warm,
     nAGQ = as.integer(nAGQ),
-    agqHi = as.double(agqHi),
-    agqLow = as.double(agqLow),
+    llikHi = as.double(llikHi),
+    llikLow = as.double(llikLow),
     agqRule = agqRule,
     agqNsd = as.double(agqNsd),
     agqGrid = agqGrid,
