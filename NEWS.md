@@ -181,6 +181,7 @@
 
 ## Bug fixes
 
+- `getSplitMuModel` no longer reuses a split model cached for a different `muRefCov` setting, so refitting one model with a changed control gets the matching covariate split (#2148).
 - `est = "saem"` now defines a `lag()`/`lag0()`/`diff()`ged calculated variable in its model even
   without a `tte()` endpoint, instead of failing with "required for solving" (#2296).
 - A FOCEi/Laplace model whose lagged variable is reassigned through its own
