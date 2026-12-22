@@ -2,6 +2,10 @@
 
 ## New features
 
+- `adjointGrad = TRUE` serves every dosing record without steady state with an rxode2 whose event jumps move the
+  tangent states of the adjoint model: boluses and infusions of any kind together, an eta in `f()`, `alag()`, `rate()`
+  or `dur()` in any combination, replace, multiply, compartment-off and EVID 7 records, and several endpoints.  Before,
+  such fits used the forward gradient.
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.

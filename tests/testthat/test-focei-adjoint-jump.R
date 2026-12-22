@@ -88,7 +88,8 @@ nmTest({
     expect_equal(.a$msg, character(0))
     expect_gt(.a$fit$env$nAdjSeeded, 0L)
     .g <- .foceiGradDirect(.a$fit)
-    expect_lt(max(abs(.g - .g0)) / max(abs(.g0)), 1e-6)
+    # by parameter: the residual error entry is far larger than the dosing ones
+    expect_lt(max(abs(.g - .g0) / pmax(abs(.g0), 1e-2)), 1e-6)
     .ini <- rxode2::rxode2(mod)$iniDf
     for (.n in fd) {
       .o <- function(.d) {
@@ -97,7 +98,7 @@ nmTest({
       }
       .h <- 2e-3
       .fd <- (8 * (.o(.h) - .o(-.h)) - (.o(2 * .h) - .o(-2 * .h))) / (12 * .h)
-      expect_equal(unname(.g[match(.n, .ini$name)]), .fd, tolerance = 1e-5)
+      expect_equal(.g[[.n]], .fd, tolerance = 1e-5)
     }
   }
   .bolus <- .rec(0, 100)

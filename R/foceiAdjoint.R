@@ -32,11 +32,12 @@
 #' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`,
 #' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any
 #' change here.  `tanJump`: the event jumps of `eventSens = "jump"` move the tangent states and the sweep transposes
-#' them, so a fit without steady-state doses needs no dosed copies (`.foceiAdjointJumpWhy()`).
+#' them, so a fit without steady-state doses needs no dosed copies (`.foceiAdjointJumpWhy()`); `tanJumpRateDur`: with
+#' `rate()` and `dur()` on one compartment too; `tanJumpTime`: with modifiers reading time or a time-varying covariate.
 #' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`,
 #'   `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
-#'   `etaFRateDurTied`, `tanJump`
+#'   `etaFRateDurTied`, `tanJump`, `tanJumpRateDur`, `tanJumpTime`
 #' @noRd
 .foceiAdjointDoseCaps <- function() {
   .k <- c(
@@ -54,7 +55,9 @@
     "etaFRateDur",
     "etaLagInfRetrans",
     "etaFRateDurTied",
-    "tanJump"
+    "tanJump",
+    "tanJumpRateDur",
+    "tanJumpTime"
   )
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
@@ -138,7 +141,11 @@
   # one derivative block holds rate() or dur(): the rate() one when a compartment has both
   .both <- intersect(.cmt("rate"), .cmt("dur"))
   .by <- facts$doseCmt[intersect(c(.both, ".unknown"), names(facts$doseCmt))]
-  if (length(.both) && any(vapply(.by, function(.k) isTRUE(.k$infModelDur), logical(1)))) {
+  if (
+    length(.both) &&
+      !.foceiAdjointDoseCaps()[["tanJumpRateDur"]] &&
+      any(vapply(.by, function(.k) isTRUE(.k$infModelDur), logical(1)))
+  ) {
     return("rate() and dur() on one compartment with modeled-duration doses is not covered")
   }
   NULL
@@ -570,6 +577,9 @@
       }
     },
     timeDose = function(x) {
+      if (isTRUE(x$facts$jump) && .foceiAdjointDoseCaps()[["tanJumpTime"]]) {
+        return(NULL)
+      }
       .re <- paste0(
         "(^|[^A-Za-z0-9_.])(",
         paste(c("t", "time", "tad", "tafd", "tlast", "tfirst", "dose", "podo", x$facts$tv), collapse = "|"),
