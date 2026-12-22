@@ -768,14 +768,14 @@ struct focei_options {
   // leg did not solve or only solved after loosening (gradDirectFdLegs).
   int nOuterFdFitTol = 0;
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
-  int nLapInfoSweep = 0;       // outer Hessians the Laplace sweep solved for (outerHessianSweep on an ll() fit)
-  int nHessSweep = 0;          // outer Hessians the FOCE/FOCEi sweep solved for (outerHessianSweep)
-  // the most subjects the objective penalized (constants, no part in the matrix) at one of them
-  int nLapInfoPenal = 0;    
   int etaPolishWhy = 0;        // first reason the in-inner eta polish declined (innerEtaPolishWhy), 0 none
   int nEtaPolish = 0;          // objective evaluations the in-inner polish ran
   int adjRefusedSite = 0;      // the adjoint solve's decline site (a subject rxode2 refused at run time, ...)
   int adjRefusedSubjects = 0;  // the subjects it refused in that call
+  int nLapInfoSweep = 0;       // outer Hessians the Laplace sweep solved for (outerHessianSweep on an ll() fit)
+  int nHessSweep = 0;          // outer Hessians the FOCE/FOCEi sweep solved for (outerHessianSweep)
+  // the most subjects the objective penalized (constants, no part in the matrix) at one of them
+  int nLapInfoPenal = 0;    
   int nLapHRecalc = 0;         // subjects whose inner Hessian the Laplace adjoint gradient had to compute itself
   int lapKink = 0;             // the Laplace adjoint met an observation at a zero prediction under a
                                // prediction-dependent variance
@@ -9721,7 +9721,16 @@ static FoceiGradPooledSetup _gradPooledHs;   // the sweep Hessian's view of an h
 // the solve pool's slot and function table of the model the sweep Hessian solves
 static inline int hsSlotOf(const FoceiGradPooledSetup &g) { return g.hsOwn ? odeSlotOuterCov : odeSlotOuter; }
 static inline rxSolveF *hsFnsOf(const FoceiGradPooledSetup &g) { return g.hsOwn ? &rxOuterCov : &rxVaeOuter; }
-static inline const FoceiGradPooledSetup &foceiHessianView() { return _gradPooled.hsOwn ? _gradPooledHs : _gradPooled; }
+// the slot and the functions a gradient view solves in (the sweep view: the sweep model's own)
+static inline int gradSlotOf(const FoceiGradPooledSetup &G) {
+  return &G == &_gradPooledHs ? odeSlotOuterCov : odeSlotOuter;
+}
+static inline rxSolveF *gradFnsOf(const FoceiGradPooledSetup &G) {
+  return &G == &_gradPooledHs ? &rxOuterCov : &rxVaeOuter;
+}
+static inline const FoceiGradPooledSetup &foceiHessianView() {
+  return _gradPooled.ok && _gradPooled.hsOwn ? _gradPooledHs : _gradPooled;
+}
 
 static std::vector<int> _ivFrom(SEXP x) {
   IntegerVector v(x);
@@ -10060,6 +10069,7 @@ static void loadGradPooledSetupLs(List st, FoceiGradPooledSetup &G) {
     G.hsDim[2] == (G.lsCens >= 0 && G.lsCt >= 0 ? 3 * G.neta + 6 : G.neta + 2);
 }
 // The sweep Hessian's companion model (hsTrans), when rxode2 has the engine entry points
+static void loadGradPooledSetupSweepCols(List st, FoceiGradPooledSetup &G);
 static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
   if (!st.containsElementNamed("hsTrans") || !nmAdjSweepEngineOk()) return;
   G.hsFn = companionDydt(as<CharacterVector>(st["hsTrans"]));
@@ -10072,7 +10082,9 @@ static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
   // a dosing modifier reads a direction: main's route, but for a bioavailability (2) or lag time (3) on boluses
   // (rxode2 forms their terms)
   if (G.hsDim.size() != 4 || (G.hsDim[3] != 0 && G.hsDim[3] != 2 && G.hsDim[3] != 3)) G.hsFn = nullptr;
-  if (G.isLL && G.hsFn != nullptr && st.containsElementNamed("lsCols")) loadGradPooledSetupLs(st, G);
+  loadGradPooledSetupSweepCols(st, G);
+}
+static void loadGradPooledSetupSweepCols(List st, FoceiGradPooledSetup &G) {
   if (!G.isLL && G.hsFn != nullptr && st.containsElementNamed("hsCols")) {
     colsFromList(as<List>(st["hsCols"]), G.hsCols);
     G.hsSigCol = _ivFrom(st["hsSigCol"]);
@@ -10087,9 +10099,9 @@ static void loadGradPooledSetupAdjChk(List st, FoceiGradPooledSetup &G) {
     G.adjChkTan.clear(); G.adjChkPar.clear();
   }
 }
-// The Laplace objective's adjoint columns (lapKap/lapCens)
+// the Laplace / ll() adjoint outputs, when the adjoint is on
 static void loadGradPooledSetupAdjLap(List st, FoceiGradPooledSetup &G) {
-  if (!st.containsElementNamed("lapKap") || Rf_length(st["lapKap"]) != 1) return;
+  if (!G.adjOn || !st.containsElementNamed("lapKap") || Rf_length(st["lapKap"]) != 1) return;
   G.lapKap = as<int>(st["lapKap"]);
   if (st.containsElementNamed("lapCens") && Rf_length(st["lapCens"]) == 1) G.lapCens = as<int>(st["lapCens"]);
   G.lapOn = G.lapKap >= 0 && G.adjNout == (G.lapCens >= 0 ? 3 * G.neta + 6 : G.neta + 2);
@@ -10108,12 +10120,13 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   G.adjH2 = _ivFrom(st["adjH2"]); G.adjH2Dim = _ivFrom(st["adjH2Dim"]);
   loadGradPooledSetupAdjChk(st, G);
   G.adjOn = G.adjJacFn != nullptr && !G.adjJacRow.empty() && !G.adjH2.empty() && G.adjH2Dim.size() == 3;
-  if (G.adjOn) loadGradPooledSetupAdjLap(st, G);
+  loadGradPooledSetupAdjLap(st, G);
 }
 // The sweep Hessian's flag and companion, then the adjoint gradient's layout
 static void loadGradPooledSetupHsAdj(List st, FoceiGradPooledSetup &G) {
   if (st.containsElementNamed("hsMinimal")) G.hsMinimal = as<bool>(st["hsMinimal"]);
   loadGradPooledSetupSweep(st, G);
+  if (G.isLL && G.hsFn != nullptr && st.containsElementNamed("lsCols")) loadGradPooledSetupLs(st, G);
   loadGradPooledSetupAdj(st, G);
 }
 static void loadGradPooledSetupList(List st) {
@@ -14356,14 +14369,14 @@ Environment foceiOuter(Environment e){
   op_focei.nOuterFdInd=0;
   op_focei.nOuterFdFitTol=0;
   op_focei.nAdjSeeded=0;
-  op_focei.nLapInfoSweep=0;
-  op_focei.nHessSweep=0;
-  op_focei.nLapInfoPenal=0;
   _lapH.clear();
   _lapFlat.clear();
   _lsFlat.clear();
   lapHArm();
   op_focei.adjRefusedSite=0;
+  op_focei.nLapInfoSweep=0;
+  op_focei.nHessSweep=0;
+  op_focei.nLapInfoPenal=0;
   op_focei.etaPolishWhy=0;
   op_focei.nEtaPolish=0;
   op_focei.adjRefusedSubjects=0;
@@ -34786,8 +34799,6 @@ static void foceiHessianScale(FoceiHessianCall &d, const FoceiGradPooledSetup &g
 }
 
 static bool foceiHessianLayoutValid(const FoceiGradPooledSetup &g) {
-  if (g.isLL) return odeSwapCheckLhsWidth(odeSlotOuterCov,&rxOuterCov,rx,getSolvingOptions(rx)) &&
-    outerColsWithin(g.lsCols,odeSwapNlhs(odeSlotOuterCov)) && g.lsKap < odeSwapNlhs(odeSlotOuterCov);
   return odeSwapCheckLhsWidth(hsSlotOf(g),hsFnsOf(g),rx,getSolvingOptions(rx)) &&
     outerColsWithin(g,odeSwapNlhs(hsSlotOf(g)));
 }
@@ -34934,7 +34945,7 @@ static void foceiHessianAssemble(void *ptr) {
     int ns = getRxNsub(rx), np = g.nth+g.nsg+g.nom;
     bool foce = g.interaction == 0;
     bool frozen = foce && g.foceType == 0;
-    if (!foceiHessianLayoutValid(g)) return;
+    if (!(g.isLL ? foceiLapLayoutValid(g) : foceiHessianLayoutValid(g))) return;
     arma::cube doi, d2oi;
     arma::mat d2ld;
     if (!(d.nat ? foceiHessianOmegaNat(*d.nat,doi,d2oi,d2ld) : foceiHessianOmega(doi,d2oi,d2ld))) return;
@@ -34969,6 +34980,11 @@ static const char *lapInfoScopeWhy(int n) {
   if (g.nLam || !g.gFold.empty() || g.nsg != 0) return "a transformation parameter or a variance model is not covered";
   return NULL;
 }
+// the same check for an ll() fit: its sweep model's own columns
+static bool foceiLapLayoutValid(const FoceiGradPooledSetup &g) {
+  return odeSwapCheckLhsWidth(odeSlotOuterCov,&rxOuterCov,rx,getSolvingOptions(rx)) &&
+    outerColsWithin(g.lsCols,odeSwapNlhs(odeSlotOuterCov)) && g.lsKap < odeSwapNlhs(odeSlotOuterCov);
+}
 // main's route reads the theta-theta rows, which the minimal grid leaves out; the sweep carries its own
 // layout and reads none of them (foceiHessianMinimalRefused guards the sweep-less minimal model)
 static bool foceiHessianThetaRowsOk(const FoceiGradPooledSetup &g) {
@@ -34994,7 +35010,7 @@ static bool foceiHessianObjectiveSupport(bool covStep = false) {
     (!op_focei.muGroupN || (!covStep && !_gradPooled.isLL)) && !op_focei.freezeOde &&
     (covStep || !op_focei.covFdDirect) && op_focei.priorSpec == NULL && op_focei.npResidScale == 1 &&
     nlmixrPenNPop() == 0 && nlmixrPenNSubject() == 0 &&
-    odeSwapCanPool(_gradPooled.isLL ? odeSlotOuterCov : hsSlotOf(_gradPooled)) == odeDenyNone;
+    odeSwapCanPool(hsSlotOf(_gradPooled)) == odeDenyNone;
 }
 
 static bool foceiHessianObservationSupport() {

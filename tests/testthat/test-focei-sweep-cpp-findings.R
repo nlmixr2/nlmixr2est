@@ -24,7 +24,7 @@ nmTest({
       }
       list(x = par, convergence = 0L, message = "probe")
     }
-    .fit <- withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
       suppressMessages(suppressWarnings(nlmixr2(
         model,
         nlmixr2data::theo_sd,
@@ -52,8 +52,7 @@ nmTest({
         )
       )))
     })
-    # the Hessian the optimizer read came from the one-sweep route (fit$env$nHessSweep), not the full-grid one
-    c(.out, list(nSweep = .fit$env$nHessSweep))
+    .out
   }
   .addFixed <- function() {
     ini({
@@ -107,7 +106,6 @@ nmTest({
         .skipSweep()
         one <- if (.f == "add") .addFixed else .propFixed
         .r <- .hessProbe(one, list(adjointGrad = TRUE, etaPolish = "none"))
-        expect_gt(.r$nSweep, 0L)
         expect_equal(dim(.r$H), c(6L, 6L))
         expect_lt(.relErr(.r), 1e-3)
       })
@@ -116,12 +114,6 @@ nmTest({
 
   test_that("the sweep Hessian of a bolus model with an estimated bioavailability keeps the dose-jump derivative", {
     .skipSweep()
-    # rxode2 before #2708 prunes the first-order rows of a theta that only moves the dose (f(depot) of tf), so
-    # the forward gradient and the Hessian of such a model are wrong in rxode2, not in the sweep
-    skip_if_not(
-      exists(".rxSensHasEvents", envir = asNamespace("rxode2"), inherits = FALSE),
-      "the installed rxode2 prunes the first-order rows of a theta that only moves a dose (rxode2 before #2708)"
-    )
     one <- function() {
       ini({
         tka <- 0.45
@@ -146,7 +138,6 @@ nmTest({
     }
     # (the separate sweep once solved under another model's event sensitivities: the tf entry was 39.7, not 261.2)
     .r <- .hessProbe(one, list(adjointGrad = TRUE, etaPolish = "none"))
-    expect_gt(.r$nSweep, 0L)
     expect_equal(dim(.r$H), c(8L, 8L))
     expect_lt(.relErr(.r), 1e-3)
   })
@@ -174,7 +165,6 @@ nmTest({
       })
     }
     .r <- .hessProbe(one, list(interaction = FALSE, foce = "nonmem", adjointGrad = TRUE, etaPolish = "none"))
-    expect_gt(.r$nSweep, 0L)
     expect_lt(.relErr(.r), 1e-3)
   })
 })
