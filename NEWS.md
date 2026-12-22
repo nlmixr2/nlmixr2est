@@ -295,6 +295,8 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- The nlm family (including `"nls"`) now also takes a term frozen by rxode2's protected arithmetic as a
+  constant, so its theta gradient matches the objective (#2434).
 - An `ll()` observation whose log-density hits rxode2's protected arithmetic (`log(0)`, a division by
   zero; e.g. an sd that follows the prediction, at a zero prediction) is now a constant of the FOCEi/Laplace
   objective: it no longer adds eta score or Hessian terms, so the forward analytic gradient matches the
