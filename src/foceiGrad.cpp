@@ -401,11 +401,17 @@ static void adjMulV(const arma::mat& M, const double *v, double *out) {
     for (int o = 0; o < n; o++) out[o] += m[o] * x;
   }
 }
+// n doubles of this thread, valid until its next call
+static double *adjWork(size_t n) {
+  static thread_local std::vector<double> w;
+  if (w.size() < n) w.resize(n);
+  return w.data();
+}
 // Ht = Omega^-1 + the observations' (dff, dfr, drr) form in (a, aR)
 static void adjHt(const arma::mat& a, const arma::mat& aR, const arma::vec& dff, const arma::vec& dfr,
                   const arma::vec& drr, const arma::mat& Oi, arma::mat& Ht) {
   const int n = (int)a.n_rows, q = (int)a.n_cols;
-  std::vector<double> p((size_t)n), r((size_t)n);
+  double *p = adjWork(2 * (size_t)n), *r = p + n;
   Ht = Oi;
   for (int m = 0; m < q; m++) {
     const double *am = a.colptr(m), *rm = aR.colptr(m);
@@ -440,9 +446,9 @@ bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
   if (!adjInv(K.Hti, Ht)) return false;
   K.seedLd.zeros(n, 2 + 2 * q);
   double *s0 = K.seedLd.colptr(0), *s1 = K.seedLd.colptr(1);
-  std::vector<double> ha((size_t)n), hr((size_t)n);
+  double *ha = adjWork(2 * (size_t)n), *hr = ha + n;
   for (int l = 0; l < q; l++) {
-    adjMulV(a, K.Hti.colptr(l), ha.data()); adjMulV(aR, K.Hti.colptr(l), hr.data());
+    adjMulV(a, K.Hti.colptr(l), ha); adjMulV(aR, K.Hti.colptr(l), hr);
     const double *al = a.colptr(l), *rl = aR.colptr(l);
     double *sa = K.seedLd.colptr(2 + l), *sr = K.seedLd.colptr(2 + q + l);
     for (int o = 0; o < n; o++) {
@@ -491,9 +497,10 @@ bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
   K.mu = live ? vec(K.Hi.t() * rhs) : vec(K.Hi * rhs);
   if (extra != nullptr) *extra = vec(K.Hi * *extra);
   if (!K.mu.is_finite()) return false;
-  std::vector<double> ma((size_t)n), mr((size_t)n, 0.0);
-  adjMulV(a, K.mu.memptr(), ma.data());
-  if (!foce) adjMulV(aR0, K.mu.memptr(), mr.data());
+  double *ma = adjWork(2 * (size_t)n), *mr = ma + n;
+  std::fill(mr, mr + n, 0.0);
+  adjMulV(a, K.mu.memptr(), ma);
+  if (!foce) adjMulV(aR0, K.mu.memptr(), mr);
   K.seedB = K.seedLd;
   double *b0 = K.seedB.colptr(0), *b1 = K.seedB.colptr(1);
   for (int o = 0; o < n; o++) {
