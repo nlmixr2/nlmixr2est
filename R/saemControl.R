@@ -933,6 +933,10 @@ saemControl <- function(
     .covMethod <- ""
   }
 
+  if (identical(covMethodDeferred, "imp")) {
+    .llikClampRefuse(structure(list(llikLow = llikLow, llikHi = llikHi), class = "saemControl"), "covMethod=\"imp\"")
+  }
+
   covFallback <- .covFallbackCheck(
     covFallback,
     methods = c("sa", "fim", "analytic", "linFim", "r,s", "r", "s"),
