@@ -103,7 +103,6 @@ nmTest({
     test_that(paste("etaPolish", .case$est, ": default is newton; newton1 and newton polish the eta mode"), {
       skip_on_cran()
       skip_if_not_installed("nlmixr2data")
-      withr::local_options(nlmixr2est.etaPolish = "none")
       fit <- function(mode, tight = FALSE) do.call(.ebePolishFit, c(list(.case$est, mode, tight), .case$args))
       def <- withr::with_options(list(nlmixr2est.etaPolish = NULL), nlmixr2ObjGrad(fit(NULL)))
       non <- nlmixr2ObjGrad(fit("none"))
@@ -163,43 +162,6 @@ nmTest({
     expect_lt(eOne, 1e-6)
     expect_lt(eNew, 1e-6)
   })
-  # After the first evaluation the inner's end game is exact Newton from the warm start
-  # (n1qn1 only where that Newton does not converge): same mode, so the final objective of a
-  # short fit equals a tight inner's at the same estimates.
-  for (.case in .cases) {
-    test_that(paste("etaPolish newton:", .case$est, "warm exact Newton ends at the inner mode"), {
-      skip_on_cran()
-      skip_if_not_installed("nlmixr2data")
-      dat <- nlmixr2data::theo_sd
-      ctl <- list(
-        print = 0L,
-        calcTables = FALSE,
-        covMethod = "",
-        fast = TRUE,
-        maxOuterIterations = 3L,
-        etaPolish = "newton",
-        rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11)
-      )
-      ctl0 <- do.call(foceiControl, c(ctl, .case$args))
-      f0 <- suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, dat, .case$est, ctl0)))
-      # subjects whose n1qn1 the warm Newton replaced
-      expect_gt(f0$env$nNewtonWarm[2], 0)
-      expect_equal(length(f0$env$nNewtonWarm), 4L)
-      tight <- list(
-        maxOuterIterations = 0L,
-        innerOpt = "trust",
-        trustPolish = TRUE,
-        trustFterm = 1e-15,
-        trustMterm = 1e-15,
-        maxInnerIterations = 2000L
-      )
-      ctl1 <- do.call(foceiControl, c(ctl[names(ctl) != "maxOuterIterations"], tight, .case$args))
-      f1 <- suppressMessages(suppressWarnings(nlmixr2(f0, dat, .case$est, ctl1)))
-      expect_equal(f1$theta, f0$theta)
-      expect_lt(abs(f0$objective - f1$objective), 1e-7)
-    })
-  }
-
   # With nAGQ > 1 the inner skips the nodes at the search's eta.  Nothing is deferred with "none".
   test_that("etaPolish: AGQ nodes once", {
     skip_on_cran()
@@ -220,71 +182,6 @@ nmTest({
       expect_gt(one(mode)$env$nAgqNodesDeferred, 0, label = mode)
     }
     expect_null(one("none")$env$nAgqNodesDeferred)
-  })
-
-  # An inner problem with two modes: at w ~ 0 the mode is eta = 0; at w ~ 1 the Newton from that
-  # carried eta lands at eta = 3.33, above the start, across the step from the lower mode near 2.
-  # The guard rejects it, so the objective is the one of the ordinary search ("none").
-  test_that("etaPolish newton: a carried eta that leads to a higher mode is rejected (ll)", {
-    skip_on_cran()
-    model <- function() {
-      ini({
-        w <- -0.1
-        t2 <- 0.3 # a second theta: with one parameter outerOpt is not used
-        eta.a ~ fix(100)
-      })
-      model({
-        s <- 1 / (1 + exp(-200 * w))
-        step <- 1 / (1 + exp(-(eta.a - 2.5) / 0.08))
-        ll(dv) ~ -(s * (0.01 * (eta.a - 5)^2 + step) + (1 - s) * 0.5 * eta.a^2) - t2^2
-      })
-    }
-    d <- data.frame(ID = 1:3, TIME = 1, DV = 0)
-    run <- function(mode) {
-      res <- NULL
-      optimizer <- function(par, fn, gr, ...) {
-        res <<- vapply(c(0, 3, 0), function(k) fn(par + c(k * 0.7, 0)), double(1))
-        list(x = par, convergence = 0L, message = "history")
-      }
-      fit <- suppressWarnings(suppressMessages(nlmixr2(
-        model,
-        d,
-        "focei",
-        foceiControl(
-          fast = TRUE,
-          outerOpt = optimizer,
-          etaPolish = mode,
-          print = 0,
-          covMethod = "",
-          calcTables = FALSE
-        )
-      )))
-      list(res = res, warm = fit$env$nNewtonWarm)
-    }
-    new <- run("newton")
-    non <- run("none")
-    expect_gte(new$warm[4], 1)
-    expect_equal(new$res, non$res, tolerance = 1e-4)
-  })
-
-  # mu-regression moves the thetas after the inner, with any number of cycles
-  test_that("etaPolish newton: no warm Newton in a mu-regression fit with one cycle", {
-    skip_on_cran()
-    skip_if_not_installed("nlmixr2data")
-    fit <- suppressWarnings(suppressMessages(nlmixr2(
-      .ebePolishModel,
-      nlmixr2data::theo_sd,
-      "mfoceif",
-      foceiControl(
-        fast = TRUE,
-        muModelMaxCycles = 1,
-        maxOuterIterations = 3L,
-        print = 0,
-        covMethod = "",
-        calcTables = FALSE
-      )
-    )))
-    expect_equal(fit$env$nNewtonWarm[1], 0L)
   })
 
   # The polish and the deferred nodes do not depend on the thread count
