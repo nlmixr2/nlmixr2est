@@ -1537,7 +1537,7 @@
 #'   With `nAGQ > 1` (adaptive quadrature) the node trajectories each get one backward sweep (on a states-only
 #'   adjoint model for Gaussian endpoints), the dependence of the node placement on the inner Hessian one
 #'   more seed set at the mode, solved once after the nodes; `agqCenter`, `llikLow` / `llikHi` and `cholSEOpt` are
-#'   differentiated.  An `ll()` endpoint has no forward analytic AGQ gradient: the adjoint is the only one.
+#'   differentiated.  `ll()` endpoints and an estimated boxCox/yeoJohnson lambda are covered.
 #'   An observation at a zero prediction under an `ll()`-written error that depends on the prediction is a
 #'   constant with `agqCenter = "start"` or `"prior"`; with `"mode"`, or when its value still follows a
 #'   parameter, the fit says so and uses finite differences.

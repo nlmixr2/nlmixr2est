@@ -8811,47 +8811,27 @@ static inline double foceiOfv0(double *theta){
   return r;
 }
 // sticky tolerance bookkeeping before an objective evaluation that follows an ODE recalculation
-static inline void foceiOfvStickyTol(void) {
+static inline void foceiOfvStickyTol() {
   op_focei.stickyRecalcN1++;
-  if (op_focei.indTolRelax) {
-    // Per-individual tolFactor is sticky: stiff subjects keep their loosened
-    // tolerance across optimizer calls; no tolerance reset.
-    if (op_focei.stickyRecalcN1 > op_focei.stickyRecalcN) {
-      op_focei.stickyTol=1;
-    }
-  } else {
-    if (op_focei.stickyRecalcN1 <= op_focei.stickyRecalcN) {
-      // Reset all subjects' tolerances to prepare for the next evaluation.
-      double _resetFactor = pow(op_focei.odeRecalcFactor, -op_focei.objfRecalN);
-      int _nsub = (int)getRxNsubAndMix(rx);
-      for (int _i = 0; _i < _nsub; _i++) {
-        rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
-        setIndTolFactor(_indI, getIndTolFactor(_indI) * _resetFactor);
-      }
-    } else {
-      op_focei.stickyTol=1;
-    }
+  if (op_focei.stickyRecalcN1 > op_focei.stickyRecalcN) {
+    op_focei.stickyTol=1;
+    return;
+  }
+  if (op_focei.indTolRelax) return;
+  double _resetFactor = pow(op_focei.odeRecalcFactor, -op_focei.objfRecalN);
+  int _nsub = (int)getRxNsubAndMix(rx);
+  for (int _i = 0; _i < _nsub; _i++) {
+    rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
+    setIndTolFactor(_indI, getIndTolFactor(_indI) * _resetFactor);
   }
 }
 // loosen the ODE tolerances after a non-finite objective
 static inline void foceiOfvLoosenTol(rx_solving_options *_op0) {
-  if (op_focei.indTolRelax) {
-    // Only loosen subjects whose ODE solve produced NaN/Inf; stiff subjects
-    // accumulate loosening across calls; non-stiff subjects are unaffected.
-    if (getOpNeq(_op0) > 0) {
-      int _nsub = (int)getRxNsubAndMix(rx);
-      for (int _i = 0; _i < _nsub; _i++) {
-        rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
-        if (odeSwapIndBadSolve(_op0, _indI)) {
-          setIndTolFactor(_indI, getIndTolFactor(_indI) * op_focei.odeRecalcFactor);
-        }
-      }
-    }
-  } else {
-    // Loosen all subjects uniformly.
-    int _nsub = (int)getRxNsubAndMix(rx);
-    for (int _i = 0; _i < _nsub; _i++) {
-      rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
+  if (op_focei.indTolRelax && getOpNeq(_op0) <= 0) return;
+  int _nsub = (int)getRxNsubAndMix(rx);
+  for (int _i = 0; _i < _nsub; _i++) {
+    rx_solving_options_ind *_indI = getSolvingOptionsInd(rx, _i);
+    if (!op_focei.indTolRelax || odeSwapIndBadSolve(_op0, _indI)) {
       setIndTolFactor(_indI, getIndTolFactor(_indI) * op_focei.odeRecalcFactor);
     }
   }
@@ -10270,6 +10250,10 @@ static inline bool contribDeclineAnalyticGrad(void) {
   return declineHere(119);
 }
 
+// the AGQ adjoint's own sites: no subject was refused by rxode2
+static bool adjGridSite(int site) {
+  return site == 18 || site == 19 || site == 20 || site == 41;
+}
 // The adjoint solve was refused (a subject rxode2 declined at run time, or no layout): the fit stops here
 // and R runs it again as adjointGrad = FALSE (.foceiAdjointRefused), never on finite differences
 static void adjRefusedStop() {
@@ -10281,6 +10265,9 @@ static void adjRefusedStop() {
   if (op_focei.adjRefusedSite == 38)
     stop("adjointGrad: the second-order sensitivities of the adjoint solve are inconsistent (an observation at a zero "
          "prediction under an error variance that depends on the prediction, for one)");
+  if (adjGridSite(op_focei.adjRefusedSite))
+    stop("adjointGrad: the quadrature grid or its weights of a subject could not be differentiated (site #%d; an inner "
+         "Hessian that is not positive definite, or that cholSEOpt repaired, for one)", op_focei.adjRefusedSite);
   stop("adjointGrad: rxode2 declined %d subject(s) at run time (site #%d%s)", op_focei.adjRefusedSubjects,
        op_focei.adjRefusedSite,
        _gradPooled.adjRefuseAll ? ": modeled rate or duration at a steady state, not differenced" : "");
@@ -24672,9 +24659,10 @@ static void lapAgqSubjFree(const LapAgqW &W, int i, arma::vec &gi, arma::mat &eP
   const arma::vec eta = W.ebes->row(i).t();
   arma::vec dpi(neta);
   for (int l = 0; l < neta; ++l) dpi[l] = Sm.Q(neta, W.nAdj + l);
-  const arma::vec lam = W.Hi[s] * (-W.b[s] - dpi);
+  const arma::vec w = -W.b[s] - dpi;
+  arma::vec lam = W.Hi[s] * w;
   const arma::vec etabar = W.etaN[s].t() * W.p[s];
-  const arma::vec mu = -2.0 * (*W.Oi * (etabar - lam));
+  const arma::vec mu = lapAdjMu(*W.Oi, etabar, w, lam);
   lapAgqThetaCols(W, i, mu, [&](int rank) {
     double v = arma::dot(W.p[s], W.sweptN[s].col(rank)) + Sm.Q(neta, rank);
     for (int l = 0; l < neta; ++l) v -= lam[l] * Sm.Q(l, rank);
@@ -24704,6 +24692,7 @@ static bool lapAgqAssemble(const LapAgqW &W, arma::vec &gOut, arma::cube &etaPOu
     if (!W.fixedGrid) lapAgqSubjFree(W, i, gi, eP);
     if (!gi.is_finite()) return declineHere(35);
     gInd.col(i) = gi;
+    foceiHoldEtaP(eP);
     if (gradWantEtaP) etaPCov.slice(i) = eP;
   }
   gOut = arma::sum(gInd, 1);
@@ -26214,6 +26203,19 @@ static int adjAgqNodeResolve(AdjAgqW &W, AgqNodeSel &N, const arma::mat &etaK, c
   N.batch.reset(new OdeSwapEsBatch(odeSlotOuterNode));
   return 0;
 }
+// An estimated lambda also moves the data (see adjDyLamSet): add(q, p, rank) for each one, q its index in lamDir, p its
+// theta and rank that theta's swept quadrature
+template <typename Add>
+static void adjAgqDyLam(const FoceiGradPooledSetup &G, const AdjSub &S, Add add) {
+  if (S.dyLam.n_elem == 0) return;
+  int rank = 0;
+  for (int p = 0; p < G.nth; ++p) {
+    if (G.adjType[(size_t)p] != 1) continue;
+    const int q = adjLamOfTheta(G, p);
+    if (q >= 0) add(q, p, rank);
+    rank++;
+  }
+}
 // node k's etas, Phi, score and swept quadratures of every subject
 static void adjAgqNodeStore(AdjAgqW &W, int k, const arma::mat &etaK, const std::vector<AdjSub> &Sk) {
   for (int i = 0; i < W.nsub; ++i) {
@@ -26224,6 +26226,7 @@ static void adjAgqNodeStore(AdjAgqW &W, int k, const arma::mat &etaK, const std:
     W.phi[s][k] = S.rhoSum + 0.5 * arma::dot(e, *W.Oi * e);
     W.gam[s].row(k) = (S.uEta + *W.Oi * e).t();
     for (int r = 0; r < W.nAdj; ++r) W.sweptN[s](k, r) = S.out[(size_t)r];
+    adjAgqDyLam(*W.G, S, [&](int q, int, int rank) { W.sweptN[s](k, rank) += adjDyLamSet(S.K.rf, S.dyLam, q); });
     for (int c = 0; c < W.nsg; ++c) W.sigN[s](k, c) = S.sigExpl[c];
   }
 }
@@ -26355,6 +26358,15 @@ static void adjAgqSigmaCols(const AdjAgqW &W, int i, const arma::vec &lam, arma:
     g[W.nth + k] = v;
   }
 }
+// an estimated lambda's move of the data in the solve of the mode: the A : Ht set and lam times the Hessian-row sets
+static void adjAgqDyLamMode(const AdjAgqW &W, int i, const arma::vec &lam, arma::vec &g) {
+  const AdjSub &S = (*W.adjS)[(size_t)i], &SA = W.haveH ? S : W.adjA[(size_t)i];
+  const arma::mat &seedLdA = W.haveH ? S.seedLdA : SA.K.seedLd;
+  adjAgqDyLam(*W.G, S, [&](int q, int p, int) {
+    g[p] -= 2.0 * adjDyLamSet(seedLdA, SA.dyLam, q);
+    for (int l = 0; l < W.neta; ++l) g[p] += 2.0 * lam[l] * adjDyLamSet(S.K.seedS.slice(l), S.dyLam, q);
+  });
+}
 // one subject's gradient with the grid on the mode: lam = H^-1 (b + pi_eta), then the theta, sigma and omega entries.
 // The
 // decline site, or 0
@@ -26364,10 +26376,12 @@ static int adjAgqFreeSubject(const AdjAgqW &W, int i, arma::vec &g) {
   const AdjSub &S = (*W.adjS)[s], &SA = W.haveH ? S : W.adjA[s];
   const arma::vec ehat = W.ebes->row(i).t();
   const arma::vec pe = SA.qA.cols(W.nAdj, W.nAdj + W.neta - 1).t();   // pi_eta
+  const arma::vec w = -W.b[s] - pe;
   arma::vec lam;
-  if (!arma::solve(lam, S.C, W.b[s] + pe) || !lam.is_finite()) return 18;
+  if (!arma::solve(lam, S.C, w) || !lam.is_finite()) return 18;
   const arma::vec etabar = W.etaN[s].t() * W.p[s];
-  const arma::vec muScore = -2.0 * (*W.Oi * (etabar + lam));
+  const arma::vec muScore = lapAdjMu(*W.Oi, etabar, w, lam);
+  lam = -lam;
   g.zeros(W.nth + W.nsg + W.nom);
   std::vector<double> swept((size_t)std::max(W.nAdj, 0), 0.0);
   for (int r = 0; r < W.nAdj; ++r) {
@@ -26380,6 +26394,7 @@ static int adjAgqFreeSubject(const AdjAgqW &W, int i, arma::vec &g) {
     if (G.adjType[(size_t)q] == 0) g[q] = muScore[G.adjSrc[(size_t)q] - 1];
     else if (G.adjType[(size_t)q] == 1) g[q] = swept[(size_t)rank++];
   }
+  adjAgqDyLamMode(W, i, lam, g);
   adjAgqScaledCols(W, i, muScore, g);
   adjAgqSigmaCols(W, i, lam, g);
   for (int k = 0; k < W.nom; ++k) {
@@ -26428,10 +26443,10 @@ static bool agqNodeModelMissing(const FoceiGradPooledSetup &G, bool isAgq) {
   return isAgq && !G.adjOn && (!G.hasNode || odeSwapCanPool(odeSlotOuterNode) != odeDenyNone ||
                                rxOuterNode.calc_lhs == NULL);
 }
-// the adjoint route covers FOCEI and FOCE with the (f, R) kernel only, on the inner's own etas; its AGQ form has no
-// estimated DV-transform lambda.  AGQ also serves the covariance's predicted modes.
+// the adjoint route covers FOCEI and FOCE with the (f, R) kernel only, on the inner's own etas; AGQ also serves
+// the covariance's predicted modes.
 static bool adjRouteDeclined(const FoceiGradPooledSetup &G, bool fullDet) {
-  return G.adjOn && (fullDet || (G.nLam > 0 && G.nAGQ > 1) || _etaPolish != 0 || (gradAtPredicted && G.nAGQ <= 1));
+  return G.adjOn && (fullDet || _etaPolish != 0 || (gradAtPredicted && G.nAGQ <= 1));
 }
 // where FOCE's Newton solve is kept for the adjoint route
 static AdjKeep *adjKeepPtr(const FoceiGradPooledSetup &G, AdjKeep &adjKeep) {

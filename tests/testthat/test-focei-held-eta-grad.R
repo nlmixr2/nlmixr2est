@@ -95,7 +95,13 @@ nmTest({
       ll = list(.mll, "laplace", .ctl(laplaceControl, maxOuterIterations = 0L)),
       focei.adj = list(.m, "focei", .ctl(foceiControl, maxOuterIterations = 0L, fast = TRUE, adjointGrad = TRUE)),
       foce.adj = list(.m, "foce", .ctl(foceControl, maxOuterIterations = 0L, fast = TRUE, adjointGrad = TRUE)),
-      laplace.adj = list(.m, "laplace", .ctl(laplaceControl, maxOuterIterations = 0L, fast = TRUE, adjointGrad = TRUE))
+      laplace.adj = list(.m, "laplace", .ctl(laplaceControl, maxOuterIterations = 0L, fast = TRUE, adjointGrad = TRUE)),
+      agq.adj = list(.m, "agq", .ctl(agqControl, maxOuterIterations = 0L, nAGQ = 3, fast = TRUE, adjointGrad = TRUE)),
+      agq.ll.adj = list(
+        .mll,
+        "agq",
+        .ctl(agqControl, maxOuterIterations = 0L, nAGQ = 3, fast = TRUE, adjointGrad = TRUE)
+      )
     )
     if (!.foceiAdjointRxOk()) {
       .cases <- .cases[!grepl("adj", names(.cases))]

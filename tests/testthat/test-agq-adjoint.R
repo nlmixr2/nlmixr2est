@@ -104,7 +104,12 @@ nmTest({
 
   test_that("the AGQ adjoint covers agqCenter start / prior, a node clamp and cholSEOpt (gradient = difference of the objective)", {
     .skipAdj()
-    for (.o in list(list(agqCenter = "start"), list(agqCenter = "prior"), list(llikLow = -12), list(cholSEOpt = TRUE))) {
+    for (.o in list(
+      list(agqCenter = "start"),
+      list(agqCenter = "prior"),
+      list(llikLow = -12),
+      list(cholSEOpt = TRUE)
+    )) {
       .r <- do.call(.gradFd, .o)
       expect_gt(.r$fit$env$nAdjSeeded, 0L)
       expect_lt(max(abs(.r$g - .r$fd)) / max(abs(.r$g)), 1e-4)
@@ -181,6 +186,14 @@ nmTest({
     on.exit(Sys.unsetenv("NLMIXR2EST_AGQ_SKIPSTAT"), add = TRUE)
     .fm <- .stiffFit(TRUE)
     expect_equal(.fm$env$nAgqZNode, 0L)
+  })
+
+  test_that("a refused quadrature grid starts the fit again on the forward gradient, like a refused solve", {
+    .x <- try(
+      stop("adjointGrad: the quadrature grid or its weights of a subject could not be differentiated (site #18)"),
+      silent = TRUE
+    )
+    expect_true(.foceiAdjointRefused(.x))
   })
 
   test_that("the AGQ adjoint gradient is the same on 1 and 4 threads", {

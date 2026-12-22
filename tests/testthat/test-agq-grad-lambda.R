@@ -72,6 +72,61 @@ nmTest({
     })
   }
 
+  test_that("the AGQ adjoint gradient carries an estimated lambda on every grid", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
+    .runs <- list(
+      list("boxCox", "mode"),
+      list("yeoJohnson", "mode"),
+      list("nonMu", "mode"),
+      list("boxCox", "start"),
+      list("boxCox", "prior")
+    )
+    for (.r in .runs) {
+      .st <- new.env()
+      # the gradient and central differences of the fit's own objective, at the start values
+      .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        .st$g <- gr(par)
+        .st$fd <- vapply(
+          seq_along(par),
+          function(i) {
+            .d <- function(h) {
+              .e <- replace(numeric(length(par)), i, h)
+              (fn(par + .e) - fn(par - .e)) / (2 * h)
+            }
+            (4 * .d(2e-3) - .d(4e-3)) / 3
+          },
+          1
+        )
+        list(x = par, convergence = 0L, message = "hook")
+      }
+      .fit <- suppressMessages(suppressWarnings(nlmixr2(
+        .cases[[.r[[1]]]](),
+        .d,
+        "agq",
+        agqControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          adjointGrad = TRUE,
+          nAGQ = 3L,
+          agqCenter = .r[[2]],
+          sigdig = 8,
+          maxOuterIterations = 1L,
+          maxInnerIterations = 300L,
+          outerOpt = .hook,
+          rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-10, rtol = 1e-10, cores = 1L)
+        )
+      )))
+      .info <- paste(unlist(.r), collapse = " ")
+      expect_gt(.fit$env$nAdjSeeded, 0L)
+      expect_lt(max(abs(.st$g - .st$fd)) / max(abs(.st$fd)), 1e-4, label = .info)
+      expect_equal(.st$g, .st$fd, tolerance = 1e-4, info = .info)
+    }
+  })
+
   test_that("an estimated lambda with M3 rows: FOCEI, FOCE and AGQ gradients are exact under both censOptions", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")

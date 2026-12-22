@@ -1125,7 +1125,7 @@
   grepl(
     paste0(
       "^adjointGrad: (rxode2 declined|the second-order sensitivities of the adjoint solve",
-      "|the adjoint gradient was refused)"
+      "|the adjoint gradient was refused|the quadrature grid or its weights)"
     ),
     conditionMessage(attr(x, "condition"))
   )

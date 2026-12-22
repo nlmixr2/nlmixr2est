@@ -742,12 +742,11 @@
   quadrature node trajectory gets one backward sweep, the dependence of the node placement (the Cholesky
   factor of the determinant Hessian) on the parameters is one more seed set at the mode, and the mode
   enters through the same adjoint vector as in FOCEi.  The gradient equals the forward AGQ gradient up to
-  the solver tolerance (2.5e-11 to 1.6e-8 at tolerance 1e-10).  It is exact but 1.1 to 3 times slower per
-  gradient than the forward AGQ gradient on the models tried (the node solves carry the random-effect
-  sensitivities too); it comes closer the more parameters have no random effect.  The route is opt-in and
-  the forward gradient stays the default.  `nAGQ = 1` is the Laplace route above; censored data, `agqCenter` other than
-  `"mode"`, a finite `llikLow` / `llikHi` and `cholSEOpt = TRUE` say why once and keep the forward gradient (finite
-  differences for an `ll()` endpoint, which has no forward analytic gradient for `nAGQ > 1`).  A subject refused or not
+  the solver tolerance (2.5e-11 to 1.6e-8 at tolerance 1e-10) and takes 1.15 to 1.5 times as long on the models
+  tried.  The route is opt-in and the forward gradient stays the default.  Every `agqCenter`, a finite `llikLow` /
+  `llikHi`, `cholSEOpt = TRUE`, an estimated `boxCox()` / `yeoJohnson()` lambda and held etas
+  (`maxInnerIterations = 0`) are covered.  `nAGQ = 1` is the Laplace route above; censored data say why once and keep
+  the forward gradient (finite differences for an `ll()` endpoint).  A subject refused or not
   verified by the per-subject check in one of the solves makes the fit start again on the forward gradient, said once.
 
 - `agqControl(adjointGrad = TRUE)` also covers `ll()` endpoints (including est = "agq" on a Gaussian endpoint written as
@@ -757,9 +756,8 @@
   first-order sweep weighted by the node's softmax weight, and the contraction with the exact inner Hessian is the
   Laplace one with the inverse Hessian replaced by the fixed matrix of the quadrature.  The gradient agrees with the finite
   differences of the AGQ objective to 1e-8 (Poisson, Bernoulli) and 1e-6 (a Gaussian endpoint written as `ll()`; the
-  finite differences are the limit there) and is about 10 times faster per gradient than the finite-difference one.
-  Whatever it does not cover (`agqCenter` other than "mode", finite `llikLow` / `llikHi`, `cholSEOpt`, censored data, another
-  solver, `etaPolish` other than "none", ...) is said once at set-up and the fit keeps the finite-difference gradient.
+  finite differences are the limit there) and is about 20 times faster per gradient than the finite-difference one.
+  Whatever it does not cover (censored data, another solver, `etaPolish` other than "none", ...) is said once at set-up and the fit keeps the finite-difference gradient.
   An observation at a zero prediction under an `ll()`-written error that depends on the prediction gets no seed at the
   nodes: with `agqCenter = "start"` or `"prior"` the gradient of such data was off without a message, and with `"mode"`
   the message blamed rxode2.  An observation whose derivatives alone are undefined, such as a Hill exponent with a random
