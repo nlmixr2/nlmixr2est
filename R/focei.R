@@ -7604,7 +7604,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 
 #' Does a model covariate change within a subject of the data?
 #' @param ui rxode2 ui
-#' @param data the fit's data; `NULL` counts as "yes" when the model has covariates
+#' @param data the fit's data; `NULL`, no `ID` column or a model covariate that is
+#'   not a data column counts as "yes" when the model has covariates
 #' @return logical
 #' @noRd
 .laplaceCovVaries <- function(ui, data) {
@@ -7612,14 +7613,15 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (length(.cv) == 0L) {
     return(FALSE)
   }
-  .d <- tryCatch(as.data.frame(data), error = function(e) NULL)
-  if (is.null(.d)) {
+  # `as.data.frame(NULL)` is an empty data frame, not an error
+  if (is.null(data)) {
     return(TRUE)
   }
+  .d <- as.data.frame(data)
   colnames(.d) <- .nmUpcaseNonCov(names(.d), ui$covariates)
-  .cv <- .cv[.cv %in% names(.d)]
-  if (length(.cv) == 0L || !("ID" %in% names(.d))) {
-    return(length(.cv) > 0L)
+  # an unmatched covariate keeps its carry pairs (`.foceiFamilyReturn()`)
+  if (!all(c("ID", .cv) %in% names(.d))) {
+    return(TRUE)
   }
   any(vapply(
     .cv,

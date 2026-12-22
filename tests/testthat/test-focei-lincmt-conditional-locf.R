@@ -4,16 +4,18 @@
 # copy read a stale previous record and the first-order sensitivities were 0.
 test_that("detHessian = 'conditional' of a linCmt() model matches the ODE under locf", {
   skip_on_cran()
-  skip_if_not(nlmixr2est:::.foceiLinCmtHasSecondOrder())
-  mk <- function(lin) {
+  skip_if_not(.foceiLinCmtHasSecondOrder())
+  mk <- function(lin, err) {
     .pred <- if (lin) "cp <- linCmt()" else "d/dt(A1) <- -cl/v*A1; cp <- A1/v"
     eval(parse(
       text = sprintf(
         "function() {
-          ini({ tcl <- log(2); tv <- log(20); eta.cl ~ 0.09; add.sd <- 0.3 })
-          model({ cl <- exp(tcl + eta.cl) * (WT / 70)^0.75; v <- exp(tv); %s; cp ~ add(add.sd) })
+          ini({ tcl <- log(2); tv <- log(20); eta.cl ~ 0.09; %s })
+          model({ cl <- exp(tcl + eta.cl) * (WT / 70)^0.75; v <- exp(tv); %s; cp ~ %s })
         }",
-        .pred
+        if (err == "prop") "prop.sd <- 0.2" else "add.sd <- 0.3",
+        .pred,
+        if (err == "prop") "prop(prop.sd)" else "add(add.sd)"
       )
     ))
   }
@@ -31,9 +33,9 @@ test_that("detHessian = 'conditional' of a linCmt() model matches the ODE under 
   set.seed(3)
   .d$DV <- ifelse(.d$EVID == 0, 4 * exp(-0.15 * .d$TIME) * exp(rnorm(nrow(.d), 0, 0.15)), 0)
   .rc <- rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10, cores = 1L)
-  .fit <- function(lin, ctl) {
+  .fit <- function(lin, err, ctl) {
     suppressWarnings(suppressMessages(nlmixr2(
-      mk(lin),
+      mk(lin, err),
       .d,
       "focei",
       control = do.call(
@@ -45,10 +47,16 @@ test_that("detHessian = 'conditional' of a linCmt() model matches the ODE under 
       )
     )))
   }
-  for (.ctl in list(list(detHessian = "conditional"), list(detHessian = "conditional", innerHessian = "conditional"))) {
-    .lin <- .fit(TRUE, .ctl)
-    .ode <- .fit(FALSE, .ctl)
-    expect_equal(.lin$objf, .ode$objf, tolerance = 1e-5)
-    expect_equal(unname(unlist(.lin$env$phiH)), unname(unlist(.ode$env$phiH)), tolerance = 1e-5)
+  # with prop() the variance depends on eta, so its second order enters too
+  for (.err in c("add", "prop")) {
+    for (.ctl in list(
+      list(detHessian = "conditional"),
+      list(detHessian = "conditional", innerHessian = "conditional")
+    )) {
+      .lin <- .fit(TRUE, .err, .ctl)
+      .ode <- .fit(FALSE, .err, .ctl)
+      expect_equal(.lin$objf, .ode$objf, tolerance = 1e-5)
+      expect_equal(unname(unlist(.lin$env$phiH)), unname(unlist(.ode$env$phiH)), tolerance = 1e-5)
+    }
   }
 })

@@ -313,26 +313,32 @@ nmTest({
 
   test_that("which linCmt() models take the second-order route of a default Laplace fit", {
     skip_on_cran()
-    .scope <- function(f, d = NULL) nlmixr2est:::.laplaceGaussInScope(rxode2::rxode2(f), laplaceControl(), d)
+    .scope <- function(f, d = NULL) .laplaceGaussInScope(rxode2::rxode2(f), laplaceControl(), d)
     .d <- .linData(TRUE)
     expect_true(.scope(.linMod, .d))
     # modeled bioavailability, lag, rate and duration: no second order
     .lc <- laplaceControl()
     .u <- rxode2::rxode2(.linMod)
-    expect_false(nlmixr2est:::.laplaceGaussInScope(rxode2::model(.u, f(depot) <- 0.8, append = TRUE), .lc, .d))
-    expect_false(nlmixr2est:::.laplaceGaussInScope(rxode2::model(.u, alag(depot) <- 0.3, append = TRUE), .lc, .d))
-    expect_false(nlmixr2est:::.laplaceGaussInScope(rxode2::model(.u, rate(depot) <- 50, append = TRUE), .lc, .d))
-    expect_false(nlmixr2est:::.laplaceGaussInScope(rxode2::model(.u, dur(depot) <- 2, append = TRUE), .lc, .d))
+    expect_false(.laplaceGaussInScope(rxode2::model(.u, f(depot) <- 0.8, append = TRUE), .lc, .d))
+    expect_false(.laplaceGaussInScope(rxode2::model(.u, alag(depot) <- 0.3, append = TRUE), .lc, .d))
+    expect_false(.laplaceGaussInScope(rxode2::model(.u, rate(depot) <- 50, append = TRUE), .lc, .d))
+    expect_false(.laplaceGaussInScope(rxode2::model(.u, dur(depot) <- 2, append = TRUE), .lc, .d))
     # an ODE state beside linCmt()
     .mix <- rxode2::model(.u, d / dt(pd) <- -0.1 * pd + cl, append = TRUE)
     .mix <- rxode2::model(.mix, cp <- linCmt() + 0 * pd)
-    expect_false(nlmixr2est:::.laplaceGaussInScope(.mix, laplaceControl(), .d))
+    expect_false(.laplaceGaussInScope(.mix, laplaceControl(), .d))
+    # a modeled initial amount
+    expect_false(.laplaceGaussInScope(rxode2::model(.u, central(0) <- 1, append = TRUE), .lc, .d))
     # a covariate that changes within a subject keeps the log-density form
     .cov <- rxode2::model(.u, cl <- exp(tcl + eta.cl) * (WT / 70)^0.75)
-    expect_false(nlmixr2est:::.laplaceGaussInScope(.cov, .lc, .d))
+    expect_false(.laplaceGaussInScope(.cov, .lc, .d))
     # one that does not change
     .dc <- .d
     .dc$WT <- 70 + 3 * .dc$ID
-    expect_true(nlmixr2est:::.laplaceGaussInScope(.cov, .lc, .dc))
+    expect_true(.laplaceGaussInScope(.cov, .lc, .dc))
+    # no data, or no data column for the covariate: cannot tell, so the log-density form
+    expect_false(.laplaceGaussInScope(.cov, .lc))
+    .dc$WT <- NULL
+    expect_false(.laplaceGaussInScope(.cov, .lc, .dc))
   })
 })

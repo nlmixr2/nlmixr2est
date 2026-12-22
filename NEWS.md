@@ -92,9 +92,12 @@
 
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints run on FOCEi's inner problem
   and take the objective's Hessian from one solve of the second-order model, instead of two solves per eta of the
-  log-density model.  The objective is the same.  This includes `linCmt()` models, except those with a modeled
-  `f()`, `lag()`, `rate()` or `dur()`, an ODE state beside `linCmt()`, or a covariate that changes within a subject.  Models with `lag()` of a variable, `ar()`, `delay()`,
-  `matExp()` or mixtures keep the log-density form.
+  log-density model.  The objective is the same.  This includes `linCmt()` models.  The log-density
+  form is kept for:
+    - a `linCmt()` model with a modeled `f()`, `lag()`, `rate()`, `dur()` or initial amount (`cmt(0)`)
+    - a `linCmt()` model with an ODE state beside it
+    - a `linCmt()` model with a covariate that changes within a subject
+    - models with `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures
 
 - The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
   models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
