@@ -4004,29 +4004,16 @@ public:
     }
   }
 
-  // Whether components a and b start with the same value of every theta they
-  // own on a common eta
-  bool mixSameStart(unsigned int a, unsigned int b, const rowvec &start) const {
-    for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
-      if (mixOwnComp(o) != a) continue;
-      for (unsigned int q = 0; q < mixOwn0.n_elem; q++) {
-        if (mixOwnComp(q) == b && mixOwnEta1(q) == mixOwnEta1(o) &&
-            start(mixOwn0(q)) != start(mixOwn0(o))) return false;
-      }
-    }
-    return true;
-  }
-
-  // Components whose thetas on shared etas all start at the same value are a
-  // stationary point of EM that only sampling noise leaves, and not reliably.
-  // Spread them one eta SD apart.
+  // Components with the same initial predictions are a stationary point of EM
+  // that only sampling noise leaves, and not reliably.  Spread their thetas on a
+  // shared eta one eta SD apart.
   void mixSpreadEqualStart() {
-    if (mixOwn0.n_elem < 2) return;
     const rowvec start = mprior_phi0.row(0);
     for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
       int nSame = 0, rank = 0;
       for (unsigned int q = 0; q < mixOwn0.n_elem; q++) {
-        if (mixOwnEta1(q) != mixOwnEta1(o) || !mixSameStart(mixOwnComp(o), mixOwnComp(q), start)) continue;
+        if (mixOwnEta1(q) != mixOwnEta1(o) || start(mixOwn0(q)) != start(mixOwn0(o)) ||
+            !approx_equal(fsave_mix(mixOwnComp(q)), fsave_mix(mixOwnComp(o)), "reldiff", 1e-8)) continue;
         nSame++;
         if (mixOwnComp(q) < mixOwnComp(o)) rank++;
       }
@@ -4039,32 +4026,34 @@ public:
 
   // Smallest label information (0 to 1) of any pair of components at losses L:
   // the spread of the subjects' posteriors over its value when every subject is
-  // classified with certainty.  Near 0 the pair is merged.
+  // classified with certainty.  Near 0 the pair is merged.  A pair with an empty
+  // component is left out; 0 when no pair is left.
   double mixLabelInfo(const mat &L) const {
-    double ret = 1.0;
+    double ret = -1.0;
     for (int a = 0; a < nMix; ++a) {
       for (int b = a + 1; b < nMix; ++b) {
         vec v(L.n_rows);
         for (uword i = 0; i < L.n_rows; ++i) {
           v(i) = 1.0 / (1.0 + mixProb(b) / mixProb(a) * std::exp(L(i, a) - L(i, b)));
         }
+        if (!v.is_finite()) return 0.0;
+        if (v.max() < 0.01 || v.min() > 0.99) continue;
         const double m = mean(v);
         const double info = var(v, 1) / (m * (1.0 - m));
-        // not finite: a pair nobody (or everybody) belongs to one side of
-        ret = std::min(ret, std::isfinite(info) ? info : 0.0);
+        ret = ret < 0.0 ? info : std::min(ret, info);
       }
     }
-    return ret;
+    return std::max(ret, 0.0);
   }
 
   // Average each subject's per-component joint loss over iterations, in place
   // (#2361).  A single iteration's mean over nmc draws has a chi-square like
-  // noise (variance nphi1/2/nmc) that flattens the responsibilities, and on
-  // overlapping components EM then merges them.  A subject whose log odds move
-  // further than that noise explains restarts its average, so the average does
-  // not lag the moving burn-in estimates.  Held in the covariance phase, where
-  // theta is frozen.
-  void mixSmoothLoss(mat &L) {
+  // noise (variance nPhi/2/nmc for nPhi sampled columns) that flattens the
+  // responsibilities, and on overlapping components EM then merges them.  A
+  // subject whose log odds move further than that noise explains restarts its
+  // average, so the average does not lag the moving burn-in estimates.  Held in
+  // the covariance phase, where theta is frozen.
+  void mixSmoothLoss(mat &L, int nPhi) {
     if (mixLossAvg.n_rows != L.n_rows || mixLossAvg.n_cols != L.n_cols) {
       // a covariance-only run has no average to hold: keep each iteration's own
       if (gainSa <= 0.0) return;
@@ -4073,7 +4062,7 @@ public:
       return;
     }
     const double gMax = std::min(gainSa, 1.0 / mixLossWindow);
-    const double jump = 4.0 * std::sqrt((double)std::max(nphi1, 1) / nmc);
+    const double jump = 4.0 * std::sqrt((double)std::max(nPhi, 1) / nmc);
     for (uword i = 0; gainSa > 0.0 && i < L.n_rows; ++i) {
       rowvec d = L.row(i) - mixLossAvg.row(i);
       // a non-finite difference (Inf - Inf included) also restarts
@@ -4402,7 +4391,7 @@ public:
       mx.optM["mixest"] = mixestFull;
       } // end allPop else
     }
-    if (nMix > 1 && mixSampleMethod == 0 && !mixProbRegress) mixSpreadEqualStart();
+    if (nMix > 1 && mixSampleMethod == 0 && !mixProbRegress && niter > 0) mixSpreadEqualStart();
     if (nMix > 1 && mixSampleMethod == 1 && omegaShareSubpop.n_elem == (unsigned int)nphi1) {
       // MSAEM stratified init: nudge each subject's MCMC draw/prior mean toward its
       // best-fitting hypothesis (mixNaiveClassify) so iteration 0 isn't symmetric.
@@ -4950,12 +4939,11 @@ public:
         // Not while the average cannot tell the components apart: there only the
         // noise separates them.  Nor while eta-less thetas are sampled: the noise
         // also ties a draw's weight to its phi0 columns, and averaging biased those
-        // thetas more.
-        if (mphi0.nphi == 0) {
-          mat L_avg = L_ji;
-          mixSmoothLoss(L_avg);
-          if (mixLabelInfo(L_avg) >= mixLabelInfoMin) L_ji = L_avg;
-        }
+        // thetas more.  The covariance phase keeps what the estimates used.
+        mat L_avg = L_ji;
+        mixSmoothLoss(L_avg, nphi1 + mphi0.nphi);
+        if (gainSa > 0.0) mixLossUse = mphi0.nphi == 0 && mixLabelInfo(L_avg) >= mixLabelInfoMin;
+        if (mixLossUse) L_ji = L_avg;
 
         for (int i = 0; i < N; i++) {
           double min_L = L_ji(i, 0);
@@ -6839,6 +6827,7 @@ private:
   mat mixWeights;
   mat mixLossAvg;  // N x nMix running per-component joint loss (mixSmoothLoss)
   vec mixLossN;    // iterations in each subject's running loss
+  bool mixLossUse = false; // the weights read the average
   static constexpr double mixLossWindow = 20.0;
   static constexpr double mixLabelInfoMin = 0.2;
   mat priorWeights; // leaspy-style prior-only responsibility, msaem only (see saem_fit()'s E-step)
