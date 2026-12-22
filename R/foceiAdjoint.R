@@ -84,7 +84,7 @@
 
 #' Does the installed rxode2 carry the linCmt() costate sweep (first step of serving linCmt() models)?
 #'
-#' rxode2 arms the callback that runs after a subject's solve (`rxode2LinCmtAdjSet()`, pointer slot 149) and
+#' rxode2 arms the callback that runs after a subject's solve (`rxode2LinCmtAdjArm()`, pointer slot 149) and
 #' rxode2lincmt sweeps the tape of that solve (`linCmtAdjObs`).
 #' @param ui optional rxode2 ui: also asks whether this model's slots are served (a pure `linCmt()` model,
 #'   constant slots, every theta in them mu-referenced), see [.foceiLinCmtSlotLines()]
