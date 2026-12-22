@@ -105,14 +105,15 @@ nmTest({
 
   test_that("an eta direction without tangent states gets no block, and a physical state named like a tangent is no tangent", {
     skip_if_not(.rxode2Optional()[["adjXComb"]], "this rxode2 has no rxode2AdjXComb slot")
-    # eta.v enters the prediction only: its tangents are pruned
+    # eta.v enters the prediction only: its tangents are pruned.  It sits between the other two, so a block row is
+    # not the number of its eta
     .pruned <- function() {
       ini({
         tka <- 0.4
         tcl <- -1
         eta.ka ~ 0.2
-        eta.cl ~ 0.1
         eta.v ~ 0.1
+        eta.cl ~ 0.1
         add.sd <- 0.2
       })
       model({

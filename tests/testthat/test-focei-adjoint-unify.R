@@ -31,7 +31,7 @@ nmTest({
     }
   }
   .dll <- function(m) as.character(rxode2::rxModelVars(m)$trans[["lib.name"]])
-  .fit <- function(unify, interaction = TRUE) {
+  .fit <- function(unify, interaction = TRUE, ...) {
     withr::local_options(list(nlmixr2est.adjointUnifyInner = unify))
     .d <- nlmixr2data::theo_sd
     .d$EVID[.d$EVID == 101] <- 1L
@@ -46,7 +46,8 @@ nmTest({
         adjointGrad = TRUE,
         interaction = interaction,
         maxOuterIterations = 12L,
-        sigdig = 6
+        sigdig = 6,
+        ...
       )
     )))
   }
@@ -73,6 +74,22 @@ nmTest({
       expect_equal(unname(.a), unname(.b), tolerance = 1e-6)
     })
   }
+  test_that("a conditional inner Hessian reads the second-order model's own layout (objective as with two models)", {
+    .skipAdj()
+    # (the unified model once gave an objective of 1869 against 52.57: the conditional partials read the wrong columns)
+    .on <- .fit(TRUE, TRUE, innerHessian = "conditional")
+    .off <- .fit(FALSE, TRUE, innerHessian = "conditional")
+    expect_identical(.dll(.on$env$foceiModel$inner), .dll(.on$env$foceiModel$outer))
+    expect_equal(.on$objf, .off$objf, tolerance = 1e-10)
+    expect_equal(unname(.on$theta), unname(.off$theta), tolerance = 1e-6)
+  })
+  test_that("the unified model serves the inner solves only with the inner outputs in one run, in order", {
+    .inner <- rxode2::rxModelVars("param(a);rx_pred_=a;rx_r_=a")
+    expect_true(.foceiUnifyLhsOk("param(a);rx_predf_=a;rx_pred_=a;rx_r_=a", .inner))
+    expect_false(.foceiUnifyLhsOk("param(a);rx_r_=a;rx_pred_=a", .inner))
+    expect_false(.foceiUnifyLhsOk("param(a);rx_pred_=a;rx_predf_=a;rx_r_=a", .inner))
+    expect_false(.foceiUnifyLhsOk("param(a);rx_pred_=a", .inner))
+  })
   test_that("a model with more outputs than the adjoint model's aliases keeps two models", {
     .skipAdj()
     # (a censored endpoint's inner model has outputs the adjoint model does not carry)

@@ -3513,9 +3513,7 @@ static inline bool adjKeepWant(int id, const double *eta) {
     st = std::max(st, fabs(eta[j] - _akl.lastEta[(size_t)id * (size_t)op_focei.neta + j]));
   return st < _akl.stepTol;
 }
-// A solve that needed a retry ran looser than the factor its subject has afterwards (a scoped retry puts it back,
-// the global one does not change it): its record is never replayed
-static void adjKeepNote(int id, const double *eta, rx_solving_options_ind *ind, bool stashed, bool retried) {
+static void adjKeepNote(int id, const double *eta, rx_solving_options_ind *ind, bool stashed) {
   if (!_akl.on || id < 0 || id >= (int)_akl.have.size()) return;
   _akl.nSolve[(size_t)id]++;
   for (int j = 0; j < op_focei.neta; ++j) _akl.lastEta[(size_t)id * (size_t)op_focei.neta + j] = eta[j];
@@ -3523,7 +3521,7 @@ static void adjKeepNote(int id, const double *eta, rx_solving_options_ind *ind, 
   double *k = &_akl.key[(size_t)id * (size_t)_akl.stride];
   for (int j = 0; j < op_focei.neta; ++j) k[j] = eta[j];
   k[op_focei.neta] = getIndTolFactor(ind);
-  _akl.have[(size_t)id] = !retried && nmAdjKeepCtl(5, id, NULL) == 1 ? 1 : 0;
+  _akl.have[(size_t)id] = nmAdjKeepCtl(5, id, NULL) == 1 ? 1 : 0;
   if (_akl.have[(size_t)id]) _akl.nKept.fetch_add(1);
 }
 
@@ -3667,7 +3665,7 @@ double likInner0(double *eta, int id) {
         AdjKeepStashScope stashOn(stash);
         j = likInner0InnerSolve(op, ind, fInd, _rxId);
       }
-      adjKeepNote(_rxId, eta, ind, stash, j != 0);
+      adjKeepNote(_rxId, eta, ind, stash);
     } else {
       // Inner sensitivity solve failed; fall back to perturbing the simpler
       // prediction model, keeping the neq override alive through likInner0's
@@ -25174,14 +25172,13 @@ static void adjKeepEnd() {
   nmAdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 0);
   nmAdjJacSet(NULL, 0, 0, NULL, NULL);
 }
-// subject i's kept solve is the one of this theta, eta and the tolerance factor the gradient's solve runs at
-// (OuterTolScope): its own outer factor, not tightened by an earlier reversal check, and not the covariance step's
+// subject i's kept solve is the one of this theta, eta and tolerance factor (a filter: the key of rxode2's record
+// holds the tolerances it was integrated at, so a tightened or retried solve is refused there)
 static bool adjKeepMatches(int i, const arma::mat &ebes, int neta) {
-  const double *own = outerTolFactorOwn(i);
-  if (!_akl.have[(size_t)i] || own == NULL || outerTolTight(i) != 1.0) return false;
+  if (!_akl.have[(size_t)i] || i >= (int)op_focei.outerTolFactorPer.size()) return false;
   const double *k = &_akl.key[(size_t)i * (size_t)_akl.stride];
   for (int j = 0; j < neta; ++j) if (k[j] != ebes(i, j)) return false;
-  return k[neta] == *own;
+  return k[neta] == op_focei.outerTolFactorPer[(size_t)i];
 }
 // the gradient's solve may replay subject i's kept record when it is at the same theta, eta and tolerance factor
 static void adjKeepAllow(const std::vector<double> &thVals, const arma::mat &ebes, int nsub, int neta) {
@@ -25254,7 +25251,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
     OuterTolTightScope tightOn(op_focei.adjTolTight[mode.kind == adjPop ? 1 : 0], nsub);
     const double fMin = adjChkMinFactor();
     op_focei.nAdjChkSolve += nsub;
-    if (mode.kind == adjEta) adjKeepAllow(thVals, ebes, nsub, neta);   // (a tightened subject does not match)
+    if (mode.kind == adjEta) adjKeepAllow(thVals, ebes, nsub, neta);   // (rxode2 refuses a tightened subject's record)
     adjChkFirstFill(G, thVals, ebes, cores, op, nsub, neta, Es, pre, fMin, tightOn.tight, priv);
     if (mode.kind == adjEta) adjKeepCount(nsub);
     adjChkLadder(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok, fMin, tightOn.tight, priv);

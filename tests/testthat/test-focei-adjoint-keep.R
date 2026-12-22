@@ -131,6 +131,79 @@ nmTest({
       expect_equal(.off$keep[3], 0)
     }
   })
+  test_that("a subject tightened by the reversal check is not served the record of the looser inner solve", {
+    .skipAdj()
+    .d <- nlmixr2data::theo_sd
+    .d$EVID[.d$EVID == 101] <- 1L
+    withr::local_envvar(c(NLMIXR2EST_ADJ_CHECK_FORCE = "1:2,4:1"))
+    .on <- .grads(TRUE, 1L, .d)
+    .off <- .grads(FALSE, 1L, .d)
+    expect_gt(.on$keep[3], 0)
+    expect_identical(.on$g, .off$g)
+  })
+  test_that("a second fit in the session starts without the first fit's setup", {
+    .skipAdj()
+    .d <- nlmixr2data::theo_sd
+    .d$EVID[.d$EVID == 101] <- 1L
+    # (the second fit has more etas and reaches its first inner solves before it loads its own setup: with the
+    # first fit's still loaded the kept records were written past their arrays)
+    .one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .two <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        b <- 0
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v + b
+        cp ~ add(add.sd)
+      })
+    }
+    .run <- function(m) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        m,
+        .d,
+        "focei",
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          adjointGrad = TRUE,
+          etaPolish = "none",
+          maxOuterIterations = 3L,
+          sigdig = 4
+        )
+      )))
+    }
+    .run(.one)
+    expect_true(is.finite(.run(.two)$objf))
+  })
   test_that("no subject at steady state is replayed", {
     .skipAdj()
     .d <- nlmixr2data::theo_sd
