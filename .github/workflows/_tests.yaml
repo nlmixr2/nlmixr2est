@@ -1,7 +1,8 @@
 # Sharded NOT_CRAN test run, called by ci.yaml.  Each shard installs
 # nlmixr2est from the checkout and runs the test files
 # .github/scripts/ci-shards.R assigns to it: "core" = tests/ci-core.txt (fast
-# tier), "all" = every test file (full tier).
+# tier), "all" = every test file (full tier), "related" = the files in
+# `files` (the pull-request selection of .github/scripts/ci-related.R).
 name: _tests.yaml
 
 on:
@@ -15,6 +16,10 @@ on:
         description: JSON list of {os, r, subset, index, n} shards
         type: string
         required: true
+      files:
+        description: comma-separated test file names for the "related" subset
+        type: string
+        default: ''
       timeout:
         description: per-shard timeout in minutes
         type: number
@@ -52,6 +57,8 @@ jobs:
 
       - name: Pick this shard's test files
         shell: bash
+        env:
+          CI_TEST_FILES: ${{ inputs.files }}
         run: |
           f=$(Rscript .github/scripts/ci-shards.R ${{ matrix.shard.subset }} ${{ matrix.shard.index }} ${{ matrix.shard.n }})
           echo "SHARD_FILTER=$f" >> "$GITHUB_ENV"
