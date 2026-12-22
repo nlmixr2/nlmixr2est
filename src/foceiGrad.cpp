@@ -130,6 +130,26 @@ static CensLimMove censLimMove(const mat& dvSens, const mat& limSens, const ivec
   return m;
 }
 
+bool cholSE0Deriv(const mat &A, double tol, vec &E, cube &dE);   // cholse.cpp
+
+bool foceiLogDetWeight(const mat &Ht, double cholSEtol, mat &W) {
+  vec E;
+  cube dE;
+  if (cholSEtol >= 0 && !cholSE0Deriv(Ht, cholSEtol, E, dE)) return false;
+  if (dE.n_elem == 0) return arma::inv(W, Ht);
+  // the objective repaired an Ht that is not positive definite before it was factored
+  if (!mat(symmatu(Ht)).is_sympd() || !arma::inv(W, mat(Ht + diagmat(E)))) return false;
+  const vec d = W.diag();
+  for (uword j = 0; j < d.n_elem; j++) W += d[j] * dE.slice(j);
+  return true;
+}
+// foceiLogDetWeight() for a kernel whose caller catches (a failed subject is poisoned)
+static mat foceiLogDetWeightOrThrow(const mat &Ht, double cholSEtol) {
+  mat W;
+  if (!foceiLogDetWeight(Ht, cholSEtol, W)) throw std::runtime_error("no log-determinant derivative");
+  return W;
+}
+
 // (f,R) FOCEI per-subject outer gradient.
 // The prediction f and the variance R are independent solved quantities: a/A are the
 // prediction sensitivities, aR/AR the variance sensitivities, and a residual sigma is a
@@ -290,7 +310,7 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          int neta, int nth, int nsg, int nom,
                          const arma::ivec& dirTh, const arma::ivec& sigCol,
                          arma::vec& g_out, arma::mat& etaP_out, bool innerScore_,
-                         arma::vec* lamOut) {
+                         arma::vec* lamOut, double cholSEtol) {
   const int nobs = (int)a.n_rows;
   const int ndir = (int)a.n_cols;
   const int np = nth + nsg + nom;
@@ -305,7 +325,7 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   const CensLimMove &lm = B.lm;
   const mat &N = B.N, &Nsg = B.Nsg;
   const std::vector<mat> &dHtD = B.dHtD, &dHtSg = B.dHtSg;
-  mat HiM = inv(B.H), Hti = inv(B.Ht);
+  mat HiM = inv(B.H), Hti = foceiLogDetWeightOrThrow(B.Ht, cholSEtol);
   auto Mcol = [&](int pp) {
     vec r(neta, fill::zeros);
     if (pp < nth) r = N.col(dirTh[pp] - 1);
@@ -367,7 +387,8 @@ static void adjZeroR(arma::mat& seed, const arma::uvec& rows, int q, bool all) {
 }
 bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arma::ivec& censv,
                 const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
-                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live) {
+                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live,
+                double cholSEtol) {
   const int n = (int)a.n_rows, q = (int)a.n_cols;
   const mat aR = foce ? mat(n, q, fill::zeros) : aR0;
   foceiRhoPartials(fv, yv, Rv, K.rf, K.rR, K.rff, K.rfR, K.rRR);
@@ -376,7 +397,7 @@ bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
                 dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf);
   mat cross = a.t() * (aR.each_col() % dfr);
   mat Ht = Oi + a.t() * (a.each_col() % dff) + cross + cross.t() + aR.t() * (aR.each_col() % drr);
-  if (!arma::inv(K.Hti, Ht) || !K.Hti.is_finite()) return false;
+  if (!foceiLogDetWeight(Ht, cholSEtol, K.Hti) || !K.Hti.is_finite()) return false;
   mat Ha = a * K.Hti, HaR = aR * K.Hti;
   vec qaa = sum(a % Ha, 1), qaR = sum(a % HaR, 1), qRR = sum(aR % HaR, 1);
   K.seedLd.set_size(n, 2 + 2 * q);
@@ -476,7 +497,8 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
                              const arma::cube& dOiEst, const arma::vec& tr28,
                              int neta, int nth, int nsg, int nom,
                              const arma::ivec& dirTh, const arma::ivec& sigCol, int fp,
-                             arma::vec& g_out, arma::mat& etaP_out, int censOpt, arma::vec* lamOut) {
+                             arma::vec& g_out, arma::mat& etaP_out, int censOpt, arma::vec* lamOut,
+                             double cholSEtol) {
   const int nobs = (int)a.n_rows;
   const int ndir = (int)a.n_cols;
   const int np = nth + nsg + nom;
@@ -504,7 +526,7 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
       double ad = hasDv ? a(o, d) - dvSens(o, d) : a(o, d); s += q1[o] * a(o, l) * ad + q0[o] * A(o, l, d);
       s += lm.fL[o] * a(o, l) * lm.e(o, d); } Nf(l, d) = s; }
   }
-  mat HfInv = inv(Hf), Hti = inv(Ht);
+  mat HfInv = inv(Hf), Hti = foceiLogDetWeightOrThrow(Ht, cholSEtol);
   std::vector<mat> dHtD(ndir);
   for (int s = 0; s < ndir; s++) { mat D(neta, neta, fill::zeros);
     for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) { double v = 0.0;
@@ -922,14 +944,14 @@ void foceiGradSubjectFullFR_(const arma::mat& a, const arma::cube& A, const arma
                              const arma::vec& ehat, const arma::mat& Oi,
                              const arma::cube& dOiEst, const arma::vec& tr28,
                              int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
-                             arma::vec& g_out, arma::mat& etaP_out, bool innerScore_) {
+                             arma::vec& g_out, arma::mat& etaP_out, bool innerScore_, double cholSEtol) {
   const int nobs = (int)a.n_rows;
   const int np = ndirP + nom;
   arma::mat noDv(nobs, 0);
   FoceiDensityChain C = foceiDensityChain(a, A, Ath, aR, AR, AthR, noDv, noDv, censv, limv,
                                           fv, yv, Rv, neta, ndir);
   mat H = Oi + C.G.submat(0, 0, neta - 1, neta - 1);
-  mat HiM = inv(H);
+  mat HiM = inv(H), HiW = foceiLogDetWeightOrThrow(H, cholSEtol);
   // dH/d(dir t) is the eta-eta block of Tn; the same H drives etaP and the determinant
   auto dHD = [&](int t) { mat D(neta, neta); for (int l = 0; l < neta; l++)
       for (int s = 0; s < neta; s++) D(l, s) = C.Tn(l, s, t); return D; };
@@ -956,7 +978,7 @@ void foceiGradSubjectFullFR_(const arma::mat& a, const arma::cube& A, const arma
       dPhi = 0.5 * as_scalar(ehat.t() * dOiEst.slice(k) * ehat) - tr28[k];
     }
     for (int l = 0; l < neta; l++) dHStar += etaP(l, pp) * dHD(l);
-    g[pp] = 2.0 * (dPhi + dot(innerScore, etaP.col(pp))) + trace(HiM * dHStar);
+    g[pp] = 2.0 * (dPhi + dot(innerScore, etaP.col(pp))) + trace(HiW * dHStar);
   }
   g_out = g; etaP_out = etaP;
 }

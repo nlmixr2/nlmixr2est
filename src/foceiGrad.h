@@ -10,12 +10,16 @@ struct FoceiHessianNode {
   arma::mat T;   // sweep route: the node's second-order contractions the arrays lack (ndir x ndir), else empty
 };
 
-// The generalized Cholesky factor of M.  Unless it had to correct M (`corrected`) it is chol(M), so
-// the analytic gradients, which differentiate chol(M), hold.
+// The generalized Cholesky factor of M.  Unless it had to correct M (`corrected`) it is chol(M).
 arma::mat foceiCholSE(const arma::mat &M, double cholSEtol, int &corrected);
 // cholSEOpt places the nodes by the generalized Cholesky factor.  Unless it had to correct M that is
 // chol(M) itself, so chol(M)'s derivative serves: whether it is, for U = chol(M).
 bool foceiCholSESame(const arma::mat &M, const arma::mat &U, double cholSEtol);
+
+// The symmetric weight W of the objective's log-determinant, d log|M| = tr(W dHt): M = Ht and W = Ht^-1, unless
+// cholSEtol >= 0 and the generalized Cholesky added diag(E) to Ht; E moves with Ht, so W carries it.
+// False when there is no such weight.
+bool foceiLogDetWeight(const arma::mat &Ht, double cholSEtol, arma::mat &W);
 
 struct FoceiHessianQuadrature {
   double cholSEtol = -1.0;   // >= 0: the objective factors Ht with cholSE at this tolerance
@@ -99,7 +103,7 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          int neta, int nth, int nsg, int nom,
                          const arma::ivec& dirTh, const arma::ivec& sigCol,
                          arma::vec& g_out, arma::mat& etaP_out, bool innerScore = true,
-                         arma::vec* lamOut = nullptr);
+                         arma::vec* lamOut = nullptr, double cholSEtol = -1.0);
 
 // adjointGrad = TRUE (see foceiGrad.cpp): one subject's FOCEI / FOCE seeds and gradient entries
 struct FoceiAdj {
@@ -111,7 +115,8 @@ struct FoceiAdj {
 };
 bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::ivec& censv,
                 const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
-                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live = false);
+                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live = false,
+                double cholSEtol = -1.0);
 bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::mat& H,
                 const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live = false);
 void foceiAdjGrad(const FoceiAdj& K, const arma::vec& ehat, const arma::mat& Oi,
@@ -131,7 +136,7 @@ void foceiGradSubjectFullFR_(const arma::mat& a, const arma::cube& A, const arma
                              const arma::vec& ehat, const arma::mat& Oi,
                              const arma::cube& dOiEst, const arma::vec& tr28,
                              int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
-                             arma::vec& g_out, arma::mat& etaP_out, bool innerScore = true);
+                             arma::vec& g_out, arma::mat& etaP_out, bool innerScore = true, double cholSEtol = -1.0);
 
 // Per-subject FOCE (frozen-R0) kernel.  aRe drives the eta block (0 for nonmem, live
 // E$aR for foce+), aRc the parameter columns; no AR cube.  fp = foce+ (1) / nonmem (0).
@@ -145,7 +150,7 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
                              int neta, int nth, int nsg, int nom,
                              const arma::ivec& dirTh, const arma::ivec& sigCol, int fp,
                              arma::vec& g_out, arma::mat& etaP_out, int censOpt = 0,
-                             arma::vec* lamOut = nullptr);
+                             arma::vec* lamOut = nullptr, double cholSEtol = -1.0);
 
 // A quadrature grid that does not follow the mode: nodes at center + sqrt(2) * scale * x.
 // omegaScale: scale = chol(Omega^-1)^-1 (agqCenter = "prior"), so it moves with Omega.
