@@ -165,4 +165,14 @@ nmTest({
     )
     .expectFd(.fit)
   })
+
+  test_that("options of the finite-difference inner Hessian keep that route", {
+    skip_on_cran()
+    .d <- .linData()
+    for (.args in list(list(hessianMethod = "bfgs", innerOpt = "trust"), list(hessEtaStepMin = 0.5))) {
+      .fit <- .nlmixr(.linMod, .d, "laplace", do.call(.ctl, .args))
+      .expectFd(.fit)
+      expect_match(.fit$env$declines$innerHessian, paste(names(.args)[1], "was set"), fixed = TRUE)
+    }
+  })
 })

@@ -162,7 +162,8 @@
   eta.  On one thread an objective evaluation is 1.5 to 3 times as fast, and the finite-difference error is gone from
   the objective.  The set-up compiles one more model (2 to 6 seconds in the models tried).   Where the second-order model is not
   available (censored data, `nAGQ > 1`, mixtures, `tte()`, `lag()` of a calculated variable, `ar()`, `delay()`,
-  `matExp()`) the fit says so and keeps the finite differences.
+  `matExp()`) the fit says so and keeps the finite differences.  So does a fit that sets `hessianMethod` to a
+  quasi-Newton update, or `hessEtaStepMin` to another value than the default: only that route reads them.
 - The exact inner Hessian of an `ll()` endpoint now includes a subject likelihood penalty on the etas
   (`nlmixr2LikPenaltySpec()`), which `fast = TRUE` left out.
 
