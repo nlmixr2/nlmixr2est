@@ -252,5 +252,10 @@ nmTest({
       # minpack.lm's J'J is from its last accepted step, which the path moves
       expect_equal(.f$cov, .r$cov, tolerance = 1e-3, info = .alg)
     }
+    # a variance that is only floored (prediction about 1e-22) is still counted
+    .late <- rbind(.d, data.frame(ID = 8, TIME = 900, DV = 0, AMT = 0, EVID = 0))
+    .f <- suppressMessages(nlmixr2(.mod, .late, est = "nls", control = nlsControl(print = 0, calcTables = FALSE)))
+    expect_identical(sum(.f$env$nls$zeroVar), sum(.pre))
+    expect_equal(attr(logLik(.f), "nobs"), sum(.late$EVID == 0) - sum(.pre))
   })
 })

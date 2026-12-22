@@ -208,7 +208,7 @@
 
 ## Bug fixes
 
-- `est = "nls"` counted observations whose zero residual variance was replaced (for example a
+- `est = "nls"` counted observations whose zero residual variance was replaced by 1 (for example a
   zero prediction with a `prop()` error) in its residual SD, covariance, logLik, AIC, BIC and
   `nobs`.  They are now left out, as if the rows were not in the data (#1793).
 

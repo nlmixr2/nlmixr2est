@@ -596,7 +596,10 @@ attr(rxUiGet.nlmParams, "rstudio") <- "params()"
   list(f_line = .f_line, r_line = .r_line, nu_line = .nu_line)
 }
 
-#' The nls output flagging an observation whose variance the zero rule replaced
+#' The nls output flagging an observation whose zero variance was replaced by 1
+#'
+#' A tiny nonzero variance is only floored: its row keeps a residual and a
+#' gradient, so it is not flagged.
 #'
 #' @param .s symengine environment
 #' @return list with `zero_line`, or an empty list without a zero guard
@@ -604,13 +607,14 @@ attr(rxUiGet.nlmParams, "rstudio") <- "params()"
 .nlsZeroVarLine <- function(.s) {
   # a constant rx_r_ (add()) replaces no variance; an earlier guard is then stale
   if (
-    !exists("rx_r_zg_lt_", envir = .s, inherits = FALSE) ||
+    !exists("rx_r_zg_c_", envir = .s, inherits = FALSE) ||
       length(symengine::free_symbols(get("rx_r_", envir = .s))) == 0L
   ) {
     return(list())
   }
-  .lt <- get("rx_r_zg_lt_", envir = .s)
-  list(zero_line = paste0("rx_zeroVar_=", rxode2::rxFromSE(.lt)))
+  # the replacement value: 1 for a variance <= 0, else the floor
+  .c <- get("rx_r_zg_c_", envir = .s)
+  list(zero_line = paste0("rx_zeroVar_=", rxode2::rxFromSE(.c)))
 }
 
 #' Flag the THETAs that dosing parameters (alag/F/rate/dur) depend on

@@ -714,7 +714,7 @@ arma::vec nlmSolveF(arma::vec &theta) {
   return ret;
 }
 
-// Observations (in residual order) whose variance the zero rule replaced, from
+// Observations (in residual order) whose zero variance was replaced by 1, from
 // the pred model's rx_zeroVar_; NULL when the model has no zero guard.
 //[[Rcpp::export]]
 RObject nlsZeroVar_(arma::vec &theta) {
@@ -726,7 +726,7 @@ RObject nlsZeroVar_(arma::vec &theta) {
   arma::vec flag = nlmSolveF(theta);
   nlmOp.predOffset = predOffset;
   LogicalVector ret(flag.n_elem);
-  // the flag is 0/1; a failed solve's large score is not a flag
+  // 1 (replaced) or the variance floor; a failed solve's large score is neither
   for (unsigned int i = 0; i < flag.n_elem; ++i) ret[i] = (flag[i] == 1.0);
   return ret;
 }

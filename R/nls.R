@@ -781,7 +781,7 @@ attr(rxUiGet.nlsFormula, "rstudio") <- quote(~ nlmixr2est::.nlmixrNlsFunValGrad(
   sqrt(sum(resid^2) / .df)
 }
 
-#' The residuals of the observations the zero-variance rule did not replace
+#' The residuals of the observations whose variance was not zero
 #'
 #' @param resid the residuals, `NULL` when not a least-squares fit
 #' @param zeroVar logical flag per residual (`NULL` without a zero guard)
