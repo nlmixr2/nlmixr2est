@@ -29,11 +29,15 @@
   `saemControl(priorMethod=)` picks the omega convention, as
   `foceiControl(priorMethod=)` does.  Priors on omega (`invWishart()`, or a
   normal prior on an omega element) reach the omega M-step, including an
-  occasion variance under `iovMethod = "twoLevel"` or `"theta"`;
-  `iovMethod = "collapsed"` refuses priors.  The prior's curvature is
-  added to saem's covariance (`"linFim"`, `"fim"`, `"sa"`, ...), so the
-  standard errors are those of the MAP estimate; a sandwich covariance is
-  left as is.
+  occasion variance under every `iovMethod`; under `"collapsed"`, a prior on
+  a theta split per occasion reads the copies' shared mean (#1996).  The
+  prior's curvature is added to saem's covariance (`"linFim"`, `"fim"`,
+  `"sa"`, ...), so the standard errors are those of the MAP estimate; a
+  sandwich covariance is left as is.
+- The analytic outer gradient (`fast = TRUE`) and `adjointGrad = TRUE` (FOCEI and
+  FOCE) now cover more than one estimated `boxCox()`/`yeoJohnson()` lambda, and an
+  estimated lambda next to another lambda-transformed endpoint; these used to fall
+  back to the forward or finite-difference gradient (#2054).
 
 - Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
   estimates, naming the subjects whose `-H_i` is indefinite or has
@@ -54,13 +58,26 @@
 - AGQ fits (`nAGQ > 1`) with an `ll()` endpoint now get the analytic outer gradient
   with `fast = TRUE`.  They used to fall back to finite differences, which were
   slower and less accurate (#1890).
-- AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
+- AGQ fits with a finite `llikLow`/`llikHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).
 - Fitting now warns when a `logitNorm()`/`probitNorm()` endpoint (alone or with
   `yeoJohnson()`/`boxCox()`) has uncensored observed DV on or outside its
   bounds, where the transform is `NaN`, e.g.
   `2 DV outside (0, 1) on logit endpoint 'p'` (#1674).
+
+- The exact outer Hessian of `outerOpt = "trust"` (main's and the one-sweep one,
+  `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
+  `llikLow`/`llikHi`, and with the option the covariance takes its R from the sweep
+  too.  These fits used to have no exact Hessian (#1835).
+- A `logitNorm()`/`probitNorm()` + `boxCox()` endpoint (lambda not fixed at 1)
+  also warns on uncensored DV at or below the midpoint of its bounds, where the
+  logit/probit value Box-Cox is applied to is not positive (#2038).
+
+- The log-likelihood clamp of the quadrature methods is now `llikLow`/`llikHi`,
+  names that do not depend on the method, instead of `agqLow`/`agqHi`.  The old
+  names still work and warn.  A finite bound is now an error for a method that
+  does not apply it (FOCE, FOCEI, imp, ...); it used to be ignored (#1835).
 
 ## Performance
 
@@ -73,6 +90,8 @@
   leaves the Newton decrement at the end of a run in doubt, a finite-difference
   Hessian (for `"hybrid"`, the exact one) decides, so a fit is not reported as
   stopped short of a stationary point because of the approximation.
+- `foceiControl(muRefExt = TRUE)` now also folds thetas onto an eta's analytic sensitivities in models with
+  inter-occasion variability, when the scale is proven free of the occasion etas (#2149).
 - FOCEi-family set-up is shorter: the model function is evaluated without the byte-code compiler's JIT, the pruned
   symengine environment is derived once per model and shared by every inner, outer, sweep and Hessian build, the
   outer-direction table is memoised per fit, and the sweep model and the `adjointGrad` plain models are compiled
@@ -90,6 +109,13 @@
 - The forward analytic gradient of `ll()` / Laplace fits (`fast = TRUE`) of a model with a random effect in an initial
   value now carries the third-order eta block as well, so the derivative of the inner Hessian is exact instead of
   differenced.
+
+- `adjointGrad = TRUE`: a subject that failed rxode2's reversal check and was verified at a tighter tolerance starts
+  the next gradient at that tolerance, instead of failing and climbing the ladder again at every gradient (#1830).
+  The outer solve applies it on top of a loosened tolerance it keeps, in adjoint solves only.
+  `fit$env$nAdjCheck[["sticky"]]` counts those subject solves.  When over a quarter of the subject solves of a fit
+  ran at a tighter tolerance, where the adjoint route can be slower than the forward one, a warning says so in
+  `$runInfo`.
 
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints (`add()`, `prop()`, `pow()` and their
   combinations) run on FOCEi's inner problem and take the objective's Hessian from one solve of the second-order model,
@@ -149,6 +175,33 @@
 
 ## Bug fixes
 
+- `foceiControl(adjointGrad = TRUE)` no longer serves a wrong gradient for an eta in
+  `rate()` or `dur()` that the doses do not use: a fixed rate or duration in the
+  data, or `RATE = -1` with the eta in `dur()` (`RATE = -2` with it in `rate()`);
+  such a fit runs on the forward gradient (#1880).
+- The observation count the VAE/VI data preps and `augPred()` take from data
+  not yet through `etTrans()` again matches it for an `EVID` 0 record with a
+  `NaN` `DV` and a dose amount (a dose) or a missing `DV` and a `NaN` amount (an
+  observation) (#2102).
+- `fast = TRUE` FOCE (`interaction = FALSE`, `foce = "nonmem"`) with a variance that does not
+  depend on the prediction (e.g. additive error on a fixed `boxCox()` scale) now applies the
+  objective-Lagrangian mode correction (forward and `adjointGrad = TRUE` routes), so its objective
+  matches its analytic gradient (#2060).
+- `saemControl(phi1Hessian = TRUE)` now uses the analytic eta-Hessian model in
+  a `dnorm()`/`dt()`/`dcauchy()` fit and with a bounded theta (such as a
+  residual `add.sd`), where it fell back to a finite-difference Hessian.  It is
+  built from the same log-density as the phi1 step's other models (#2034).
+- The finite-difference covariance (`covMethod = "r,s"`, `"r"`, `"s"`) now
+  searches each parameter's step down from 1.6% of its value, and stops once
+  objective noise starts to dominate, instead of searching up from 0.05%.
+  Searching up, it could stop at a step too small for the ETAs to respond,
+  which overstated the R matrix: on a theo FOCE fit the `"r"` standard error
+  of `om.eta.cl` was 14% below `"analytic"`; it is now within 1% (#1687).
+- A likelihood penalty or prior on a theta the mu rewrite moves to the log scale (`v <- tv * exp(eta.v)`)
+  is now evaluated on the natural scale; before, saem sent `tv` to about 4e8 (#2004).
+- `setOfv(fit, "fo")` and `setOfv(fit, "foce")` no longer replace a fit's own
+  `phiC`/`phiH` (`fit$etaC`, `fit$etaH`) with those of the objective pass
+  (for `"fo"`, evaluated at eta = 0).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
@@ -163,6 +216,15 @@
   parameters were inflated, e.g. a proportional error of 1.0 instead of 0.1): the exact-Newton model of
   `nonMuThetaOpt = "newton"` put its sensitivity states ahead of the `linCmt()` compartments, so the dose went
   to a sensitivity state.  That model now solves the linear part as ODEs, numbered as in the saem model.
+- A fast (`fast = TRUE`) gradient-only `outerOpt = "nlminb"` fit that stops on
+  relative convergence is re-entered at a 1000 times tighter `rel.tol`; when that
+  lowers the objective by more than `rel.tol`, the fit keeps the lower result and
+  `$runInfo` says so.  It used to stop 6.7 OFV short of the minimum without a
+  warning on the #1114 model (#2099).
+- FOCEI/FOCE with a log-scale DV transform (`lnorm()`, `boxCox()`): an observation whose
+  prediction is 0 (e.g. a sample at the dose time) gave a 0/0 eta sensitivity, which left
+  every eta at 0.  The floored prediction is now constant in eta, so the inner problem finds
+  the same etas as without that row (#2055).
 - The analytic outer gradient and the analytic covariance step take Omega^-1 and its derivatives from one
   closed-form map (`src/omegaMap.cpp`) and no longer from rxode2's `rxSymInvCholCreate()` handle.  A zero inside
   an Omega block and an IOV block (`BLOCK SAME`) now get the analytic gradient instead of finite differences or
@@ -174,7 +236,8 @@
 - `fast = TRUE` with an estimated `boxCox()`/`yeoJohnson()` lambda and M2/M4 data
   (a finite `LIMIT`) gave a wrong lambda gradient: the transformed `LIMIT` was taken
   to move with lambda as the transformed `DV` does.  FOCEI and FOCE now carry the
-  limit's own move; AGQ keeps the finite-difference gradient for such data (#2043).
+  limit's own move; AGQ keeps the finite-difference gradient for such data, and
+  `covMethod = "analytic"` the finite-difference covariance (#2043).
 - `est = "saem"` with a finite bound on a mu-referenced typical value (such as
   `tcl`) at the default `boundedTransform = TRUE` gave wrong estimates from the
   first iteration: the transform hid the theta from the mu-referenced
@@ -184,6 +247,29 @@
 - `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
   message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
+- The analytic covariance (`covMethod = "analytic"`) of an estimated
+  `boxCox()`/`yeoJohnson()` lambda next to another endpoint with a fixed lambda
+  transform charged that endpoint's DV move to the estimated lambda, so its
+  standard errors were wrong.  Each lambda now takes only its own endpoint's
+  rows, and more than one estimated lambda no longer falls back to the
+  finite-difference covariance (#2054).
+- The analytic outer gradient (`fast = TRUE`) put the transform Jacobian of an
+  estimated `boxCox()`/`yeoJohnson()` lambda on the wrong parameter when the
+  structural thetas and the sensitivity directions did not pair up one to one
+  (a random effect with no mu-referenced theta, or a covariate coefficient
+  that shares its random effect's direction); it now goes on the lambda (#1667).
+- The analytic outer gradient (`fast = TRUE`) of an estimated `boxCox()`/`yeoJohnson()`
+  lambda next to another endpoint with a (fixed) lambda transform charged that
+  endpoint's DV move and transform Jacobian to the estimated lambda (#1667).
+  Each lambda now takes only its own endpoint's rows (#2054).
+- The AGQ analytic outer gradient (`fast = TRUE`, `nAGQ > 1`) of an estimated
+  `boxCox()`/`yeoJohnson()` lambda left out that the lambda also moves the
+  transformed DV, so the lambda gradient was wrong; for uncensored and M3
+  data it now matches the finite difference (#1667).
+- With `censOption = "laplace"`, the FOCEi, FOCE and AGQ analytic outer
+  gradient (`fast = TRUE`) of an estimated `boxCox()`/`yeoJohnson()` lambda
+  missed the lambda's move of the DV in the censored rows' determinant terms;
+  it now matches the finite difference (#1667).
 - FOCEi now includes the gradient of an eta inside a `linCmt()` initial
   amount (`central(0) <- c0 * v`), which was missing, so such fits match the
   equivalent ODE model.  `fast = TRUE` falls back to the finite-difference
@@ -199,6 +285,10 @@
   default).  The sampled thetas absorbed part of the residual error, so a fit
   like `linCmt() ~ add(add.sd)` with a theta-only `ka` ended with `add.sd`
   about 13% below FOCEi's.  Default SAEM fits with non-mu thetas change (#2039).
+- `saemControl(autoStop = TRUE)` no longer waits for half of `nBurn + nEm`
+  before it can stop a fit whose non-mu thetas are refined from the first
+  iteration (`nonMuThetaStart = "all"`, the default); the window now opens
+  after the burn-in (#2039).
 
 - The analytic outer gradient (`fast = TRUE`) now also skips a subject whose solve failed, in the Gaussian and
   the `ll()` core, instead of declining to a finite-difference gradient.  `fit$env$nPenalSubjGrad` counts the
@@ -211,6 +301,26 @@
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
+- A `npag`/`npb` Newton step-halving trial on the regressor thetas whose ODE solves fail no longer
+  loosens the solve tolerances for the rest of the fit either (#2114).
+- SAEM fits of a general-likelihood `mix()` model (e.g. `+ dt()`) now sample
+  during burn-in.  The mixture chains scored the current state as a zero loss,
+  so every proposal was rejected and the omegas and mixture probabilities did
+  not move until the numerical refinement began (#1924).
+- A residual-error theta of a general-likelihood `mix()` SAEM fit (e.g.
+  `add.sd` with `+ dt()`) is now estimated instead of staying at its `ini()`
+  value.  The mixture probe for uninformative etas scored the mean prediction
+  rather than the log-likelihood, so it never sampled that theta's temporary
+  eta (#1924).
+- With an rxode2 that has `rxPeerSolvable()` (rxode2#2300), the shared solve pool
+  asks it whether each peer model can be solved with the installed model's
+  `linCmt()` layout.  A peer it refuses is declined, and the analytic gradient
+  and post-fit tables take their unpooled route, instead of being solved wrong
+  without an error (#1936).  At fit setup a refused `pred` model turns off the
+  FOCEi finite-difference fallback (an eta that needs finite differences then
+  stops the fit), a refused `hess2` or theta-sensitivity model leaves their
+  finite-difference routes, and nlm or SAEM stop when the `pred` model they solve
+  is refused.
 - With `outerOpt = "trust"`, an error raised by the objective, the gradient or the Hessian no longer ends the
   fit silently at its current point (possibly the starting values) with an "iteration limit reached" message.
   `RcppTrust::trust()` caught the error; it is now kept and raised when trust returns, as `nlminb`, `bobyqa`
@@ -263,6 +373,13 @@
 - `saemControl(iovMethod = "twoLevel")` is kept for a parameter that the
   mu5/mu6/mu7 rewrites mu-reference (#1724); it fell back to
   `iovMethod = "theta"` because the IOV step read the model before the rewrite.
+
+- `saemControl(iovMethod = "collapsed")` with only one observed occasion level
+  now fits with `iovMethod = "twoLevel"` and a warning; it failed with
+  "lotri syntax errors" (#2005).
+- `saemControl(iovMethod = "collapsed")` now keeps a bounded theta of an
+  occasion parameter inside its `ini()` bounds.  The per-occasion copies were
+  unbounded, so the estimate could leave the declared range (#2006).
 
 - `est = "saem"` general-likelihood `mix()` fits now refine their non-mu
   thetas from each mixture component's current chain state, weighted by the
@@ -324,6 +441,11 @@
   thetas such as `tka` and `tv` behind `linCmt()` stay on the non-mu theta
   refinement; their temporary etas had absorbed residual variability, so the
   fit matches FOCEi again (#1812).
+- `foceiControl(adjointGrad = TRUE)` with an eta in a bioavailability and a
+  constant lag (or a constant modeled duration of an infusion) gave a silently
+  wrong gradient: the eta tangent's dose copy ran without that lag or duration.
+  The copy now carries it; a lagged fixed-rate infusion keeps the forward
+  gradient (#1829).
 
 - A SAEM `mix()` fit with `mixProbMethod = "regress"` (the default) whose
   classification leaves a component empty now warns that it used soft EM
@@ -342,6 +464,12 @@
   and so understated the standard errors of prior-informed parameters.  An
   explicit `covMethod = "r,s"` or `"s"` is kept and adds a note to
   `$runInfo`; `covMethod = "analytic"` now falls back to `"r"` (#1989).
+
+- Fast FOCE and FOCE+ (`est = "focef"`, `foceControl(fast = TRUE)`) now default
+  to `outerOpt = "trust"`, as fast FOCEi already did.  Gradient-only `nlminb`
+  stopped on relative convergence well short of the minimum on ill-conditioned
+  fits (6.7 OFV above it on the #1114 model).  AGQ and `adjointGrad` fits keep
+  `nlminb` (#2099).
 
 - `foceiControl(etaPolish =)` (also `agqControl()` and `laplaceControl()`) now
   defaults to `getOption("nlmixr2est.etaPolish", "newton")`, so a FOCEi, FOCE,
@@ -459,14 +587,14 @@
   for bolus and data-duration infusion records without steady state; no eta in
   the rate or duration of an infusion), steady-state doses (`SS = 1`), several
   endpoints, an eta in an initial condition, a fixed `mtime()` (constants or
-  subject-constant covariates), FOCE+ and a transformed DV with a fixed
-  transform (`lnorm()`, or `boxCox()`/`yeoJohnson()` with a fixed lambda,
-  #1667) are covered.  A fit the
+  subject-constant covariates), FOCE+ and a transformed DV (`lnorm()`, or
+  `boxCox()`/`yeoJohnson()` with a fixed or an estimated lambda, #1667) are
+  covered.  A fit the
   route does not cover (another solver, `SS = 2`, a lag time with steady-state
   or additional (`ADDL`) doses, a modeled rate or duration with steady-state
   doses, replace/multiply records, `linCmt()`, `delay()`, an `mtime()` or time
   switch that moves with a parameter (#1877), AGQ, `ll()`
-  endpoints, ...) says why once and runs on the forward gradient; an rxode2 that
+  endpoints, an estimated lambda with `LIMIT` (M2/M4) data, ...) says why once and runs on the forward gradient; an rxode2 that
   reports the dose cases fixed (`rxode2:::.rxAdjointDoseFixes()`) covers `SS = 2`, a
   lag time with steady-state or `ADDL` doses and a modeled rate or duration with
   steady-state doses (without an eta) too.  A subject
@@ -496,7 +624,7 @@
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, another solver, a `linCmt()` model, compartment-off or EVID 7 records, a dosing modifier that
+  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction, another solver, a `linCmt()` model, compartment-off or EVID 7 records, a dosing modifier that
   reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
   time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
   With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with
@@ -703,9 +831,9 @@
   own MCMC chains over the last half of the `nEm` iterations (the draws
   `addCondDist()` reuses; not IOV fits).  The rows are `NA` for fits with
   neither, mixture models and occasion (IOV) etas; the existing rows are
-  unchanged (#1734).
-  of the EBEs.  They are `NA` for fits without `phiC`, mixture models and
-  occasion (IOV) etas; the existing rows are unchanged (#1734).
+  unchanged (#1734).  After `addCwres()` or `setOfv(fit, "focei")`, a SAEM fit
+  also has `ebv focei var/sd shrinkage (%)` rows (`foce` for
+  `setOfv(fit, "foce")`) from that pass's `phiC`.
 - `agqControl(agqCheck = TRUE)` re-evaluates an `est = "agq"` objective at
   the final estimates with `nAGQ` and `nAGQ + 2` nodes, without
   re-optimizing, and notes in `$runInfo` a change above `agqCheckTol`.  The
@@ -2279,6 +2407,9 @@
 - After a saem fit with `iovMethod = "collapsed"`, `$parFixed` and
   `$parFixedDf` now report the user's theta (e.g. `tcl`), with the SE of the
   copies' shared mean and the BSV of the restored eta, instead of the internal
+  per-occasion copies `rx.tcl.<k>` (#2007).  `$shrink` likewise reports the
+  restored etas (`id`) and occasion deviations (`occ`) rather than the copies
+  `rx.eta.cl.<k>`, so the theta's `Shrink(SD)%` cell is filled.
   per-occasion copies `rx.tcl.<k>` (#2007).
 - Under saem's `iovMethod = "collapsed"`, a theta likelihood penalty (e.g.
   `thetaL2`) on a theta the rewrite splits per occasion (`tcl` ->

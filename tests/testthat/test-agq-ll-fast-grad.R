@@ -68,7 +68,7 @@ nmTest({
     }
   })
 
-  test_that("ll() AGQ with an active agqLow/agqHi clamp matches central differences", {
+  test_that("ll() AGQ with an active llikLow/llikHi clamp matches central differences", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .fitAt <- function(...) {
@@ -87,7 +87,7 @@ nmTest({
     }
     .objf0 <- .fitAt()$objf
     # the node log-weights lie around -10 to -15 here: each bound clamps some of them
-    for (.args in list(list(agqLow = -15), list(agqHi = -12), list(agqLow = -14, agqHi = -11))) {
+    for (.args in list(list(llikLow = -15), list(llikHi = -12), list(llikLow = -14, llikHi = -11))) {
       .f <- do.call(.fitAt, .args)
       expect_gt(abs(.f$objf - .objf0), 0.1)
       .g <- nlmixr2ObjGrad(.f)
@@ -257,8 +257,8 @@ nmTest({
     expect_false(.fast(.agqLlOneCmt, nlmixr2data::theo_sd, cholSEOpt = TRUE))
     expect_true(.fast(.agqLlOneCmt, nlmixr2data::theo_sd))
     # a finite clamp keeps the analytic gradient for a literal ll() endpoint only
-    expect_true(.fast(.agqLlOneCmt, nlmixr2data::theo_sd, agqLow = -15))
-    expect_false(.fast(.agqDt, nlmixr2data::theo_sd, agqLow = -15))
+    expect_true(.fast(.agqLlOneCmt, nlmixr2data::theo_sd, llikLow = -15))
+    expect_false(.fast(.agqDt, nlmixr2data::theo_sd, llikLow = -15))
     # dnorm() keeps the analytic Laplace gradient with censored data (#1902), but its AGQ
     # nodes have no censored form
     .dn <- function() {

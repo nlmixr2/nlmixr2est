@@ -581,13 +581,13 @@ is.latex <- function() {
       })
     }
   }
-  run <- function(hessian) {
+  run <- function(hessian, start = par, ctl = .ctl) {
     stats::nlminb(
-      start = par,
+      start = start,
       objective = fn,
       gradient = gr,
       hessian = hessian,
-      control = .ctl,
+      control = ctl,
       lower = lower,
       upper = upper
     )
@@ -599,12 +599,62 @@ is.latex <- function() {
     warning("Outer Hessian unavailable; restarting gradient-only nlminb", call. = FALSE)
     run(NULL)
   })
+  if (isTRUE(control$fast) && (is.null(hessian) || .state$failed)) {
+    .ret <- .nlminbStallCheck(.ret, .ctl, function(start, ctl) run(NULL, start, ctl))
+  }
   .ret$hessianEvaluations <- .state$calls
   .ret$hessianFallback <- .state$failed
   .ret$x <- .ret$par
   ## .ret$message   already there.
   ## .ret$convergence already there.
   .ret
+}
+
+#' Re-enter a gradient-only `nlminb` that stopped on relative convergence
+#'
+#' That test trusts the BFGS model's predicted decrease, which an ill-conditioned
+#' fit makes tiny well short of the minimum (#2099).  A re-entry at a 1000 times
+#' tighter `rel.tol` that lowers the objective by more than `rel.tol` (relative)
+#' replaces the result and is reported; otherwise the first result stands.  The
+#' re-entry shares the `iter.max` and `eval.max` budgets.
+#' @param ret `stats::nlminb()` result
+#' @param ctl the `stats::nlminb()` control it ran with
+#' @param rerun `function(start, ctl)` re-running the same gradient-only `nlminb`
+#' @return `ret`, or the re-entry's result with the iterations and evaluations of both
+#' @noRd
+.nlminbStallCheck <- function(ret, ctl, rerun) {
+  if (!grepl("relative convergence", ret$message, fixed = TRUE)) {
+    return(ret)
+  }
+  # the re-entry shares the iteration and objective-evaluation budgets (stats::nlminb defaults)
+  .iterMax <- if (is.null(ctl$iter.max)) 150L else ctl$iter.max
+  .evalMax <- if (is.null(ctl$eval.max)) 200L else ctl$eval.max
+  .left <- .iterMax - ret$iterations
+  .evalLeft <- .evalMax - ret$evaluations[[1]]
+  if (.left < 1L || .evalLeft < 1L) {
+    return(ret)
+  }
+  .relTol <- if (is.null(ctl$rel.tol)) 1e-10 else ctl$rel.tol
+  ctl$rel.tol <- .relTol * 1e-3
+  ctl$iter.max <- .left
+  ctl$eval.max <- .evalLeft
+  .r2 <- rerun(ret$par, ctl)
+  .drop <- ret$objective - .r2$objective
+  if (!is.finite(.drop) || .drop <= .relTol * max(abs(ret$objective), 1)) {
+    return(ret)
+  }
+  warning(
+    sprintf("nlminb stalled: a tighter rel.tol lowered the objective by %s", format(signif(.drop, 3))),
+    call. = FALSE
+  )
+  if (.r2$convergence != 0L) {
+    # a stop the tighter tolerance alone caused (e.g. ODE noise) does not undo the convergence asked for
+    .r2$convergence <- ret$convergence
+    .r2$message <- ret$message
+  }
+  .r2$iterations <- ret$iterations + .r2$iterations
+  .r2$evaluations <- ret$evaluations + .r2$evaluations
+  .r2
 }
 
 #' Damped-BFGS update of the outer trust region's curvature
@@ -4871,7 +4921,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # rxode2 model at top level (`outer`) so rxUiGet.foceiModel's rxLoad reloads
   # it; the direction metadata travels separately in `outerMeta`.
   .undoOuter <- if (!is.null(plainOuter)) plainOuter()
-  .skipOuter <- "outer" %in% skip
+  # SAEM's phi1 step reads no outer gradient
+  .skipOuter <- "outer" %in% skip || identical(.analyticGradCaller(ui), "saem")
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
@@ -7487,9 +7538,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # The ui carries no control yet, so the AGQ grid is read from .control here.
     .agq <- isTRUE(.control$nAGQ > 1L)
     .agqOffGrid <- .agq && (!identical(.control$agqCenter, "mode") || isTRUE(as.logical(.control$cholSEOpt)))
-    # a finite agqLow/agqHi stays analytic for a literal ll() endpoint only (.foceiAnalyticGradSetup)
+    # a finite llikLow/llikHi stays analytic for a literal ll() endpoint only (.foceiAnalyticGradSetup)
     .agqClamp <- .agq &&
-      isTRUE(is.finite(.control$agqLow) || is.finite(.control$agqHi)) &&
+      any(is.finite(.llikClamp(.control))) &&
       any(as.character(.ui$predDfFocei$distribution) != "LL")
     if (
       isTRUE(.control$fast) &&
@@ -7984,8 +8035,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # the cached first node is the current mode, which only a "mode" grid holds
     .env$qfirst <- .ag$first && .env$qcenter == 0L
     .env$nAGQ <- .control$nAGQ
-    .env$aqLow <- .control$agqLow
-    .env$aqHi <- .control$agqHi
+    .clamp <- .llikClamp(.control)
+    .env$aqLow <- .clamp[1]
+    .env$aqHi <- .clamp[2]
   } else {
     .env$aqn <- 0L
     .env$agqLabel <- ""

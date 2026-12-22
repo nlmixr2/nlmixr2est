@@ -378,7 +378,7 @@
     if (length(am$sigTh) > 0L) .need <- c(.need, .cm$rsig, unlist(.cm$rsig1), .cm$rsig2)
   }
   if (.hasT) {
-    .need <- c(.need, "rx_tyj_", "rx_tlambda_", "rx_tlow_", "rx_thi_")
+    .need <- c(.need, "rx_tyj_", "rx_tlambda_", "rx_tlow_", "rx_thi_", am$lamD)
   }
   if (!all(.need %in% names(.sol))) {
     return(.foceiAnalyticNote("the augmented solve lacks sensitivity columns"))
@@ -418,6 +418,7 @@
   }
   if (.hasT) {
     .tr <- list(yj = .sol$rx_tyj_, lambda = .sol$rx_tlambda_, low = .sol$rx_tlow_, hi = .sol$rx_thi_)
+    .trLamD <- lapply(am$lamD, function(n) .sol[[n]])
   }
   .idcol <- if ("id" %in% names(.sol)) .sol$id else .sol$ID
   .byIdSol <- split(seq_len(nrow(.sol)), as.character(.idcol))
@@ -473,6 +474,7 @@
     }
     if (.hasT) {
       .E$trans <- lapply(.tr, `[`, .keep)
+      .E$trans$lamD <- lapply(.trLamD, `[`, .keep)
     } # both-sides transform: DV -> tbs(DV) scale
     Es[[i]] <- .foceiFloorRvar(.E)
   }
@@ -538,6 +540,9 @@
   if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fo", FALSE)))) {
     return(NULL)
   }
+  if (.llikClampLaplace(ui)) {
+    return(NULL)
+  } # only the AGQ kernel applies llikLow/llikHi
   nAGQ <- as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L))
   # the node terms are differentiated around the EBE; a fixed grid is not placed there
   if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
@@ -565,11 +570,9 @@
     if (is.null(.oe)) {
       return(NULL)
     }
-    # a finite agqLow/agqHi clamps the objective's node value, whose constants are matched
+    # a finite llikLow/llikHi clamps the objective's node value, whose constants are matched
     # for a literal ll() endpoint only
-    .agqClamp <- is.finite(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf))) ||
-      is.finite(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf)))
-    if (nAGQ > 1L && .agqClamp && any(as.character(ui$predDfFocei$distribution) != "LL")) {
+    if (nAGQ > 1L && .llikClampOn(ui) && any(as.character(ui$predDfFocei$distribution) != "LL")) {
       return(NULL)
     }
     return(list(
@@ -634,11 +637,6 @@
     covScale = .foceiMuRefCovScale(ui)
   )
   if (is.null(.dir)) {
-    return(NULL)
-  }
-  # multiple estimated lambdas (per-endpoint) need an endpoint->lambda DV mapping not yet
-  # wired; keep those on FD.  A single estimated lambda is the ported case.
-  if (length(.dir$lamNames) > 1L) {
     return(NULL)
   }
   .oe <- .foceiEstOmegaDeriv(ui, Om)
@@ -729,6 +727,10 @@
 }
 
 .analyticGradCaller <- function(ui) {
+  # set by rxUiGet.saemPhi1Inner on the foceiControl(fast=TRUE) it builds under
+  if (isTRUE(as.logical(rxode2::rxGetControl(ui, "saemPhi1Hessian", FALSE)))) {
+    return("saem")
+  }
   if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fast", FALSE)))) {
     return("focei")
   }
@@ -759,10 +761,11 @@
 #' `rxBoundedTr.*` scale.  focei must still bail: it REPORTS a natural-scale
 #' gradient to the outer optimizer, which would need a Jacobian correction that is
 #' not applied.  The VAE consumes the gradient internally, on the same
-#' unconstrained scale it takes its M-step on, so no correction arises.
+#' unconstrained scale it takes its M-step on, so no correction arises; SAEM's
+#' phi1 step reads only the eta-Hessian, which no theta transform touches.
 #' @noRd
 .analyticGradAllowsBoundedTr <- function(ui, caller) {
-  if (identical(caller, "vae")) {
+  if (caller %in% c("vae", "saem")) {
     return(TRUE)
   }
   is.null(ui$boundedTransforms) || length(ui$boundedTransforms) == 0L

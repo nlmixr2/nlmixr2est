@@ -37,6 +37,7 @@
       .foceiControl <- .covNoneControl(.foceiControl)
       .foceiControl$compress <- FALSE
       .foceiControl$nAGQ <- 0L # focei/foce/fo objectives, not the fit's quadrature
+      .foceiControl <- .llikClampOff(.foceiControl)
       # fixed values are constants here; substituting them also keeps a fixed
       # covariate term out of the linCmt() sensitivity carry
       .foceiControl$literalFix <- TRUE
@@ -60,7 +61,7 @@
         nlmixr2(.model, nlme::getData(fit), "focei", control = .foceiControl)
       ))
       .env <- fit$env
-      .addFoceiInfoToFit(.env, .newFit)
+      .addFoceiInfoToFit(.env, .newFit, .rn)
       .ob1 <- .newFit$objDf
       .etaObf <- .newFit$etaObf
       nlmixrAddObjectiveFunctionDataFrame(fit, .ob1, .rn, .etaObf)
