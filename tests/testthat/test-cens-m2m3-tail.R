@@ -85,7 +85,8 @@ nmTest({
     )
     # 9 and 22 SD at the start values: the etas stayed at 0 and the gradient was wrong
     for (.c in list(list("laplace", laplaceControl, 0.02), list("focei", foceiControl, 0.008))) {
-      .m <- suppressMessages(rxode2::ini(m, add.sd = !!.c[[3]]))
+      .sd <- .c[[3]]
+      .m <- suppressMessages(rxode2::ini(m, add.sd = .sd))
       f <- suppressMessages(suppressWarnings(nlmixr2(
         .m,
         d,
