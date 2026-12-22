@@ -25088,6 +25088,7 @@ typedef struct {   // rxode2lincmt's linCmtAdjObsArgs (linCmtAdjApi.h)
   void *ctx;
   double *H, *p;
   int why;
+  const double *laneVal;
 } lcAdjObsArgs;
 typedef int (*lcAdjObs_t)(rx_solving_options_ind *ind, lcAdjObsArgs *a);
 static lcAdjObs_t lcAdjObsFn = NULL;
@@ -25229,16 +25230,16 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   std::vector<double> th((size_t)(2 * G.lcNcmt + G.lcOral), 0.0), H((size_t)m * m), p((size_t)m);
   int vp = -1;
   for (int s = 0; s < m; ++s) {
-    const int k = G.lcUsed[(size_t)s];
-    lane.push_back(k <= 2 * G.lcNcmt ? k - 1 : 2 * G.lcNcmt);
-    th[(size_t)lane.back()] = S.lcSlot[(size_t)s];
+    const int k = G.lcUsed[(size_t)s];   // > 7: a dose parameter (the kernel's lane code + 1)
+    lane.push_back(k > 7 || k <= 2 * G.lcNcmt ? k - 1 : 2 * G.lcNcmt);
+    if (k <= 7) th[(size_t)lane.back()] = S.lcSlot[(size_t)s];
     if (k == 2) vp = s;
   }
   if (vp < 0) return 0;
   AdjLin L = {X, S, (*X.Es)[(size_t)cSub], cSub, nobs, q, m, vp, S.lcSlot[(size_t)vp],
               arma::mat(q + 1, q, arma::fill::zeros)};
   lcAdjObsArgs a = {G.lcNcmt, G.lcOral, 1, th.data(), m, lane.data(), nobs, obsRow.data(), adjLinSeed, &L,
-                    H.data(), p.data(), 0};
+                    H.data(), p.data(), 0, S.lcSlot.data()};
   const int swept = lcAdjObsFn(ind, &a);
   if (X.mode.kind == adjPop) { ok = a.why == 5; return 0; }   // the eta = 0 solve: its a and dR/deta are read, no sweep
   if (!swept) return 0;
