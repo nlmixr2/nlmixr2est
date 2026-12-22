@@ -175,6 +175,10 @@ nlmixr2ObjGrad <- function(
   ui
 }
 
+#' The agqCenter="start" grid of the fit a refit evaluates, read where the grid is set up
+#' @noRd
+.agqRefitGrid <- new.env(parent = emptyenv())
+
 #' Re-enter estimation at a pinned ui and read back the objective and gradient
 #'
 #' The gradient is the one `analyticOuterGrad()` stashes in the fit's own C++ path
@@ -216,6 +220,15 @@ nlmixr2ObjGrad <- function(
       .etaMat <- .fitEtaMat(fit)
       if (!is.null(.etaMat)) {
         .control$etaMat <- .etaMat
+      }
+      # agqCenter = "start": the fit's own grid, not one placed at this evaluation (not a
+      # control field: the control is rebuilt on the way in, which drops it)
+      .grid <- .env$aqStartGrid
+      if (!is.null(.grid)) {
+        .grid$id <- .env$idLvl
+        .grid$eta <- ui$eta
+        .agqRefitGrid$grid <- .grid
+        on.exit(.agqRefitGrid$grid <- NULL, add = TRUE)
       }
       # the nested re-fit resets mu-referencing global state (.muRefTrans$cur); restore it
       .savedMuRef <- .muRefTrans$cur

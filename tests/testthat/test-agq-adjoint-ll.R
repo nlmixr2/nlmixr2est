@@ -93,11 +93,88 @@ nmTest({
 
   test_that("the ll() AGQ adjoint covers agqCenter start / prior, a node clamp and cholSEOpt (gradient = difference of the objective)", {
     .skipAdj()
-    for (.o in list(list(agqCenter = "start"), list(agqCenter = "prior"), list(llikLow = -30), list(cholSEOpt = TRUE))) {
+    for (.o in list(list(agqCenter = "start"), list(agqCenter = "prior"), list(llikLow = -6), list(cholSEOpt = TRUE))) {
       .r <- do.call(.grad, c(list(TRUE, k = 3L, fd = TRUE), .o))
       expect_gt(.r$fit$env$nAdjSeeded, 0L)
       expect_lt(max(abs(.r$g - .r$fd)) / max(abs(.r$g)), 1e-4)
     }
+    # the clamp of that case does clip nodes: it changes the objective
+    expect_gt(abs(.grad(TRUE, llikLow = -6)$fit$objf - .grad(TRUE)$fit$objf), 1)
+  })
+
+  .oneMod <- function() {
+    ini({
+      b <- 1
+      eta.b ~ 1
+    })
+    model({
+      d / dt(x) <- b + eta.b - x
+      ll(err) ~ -0.5 * (DV - x)^2
+    })
+  }
+  .oneCtl <- function(...) {
+    agqControl(
+      nAGQ = 2L,
+      adjointGrad = TRUE,
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      sigdig = 10,
+      rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = 1L),
+      ...
+    )
+  }
+
+  test_that("a penalized subject has no gradient on a fixed AGQ grid (ll())", {
+    .skipAdj()
+    # subject 1's density is not finite at its held eta of zero, but it is at both prior nodes (+-1)
+    .m <- function() {
+      ini({
+        b <- 1
+        eta.b ~ 1
+      })
+      model({
+        d / dt(x) <- b + eta.b - x
+        ll(err) ~ -0.5 * (DV - x - sqrt(eta.b^2 + Z))^2
+      })
+    }
+    .d <- data.frame(ID = 1:2, TIME = log(2), DV = 3, AMT = 0, EVID = 0, Z = c(-0.25, 1))
+    .g <- function(data) {
+      .f <- suppressMessages(suppressWarnings(nlmixr2(
+        .m,
+        data,
+        "agq",
+        .oneCtl(
+          agqCenter = "prior",
+          maxOuterIterations = 0L,
+          maxInnerIterations = 0L,
+          etaMat = matrix(0, nrow(data), 1)
+        )
+      )))
+      .foceiGradDirect(.f)
+    }
+    .one <- .g(.d[2, ])
+    expect_false(is.null(.one))
+    expect_equal(.g(.d), .one, tolerance = 1e-8)
+  })
+
+  test_that("the post-fit gradient of an agqCenter = \"start\" fit is taken on the fit's own grid", {
+    .skipAdj()
+    .d <- data.frame(ID = 1, TIME = log(2), DV = 3, AMT = 0, EVID = 0)
+    .f <- suppressMessages(suppressWarnings(nlmixr2(
+      .oneMod,
+      .d,
+      "agq",
+      .oneCtl(agqCenter = "start", maxOuterIterations = 0L)
+    )))
+    # the fit's grid is at the mode of b = 1 (eta = 1, H = 1.25); x(log(2)) = (b + eta) / 2
+    .eta <- 1 + c(-1, 1) / sqrt(1.25)
+    .obj <- function(b) -2 * log(sum(exp(-0.5 * (3 - (b + .eta) / 2)^2 - 0.5 * .eta^2)))
+    .ref <- (.obj(5 + 1e-5) - .obj(5 - 1e-5)) / 2e-5
+    .th <- .f$theta
+    .th["b"] <- 5
+    .r <- suppressMessages(suppressWarnings(nlmixr2ObjGrad(.f, theta = .th)))
+    expect_equal(.r$gradient[["b"]], .ref, tolerance = 1e-5)
   })
 
   # the plain (states-only) node model has no tangent states, so rxode2's reversal check cannot run on it: a subject-node that needs
@@ -160,11 +237,16 @@ nmTest({
     .f1 <- .stiffFit()
     expect_gt(.f1$env$nAdjSeeded, 0L)
     expect_gt(.f1$env$nAgqZNode, 0L)
+    .g1 <- .foceiGradDirect(.f1)
+    # (.foceiGradDirect() solves again: the nodes stay forced over it)
     Sys.setenv(NLMIXR2EST_AGQ_ZNODES = "1")
+    on.exit(Sys.unsetenv("NLMIXR2EST_AGQ_ZNODES"), add = TRUE)
     .fz <- .stiffFit()
+    .gz <- .foceiGradDirect(.fz)
     Sys.unsetenv("NLMIXR2EST_AGQ_ZNODES")
     expect_equal(.fz$env$nAgqZNode, 0L)
-    expect_equal(.foceiGradDirect(.f1), .foceiGradDirect(.fz), tolerance = 1e-3)
+    expect_false(is.null(.gz))
+    expect_equal(.g1, .gz, tolerance = 1e-3)
     expect_identical(.foceiGradDirect(.stiffFit(cores = 4L)), .foceiGradDirect(.f1))
     # the mutation: without the status read the plain nodes are used unverified and the counter stays at zero
     Sys.setenv(NLMIXR2EST_AGQ_SKIPSTAT = "1")

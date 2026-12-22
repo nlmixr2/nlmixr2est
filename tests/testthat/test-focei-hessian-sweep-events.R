@@ -399,6 +399,9 @@ nmTest({
       .h1 <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .c[[1]], 1e-10, .c[[2]], cores = 1L)
       .h4 <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .c[[1]], 1e-10, .c[[2]], cores = 4L)
       expect_true(.h1$ran && .h4$ran)
+      # (an engine error leaves NULL in both)
+      expect_identical(c(.h1$err, .h4$err), c(NA_character_, NA_character_))
+      expect_true(is.matrix(.h1$h) && all(is.finite(.h1$h)))
       expect_identical(.h1$h, .h4$h)
     }
   })

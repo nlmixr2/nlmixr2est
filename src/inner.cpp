@@ -24463,6 +24463,7 @@ static bool lapAgqAssemble(const LapAgqW &W, arma::vec &gOut, arma::cube &etaPOu
   for (int i = 0; i < W.nsub; ++i) {
     arma::vec gi(W.nth + W.nom, arma::fill::zeros);
     arma::mat eP(W.neta, W.nth + W.nom, arma::fill::zeros);
+    if (lapPenalized(i)) continue;   // a constant of the objective: no gradient
     if (W.fixedGrid && !lapAgqSubjFixed(W, i, gi, eP)) return false;
     if (!W.fixedGrid) lapAgqSubjFree(W, i, gi, eP);
     if (!gi.is_finite()) return declineHere(35);
@@ -26169,9 +26170,10 @@ static bool agqNodeModelMissing(const FoceiGradPooledSetup &G, bool isAgq) {
   return isAgq && !G.adjOn && (!G.hasNode || odeSwapCanPool(odeSlotOuterNode) != odeDenyNone ||
                                rxOuterNode.calc_lhs == NULL);
 }
-// the adjoint route covers FOCEI and FOCE with the (f, R) kernel only, on the inner's own etas
+// the adjoint route covers FOCEI and FOCE with the (f, R) kernel only, on the inner's own etas; its AGQ form has no
+// estimated DV-transform lambda
 static bool adjRouteDeclined(const FoceiGradPooledSetup &G, bool fullDet) {
-  return G.adjOn && (fullDet || G.nLam > 0 || _etaPolish != 0 || gradAtPredicted);
+  return G.adjOn && (fullDet || (G.nLam > 0 && G.nAGQ > 1) || _etaPolish != 0 || gradAtPredicted);
 }
 // where FOCE's Newton solve is kept for the adjoint route
 static AdjKeep *adjKeepPtr(const FoceiGradPooledSetup &G, AdjKeep &adjKeep) {

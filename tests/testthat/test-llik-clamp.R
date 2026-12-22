@@ -36,6 +36,9 @@ nmTest({
       expect_error(get(.fun, mode = "function")(llikLow = -5), .clampMsg, info = .fun)
       expect_error(get(.fun, mode = "function")(llikHi = 5), .clampMsg, info = .fun)
     }
+    # FO forms its objective without the quadrature, whatever nAGQ is
+    expect_error(foControl(nAGQ = 2L, llikHi = -100), .clampMsg)
+    expect_error(foceiControl(fo = TRUE, nAGQ = 2L, llikLow = -5), .clampMsg)
     # nAGQ does not make the sampler apply it
     expect_error(impmapControl(nAGQ = 2, llikLow = -5), .clampMsg)
     for (.fun in c("nlmControl", "nlminbControl", "nlmeControl", "vaeControl")) {

@@ -2690,7 +2690,8 @@ foceiControl <- function(
   if (llikLow >= llikHi) {
     stop("'llikLow' must be less than 'llikHi'", call. = FALSE)
   }
-  if (nAGQ == 0) {
+  # FO forms its objective without the quadrature, whatever nAGQ is
+  if (nAGQ == 0 || fo) {
     .llikClampRefuse(
       list(llikLow = llikLow, llikHi = llikHi),
       "a method without quadrature nodes (nAGQ = 0); use est=\"agq\" or est=\"laplace\""
