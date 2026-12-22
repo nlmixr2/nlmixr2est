@@ -8434,7 +8434,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .ret$control$detHessian <- "focei"
       .ret$control$detHessFd <- NULL
     }
-    .ret$control$llHess2 <- NULL
+    if (isTRUE(.ret$control$llHess2)) {
+      # set by .foceiLlHess2Prepare(), with the pruning it chose
+      .ret$control$llHess2 <- NULL
+      if (isTRUE(.ret$control$sensPruneDefault) && is.null(getOption("nlmixr2est.sensPrune"))) {
+        .ret$control$sensPrune <- FALSE
+      }
+    }
     nmObjHandleControlObject(get("control", envir = .ret), .ret)
     .ret
   })
