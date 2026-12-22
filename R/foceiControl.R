@@ -84,6 +84,9 @@
   "foceiMuGroupTol",
   "foceiMuGroupMaxCycles",
   "foceiMuGroupClampRetries",
+  # deprecated names of llikLow / llikHi (.llikClampArgs())
+  "agqLow",
+  "agqHi",
   # derived from covMethod ("analytic" vs the finite-difference
   # formulas); kept internal so a built control round-trips.
   "covType",
@@ -401,18 +404,18 @@
 #'     next inner-problem starting values.  Requires an analytic-scope model.
 #'     Conditionally Gaussian endpoints route through the general (f,R)
 #'     assembler, which covers more than the plain add/prop case -- multiple
-#'     endpoints, combined and power error, both-sides transforms and a single
-#'     estimated boxCox/yeoJohnson lambda.  A single non-Gaussian
+#'     endpoints, combined and power error, both-sides transforms and estimated
+#'     boxCox/yeoJohnson lambdas.  A single non-Gaussian
 #'     (\code{ll()}/generalized) endpoint instead differentiates the
 #'     log-density directly, giving an exact inner Hessian and analytic outer
-#'     gradient.  Out of scope are \code{linCmt()}, \code{fo}, more than
-#'     one estimated lambda, a theta mu-referenced by several random effects,
+#'     gradient.  Out of scope are \code{linCmt()}, \code{fo}, a theta
+#'     mu-referenced by several random effects,
 #'     and (for the non-Gaussian path) multiple endpoints, censoring or
 #'     \code{nAGQ > 1}; those fall back to the finite-difference gradient with
 #'     a message (linCmt() and out-of-scope log-likelihood models downgrade to
 #'     \code{fast=FALSE} up front).  When unspecified,
-#'     the outer optimizer defaults to \code{"trust"} for FOCEi and
-#'     \code{"nlminb"} for the other methods (vs \code{"bobyqa"} for
+#'     the outer optimizer defaults to \code{"trust"} for FOCEi and FOCE and
+#'     \code{"nlminb"} for AGQ and \code{adjointGrad} (vs \code{"bobyqa"} for
 #'     \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 #'     \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 #'     \code{foceif}) default this to \code{TRUE}.  With the default
@@ -726,8 +729,8 @@
 #'   for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients only if
 #'   curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 #'   (\pkg{RcppTrust}) built on that same Hessian; see
-#'   \code{outerTrustHessian}; it is the default for fast FOCEi (with the BFGS
-#'   curvature unless \code{outerTrustHessian} says otherwise).  A parameter
+#'   \code{outerTrustHessian}; it is the default for fast FOCEi and FOCE (with
+#'   the BFGS curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 #'   whose steps keep leaving the box is held on its bound.  Other optimizers
 #'   can be added with [foceiOuterOptRegister()]; \code{outerOpt} may also be
 #'   an optimizer function itself.
@@ -1462,21 +1465,21 @@
 #'   ETAs: once the EBE is found, expect `nAGQ^neta` (even `nAGQ`) or
 #'   `(nAGQ^neta)-1` (odd `nAGQ`) additional evaluations per subject.
 #'
-#' @param agqLow The lower bound for each adaptive quadrature node's log
-#'   value (the subject's log joint density of data and etas at the node
-#'   plus the node's log weight and Gauss-Hermite untilt `sum(x^2)`), before
-#'   the determinant terms are added.
-#'   By default this is -Inf; in the original nlmixr's gnlmm it was -700.
-#'   The nodes are summed in log space, so no bound is needed against
-#'   underflow.  A bound that binds near the estimates makes the objective
-#'   no longer the likelihood: a clamped node stops penalizing misfit, which
-#'   can drive a residual error (or another parameter) to its boundary,
-#'   even from the unclamped fit's estimates.  Keep the default unless a
-#'   bound is needed.
-#'
-#' @param agqHi The upper bound for each adaptive quadrature node's log
-#'   value.  By default this is Inf; in the original nlmixr's gnlmm was
-#'   400.  Like `agqLow`, a bound that binds changes the objective.
+#' @param llikLow,llikHi Lower and upper bound of a log-likelihood
+#'   contribution (default `-Inf` and `Inf`, no bound).  The quadrature
+#'   methods (`"agq"`, `"laplace"` and their mu-referenced variants) bound
+#'   each node's log value (the subject's log joint density of data and etas
+#'   at the node plus the node's log weight and Gauss-Hermite untilt
+#'   `sum(x^2)`), before the determinant terms are added; the original
+#'   nlmixr's gnlmm used -700 and 400.  The nodes are summed in log space, so
+#'   no bound is needed against underflow.  A bound that binds near the
+#'   estimates makes the objective no longer the likelihood: a clamped node
+#'   stops penalizing misfit, which can drive a residual error (or another
+#'   parameter) to its boundary, even from the unclamped fit's estimates.
+#'   Keep the default unless a bound is needed.  A finite bound is an error
+#'   for a method that does not apply it, such as FOCEI (`nAGQ = 0`).  A
+#'   clamped Laplace fit (`nAGQ = 1`) uses finite differences.  These replace
+#'   `agqLow` and `agqHi`, which still work with a warning.
 #'
 #' @param atolCheck When `TRUE` (default), warn before estimating an ODE
 #'   model when an uncensored observation is within `1e3 * atol` of zero.
@@ -1498,7 +1501,8 @@
 #'   lag time with steady-state or `ADDL` doses, a modeled rate or duration with
 #'   steady-state doses or an eta, replace/multiply records,
 #'   `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
-#'   parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, ...) says so
+#'   parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, an
+#'   estimated boxCox/yeoJohnson lambda with `LIMIT` (M2/M4) data, ...) says so
 #'   once and keeps the forward gradient.  A fixed `mtime()` (from constants or
 #'   subject-constant covariates) is covered; one that moves would need the
 #'   time-jump term of the switch in the backward sweep, which rxode2's adjoint
@@ -1511,7 +1515,8 @@
 #'   `d x / d eta` against the forward tangents of the same solve); one that
 #'   fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 #'   tighter tolerance, and only one that still fails takes the finite
-#'   difference.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
+#'   difference.  The tolerance a subject needed is where its later gradients
+#'   start.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
 #'   subjects declined.
 #'   The objective is evaluated with the first-order mode correction (the
 #'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
@@ -1894,8 +1899,8 @@ foceiControl <- function(
   mcetaTrace = FALSE,
   warm = c("calc", "save", "none"),
   nAGQ = 0,
-  agqLow = -Inf,
-  agqHi = Inf,
+  llikLow = -Inf,
+  llikHi = Inf,
   agqRule = c("hermite", "legendre", "stieltjes"),
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
@@ -1922,6 +1927,12 @@ foceiControl <- function(
   sensMethod <- match.arg(sensMethod)
   linCmtSensCarry <- match.arg(linCmtSensCarry)
   checkmate::assertLogical(adjointGrad, any.missing = FALSE, len = 1)
+  .dots <- list(...)
+  if (any(c("agqLow", "agqHi") %in% names(.dots))) {
+    .clamp <- .llikClampArgs(.dots, llikLow, llikHi)
+    llikLow <- .clamp$low
+    llikHi <- .clamp$high
+  }
   # what the caller passed, as it was passed: a decline of the adjoint route rebuilds the control of the same call
   # without the flag (.foceiAdjointUndo()), so the flag leaves no trace in a declined fit
   .adjointPassed <- list(...)$adjointPassed
@@ -1932,7 +1943,7 @@ foceiControl <- function(
         .adjointPassed[.n] <- list(get(.n))
       }
     }
-    .adjointPassed <- c(.adjointPassed, list(...))
+    .adjointPassed <- c(.adjointPassed, .dots[setdiff(names(.dots), c("agqLow", "agqHi"))])
   }
   # the adjoint gradient is the analytic gradient (fast = TRUE) at the inner optimizer's own etas
   if (adjointGrad && missing(fast)) {
@@ -2310,9 +2321,9 @@ foceiControl <- function(
     }
   } else if (rxode2::rxIs(outerOpt, "character")) {
     # Default outer optimizer (when the user did not specify one): trust for
-    # fast FOCEi (with the damped-BFGS curvature), nlminb for the other
-    # analytic-gradient ("fast") methods and for adjointGrad (no adjoint outer
-    # Hessian), bobyqa for the ordinary methods.
+    # fast FOCEi and FOCE (with the damped-BFGS curvature; gradient-only
+    # nlminb stalls on ill-conditioned fits, #2099), nlminb for AGQ and for
+    # adjointGrad (no adjoint outer Hessian), bobyqa for the ordinary methods.
     # An explicit outerOpt (a single string) skips this; outerOptDefault
     # records that the default was taken so a *f wrapper (.foceiFastCtl) can
     # re-default a round-tripped control under fast=TRUE, and a fit downgraded
@@ -2320,7 +2331,7 @@ foceiControl <- function(
     if (missing(outerOpt)) {
       outerOpt <- if (!isTRUE(fast)) {
         "bobyqa"
-      } else if (isTRUE(as.logical(interaction)) && isTRUE(nAGQ == 0) && !adjointGrad) {
+      } else if (isTRUE(nAGQ == 0) && !adjointGrad) {
         "trust"
       } else {
         "nlminb"
@@ -2657,8 +2668,20 @@ foceiControl <- function(
 
   checkmate::assertNumeric(smatPer, any.missing = FALSE, lower = 0, upper = 1, len = 1)
   checkmate::assertIntegerish(nAGQ, lower = 0, len = 1, any.missing = FALSE)
-  checkmate::assertNumeric(agqHi, len = 1, any.missing = FALSE)
-  checkmate::assertNumeric(agqLow, len = 1, any.missing = FALSE)
+  checkmate::assertNumeric(llikHi, len = 1, any.missing = FALSE)
+  checkmate::assertNumeric(llikLow, len = 1, any.missing = FALSE)
+  if (llikLow >= llikHi) {
+    stop("'llikLow' must be less than 'llikHi'", call. = FALSE)
+  }
+  if (nAGQ == 0) {
+    .llikClampRefuse(
+      list(llikLow = llikLow, llikHi = llikHi),
+      "a method without quadrature nodes (nAGQ = 0); use est=\"agq\" or est=\"laplace\""
+    )
+  }
+  if (!is.na(covMethodDeferred)) {
+    .llikClampRefuse(list(llikLow = llikLow, llikHi = llikHi), paste0("covMethod=\"", covMethodDeferred, "\""))
+  }
   agqRule <- match.arg(agqRule)
   agqCenter <- match.arg(agqCenter)
   checkmate::assertFlag(agqCheck)
@@ -2920,8 +2943,8 @@ foceiControl <- function(
     mcetaTrace = mcetaTrace,
     warm = warm,
     nAGQ = as.integer(nAGQ),
-    agqHi = as.double(agqHi),
-    agqLow = as.double(agqLow),
+    llikHi = as.double(llikHi),
+    llikLow = as.double(llikLow),
     agqRule = agqRule,
     agqNsd = as.double(agqNsd),
     agqGrid = agqGrid,
