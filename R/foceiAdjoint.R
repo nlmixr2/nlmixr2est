@@ -147,31 +147,6 @@
   .r
 }
 
-#' The dose records of a `linCmt()` model, as rxode2 translates them
-#'
-#' Read from `etTrans()`, so that every spelling of the compartment column (`CMT`, `YTYPE`, `STATE`, `VAR`), names,
-#' and classic `EVID`s are resolved the way the solver resolves them.  A translated dose `EVID` holds the compartment
-#' in its hundreds (and 100000s) digits and the kind in its last two: 9, 10, 19, 20, 40 and, for `SS = 3`, 11 to 13
-#' are steady-state doses.
-#' @param ui model UI
-#' @param data the fit's data
-#' @param states the model's states, in compartment-number order
-#' @return list(lcDoseCmt = the dosed compartments by name (`.unknown` when not a state), lcSs = any steady-state dose)
-#' @noRd
-.foceiLinCmtDoseFacts <- function(ui, data, states) {
-  .ev <- tryCatch(
-    suppressMessages(suppressWarnings(rxode2::etTrans(data, rxode2::rxModelVars(ui))$EVID)),
-    error = function(e) NULL
-  )
-  if (is.null(.ev)) {
-    return(list(lcDoseCmt = ".unknown", lcSs = FALSE))
-  }
-  .ev <- .ev[!is.na(.ev) & .ev >= 100]
-  .cmt <- states[(.ev %/% 100) %% 100 + 100 * (.ev %/% 100000)]
-  .cmt[is.na(.cmt)] <- ".unknown"
-  list(lcDoseCmt = unique(.cmt), lcSs = any((.ev %% 100) %in% c(9:13, 19, 20, 40)))
-}
-
 #' What the data say the adjoint route needs to know
 #'
 #' The sweep Hessian's facts (`ss`: steady-state doses; `evBad`: records the sweep does not transpose, the
@@ -203,9 +178,6 @@
   .f$dose <- .foceiAdjointDoseKinds(data)
   .f$states <- tryCatch(rxode2::rxModelVars(ui)$state, error = function(e) character(0))
   .f$doseCmt <- .foceiAdjointDoseKindsByCmt(data, .f$states)
-  if (.foceiUsesLinCmt(ui)) {
-    .f <- c(.f, .foceiLinCmtDoseFacts(ui, data, .f$states))
-  }
   .f$nEndpoints <- tryCatch(nrow(ui$predDf), error = function(e) NA_integer_)
   # M2/M4 bounds (a finite LIMIT on an observation, whatever its CENS), which an estimated lambda also moves
   .f$limit <- !is.null(.rd) &&
@@ -564,34 +536,15 @@
         }
       }
     },
-    linCmtEvents = function(x) {
-      if (.foceiUsesLinCmt(x$ui) && isTRUE(x$facts$evLc)) {
-        paste0(
-          "a linCmt() model with reset (EVID 3/4), replace, multiply, compartment-off, EVID = 2, ",
-          "missing-DV or MDV = 1 records is not covered"
-        )
-      }
-    },
-    # the costate sweep puts every dose that is not into the depot into the central compartment, and its tape has
-    # no derivative of the steady-state starting amount
-    linCmtDoses = function(x) {
-      if (!.foceiUsesLinCmt(x$ui)) {
-        return(NULL)
-      }
-      if (isTRUE(x$facts$anySs) || isTRUE(x$facts$lcSs)) {
-        return("a linCmt() model with steady-state doses is not covered")
-      }
-      .ok <- intersect(c("depot", "central"), x$facts$states)
-      if (!all(x$facts$lcDoseCmt %in% .ok)) {
-        "a linCmt() model with doses into a compartment other than the depot or central is not covered"
-      }
-    },
     lambda = function(x) .foceiAdjointLambdaWhy(x),
+    # ss2 and events are about the ODE adjoint's sweep: the linCmt() costate sweep transposes every dosing record
     ss2 = function(x) {
-      if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
+      if (!.foceiUsesLinCmt(x$ui) && isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) {
+        "steady-state doses with SS = 2 are not covered"
+      }
     },
     events = function(x) {
-      if (isTRUE(x$facts$evBad)) {
+      if (!.foceiUsesLinCmt(x$ui) && isTRUE(x$facts$evBad)) {
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
       }
     },
