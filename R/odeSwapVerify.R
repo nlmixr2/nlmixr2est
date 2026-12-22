@@ -14,7 +14,8 @@
 #'   `overrideNeeded`, `nLoaded`, the live `opNeq`/`opNlhs`/`rxNpars`,
 #'   `probeIniN`/`probeDenyN` (the lhs probe's own counters), and
 #'   `pooledSolveCores` (the thread count the last pooled solve ran with, after
-#'   every clamp).
+#'   every clamp), and `peerAskedN`/`peerRefusedN` (rxode2's `rxPeerSolvable()`
+#'   queries and refusals).
 #' @noRd
 .odeSwapInfo <- function() odeSwapInfo_()
 

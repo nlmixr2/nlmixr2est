@@ -17,6 +17,8 @@ struct FoceiHessianQuadrature {
   // alpha(o, l) on d2(df/deta_l), beta(o, l) on d2(dR/deta_l)) the kernel forms once the nodes are known;
   // returns T = Q - gam A - del AR over the directions (empty function: the arrays hold everything)
   std::function<bool(const arma::vec&, const arma::vec&, const arma::mat&, const arma::mat&, arma::mat&)> mode;
+  // agqLow/agqHi: the clamp of a node's log-weight (a clamped node is a constant)
+  double low = R_NegInf, hi = R_PosInf;
 };
 
 arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::cube& Ath,
@@ -153,6 +155,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
                             const arma::ivec& censv = arma::ivec(),
                             const arma::vec& limv = arma::vec(), int censOpt = 0,
-                            double aqLow = R_NegInf, double aqHi = R_PosInf);
+                            double aqLow = R_NegInf, double aqHi = R_PosInf,
+                            const arma::mat& dvSens = arma::mat());
 #endif
 #endif
