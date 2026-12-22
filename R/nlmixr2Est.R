@@ -457,9 +457,10 @@ nlmixr2Est0 <- function(env, ...) {
   }
   .nlmixrEstUpdatesOrigModel(.ret, env)
   .likPenaltyStoreSpecs(.ret, env)
-  nlmixr2global$likPenaltyInMethod <- .penNested
   # a nested fit's objective keeps every penalty; the fit it serves reports them
   .penWarn <- if (!.penNested) .collectWarn(.likPenaltyFinalize(.ret), lst = TRUE)[[2]]
+  # after the finalizer, which can compute a lazy (saem) objective with a nested fit
+  nlmixr2global$likPenaltyInMethod <- .penNested
   if (length(.penWarn) > 0L && inherits(.ret, "nlmixr2FitCore")) {
     .warnings <- c(.warnings, .penWarn)
     .nlmixr2EstSetRunInfo(.ret, .warnings)
