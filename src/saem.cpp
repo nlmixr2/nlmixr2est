@@ -139,6 +139,13 @@ static double _saemLlikLow = -std::numeric_limits<double>::infinity();
 static double _saemLlikHi = _saemLlikHiDefault;
 static bool _saemLlikRows = false;
 
+// Reads rows unbounded: a probe of what the solve responds to is not of the objective
+struct SaemLlikRowsOff {
+  const bool saved;
+  SaemLlikRowsOff() : saved(_saemLlikRows) { _saemLlikRows = false; }
+  ~SaemLlikRowsOff() { _saemLlikRows = saved; }
+};
+
 // Bound a row read from the solve (a NaN or the 1e99 failed-solve value passes through)
 static inline double saemLlikRow(double ll) {
   if (!_saemLlikRows || std::isnan(ll) || ll >= 1.0e99) return ll;
@@ -1343,6 +1350,7 @@ public:
   // discrepancy on the free phi0 columns, never by assuming from
   // `distribution`.  Must run after gPhi0FreeIx is filled.
   bool phi0NeedsLiveSolve() {
+    SaemLlikRowsOff unbounded;
     bool savedFreeze = _saemFreezeOde;
     bool needs = false;
     _saemFreezeOde = false;
@@ -1566,6 +1574,7 @@ public:
 
   void revisitUninformativeEtas() {
     if (!ueRevisitLayoutOk()) return;
+    SaemLlikRowsOff unbounded;
     ueRevisitRan = 1;
     const unsigned int nc = ueRevisitCols.n_elem;
 

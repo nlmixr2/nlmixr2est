@@ -632,6 +632,7 @@
 #' @return the refit
 #' @noRd
 .setCovRefit <- function(obj, ...) {
+  .saemClampCovRefuse(obj, "a finite-difference covariance")
   .env <- .setCovEnv(obj)
   .control <- .env$foceiControl
   .lst <- list(...)
@@ -1504,6 +1505,7 @@ setCov.imp <- function(fit, method, control = impCovControl(), ...) {
 #' @return invisibly `TRUE`
 #' @noRd
 .setCovAnalytic <- function(fit, env, method) {
+  .saemClampCovRefuse(fit, "covMethod=\"analytic\"")
   .full <- .covIsFull(method)
   .r <- tryCatch(.foceiCovAnalyticCalc(fit), error = .setCovAnalyticError)
   if (is.null(.r)) {

@@ -117,7 +117,7 @@
   .ask <- .llikClampAsked(control)
   .got <- if (is.list(valid)) .llikClamp(valid) else c(-Inf, Inf)
   if (any(is.finite(.ask) & .ask != .got)) {
-    if (is.list(valid) && isTRUE(valid$nAGQ > 0)) {
+    if (is.list(valid) && (isTRUE(valid$nAGQ > 0) || inherits(valid, "saemControl"))) {
       stop("'llikLow'/'llikHi' of ", class(control)[1], "() do not carry over to est=\"", est[1], "\"", call. = FALSE)
     }
     .llikClampRefuse(control, paste0("est=\"", est[1], "\""))
@@ -161,4 +161,17 @@
     return(NULL)
   }
   c(.low, .high)
+}
+
+#' Stop when a covariance would evaluate the likelihood of a saem fit without
+#' the bounds it was estimated under
+#' @param fit nlmixr2 fit
+#' @param method the covariance, as named in the message
+#' @return nothing, called for the error
+#' @noRd
+.saemClampCovRefuse <- function(fit, method) {
+  if (inherits(fit$control, "saemControl")) {
+    .llikClampRefuse(fit$control, method)
+  }
+  invisible(NULL)
 }
