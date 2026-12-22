@@ -3,6 +3,7 @@
 
 #include "../inst/include/nlmixr2est.h"
 #include "../inst/include/nlmixr2est_types.h"
+#include <RcppArmadillo.h>
 #include <RcppEigen.h>
 #include <Rcpp.h>
 #include <string>
@@ -276,6 +277,17 @@ BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     rcpp_result_gen = Rcpp::wrap(foceiIndEventCounts_());
+    return rcpp_result_gen;
+END_RCPP
+}
+// foceiLhsStoreN_
+double foceiLhsStoreN_(bool reset);
+RcppExport SEXP _nlmixr2est_foceiLhsStoreN_(SEXP resetSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< bool >::type reset(resetSEXP);
+    rcpp_result_gen = Rcpp::wrap(foceiLhsStoreN_(reset));
     return rcpp_result_gen;
 END_RCPP
 }

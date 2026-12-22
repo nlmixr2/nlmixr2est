@@ -291,6 +291,8 @@ extern "C" {
   nmPeerSolvable_t nmPeerSolvable = NULL;
   nmHandleTlast_t nmHandleTlast = NULL;
   rx_solve *nmRxGlobal = NULL;
+  nmLhsStoreSet_t nmLhsStoreSet = NULL;
+  nmLhsStoreGet_t nmLhsStoreGet = NULL;
 
   // The entry points of rxode2Optional.h: the label .rxode2Optional() reports
   // it by, its slot in rxode2's pointer table and that slot's name there
@@ -327,6 +329,9 @@ extern "C" {
     {"adjCheckStat", 139, "rxode2AdjCheckStat", (DL_FUNC *) &nmAdjCheckStat},
     // remove with test-dependency-workarounds.R's slot-146 block
     {"peerSolvable", 146, "rxPeerSolvable", (DL_FUNC *) &nmPeerSolvable},
+    // remove with test-dependency-workarounds.R's slot-147 block
+    {"lhsStoreSet", 147, "rxLhsStoreSet", (DL_FUNC *) &nmLhsStoreSet},
+    {"lhsStoreGet", 148, "rxLhsStoreGet", (DL_FUNC *) &nmLhsStoreGet},
   };
   static const int rxode2OptionalN =
     (int)(sizeof(rxode2OptionalSlots) / sizeof(rxode2OptionalSlots[0]));
@@ -3058,6 +3063,83 @@ arma::vec shi21ThetaGeneral(arma::vec &theta, int id, int w) {
 }
 static inline int innerOpt1(int id, int likId);   // defined below; used by shi21LikTheta
 
+// rxode2 keeps each record's lhs row from its solve (rxLhsStoreSet/Get); likInner0()'s
+// walk reads those rows instead of running calc_lhs a second time on every record.
+static bool _lhsStoreFocei = false;
+// 0: not asked yet; 1: rxode2 keeps what the walk needs; -1: it does not
+static int _lhsStoreCapable = 0;
+// the inner model's own row width (rxode2 stores a peer's rows at the peer's width)
+static inline int lhsStoreWidth(rx_solve *rx) {
+  return odeSwapLoaded(odeSlotInner) ? odeSwapNlhs(odeSlotInner) : getRxNlhs(rx);
+}
+static std::atomic<long> _lhsStoreFoceiN(0);
+
+// Turn the store on for this solve (it is off after every rxSolve() set-up)
+static void lhsStoreFoceiEnsure(rx_solve *rx) {
+  _lhsStoreFocei = false;
+  if (nmLhsStoreSet == NULL || nmLhsStoreGet == NULL || rx == NULL || _lhsStoreCapable < 0) return;
+  int w = 0;
+  nmLhsStoreGet(rx, 0, &w);
+  if (_lhsStoreCapable > 0 && w > 0) {
+    _lhsStoreFocei = true;
+    return;
+  }
+  const int on = nmLhsStoreSet(rx, 2);
+  if (on != 0) _lhsStoreCapable = on < 0 ? 1 : -1;
+  _lhsStoreFocei = on < 0;
+  if (on > 0) nmLhsStoreSet(rx, 0);
+}
+
+// The rows of the subject's plain inner solve, or NULL when the walk must run calc_lhs.
+// The walk reads rx_yj_/rx_lambda_/rx_hi_/rx_low_ (set by calc_lhs) from the individual, where
+// the solve left the last record's: the rows are used only when every observation had those.
+static const double *lhsStoreRows(rx_solve *rx, rx_solving_options_ind *ind, int rxId,
+                                  const OdeSwapScope *g) {
+  if (!_lhsStoreFocei || g == NULL || g->usesScratch() || odeSwapCmtDelta(odeSlotInner) != 0)
+    return NULL;
+  int w = 0;
+  const double *s = nmLhsStoreGet(rx, rxId, &w);
+  if (s == NULL || w != lhsStoreWidth(rx)) return NULL;
+  const int nall = getIndNallTimes(ind);
+  const double *last = s + (size_t)nall * w + (size_t)(nall - 1) * 4;
+  for (int j = 0; j < nall - 1; ++j) {
+    int kk = getIndIx(ind, j);
+    if (getIndEvid(ind, kk) != 0) continue;
+    if (std::memcmp(s + (size_t)nall * w + (size_t)j * 4, last, 4 * sizeof(double)) != 0) return NULL;
+  }
+  _lhsStoreFoceiN.fetch_add(1, std::memory_order_relaxed);
+  return s;
+}
+
+// likInner0(): the stored rows when the subject was just solved with the plain inner model
+static const double *lhsStoreRowsLik(bool predSolve, bool densityOnly, const focei_ind *fInd,
+                                     rx_solve *rx, rx_solving_options_ind *ind, int rxId,
+                                     const OdeSwapScope *g) {
+  if (predSolve || densityOnly || op_focei.freezeOde || fInd->doFD != 0) return NULL;
+  return lhsStoreRows(rx, ind, rxId, g);
+}
+
+// Row j's lhs: the stored one, else the walk's buffer
+static inline double *lhsStoreRowAt(const double *rows, int j, int w, double *dflt) {
+  return rows == NULL ? dflt : const_cast<double*>(rows + (size_t)j * w);
+}
+
+// The walk's calc_lhs for record j, unless the row was stored
+static inline void odeLhsUnlessStored(const double *rows, rx_solving_options_ind *ind, int j,
+                                      LhsWalk &w, rxSolveF &f, int id, double t, double *st,
+                                      double *lhs) {
+  if (rows != NULL) return;
+  lhsWalkRecord(ind, j, w);
+  odeLhs(f, id, t, st, lhs);
+}
+
+//[[Rcpp::export]]
+double foceiLhsStoreN_(bool reset) {
+  double ret = (double)_lhsStoreFoceiN.load();
+  if (reset) _lhsStoreFoceiN.store(0);
+  return ret;
+}
+
 // Phase 8D2: what shi21Central() differences for the per-individual d(llik)/d(theta)
 // fallback.  Unlike shi21ThetaGeneral above -- which solves the PRED model at a fixed
 // eta and returns per-observation f or V -- this RE-OPTIMIZES the subject with
@@ -3870,6 +3952,10 @@ double likInner0(double *eta, int id) {
       // model's own translated table.  Restored on every exit path below.
       OdeSwapCmtScope _cmtScope(predSolve ? dSlot : odeSlotInner, op, ind);
       LhsWalk lhsWalk;
+      // the plain inner solve ran calc_lhs on every record: read its rows
+      const double *lhsRows = lhsStoreRowsLik(predSolve, densityOnly, fInd, rx, ind, _rxId,
+                                              neqGuard.get());
+      const int lhsW = lhsStoreWidth(rx);
       for (j = 0; j < getIndNallTimes(ind); ++j) {
         setIndIdx(ind, j);
         kk = getIndIx(ind, j);
@@ -3877,7 +3963,7 @@ double likInner0(double *eta, int id) {
         dv0 = getIndDv(ind, kk);
         // predSolve reads through the scope (which may need a private buffer);
         // the plain inner solve reads rxode2's slice as before.
-        double *lhs = neqGuard ? neqGuard->lhs() : getIndLhs(ind);
+        double *lhs = lhsStoreRowAt(lhsRows, j, lhsW, neqGuard ? neqGuard->lhs() : getIndLhs(ind));
         if (isDose(getIndEvid(ind, kk))) {
           llikObs[kk] = NA_REAL;
           // Need to calculate for advan sensitivities
@@ -3886,8 +3972,8 @@ double likInner0(double *eta, int id) {
             odeLhs(dModel, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
           }
           else {
-            lhsWalkRecord(ind, j, lhsWalk);
-            odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
+            odeLhsUnlessStored(lhsRows, ind, j, lhsWalk, rxInner, _rxId, curT,
+                               getOpIndSolve(op, ind, j), lhs);
           }
         } else if (foceiIsObsRecord(ind, kk)) {
           // f and R: the pred model's lhs is only as wide as that model (or the
@@ -3900,8 +3986,8 @@ double likInner0(double *eta, int id) {
             rowF = lhs[dOffF];
             rowR = lhs[dOffR];
           } else {
-            lhsWalkRecord(ind, j, lhsWalk);
-            odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
+            odeLhsUnlessStored(lhsRows, ind, j, lhsWalk, rxInner, _rxId, curT,
+                               getOpIndSolve(op, ind, j), lhs);
             rowF = lhs[op_focei.predOffset];
             rowR = lhs[op_focei.predOffset + op_focei.neta + 1];
           }
@@ -7744,6 +7830,7 @@ static void innerOptOmegaRefresh() {
 void innerOpt() {
   _foceiLik0Theta.clear();
   rx = getRxSolve_();
+  lhsStoreFoceiEnsure(rx);
   rx_solving_options *op = getSolvingOptions(rx);
   // Inner solves can follow an augmented outer solve in the same objective.
   // Install the inner event-sensitivity shape before any per-subject workers
