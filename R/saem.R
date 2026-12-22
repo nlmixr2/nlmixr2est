@@ -358,6 +358,8 @@
         )),
         fixedNoEta = rxode2::rxGetControl(ui, "fixedNoEta", "hold")
       )
+      # setupRx() (src/saem.cpp) reads it from opt; NULL keeps the default bounds
+      .cfg$opt$llikClamp <- .saemLlikClamp(ui)
       .cfg$nonMuTheta <- rxode2::rxGetControl(ui, "nonMuTheta", "regress")
       # integer gate the SAEM C++ reads: when 1, non-mu (phi0) thetas are
       # estimated by the bounded direct optimizer (bounds from phi0Lower/Upper)
@@ -705,6 +707,7 @@
     .control <- do.call(nlmixr2est::saemControl, .control)
   }
   assign("control", .control, envir = .ui)
+  .saemLlikClamp(.ui)
 }
 #' Get SAEM theta
 #'

@@ -131,6 +131,26 @@ double _saemFixedValue[4] = {0.0, 0.0, 0.0, 0.0};
 #define rmAddPropLam 9
 #define rmAddPowLam 10
 
+// saemControl(llikLow=, llikHi=): bounds of an observation's log-likelihood.  The default
+// (-Inf, 700) bounds only what the sampler scores; with bounds of the user's own
+// (_saemLlikRows) every row read is bounded, so the M-steps see the same objective.
+static constexpr double _saemLlikHiDefault = 700.0;
+static double _saemLlikLow = -std::numeric_limits<double>::infinity();
+static double _saemLlikHi = _saemLlikHiDefault;
+static bool _saemLlikRows = false;
+
+// Bound a row read from the solve (a NaN or the 1e99 failed-solve value passes through)
+static inline double saemLlikRow(double ll) {
+  if (!_saemLlikRows || std::isnan(ll) || ll >= 1.0e99) return ll;
+  return std::min(std::max(ll, _saemLlikLow), _saemLlikHi);
+}
+
+// The value the sampler scores: bounded, and `bad` for a failed solve
+static inline double saemLlikScore(double ll, double bad) {
+  if (ll >= 1.0e99) return bad;
+  return std::min(std::max(ll, _saemLlikLow), _saemLlikHi);
+}
+
 // saemControl(propZero=): 0 ("focei") takes a residual variance <= 0 as 1 and floors
 // a tiny one, as FOCEi does; 1 ("legacy") is the old rule, a zero prediction taken
 // as 1 in the proportional term
@@ -2015,6 +2035,16 @@ public:
     if (fixedIx0.n_elem > 0) MCOV0(jcov0(fixedIx0)) = mcov0Fixed;
   }
 
+  // rx_pred_ of one record with llikLow/llikHi applied to the log-likelihood SAEM
+  // scores, which adds the transform's log-Jacobian (see saemReadRowsPooled())
+  static double phi1RowLlik(rx_solving_options_ind *ind, int kk, double pred) {
+    if (!_saemLlikRows) return pred;
+    const double jac = _powerL(getIndDv(ind, kk), getIndLambda(ind), getIndLambdaYj(ind),
+                               getIndLogitLow(ind), getIndLogitHi(ind));
+    const double ll = pred + jac, llB = saemLlikRow(ll);
+    return llB == ll ? pred : llB - jac;
+  }
+
   // Phase 4 (SAEM general-likelihood theta plan): Laplace-corrected objective
   // for the phi1 (mu-referenced theta) direct optimization -- the phi1
   // sibling of phi0Objective.  No EBE mode-search: for candidate theta p
@@ -2054,7 +2084,7 @@ public:
       if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
             odeLhs(rxPred, i, t, getOpIndSolve(op, ind, j), lhs);
           })) continue;
-      pred += lhs[_saemPhi1PredOffset];
+      pred += phi1RowLlik(ind, getIndIx(ind, j), lhs[_saemPhi1PredOffset]);
     }
     return pred;
   }
@@ -2079,7 +2109,10 @@ public:
       if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
             odeLhs(rxHess2, i, t, getOpIndSolve(op, ind, j), lhs);
           })) continue;
-      rowPred += lhs[_saemPhi1H2PredOffset];
+      const int kk = getIndIx(ind, j);
+      const double ll = lhs[_saemPhi1H2PredOffset], llB = phi1RowLlik(ind, kk, ll);
+      rowPred += llB;
+      if (llB != ll) continue;  // a bounded row is constant
       int r = 0;
       for (int jc = 0; jc < nphi1; ++jc)
         for (int ic = 0; ic <= jc; ++ic) {
@@ -3116,10 +3149,7 @@ public:
       break;
     case 4:
       for (int q = 0; q < n; ++q) {
-        double fq = f[q];
-        if (fq >= 1.0e99) fq = _saemGenLikBadSolvePenalty;
-        if (fq > _saemGenLikCeiling) fq = _saemGenLikCeiling;
-        sum += -fq;
+        sum -= saemLlikScore(f[q], _saemGenLikBadSolvePenalty);
       }
       break;
     }
@@ -7029,7 +7059,7 @@ private:
   }
 
   // do_mcmc's distribution==4 (general-likelihood) branch clamps: a legitimate
-  // per-observation log-likelihood is capped at _saemGenLikCeiling (mirroring
+  // per-observation log-likelihood is capped at llikHi, 700 by default (mirroring
   // case 1's own clamp of its scale g to [double_xmin, xmax] -- a genuine
   // log-density is unbounded above as the effective residual scale collapses
   // toward zero), and the shared +1e99 bad/NaN-solve sentinel is inverted to
@@ -7037,7 +7067,6 @@ private:
   // as +1e99, which DYF=-fck would otherwise reward as an almost-certain MCMC
   // accept.  Values, not derived constants: large enough to swamp any
   // realistic per-observation contribution in either direction.
-  static constexpr double _saemGenLikCeiling = 700.0;
   static constexpr double _saemGenLikBadSolvePenalty = -1.0e10;
 
   // General likelihood: the prediction column is the per-observation loglik,
@@ -7046,8 +7075,7 @@ private:
     const arma::uword stride = (arma::uword)N * (arma::uword)mlen;
     for (int k = 0; k < nmc; k++) {
       vec fk = f.subvec(k * ntotal, (k + 1) * ntotal - 1);
-      fk.elem(find(fk >= 1.0e99)).fill(_saemGenLikBadSolvePenalty);
-      fk.elem(find(fk > _saemGenLikCeiling)).fill(_saemGenLikCeiling);
+      fk.transform([](double ll) { return saemLlikScore(ll, _saemGenLikBadSolvePenalty); });
       DYF(indioBase + (arma::uword)k * stride) = -fk;
     }
   }
@@ -8536,7 +8564,7 @@ static void saemReadRowsPooled(mat &g, int &elt, bool &hasNan, int nInd) {
       cur += _powerL(getIndDv(ind, kk), getIndLambda(ind), getIndLambdaYj(ind),
                      getIndLogitLow(ind), getIndLogitHi(ind));
       if (std::isnan(cur)) { cur = 1.0e99; rowNan[i] = 1; }
-      obs.push_back(cur);
+      obs.push_back(saemLlikRow(cur));
     }
   });
   for (int i = 0; i < nInd; ++i) {
@@ -8688,6 +8716,9 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
       int kk = getIndIx(ind, j);
       const double cens = hasCens ? getIndCens(ind, kk) : 0.0;
       const double limit = hasLimit ? getIndLimit(ind, kk) : R_NegInf;
+      double cur = saemGenLikCens(lhs, cens, limit, lhs[_saemPredIx]);
+      const double curB = saemLlikRow(cur);
+      const bool bounded = !std::isnan(cur) && curB != cur;
       const uword nSens = _saemPhi0SensIx.n_elem;
       const bool censSens = _saemPhi0SensCensIx.n_elem == 2 * nSens;
       for (uword c = 0; c < nSens && (uword)elt < _saemPhi0SensG.n_rows; ++c) {
@@ -8697,9 +8728,9 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
           d = saemGenLikCensD(lhs, cens, limit, d, lhs[_saemPhi0SensCensIx(c)],
                               lhs[_saemPhi0SensCensIx(nSens + c)]);
         }
-        _saemPhi0SensG(elt, c) = d;
+        _saemPhi0SensG(elt, c) = bounded ? 0.0 : d;
       }
-      double cur = saemGenLikCens(lhs, cens, limit, lhs[_saemPredIx]);
+      cur = curB;
       if (std::isnan(cur)) {
         cur = 1.0e99;
         hasNan = true;
@@ -8883,6 +8914,14 @@ void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
   // in the same R session segfaulted from exactly this).
   odeSwapClearAll();
   _saemGenCensIx.reset();
+  _saemLlikLow = R_NegInf;
+  _saemLlikHi = _saemLlikHiDefault;
+  _saemLlikRows = saemOptHas(opt, "llikClamp");
+  if (_saemLlikRows) {
+    NumericVector clamp = opt["llikClamp"];
+    _saemLlikLow = clamp[0];
+    _saemLlikHi = clamp[1];
+  }
   _saemPhi0SensIx.reset();
   _saemPhi0SensCensIx.reset();
   _saemPhi0SensG.reset();
