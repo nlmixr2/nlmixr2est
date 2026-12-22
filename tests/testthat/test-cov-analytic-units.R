@@ -4,6 +4,37 @@
 # fits are in test-cov-analytic-obs-rows.R, -reason.R and -declines.R (weekly).
 
 nmTest({
+  test_that(".foceiAnalyticLambdaLimit() declines only an estimated lambda with a finite LIMIT", {
+    .mk <- function(lam) {
+      ui <- rxode2::rxode2(function() {
+        ini({
+          tv <- 3
+          eta.v ~ 0.1
+          add.sd <- 0.7
+          lambda <- 0.5
+        })
+        model({
+          v <- exp(tv + eta.v)
+          cp <- 10 / v
+          cp ~ add(add.sd) + boxCox(lambda)
+        })
+      })
+      if (lam == "fixed") {
+        ui <- rxode2::ini(ui, lambda = fix(0.5))
+      }
+      ui
+    }
+    .lim <- data.frame(LIMIT = c(NA, 0.5))
+    expect_true(.foceiAnalyticLambdaLimit(.mk("est"), .lim))
+    expect_false(.foceiAnalyticLambdaLimit(.mk("fixed"), .lim))
+    expect_false(.foceiAnalyticLambdaLimit(.mk("est"), data.frame(LIMIT = c(NA, Inf))))
+    expect_false(.foceiAnalyticLambdaLimit(.mk("est"), data.frame(CENS = c(0, 1))))
+    expect_true(.foceiAnalyticHasCens(.lim))
+    expect_false(.foceiAnalyticHasCens(data.frame(LIMIT = c(NA, Inf), CENS = 0)))
+    expect_match(.foceiAnalyticDataDecline(.mk("est"), .lim, TRUE), "estimated lambda with LIMIT")
+    expect_null(.foceiAnalyticDataDecline(.mk("fixed"), .lim, TRUE))
+  })
+
   test_that(".foceiAnalyticNote() keeps a detail on one line, and NULL clears it", {
     .foceiAnalyticWhyReset()
     expect_null(.foceiAnalyticNote("first line\n  second\tline  "))
