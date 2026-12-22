@@ -148,9 +148,10 @@
   .x[.isTh] <- theta[.cell$theta[.isTh]]
   .x[!.isTh] <- omega[.ij]
   .h <- apply(.cell$jac != 0, 1L, function(w) if (any(w)) min(h[w]) else min(h))
-  # a collapsed variance's step must leave it positive
+  # a collapsed variance's step must leave it positive, but not be so small
+  # that rounding swamps a flat prior's curvature
   .w <- .cell$block & .x > 0
-  .h[.w] <- pmin(.h[.w], 1e-3 * .x[.w])
+  .h[.w] <- pmin(.h[.w], 0.03 * .x[.w])
   .f <- function(v) {
     .t <- theta
     .o <- omega

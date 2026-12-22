@@ -330,6 +330,36 @@ nmTest({
     }
   })
 
+  test_that("a flat prior's curvature survives a tiny collapsed occasion variance (#1996)", {
+    .old <- .uiIovEnv$iovCollapsed
+    withr::defer(.uiIovEnv$iovCollapsed <- .old)
+    .env <- new.env(parent = emptyenv())
+    .env$ui <- .omMod(prior = "prior(iov.cl) ~ dnorm(0.1, 0.05); prior(tcl) ~ dnorm(2, 0.05)", iov = TRUE)
+    .env$control <- saemControl()
+    class(.env) <- c("saem", "nlmixr2Est")
+    expect_true(.likPenaltyActivate(.env))
+    withr::defer(.likPenaltyDeactivate())
+    .uiIovEnv$iovCollapsed <- list(
+      pars = data.frame(theta = "tcl", eta = "eta.cl", iov = "iov.cl"),
+      levels = 1:2
+    )
+    .nm <- c("om.rx.eta.cl.1", "om.rx.eta.cl.2", "cov.rx.eta.cl.2.rx.eta.cl.1")
+    .cov <- diag(0.02^2, 3)
+    dimnames(.cov) <- list(.nm, .nm)
+    # tcl is far from its prior: a large penalty has the most rounding
+    # Psi's information under the normal prior is 1 / sd^2 at any Psi
+    .ref <- solve(solve(.cov) + tcrossprod(c(0.5, 0.5, -1)) / 0.05^2)
+    for (.psi in c(1e-6, 1e-5, 1e-3)) {
+      .pt <- list(
+        theta = c(tka = 0.45, tcl = 1, tv = 3.45, add.sd = 0.7),
+        omega = diag(c(0.6, 0.3, 0.1, .psi)),
+        etaNames = c("eta.ka", "eta.cl", "eta.v", "iov.cl")
+      )
+      .new <- .likPenaltyCovPriorAdd(.cov, .pt)
+      expect_equal(.new, .ref, tolerance = 0.01, ignore_attr = TRUE, label = paste("Psi", .psi))
+    }
+  })
+
   test_that("covariance parameters map linearly to the user's cells (#1996)", {
     # tka; one of two tcl copies (the other dropped); a two-occasion block
     .m <- .likPenaltyCovCells(list(
