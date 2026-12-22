@@ -162,3 +162,23 @@ test_that("thetas without an eta are refined on the truncated likelihood (#2406)
   expect_equal(fixef(.f)[["prop.sd"]], 0.488, tolerance = 0.15)
   expect_lt(abs(fixef(.f)[["tka"]] - 0.619), 0.08)
 })
+
+test_that("the non-centered eta steps condition on M2 limits (#2406)", {
+  skip_on_cran()
+  .f <- suppressMessages(suppressWarnings(nlmixr2(
+    .m2Mod("add(add.sd)", "add.sd <- 0.3"),
+    .m2Data(add = 1.5),
+    "saem",
+    saemControl(
+      print = 0,
+      seed = 1,
+      calcTables = FALSE,
+      covMethod = "",
+      muNonCentered = TRUE,
+      omegaNonCentered = TRUE,
+      nonCenteredPhase = "burnin"
+    )
+  )))
+  # exact SD 1.29; scored as ordinary observations it collapsed to 0
+  expect_gt(sqrt(.f$omega[1, 1]), 0.9)
+})
