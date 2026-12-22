@@ -337,4 +337,20 @@ nmTest({
     expect_message(.f0 <- .run(-0.5), "covGrad: not used")
     expect_false(isTRUE(.f0$env$covRGrad))
   })
+
+  test_that("covGrad serves an estimated boxCox()/yeoJohnson() lambda", {
+    theo <- .covGradModels()$theo
+    for (.tr in c("boxCox", "yeoJohnson")) {
+      .m <- theo
+      .m$model <- rxode2::rxode2(theo$model) |>
+        rxode2::model(str2lang(sprintf("cp ~ add(add.sd) + %s(lam)", .tr))) |>
+        rxode2::ini(lam <- 0.8)
+      .g <- .covGradFit(.m, fast = TRUE, covGrad = TRUE, covMethod = "r")
+      .s <- .covGradFit(.m, fast = TRUE, covGrad = FALSE, covMethod = "r", covExact = FALSE)
+      expect_true(isTRUE(.g$env$covRGrad), info = .tr)
+      expect_false(isTRUE(.s$env$covRGrad), info = .tr)
+      expect_equal(.g$objective, .s$objective, info = .tr)
+      expect_equal(sqrt(diag(.g$cov)), sqrt(diag(.s$cov)), tolerance = 0.05, info = .tr)
+    }
+  })
 })

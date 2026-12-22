@@ -2,6 +2,9 @@
 
 ## Bug fixes
 
+- The covariance from the exact gradient (`covGrad`) now serves models with an estimated `boxCox()` or
+  `yeoJohnson()` lambda; they used the finite-difference covariance before.
+
 - The covariance from the exact gradient (`covGrad`, on by default with `fast = TRUE`) now serves models with a
   fixed `omega` and models with inter-occasion variability; both used the finite-difference covariance before.
 
