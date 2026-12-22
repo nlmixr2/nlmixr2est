@@ -8075,7 +8075,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # steady-state records: the carry needs rxode2lincmt's read of the steady
     # state's own part, and the outer gradient its direction carry to follow them
     .ss <- rxode2:::.rxEventsHaveSs(env$data)
-    .ssBad <- .ss && !.rxFoceiLinCmtCarrySsPartCapable()
+    .ssBad <- .ss && !.rxFoceiLinCmtCarrySsServed(env$data)
     .ssNoGrad <- .ss && !.rxFoceiLinCmtCarrySsCapable()
     rxode2::rxAssignControlValue(ui, "foceiLinCmtSsNoGrad", .ssNoGrad)
     if (!identical(rxode2::rxGetControl(ui, "linCmtSensCarry", "auto"), "auto")) {
@@ -8115,7 +8115,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .why <- if (.bad) {
       "evid=2 rows"
     } else if (.ssBad) {
-      "steady-state rows (needs a newer rxode2lincmt)"
+      "steady-state rows (needs a newer rxode2 or rxode2lincmt)"
     }
     if (is.null(.why)) {
       # a jump (f()/alag()) channel needs every dose in the modified

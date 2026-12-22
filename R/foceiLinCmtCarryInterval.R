@@ -34,3 +34,53 @@
   .r <- rxode2::rxSolve(.m, events = .ev, covsInterpolation = "locf", returnType = "data.frame")
   abs(.r$cp[1] - exp(-1)) < 1e-8
 }
+
+#' Does the loaded rxode2 keep the calculated variables through a steady-state
+#' dose?  The interval's covariate is the lag of one, and an rxode2 that clears
+#' them reads 0 at the dose's record during the solve.  Probed once per session.
+#' @noRd
+.rxFoceiLinCmtSsLag <- function() {
+  if (is.null(.carryIntervalEnv$ssLag)) {
+    .carryIntervalEnv$ssLag <- isTRUE(try(.rxFoceiLinCmtSsLagProbe(), silent = TRUE))
+  }
+  .carryIntervalEnv$ssLag
+}
+
+#' A state that gains the covariate of two records back: 1 in the interval
+#' after the ss = 2 dose at the second record, 0 when the lag was cleared there
+#' @noRd
+.rxFoceiLinCmtSsLagProbe <- function() {
+  .m <- suppressMessages(rxode2::rxode2(
+    "w <- rxLcProbeCov\nl <- lag0(w)\nl2 <- lag0(l)\nd/dt(a) <- -a\nd/dt(b) <- l2"
+  ))
+  .ev <- data.frame(
+    id = 1L,
+    time = c(0, 1, 2),
+    amt = c(0, 1, 0),
+    evid = c(0L, 1L, 0L),
+    cmt = 1L,
+    ii = c(0, 12, 0),
+    ss = c(0, 2, 0),
+    rxLcProbeCov = c(1, 2, 3)
+  )
+  .r <- rxode2::rxSolve(.m, events = .ev, covsInterpolation = "locf", returnType = "data.frame")
+  abs(.r$b[2] - 1) < 1e-4
+}
+
+#' Does the data have an added steady-state dose (ss = 2, or its classic EVID)?
+#' @noRd
+.rxFoceiLinCmtHasSs2 <- function(data) {
+  .d <- as.data.frame(data)
+  .n <- tolower(names(.d))
+  .num <- function(col) suppressWarnings(as.numeric(.d[[match(col, .n)]]))
+  ("ss" %in% .n && any(.num("ss") == 2, na.rm = TRUE)) ||
+    ("evid" %in% .n && any(.num("evid") >= 100 & .num("evid") %% 100 %in% c(19, 20), na.rm = TRUE))
+}
+
+#' Can the carry follow the data's steady-state records with the loaded
+#' rxode2 and rxode2lincmt?
+#' @noRd
+.rxFoceiLinCmtCarrySsServed <- function(data) {
+  .rxFoceiLinCmtCarrySsPartCapable() &&
+    (!.rxFoceiLinCmtHasSs2(data) || !.rxFoceiLinCmtIntervalCovs() || .rxFoceiLinCmtSsLag())
+}

@@ -169,6 +169,11 @@ test_that("a steady state after other records, weight on CL and V: ODE objective
       )))
     }
     f <- fit(TRUE)
+    if (!.rxFoceiLinCmtCarrySsServed(d)) {
+      # an rxode2 that clears the calculated variables at a steady-state dose
+      expect_identical(f$foceiControl$linCmtSensCarry, "none")
+      next
+    }
     o <- fit(FALSE)
     expect_equal(f$objective, o$objective, tolerance = 1e-7)
     expect_equal(.foceiGradDirect(f), .foceiGradDirect(o), tolerance = 1e-6)
