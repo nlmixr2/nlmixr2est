@@ -150,16 +150,18 @@
 #' Say once per fit that the sweep Hessian was asked for and main's route runs
 #' @param ui model UI
 #' @param why the reason
+#' @param kept what the fit does instead
 #' @noRd
-.foceiHessianSweepSay <- function(ui, why) {
+.foceiHessianSweepSay <- function(
+  ui,
+  why,
+  kept = "keeping the exact Hessian from finite-differenced third-order sensitivities"
+) {
   .foceiDecline(
     ui,
     "outerHessianSweep",
     why,
-    sprintf(
-      "outer Hessian sweep: %s; keeping the exact Hessian from finite-differenced third-order sensitivities",
-      why
-    ),
+    sprintf("outer Hessian sweep: %s; %s", why, kept),
     # (the sweep is the default: a decline is recorded, and said only when the sweep was asked for)
     say = .foceiSweepExplicit(),
     fun = .minfo
