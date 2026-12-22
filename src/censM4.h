@@ -172,11 +172,11 @@ static inline double censM4DvPartial(double cens, double dv, double lim, double 
   return -sgn * cens * exp(-0.5 * z1 * z1 - M_LN_SQRT_2PI - logD.v) / sqrt(r);
 }
 
-// rho_L, rho_fL, rho_rL, rho_ffL, rho_frL, rho_rrL (censNormalLimPartials' M4 row)
+// rho_L, rho_fL, rho_rL, rho_ffL, rho_frL, rho_rrL (censNormalLimPartials' M4 row; out comes in as 0)
 static inline void censM4LimPartials(double cens, double dv, double lim, double f, double r, double *out) {
   CensPart logD;
   if (r <= 0.0) r = DBL_EPSILON;
-  (void)censM4LogLik(cens, dv, lim, f, r, &logD);
+  const CensPart ll = censM4LogLik(cens, dv, lim, f, r, &logD);
   const CensPart z2 = censPartZ(lim, f, r, cens);
   const CensPart tail = censPartLogPhi(censPartAdd(censPartConst(0.0), z2, -1.0));
   // log(phi(z2)/sqrt(r))
@@ -186,10 +186,22 @@ static inline void censM4LimPartials(double cens, double dv, double lim, double 
     const double e = exp(x.v), g[4] = {e, e, e, e};
     return censPartCompose(g, x);
   };
-  const double sgn = cens * (dv - lim) >= 0.0 ? 1.0 : -1.0;
-  const CensPart a = expOf(censPartAdd(lp, logD, -1.0)), b = expOf(censPartAdd(lp, tail, -1.0));
-  out[0] = cens * (sgn * a.v - b.v);
-  for (int i = 0; i < 5; ++i) out[i + 1] = cens * (sgn * a.d[i] - b.d[i]);
+  const CensPart b = expOf(censPartAdd(lp, tail, -1.0));
+  CensPart o;
+  if (dv == lim) {
+    o = censPartAdd(censPartConst(0.0), b, -1.0);
+  } else if (cens * (dv - lim) > 0.0) {
+    if (ll.v > -1e-150) return;   // the interval is the whole tail: the LIMIT cancels
+    // phi(z2) (1/D - 1/tail) = phi(z2)/tail (exp(-ll) - 1): the two cancel in the upper tail
+    const double w = 1.0 / expm1(-ll.v);
+    const double g[4] = {-ll.v + censLogOneMinusExp(ll.v), -(1.0 + w), -w * (1.0 + w), 0.0};
+    o = expOf(censPartAdd(censPartAdd(lp, tail, -1.0), censPartCompose(g, ll), 1.0));
+  } else {
+    // reversed bounds
+    o = censPartAdd(censPartAdd(censPartConst(0.0), expOf(censPartAdd(lp, logD, -1.0)), -1.0), b, -1.0);
+  }
+  out[0] = cens * o.v;
+  for (int i = 0; i < 5; ++i) out[i + 1] = cens * o.d[i];
 }
 
 // Is a Student-t interval narrow against both the density's scale and its log slope q at the midpoint?

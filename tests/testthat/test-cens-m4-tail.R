@@ -29,6 +29,10 @@ nmTest({
       expect_lt(max(err), 1e-7)
       # the log-likelihood and its first two orders keep their digits however small they are
       expect_lt(max(abs(got[1:6] / want[1:6] - 1)), 1e-6)
+      .l <- want[12:17] != 0
+      expect_true(all(
+        abs(got[12:17] - want[12:17])[.l] < 1e-5 * pmax(abs(want[12:17]), 1e-3 * max(abs(want[12:17])))[.l]
+      ))
     }
   })
 
@@ -107,6 +111,12 @@ nmTest({
     }
     expect_equal(.rho(1e-3 * (1 - 1e-9), 0.3), .rho(1e-3 * (1 + 1e-9), 0.3), tolerance = 1e-8)
     expect_equal(.rho(0.5, 7.5 - 1e-10), .rho(0.5, 7.5 + 1e-10), tolerance = 1e-8)
+  })
+
+  test_that("the LIMIT partials are 0 once the interval is the whole tail", {
+    p <- censRowPartials_(1, 2, 0, -300, 0.3, 0)
+    expect_equal(p$lim, rep(0, 6))
+    expect_equal(p$ll, 0)
   })
 
   test_that("an M4 interval of no width stays finite", {
