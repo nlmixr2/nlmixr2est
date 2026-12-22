@@ -197,15 +197,28 @@ nmTest({
     )
   }
 
-  test_that("a hand-written llik*() at a small rate has the objective of the built-in endpoint", {
+  # rxode2 knows the second derivatives of the llik*() functions
+  .hasLlik2 <- function() {
     .z <- "Derivative(llikExpDrate(x, r), r)"
-    skip_if(grepl("llik", rxode2::rxFromSE(.z)), "rxode2 without second derivatives of llik*()")
-    for (.fast in c(TRUE, FALSE)) {
-      .ll <- .nlmixr(.expMod(quote(ll(ev) ~ llikExp(DV, lam))), .expData(), "laplace", .tight(fast = .fast))
-      .d <- .nlmixr(.expMod(quote(ev ~ dexp(lam))), .expData(), "laplace", .tight(fast = .fast))
-      expect_equal(.ll$objf, .d$objf, tolerance = 1e-8)
-      .expectHess2(.ll)
+    !grepl("llik", rxode2::rxFromSE(.z))
+  }
+
+  test_that("a hand-written llik*() at a small rate has the objective of the built-in endpoint", {
+    .ll <- .expMod(quote(ll(ev) ~ llikExp(DV, lam)))
+    .d <- .nlmixr(.expMod(quote(ev ~ dexp(lam))), .expData(), "laplace", .tight())
+    .fit <- .nlmixr(.ll, .expData(), "laplace", .tight())
+    if (!.hasLlik2()) {
+      # with an rxode2 that writes them as a difference with a fixed step: no exact Hessian, no silent error (2.1 here)
+      .expectFd(.fit)
+      expect_match(.fit$env$declines$innerHessian, "no second derivatives")
+      expect_equal(.fit$objf, .d$objf, tolerance = 1e-5)
+      skip("rxode2 without second derivatives of llik*()")
     }
+    .expectHess2(.fit)
+    expect_equal(.fit$objf, .d$objf, tolerance = 1e-8)
+    .fit <- .nlmixr(.ll, .expData(), "laplace", .tight(fast = TRUE))
+    .expectHess2(.fit)
+    expect_equal(.fit$objf, .d$objf, tolerance = 1e-8)
   })
 
   test_that("the size of a hand-written negative binomial has the analytic outer gradient", {
@@ -274,6 +287,27 @@ nmTest({
     .fit <- .nlmixr(.f, .expData(), "laplace", .tight(fast = FALSE))
     .expectFd(.fit)
     expect_match(.fit$env$declines$innerHessian, "no second derivatives")
+  })
+
+  test_that("a second derivative rxode2 does not know in a differential equation declines too", {
+    .f <- function() {
+      ini({
+        tk <- -1
+        eta.k ~ 0.2
+      })
+      model({
+        k <- exp(tk + eta.k)
+        A(0) <- 5
+        d / dt(A) <- -k * (1 + gammap(1 + k, 0.5)) * A
+        y ~ dpois(A)
+      })
+    }
+    .d <- .linData()
+    for (.fast in c(FALSE, TRUE)) {
+      .fit <- .nlmixr(.f, .d, "laplace", .ctl(fast = .fast))
+      .expectFd(.fit)
+      expect_match(.fit$env$declines$innerHessian, "no second derivatives")
+    }
   })
 
   test_that("the options of the difference Hessian keep it", {

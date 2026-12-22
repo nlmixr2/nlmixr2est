@@ -3469,6 +3469,19 @@ attr(rxUiGet.foceiHdEta, "rstudio") <- emptyenv()
 rxUiGet.foceiHdEta2 <- function(x, ...) .foceiAddHdEta2(rxUiGet.foceiEtaS(x))
 attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 
+#' Does generated model text carry rxode2's finite difference for a derivative it does not know?
+#'
+#' `rxFromSE()` writes such a derivative as a difference with one fixed absolute step.  Asked of the text, not of
+#' the rxode2 version: an rxode2 without the second derivatives of `llik*()` writes it even with
+#' `unknownDerivatives = "error"`, and the sensitivity equations are always written with the default.
+#' @param txt character lines
+#' @return logical
+#' @noRd
+.foceiHasFixedStep <- function(txt) {
+  .step <- sub("e.*$", "", format(.Machine$double.eps^(1 / 3), digits = 10)) # 6.055454452
+  any(grepl(.step, txt, fixed = TRUE))
+}
+
 #' Add `..HdEta2`/`..sens2` to a symengine env that already carries the first-order
 #' eta sensitivities (i.e. the output of [rxUiGet.foceiHdEta]/[rxUiGet.foceiEtaS]).
 #' @noRd
@@ -3514,6 +3527,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         .lines <- c(.lines, paste0("rx__d2pred_", .i, "_", .j, "__=", .toRx(.g2(.pred, .etaVars[.i], .etaVars[.j]))))
       }
     }
+  }
+  if (!conditional && .foceiHasFixedStep(c(.lines, .s2))) {
+    stop("a second derivative is a finite difference with a fixed step", call. = FALSE)
   }
   .s$..HdEta2 <- .lines
   if (conditional) {
@@ -3572,7 +3588,11 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(NULL)
   }
   .lines <- .foceiEcCarryLines(.g, .txt, .neta, .E)
-  .s$..HdEta2 <- c(.lines, .foceiEcD2PredLines(.pc$predSym, .eta))
+  .lines <- c(.lines, .foceiEcD2PredLines(.pc$predSym, .eta))
+  if (.foceiHasFixedStep(.lines)) {
+    return(NULL)
+  }
+  .s$..HdEta2 <- .lines
   .s
 }
 

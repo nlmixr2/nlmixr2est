@@ -1733,8 +1733,10 @@ struct focei_ind {
   double *etaGradPrevQN; // [neta]
   double *etaPrevQN;     // [neta]
   int etaHasPrevQN;      // 0/1: reset once per trust_solve_c() attempt
-  // 1 once this subject's exact (model) eta Hessian was not finite; only counts
-  // the subject once for the warning, every evaluation tries the exact one
+  // 1 once this subject's exact (model) eta Hessian was not finite: counts the
+  // subject once for the warning.  With linCmt() second-order reads the records
+  // they cannot follow are fixed by the data and the model, so later calls go
+  // straight to the finite difference; any other model tries the exact one again
   int hess2Fail;
   double *thetaGrad; // Theta gradient; Calculated on the individual level for S matrix calculation
   double thVal[2]; // thVal[0] = lower; thVal[2] = upper
@@ -4508,6 +4510,7 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
                                rx_solving_options_ind *ind, mat &H, bool conditional,
                                FoceiInnerResult *evaluation) {
   if (op_focei.predHess2Offset < 0 && !conditional) return 0;
+  if (fInd->hess2Fail && op_focei.hess2LinCmt && !conditional) return 0;
   FoceiInnerResult result;
   if (calcModelEtaHessian(eta,id,fInd,ind,H,conditional,result)) {
     if (evaluation) *evaluation = std::move(result);
@@ -4520,8 +4523,9 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
   if (conditional || !op_focei.needOptimHess || (op_focei.fast && !op_focei.hess2LinCmt)) return -1;
   // The exact Hessian is not finite for this subject (a linCmt() second-order
   // read the kernel cannot follow reads NA; under fast = FALSE any failure of
-  // the second-order solve): the finite difference for this evaluation only, so the
-  // objective at a point does not depend on the points evaluated before it.
+  // the second-order solve): the finite difference, for this evaluation only unless
+  // the reads are linCmt()'s, so the objective at a point does not depend on the
+  // points evaluated before it.
   if (!fInd->hess2Fail) op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
   fInd->hess2Fail = 1;
   H.zeros();
