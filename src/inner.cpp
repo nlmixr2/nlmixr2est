@@ -24952,7 +24952,8 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   outerAllocE(E, G, nobs, G.neta);
   E.nobs = nobs;
   S.rawR.zeros(nobs); S.csVal.zeros(G.adjScale.size());
-  static thread_local std::vector<double> lhs;
+  static thread_local std::vector<double> lhsWork;
+  std::vector<double> &lhs = lhsWork;
   lhs.assign((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)), 0.0);
   const size_t nSl = G.lcUsed.size();
   if (nSl) adjReadBackAllocLc(G, nobs, S);
@@ -25147,11 +25148,11 @@ struct AdjLinWork {   // buffers of one thread, kept between subjects
   std::vector<int> obsRow, lane;
   std::vector<double> th, H, p, kap, gw, aw, wC, b, gb;
 };
-static AdjLinWork &adjLinWork() { static thread_local AdjLinWork w; return w; }
 struct AdjLin {   // one subject's call
   const AdjCtx &X;
   AdjSub &S;
   VaeOuterE &E;
+  AdjLinWork &W;
   int cSub, nobs, q, m, vp;   // observations, etas, slots, the central volume's place among them
   double v;
   arma::mat Q;                 // the sets' values, (q + 1) x q
@@ -25194,8 +25195,7 @@ static void adjLinGb(const AdjLin &L, const double *g, const double *b, double *
 static void adjLinRows(AdjLin &L, const double *g, double *w) {
   const FoceiAdj &K = L.S.K;
   const bool foce = L.X.mode.foce, live = L.X.mode.live;
-  AdjLinWork &W = adjLinWork();
-  std::vector<double> &kap = W.kap, &gw = W.gw, &aw = W.aw;
+  std::vector<double> &kap = L.W.kap, &gw = L.W.gw, &aw = L.W.aw;
   kap.resize((size_t)L.nobs); gw.resize((size_t)L.m); aw.assign((size_t)L.q, 0.0);
   for (int o = 0; o < L.nobs; ++o) kap[(size_t)o] = foce && !live ? 0.0 : 1.0;   // 1: R's seeds are on
   for (arma::uword o : L.S.floored) kap[o] = 0.0;
@@ -25224,8 +25224,7 @@ static void adjLinRows(AdjLin &L, const double *g, double *w) {
 static void adjLinGrad(AdjLin &L, const double *g, double *wA) {
   const int q = L.q, m = L.m, nobs = L.nobs;
   const arma::mat &A = L.S.K.seedA;
-  AdjLinWork &W = adjLinWork();
-  std::vector<double> &wC = W.wC, &b = W.b, &gb = W.gb;
+  std::vector<double> &wC = L.W.wC, &b = L.W.b, &gb = L.W.gb;
   wC.assign(A.colptr(0), A.colptr(0) + nobs); b.resize((size_t)nobs); gb.resize((size_t)m);
   for (int o = 0; o < nobs; ++o) wC[(size_t)o] += A(o, 1) * L.S.lcRf[(size_t)o];
   double bva = 0.0;
@@ -25277,7 +25276,8 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   AdjSub &S = (*X.S)[(size_t)cSub];
   int &ok = (*X.ok)[(size_t)cSub];
   ok = 0;
-  AdjLinWork &W = adjLinWork();
+  static thread_local AdjLinWork work;
+  AdjLinWork &W = work;   // one look-up of the thread's own
   std::vector<int> &obsRow = W.obsRow, &lane = W.lane;
   obsRow.clear(); lane.clear();
   for (int i = 0; i < ind->n_all_times; ++i) {
@@ -25296,7 +25296,7 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
     if (k == 2) vp = s;
   }
   if (vp < 0) return 0;
-  AdjLin L = {X, S, (*X.Es)[(size_t)cSub], cSub, nobs, q, m, vp, S.lcSlot[(size_t)vp],
+  AdjLin L = {X, S, (*X.Es)[(size_t)cSub], W, cSub, nobs, q, m, vp, S.lcSlot[(size_t)vp],
               arma::mat(q + 1, q, arma::fill::zeros)};
   lcAdjObsArgs a = {G.lcNcmt, G.lcOral, 1, th.data(), m, lane.data(), nobs, obsRow.data(), adjLinSeed, &L,
                     H.data(), p.data(), 0};
