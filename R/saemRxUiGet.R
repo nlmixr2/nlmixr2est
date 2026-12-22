@@ -57,7 +57,8 @@ attr(rxUiGet.saemMuRefCovariateDataFrame, "rstudio") <- NA
 
 #' Does saem refine its phi0 (eta-less) thetas by direct optimization?
 #'
-#' Mirrors the C++ gate (general likelihood, or `nonMuThetaRegress`); another estimator's control (e.g. nlme's) never counts.
+#' Mirrors the C++ gate (general likelihood, or `nonMuThetaRegress`); another
+#' estimator's control (e.g. nlme's) never counts.
 #'
 #' @param ui rxode2 ui
 #' @return logical(1)

@@ -61,8 +61,8 @@
 #' @inheritParams .saemNewtonAttach
 #' @param free free phi0 names (`.saemNewtonFreePhi0()`)
 #' @return list(rx, ix, censIx), or `NULL` when the fit's shape is not
-#'   covered (the pooled general-likelihood phi1 path, delay/lag models, a censored likelihood whose DV/limit/df moves with a
-#'   phi0)
+#'   covered (the pooled general-likelihood phi1 path, delay/lag models, a
+#'   censored likelihood whose DV/limit/df moves with a phi0)
 #' @noRd
 .saemNewtonIx <- function(ui, model, censOut, free) {
   if (!is.null(model$saemPhi1Pred)) {

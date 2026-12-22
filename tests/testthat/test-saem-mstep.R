@@ -46,10 +46,10 @@ test_that("saem M-step table classifies each theta", {
   tbl <- .saemMstepTable(ui, cfg)
   expect_equal(tbl$update[tbl$theta == "tv"], "stochastic")
   expect_equal(.saemMstepNote(tbl, cfg), "closed form: tka, tcl; stochastic: tv")
-  # a mixture never takes the regress refinement
+  # a mixture takes the regress refinement too (#2385)
   cfg$nonMuTheta <- "regress"
   cfg$nMix <- 2L
-  expect_equal(.saemMstepTable(ui, cfg)$update[3], "stochastic")
+  expect_equal(.saemMstepTable(ui, cfg)$update[3], "regress")
   # unless it is a shared-eta component theta, recentered with its eta
   cfg$mixSampleMethod <- 0L
   cfg$i1 <- c(0L, 1L)
@@ -61,7 +61,7 @@ test_that("saem M-step table classifies each theta", {
   expect_equal(.saemMstepTable(ui, cfg)$update[3], "closed-form")
   # its eta must be a phi1 column
   cfg$i1 <- 0L
-  expect_equal(.saemMstepTable(ui, cfg)$update[3], "stochastic")
+  expect_equal(.saemMstepTable(ui, cfg)$update[3], "regress")
   cfg$mixShiftComp <- cfg$mixShiftEta <- NULL
   # a fixed theta is held
   ui2 <- rxode2::rxode2(one)

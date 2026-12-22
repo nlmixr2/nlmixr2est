@@ -997,9 +997,9 @@ public:
 
   ~SAEM() {}
 
-  // Mixture solves the phi0 objective sums over: one per
-  // component under soft EM, one under fixed membership (mixProbMethod=
-  // "regress", each subject solved under its own component).
+  // Mixture solves the phi0 objective sums over: one per component under soft
+  // EM, one under fixed membership (mixProbMethod="regress", each subject
+  // solved under its own component).
   int phi0NComp() const { return (nMix > 1 && !mixProbRegress) ? nMix : 1; }
 
   // Weight of solve row r (chain-major, ntotal rows a chain) in component j
@@ -1010,8 +1010,8 @@ public:
   }
 
   // Mixture component j's chain state with its phi0 columns at p, solved;
-  // returns user_fn's matrix (prediction or log-likelihood first).  The parallel sampler
-  // moves phiM_mix; MSAEM keeps its single trajectory in phiM.
+  // returns user_fn's matrix.  The parallel sampler moves phiM_mix; MSAEM keeps
+  // its single trajectory in phiM.
   mat phi0Solve(const double *p, int j) {
     mat phiCand = mixSampleMethod == 1 ? phiM : phiM_mix(mixProbRegress ? 0 : j);
     for (int c = 0; c < nphi0; c++) phiCand.col(i0(c)).fill(p[c]);
@@ -1844,7 +1844,8 @@ public:
     // recompute only the objective, exactly like npag's ELS residual step.  The
     // f-sensitivity is detected once (perturb each phi0, see if f moves).
     _saemFreezeOde = false;
-    { mat _tmp = user_fn(phiM, evt, optM); (void)_tmp; }  // establish states
+    // establish states (a mixture solves each component's own, never frozen)
+    if (nMix <= 1) { mat _tmp = user_fn(phiM, evt, optM); (void)_tmp; }
     bool doFreeze;
     if (distribution == 4) {
       // NOT unconditionally frozen: a general-likelihood model can still carry a
