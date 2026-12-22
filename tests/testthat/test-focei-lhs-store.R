@@ -174,4 +174,62 @@ nmTest({
     .r <- .lhsStoreFocei(.lag, nlmixr2data::theo_sd, FALSE, eventSens = "fd")
     expect_lte(.r$n, 0)
   })
+
+  # The stored row is what calc_lhs saw during the solve: with podo() that is the rate of
+  # an infusion, and after a reset tad() is NA.  The walk, like rxSolve()'s output, reads
+  # the amount and the time since the dose, so such a model must not read the store.
+  .lhsStoreDoseHist <- function(expr) {
+    .m <- function() {
+      ini({
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        prop.sd <- 0.1
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d / dt(center) <- -cl / v * center
+        cp <- center / v + HIST
+        cp ~ prop(prop.sd)
+      })
+    }
+    body(.m) <- do.call(substitute, list(body(.m), list(HIST = expr)))
+    .m
+  }
+
+  .lhsStoreRecords <- function(dose) {
+    .obs <- data.frame(TIME = c(1, 3, 6, 9, 13, 15, 20), AMT = 0, RATE = 0, EVID = 0, DV = c(8, 6, 4, 3, 1, 1, 1))
+    do.call(
+      rbind,
+      lapply(1:3, function(.id) {
+        .d <- rbind(dose, .obs)
+        .d$ID <- .id
+        .d$DV <- .d$DV * (1 + .id / 10)
+        .d[order(.d$TIME), ]
+      })
+    )
+  }
+
+  test_that("podo() of an infusion is not read from the store", {
+    skip_on_cran()
+    .d <- .lhsStoreRecords(data.frame(TIME = 0, AMT = 320, RATE = 160, EVID = 1, DV = 0))
+    .r <- .lhsStoreFocei(.lhsStoreDoseHist(quote(0.001 * podo())), .d, FALSE)
+    # the same model with the amount written in
+    .ref <- .lhsStoreFocei(.lhsStoreDoseHist(0.32), .d, FALSE)
+    expect_lte(.r$n, 0)
+    expect_equal(.r$objf, .ref$objf, tolerance = 1e-7)
+  })
+
+  test_that("tad() after a reset is not read from the store", {
+    skip_on_cran()
+    .d <- .lhsStoreRecords(data.frame(TIME = c(0, 12), AMT = c(320, 0), RATE = 0, EVID = c(1, 3), DV = 0))
+    .d$TD <- .d$TIME
+    .r <- .lhsStoreFocei(.lhsStoreDoseHist(quote(0.1 * tad())), .d, FALSE)
+    # no reset in the dose history the walk replays: tad() is the time since the dose
+    .ref <- .lhsStoreFocei(.lhsStoreDoseHist(quote(0.1 * TD)), .d, FALSE)
+    expect_lte(.r$n, 0)
+    expect_equal(.r$objf, .ref$objf, tolerance = 1e-7)
+  })
 })

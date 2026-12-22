@@ -79,6 +79,8 @@ struct OdeModelReg {
   bool ndiffSet = false;  // false if $flags carries no "ndiff" element (older rxode2)
   // rxModelVars(obj)$flags["ncmt"]: > 0 when the model uses linCmt()
   int ncmt = 0;
+  // rxModelVars(obj)$flags["doseHist"]: reads tad(), tlast(), podo(), ...
+  int doseHist = 0;
   // The event ("jump") sensitivity SHAPE dims, read back with
   // rxode2EventSensGetDims() after the slot's FIRST install through R, so every
   // later swap can install them from C++ (rxode2EventSensLoadFull on the model's
@@ -264,6 +266,7 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   m.ndiff = 0;
   m.ndiffSet = false;
   m.ncmt = 0;
+  m.doseHist = 0;
   if (mv.containsElementNamed("flags")) {
     IntegerVector _flags = as<IntegerVector>(mv["flags"]);
     CharacterVector _fn = _flags.names();
@@ -277,6 +280,8 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
           m.scN = _flags[i];
         } else if (_f == "ncmt") {
           m.ncmt = _flags[i];
+        } else if (_f == "doseHist") {
+          m.doseHist = _flags[i];
         }
       }
     }
@@ -867,6 +872,7 @@ OdeSwapCmtScope::~OdeSwapCmtScope() {
 
 int  odeSwapNeq(int slot)    { return odeSwapLoaded(slot) ? _odeReg[slot].neq  : 0; }
 int  odeSwapNlhs(int slot)   { return odeSwapLoaded(slot) ? _odeReg[slot].nlhs : 0; }
+bool odeSwapDoseHist(int slot) { return !odeSwapLoaded(slot) || _odeReg[slot].doseHist != 0; }
 
 // `THETA[k]`/`ETA[k]` and `THETA_k_`/`ETA_k_` name the SAME par_ptr position.  The
 // inner/pred/hess2 models carry rxode2's bracketed spelling; the augmented models are

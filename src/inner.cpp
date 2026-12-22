@@ -3074,12 +3074,16 @@ static inline int lhsStoreWidth(rx_solve *rx) {
 }
 static std::atomic<long> _lhsStoreFoceiN(0);
 
-// Turn the store on for this solve.  Asked anew each time: every rxSolve() set-up
-// turns it off, and only on == 2 keeps the peer rows and transform values read below
+// Turn the store on for this solve, when the walk may read it.  A model reading the dose
+// history sees the solver's in the stored row and lhsWalkRecord()'s in the walk (podo() of
+// an infusion, tad() after a reset); a re-based CMT table is not the one the walk reads.
+// Asked anew each time: every rxSolve() set-up turns it off, and only on == 2 keeps the
+// peer rows and transform values read below
 static void lhsStoreFoceiEnsure(rx_solve *rx) {
   _lhsStoreFocei = false;
   _lhsStoreCapable = nmLhsStoreSet != NULL && nmLhsStoreGet != NULL;
-  if (!_lhsStoreCapable || rx == NULL) return;
+  if (!_lhsStoreCapable || rx == NULL || odeSwapDoseHist(odeSlotInner) ||
+      odeSwapCmtRebased(odeSlotInner)) return;
   const int on = nmLhsStoreSet(rx, 2);
   _lhsStoreFocei = on < 0;
   if (on > 0) {
@@ -3093,8 +3097,7 @@ static void lhsStoreFoceiEnsure(rx_solve *rx) {
 // the solve left the last record's: the rows are used only when every observation had those.
 static const double *lhsStoreRows(rx_solve *rx, rx_solving_options_ind *ind, int rxId,
                                   const OdeSwapScope *g) {
-  if (!_lhsStoreFocei || g == NULL || g->usesScratch() || odeSwapCmtRebased(odeSlotInner))
-    return NULL;
+  if (!_lhsStoreFocei || g == NULL || g->usesScratch()) return NULL;
   int w = 0;
   const double *s = nmLhsStoreGet(rx, rxId, &w);
   if (s == NULL || w != lhsStoreWidth(rx)) return NULL;
