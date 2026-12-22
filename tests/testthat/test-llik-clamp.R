@@ -185,15 +185,34 @@ nmTest({
     expect_equal(fixef(.saemFit(llikLow = -1e8, llikHi = 1e8)), fixef(.free))
     expect_gt(max(abs(fixef(.saemFit(llikLow = -1.5)) - fixef(.free))), 1e-3)
     # the score of the phi0 step is that of the bounded objective
-    for (.args in list(list(llikLow = -1.5), list(llikHi = -0.8))) {
+    .t <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+        nu <- fix(5)
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        linCmt() ~ add(add.sd) + dt(nu)
+      })
+    }
+    .score <- function(...) {
       saemPhi0NewtonCheck_(TRUE)
-      do.call(
-        .saemFit,
-        c(.args, list(nonMuThetaOpt = "newton", rxControl = rxode2::rxControl(rtol = 1e-10, atol = 1e-10)))
-      )
-      .r <- saemPhi0NewtonCheck_(FALSE)
-      expect_gt(length(.r$grad), 0)
-      expect_equal(as.vector(.r$grad), as.vector(.r$fd), tolerance = 1e-3)
+      on.exit(saemPhi0NewtonCheck_(FALSE))
+      .saemFit(..., mod = .t, nonMuThetaOpt = "newton")
+      saemPhi0NewtonCheck_(FALSE)
+    }
+    .free <- .score()
+    for (.args in list(list(llikLow = -1.5), list(llikHi = -0.8))) {
+      .r <- do.call(.score, .args)
+      expect_length(.r$grad, 2L)
+      expect_equal(.r$grad, .r$fd, tolerance = 1e-4)
+      expect_gt(max(abs(.r$grad - .free$grad)), 1e-3)
     }
   })
 })
