@@ -101,8 +101,9 @@
 #' The grid decision of a trust fit that may use the sweep Hessian
 #'
 #' Made once, at model-build time, from the option, the control and the data facts (the cache digest
-#' records it).  `ask`: the sweep Hessian is on and applies to this kind of fit (FOCEI or FOCE,
-#' `outerOpt = "trust"` with the analytic outer Hessian); `why`: the reason it cannot serve it, or
+#' records it).  `ask`: the sweep Hessian is on and applies to this kind of fit (FOCEI or FOCE with
+#' `outerOpt = "trust"` and `outerTrustHessian = "auto"`; `"analytic"`, `"hybrid"` or a custom optimizer only when
+#' `options(nlmixr2est.outerHessianSweep = TRUE)` is set); `why`: the reason it cannot serve it, or
 #' `NULL` when it can (the model-dependent reason, that the sweep model does not build, is added by
 #' `rxUiGet.foceiOuter`).
 #' @param ui model UI holding the fit's control
@@ -112,6 +113,9 @@
 #' @noRd
 .foceiHessianSweepPlan <- function(ui, caller = .analyticGradCaller(ui), dirLL = NULL) {
   .ask <- .foceiSweepOn() &&
+    # by default only trust with outerTrustHessian = "auto" moves to the sweep: a curvature or optimizer
+    # asked for by name keeps its routes unless the option itself is set
+    (.foceiSweepExplicit() || .foceiOuterAutoTrust(ui)) &&
     .foceiHessianSweepOpt(ui) &&
     .foceiOuterWantsHessian(ui, auto = TRUE) &&
     identical(caller, "focei") &&
