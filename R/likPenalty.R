@@ -221,8 +221,9 @@ nlmixr2LikPenaltyUdf <- function(spec) {
 #' The ui whose priors a penalty reads
 #'
 #' saem's IOV rewrites drop the occasion-variance prior but give the penalty
-#' its omega in the original ui's eta order (`.saemLikPenaltyOmegaMap()`), so
-#' the spec is built on the original ui when its thetas are unchanged.
+#' its omega in the original ui's eta order (`.saemLikPenaltyOmegaMap()`) and
+#' its thetas in the original order (`.likPenaltyThetaIni()`), so the spec is
+#' built on the original ui.
 #' @param ui the estimated (possibly rewritten) ui
 #' @return the ui to build the prior spec on
 #' @noRd
@@ -231,15 +232,15 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   if (!inherits(.orig, "rxUi") || is.null(.saemLikPenaltyOmegaMap(ui))) {
     return(ui)
   }
-  # the collapsed rewrite splits the mu thetas per occasion (refused earlier)
-  if (!is.null(.uiIovEnv$iovCollapsed)) {
+  # no prior to carry: a rewrite that changed the thetas is fine
+  if (length(rxode2::rxUiPriors(.orig)$name) == 0L) {
     return(ui)
   }
-  .th <- function(iniDf) {
-    .w <- !is.na(iniDf$ntheta)
-    iniDf$name[.w][order(iniDf$ntheta[.w])]
-  }
-  if (!identical(.th(.orig$iniDf), .th(ui$iniDf))) {
+  .w <- !is.na(.orig$iniDf$ntheta)
+  .th <- .orig$iniDf$name[.w][order(.orig$iniDf$ntheta[.w])]
+  # a bounded theta is renamed after the rewrite (rxBoundedTr.<name>)
+  .bare <- function(x) sub("^rxBoundedTr[.]", "", x)
+  if (!identical(.bare(.th), .bare(.likPenaltyThetaIni(ui)$name))) {
     stop("prior on an IOV model not supported: occasion rewrite changed the thetas", call. = FALSE)
   }
   .orig
@@ -353,8 +354,8 @@ nlmixr2LikPenaltyUdf <- function(spec) {
 #' estimates a bounded theta as `rxBoundedTr.<name>` on an internal scale.
 #' @param ui rxode2 ui (after the bounded transform hook)
 #' @param thetaNames theta names in theta order
-#' @return list of `type` (0 none, 1 logit, 2 lower exp, 3 upper exp),
-#'   `lower` and `upper`, one per theta
+#' @return list of `type` (0 none, 1 logit, 2 lower exp, 3 upper exp, 4 log,
+#'   5 nlog, 6 log1p), `lower` and `upper`, one per theta
 #' @noRd
 .likPenaltyThetaTr <- function(ui, thetaNames) {
   .n <- length(thetaNames)
@@ -368,7 +369,7 @@ nlmixr2LikPenaltyUdf <- function(spec) {
     if (is.na(.w)) {
       next
     }
-    .ret$type[.w] <- switch(.t$type, logit = 1L, lower_exp = 2L, upper_exp = 3L, 0L)
+    .ret$type[.w] <- switch(.t$type, logit = 1L, lower_exp = 2L, upper_exp = 3L, log = 4L, nlog = 5L, log1p = 6L, 0L)
     .ret$lower[.w] <- .t$lower
     .ret$upper[.w] <- .t$upper
   }

@@ -242,7 +242,10 @@ Modelled on rxode2's CI.  Two tiers, chosen by the `gate` job:
 - **fast** (~15 min; every non-draft PR push to main, every push to main, a `/ci`
   comment): air format + lint (changed files) + CRAN-mirror `R CMD check --as-cran`
   on ubuntu release (`NOT_CRAN=false`, so `tests/testthat.R`'s CRAN subset) + the
-  core NOT_CRAN tests listed in `tests/ci-core.txt`, sharded.
+  core NOT_CRAN tests listed in `tests/ci-core.txt`, sharded.  A PR also runs the
+  "related" tests: the non-core files its changes can affect, picked by
+  `.github/scripts/ci-related.R` (changed test files, test names matching a changed
+  `R/`/`src/` file's stem, and the path rules in `tests/ci-related.txt`).
 - **full** (nightly when main moved, a `/cifull` comment, or a manual dispatch):
   fast plus the CRAN-mirror check on macOS/Windows/devel/oldrel, EVERY test file
   sharded over ubuntu, coverage and pkgdown.  A failure on main opens a
@@ -260,6 +263,8 @@ When adding tests, split them by cost:
   basic end-to-end fit per major feature.  The core list must stay within the fast
   tier's ~15 min budget; check its total in `tests/ci-timings.csv` before adding.
 - **Everything else** needs no registration: the nightly full tier runs every file.
+  When its tests pin numerics of a source file whose name they do not share, add a
+  rule to `tests/ci-related.txt` so a PR changing that file runs them too.
 - **Do NOT use `skip_on_ci()`** for a slow file: every CI shard sets `CI=true`, so the
   file would never run anywhere.  Keep `skip_on_cran()` where CRAN must not run it.
 

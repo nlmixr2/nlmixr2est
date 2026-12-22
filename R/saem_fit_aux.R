@@ -1092,6 +1092,155 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
   list(x = .S %*% t(.Ai[covEstIx, , drop = FALSE]), b = .b)
 }
 
+#' Variance-block (blocB) part of one subject's linearized FIM
+#'
+#' @param ix logical, this subject's observation rows
+#' @param DFi.i1 this subject's random-effect columns of the linearization
+#' @param invVi `Vi^-1`
+#' @param v residual and Omega layout plus per-observation residual terms, as
+#'   built in `calc.COV()`
+#' @return the subject's variance-parameter information matrix
+#' @noRd
+.saemLinFimVarPart <- function(ix, DFi.i1, invVi, v) {
+  .eix <- v$endpnt[ix]
+  # A_k = Vi^{-1} dVi/d(param_k) for each variance parameter
+  .A <- lapply(seq_along(v$resNames), function(r) {
+    .dv <- .saemResidVarDeriv(
+      v$resType[r],
+      v$g[ix],
+      v$fac0[ix],
+      v$ares[ix],
+      v$bres[ix],
+      v$resW[ix],
+      v$addProp[ix],
+      v$logBase0[ix]
+    )
+    .dv[.eix != v$resEndpnt[r] | v$gZero[ix]] <- 0 # owning endpoint only (#904); a replaced SD is constant
+    sweep(invVi, 2L, .dv, "*") # Vi^{-1} diag(.dv)
+  })
+  for (pp in seq_len(v$nom)) {
+    .a <- v$omPairs[pp, 1]
+    .bb <- v$omPairs[pp, 2]
+    .DV <- tcrossprod(DFi.i1[, .a], DFi.i1[, .bb]) # dVi/d(Omega_ab)
+    if (.a != .bb) {
+      .DV <- .DV + t(.DV)
+    }
+    .A[[length(.A) + 1L]] <- invVi %*% .DV
+  }
+  # blocB[ii,ij] = tr(A_ii A_ij)/2 = sum(A_ii * t(A_ij))/2
+  .nvar <- length(.A)
+  .b <- matrix(0, .nvar, .nvar)
+  for (ii in seq_len(.nvar)) {
+    for (ij in ii:.nvar) {
+      .b[ii, ij] <- .b[ij, ii] <- sum(.A[[ii]] * t(.A[[ij]])) / 2
+    }
+  }
+  .b
+}
+
+#' One subject's contribution to the linearized FIM of a Gaussian model
+#'
+#' Spectral decomposition of `Vi` (the idea is from saemix).
+#' @param i subject index
+#' @param ix logical, this subject's observation rows
+#' @param DF per-observation first differences with respect to phi
+#' @param g per-observation residual SD
+#' @param omega Omega matrix
+#' @param nphi,i1 number of phi columns; indexes of the random-effect columns
+#' @param mcov `saem.cfg$Mcovariables`
+#' @param covEstIx estimated covariate-parameter mask
+#' @param v variance-block layout for `.saemLinFimVarPart()`, `NULL` to skip it
+#' @return list with `x` (square-root block) and `b` (variance FIM, or `NULL`)
+#' @noRd
+.saemGaussSubjectPart <- function(i, ix, DF, g, omega, nphi, i1, mcov, covEstIx, v) {
+  nobs <- sum(ix)
+  DFi <- DF[ix, ]
+  dim(DFi) <- c(nobs, nphi)
+  DFi.i1 <- DFi[, i1]
+  dim(DFi.i1) <- c(nobs, length(i1))
+  m <- diag(nobs)
+  diag(m) <- g[ix]^2
+  Vi <- DFi.i1 %*% omega %*% t(DFi.i1) + m
+  VD <- try(eigen(Vi, symmetric = TRUE))
+  if (inherits(VD, "try-error")) {
+    stop("Spectral decom failure when computing FIM")
+  }
+  D <- Re(VD$values)
+  V <- Re(VD$vectors)
+  m <- diag(length(D))
+  diag(m) <- 1 / sqrt(D)
+  invVi.5 <- m %*% t(V) # backsolve(chol(Vi), diag(11)); chol() is worse
+  Ai <- kronecker(diag(nphi), mcov[i, ])
+  # drop = FALSE avoids a vector collapse (and wrong transpose) when only one covariate parameter is estimated
+  DFAi <- DFi %*% t(Ai[covEstIx, , drop = FALSE])
+  .b <- if (!is.null(v)) .saemLinFimVarPart(ix, DFi.i1, crossprod(invVi.5), v)
+  rxode2::rxTick()
+  list(x = invVi.5 %*% DFAi, b = .b)
+}
+
+#' SAEM component weights for the linearized FIM of a mixture
+#'
+#' @param fit saemFit fit
+#' @param n number of subjects
+#' @return `n` x components matrix of SAEM's final subject weights, or `NULL`
+#'   without a mixture
+#' @noRd
+.saemLinFimMixW <- function(fit, n) {
+  .w <- fit$mixWeights
+  if (!is.matrix(.w) || ncol(.w) < 2L || nrow(.w) != n) {
+    return(NULL)
+  }
+  .w
+}
+
+#' Each mixture component's posterior phi for the linearized FIM
+#'
+#' The parallel sampler keeps each component's etas; `mpost_phi` blends them by
+#' membership, which would linearize a softly classified subject away from
+#' either component's mode.  msaem has one eta per subject.
+#' @param fit saemFit fit
+#' @param hatPhi the fit's `mpost_phi`
+#' @param i1 phi1 (random-effect) columns
+#' @return list of one `hatPhi` per component
+#' @noRd
+.saemLinFimMixPhi <- function(fit, hatPhi, i1) {
+  .m <- fit$mpostPhiMix
+  .k <- ncol(fit$mixWeights)
+  if (length(.m) != .k) {
+    return(rep(list(hatPhi), .k))
+  }
+  lapply(.m, function(.p) {
+    hatPhi[, i1] <- .p[, i1]
+    hatPhi
+  })
+}
+
+#' Linearized-FIM parts of a mixture, each component weighted by membership
+#'
+#' The fit's assignment (`mixIcov`) is built after the covariance, so without
+#' this every subject was linearized with no component selected (#2280).  Each
+#' subject contributes `w_ik` of its information under component `k`.
+#' @param w subject x component weights, `.saemLinFimMixW()`
+#' @param cfg saem configuration
+#' @param linParts function(cfg, hat.phi) giving the per-subject parts under
+#'   `cfg$opt`, linearized at `hat.phi`
+#' @param phiK list of each component's `hat.phi`, `.saemLinFimMixPhi()`
+#' @return list of parts, as `linParts()` returns them
+#' @noRd
+.saemLinFimMixParts <- function(w, cfg, linParts, phiK) {
+  unlist(
+    lapply(seq_len(ncol(w)), function(k) {
+      cfg$opt$mixest <- rep(k, nrow(w))
+      .p <- linParts(cfg, phiK[[k]])
+      lapply(seq_along(.p), function(i) {
+        .b <- .p[[i]]$b
+        list(x = sqrt(w[i, k]) * .p[[i]]$x, b = if (is.null(.b)) NULL else w[i, k] * .b)
+      })
+    }),
+    recursive = FALSE
+  )
+}
+
 ##' Covariance matrix by Fisher Information Matrix via linearization
 ##'
 ##' Get the covariance matrix of fixed effect estimates via calculating Fisher Information Matrix by linearization
@@ -1133,7 +1282,8 @@ calc.COV <- function(fit0) {
   nphi0 <- saem.cfg$nphi0
   nphi <- nphi0 + nphi1
   N <- saem.cfg$N
-  rxode2::rxProgress(N + nphi)
+  .mixW <- .saemLinFimMixW(fit, N)
+  rxode2::rxProgress((N + nphi) * max(1L, ncol(.mixW)))
   on.exit(.nmProgressClose())
 
   ntotal <- saem.cfg$ntotal
@@ -1164,30 +1314,11 @@ calc.COV <- function(fit0) {
 
   saem.cfg$opt <- .saemDopredOpt(saem.cfg, .env)
 
-  dphi <- cutoff(abs(phi) * 1e-4, 1e-10)
-  f1 <- sapply(1:nphi, function(j) {
-    phi[, j] <- hat.phi[, j] + dphi[, j]
-    ret <- .Call(
-      `_nlmixr2est_powerD`,
-      as.vector(dopred(phi, saem.cfg$evt, saem.cfg$opt)),
-      lambda,
-      as.integer(yj),
-      as.double(low),
-      as.double(hi)
-    )
-    rxode2::rxTick()
-    return(ret)
-  })
-  f0 <- f0s <- as.vector(dopred(hat.phi, saem.cfg$evt, saem.cfg$opt))
-  f0 <- .Call(`_nlmixr2est_powerD`, f0, lambda, as.integer(yj), as.double(low), as.double(hi))
-  DF <- (f1 - f0) / dphi[id, ]
   .propZero <- .saemPropZero(saem.cfg)
-  g <- .saemResidSd(f0s, ares, bres, saem.cfg$resW, f0, cres, addProp, propT, .propZero)
   # An ll() endpoint has no mean to linearize and no residual variance -- dopred()
   # returns the log-density itself -- so those rows contribute the observed
   # information of their own log-likelihood instead (#871).
   .anyLL <- any(.isLL)
-  .d2LL <- if (.anyLL) .saemLlObsHess(dopred, saem.cfg, hat.phi, id, nphi) else NULL
   .iOmega <- if (.anyLL) solve(omega) else NULL
 
   # covFull: also assemble the variance block (residual + Omega) of the linearized
@@ -1257,103 +1388,82 @@ calc.COV <- function(fit0) {
   if (.anyLL && length(.resNames) > 0L) {
     .doVar <- FALSE
   }
-  .base0 <- .saemPropFactor(ifelse(rep_len(propT, length(f0s)) == 1, f0, f0s), .propZero)
-  .fac0 <- .base0^cres
-  .logBase0 <- ifelse(.base0 > 0, log(.base0), 0) # base^c*log(base) -> 0 at a zero prediction
-  .gZero <- attr(g, "zero")
-  # a known residual weight multiplies both residual SD components
-  .resW <- if (is.null(saem.cfg$resW)) rep(1, length(f0s)) else saem.cfg$resW
-  .addProp <- rep_len(addProp, length(f0s))
-
-  # spectral decom for invVi, idea from saemix; also accumulates the variance FIM (blocB)
-  .parts <- lapply(1:N, function(i) {
-    ix <- id == i
-    if (.anyLL) {
-      return(.saemLlSubjectPart(
-        i,
-        ix,
-        DF,
-        g,
-        .isLL,
-        .d2LL,
-        omega,
-        .iOmega,
-        nphi,
-        i1,
-        saem.cfg$Mcovariables,
-        cov.est.ix,
-        .doVar,
-        .nom,
-        .omPairs
-      ))
+  # the per-subject information parts, linearized at hat.phi under cfg$opt
+  .linParts <- function(cfg, hat.phi) {
+    phi <- hat.phi
+    dphi <- cutoff(abs(phi) * 1e-4, 1e-10)
+    f1 <- sapply(1:nphi, function(j) {
+      phi[, j] <- hat.phi[, j] + dphi[, j]
+      ret <- .Call(
+        `_nlmixr2est_powerD`,
+        as.vector(dopred(phi, cfg$evt, cfg$opt)),
+        lambda,
+        as.integer(yj),
+        as.double(low),
+        as.double(hi)
+      )
+      rxode2::rxTick()
+      return(ret)
+    })
+    f0 <- f0s <- as.vector(dopred(hat.phi, cfg$evt, cfg$opt))
+    f0 <- .Call(`_nlmixr2est_powerD`, f0, lambda, as.integer(yj), as.double(low), as.double(hi))
+    DF <- (f1 - f0) / dphi[id, ]
+    g <- .saemResidSd(f0s, ares, bres, cfg$resW, f0, cres, addProp, propT, .propZero)
+    .d2LL <- if (.anyLL) .saemLlObsHess(dopred, cfg, hat.phi, id, nphi) else NULL
+    .base0 <- .saemPropFactor(ifelse(rep_len(propT, length(f0s)) == 1, f0, f0s), .propZero)
+    .fac0 <- .base0^cres
+    .logBase0 <- ifelse(.base0 > 0, log(.base0), 0) # base^c*log(base) -> 0 at a zero prediction
+    .gZero <- attr(g, "zero")
+    # a known residual weight multiplies both residual SD components
+    .resW <- if (is.null(saem.cfg$resW)) rep(1, length(f0s)) else saem.cfg$resW
+    .addProp <- rep_len(addProp, length(f0s))
+    .v <- if (.doVar) {
+      list(
+        resNames = .resNames,
+        resType = .resType,
+        resEndpnt = .resEndpnt,
+        omPairs = .omPairs,
+        nom = .nom,
+        endpnt = ix_endpnt,
+        g = g,
+        fac0 = .fac0,
+        ares = ares,
+        bres = bres,
+        resW = .resW,
+        addProp = .addProp,
+        logBase0 = .logBase0,
+        gZero = .gZero
+      )
     }
-    nobs <- sum(ix)
-    DFi <- DF[ix, ]
-    dim(DFi) <- c(nobs, nphi)
-    DFi.i1 <- DFi[, i1]
-    dim(DFi.i1) <- c(nobs, nphi1)
-    m <- diag(nobs)
-    diag(m) <- g[ix]^2
-    Vi <- DFi.i1 %*% omega %*% t(DFi.i1) + m
-    VD <- try(eigen(Vi, symmetric = TRUE))
-    if (inherits(VD, "try-error")) {
-      stop("Spectral decom failure when computing FIM")
-    }
-    D <- Re(VD$values)
-    V <- Re(VD$vectors)
-    m <- diag(length(D))
-    diag(m) <- 1 / sqrt(D)
-    invVi.5 <- m %*% t(V) # backsolve(chol(Vi), diag(11)); chol() is worse
-    Ai <- kronecker(diag(nphi), saem.cfg$Mcovariables[i, ])
-    # drop = FALSE avoids a vector collapse (and wrong transpose) when only one covariate parameter is estimated
-    DFAi <- DFi %*% t(Ai[cov.est.ix, , drop = FALSE])
-    .xr <- invVi.5 %*% DFAi
-    .b <- NULL
-    if (.doVar) {
-      invVi <- crossprod(invVi.5) # Vi^{-1}
-      .eix <- ix_endpnt[ix]
-      # A_k = Vi^{-1} dVi/d(param_k) for each variance parameter
-      .A <- vector("list", .nvar)
-      .k <- 0L
-      for (r in seq_along(.resNames)) {
-        .k <- .k + 1L
-        .dv <- .saemResidVarDeriv(
-          .resType[r],
-          g[ix],
-          .fac0[ix],
-          ares[ix],
-          bres[ix],
-          .resW[ix],
-          .addProp[ix],
-          .logBase0[ix]
-        )
-        .dv[.eix != .resEndpnt[r] | .gZero[ix]] <- 0 # owning endpoint only (#904); a replaced SD is constant
-        .A[[.k]] <- sweep(invVi, 2L, .dv, "*") # Vi^{-1} diag(.dv)
+    lapply(1:N, function(i) {
+      ix <- id == i
+      if (.anyLL) {
+        return(.saemLlSubjectPart(
+          i,
+          ix,
+          DF,
+          g,
+          .isLL,
+          .d2LL,
+          omega,
+          .iOmega,
+          nphi,
+          i1,
+          saem.cfg$Mcovariables,
+          cov.est.ix,
+          .doVar,
+          .nom,
+          .omPairs
+        ))
       }
-      if (.nom > 0L) {
-        for (pp in seq_len(.nom)) {
-          .k <- .k + 1L
-          .a <- .omPairs[pp, 1]
-          .bb <- .omPairs[pp, 2]
-          .DV <- tcrossprod(DFi.i1[, .a], DFi.i1[, .bb]) # dVi/d(Omega_ab)
-          if (.a != .bb) {
-            .DV <- .DV + t(.DV)
-          }
-          .A[[.k]] <- invVi %*% .DV
-        }
-      }
-      # blocB[ii,ij] = tr(A_ii A_ij)/2 = sum(A_ii * t(A_ij))/2
-      .b <- matrix(0, .nvar, .nvar)
-      for (ii in seq_len(.nvar)) {
-        for (ij in ii:.nvar) {
-          .val <- sum(.A[[ii]] * t(.A[[ij]])) / 2
-          .b[ii, ij] <- .b[ij, ii] <- .val
-        }
-      }
-    }
-    rxode2::rxTick()
-    list(x = .xr, b = .b)
-  })
+      .saemGaussSubjectPart(i, ix, DF, g, omega, nphi, i1, saem.cfg$Mcovariables, cov.est.ix, .v)
+    })
+  }
+  .parts <- if (is.null(.mixW)) {
+    .linParts(saem.cfg, hat.phi)
+  } else {
+    .saemLinFimMixParts(.mixW, saem.cfg, .linParts, .saemLinFimMixPhi(fit, hat.phi, i1))
+  }
   X <- do.call("rbind", lapply(.parts, `[[`, "x"))
   ret <- .nlmixr2RobustCov(X)
   if (.doVar) {
