@@ -30,7 +30,7 @@
   )
   .d
 }
-.gr <- function(f, dat, adj) {
+.gr <- function(f, dat, adj, est = "focei") {
   .res <- new.env()
   .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
     .x <- par + 0.01 * rep_len(c(1, -1), length(par))
@@ -42,7 +42,7 @@
   .fit <- suppressWarnings(nlmixr2(
     f,
     dat,
-    "focei",
+    est,
     foceiControl(
       print = 0L,
       covMethod = "",
@@ -138,8 +138,13 @@ test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced 
   .d <- .dat(FALSE, FALSE)
   .d$CMT <- 1
   for (.cs in list(
-    list(.fEta, "a modeled dose with the linCmt\\(\\) costate sweep"),
-    list(.nonMu, "not mu-referenced")
+    # (the fast gradient itself does not serve the first model, which the adjoint's message then says)
+    list(
+      .fEta,
+      "a modeled dose with the linCmt\\(\\) costate sweep",
+      "adjointGrad: the adjoint gradient needs fast = TRUE"
+    ),
+    list(.nonMu, "not mu-referenced", "adjointGrad: a linCmt\\(\\) model is not covered \\(.*not mu-referenced")
   )) {
     .m <- .cs[[1]]
     .ui <- rxode2::rxode2(.m)
@@ -156,10 +161,31 @@ test_that("adjointGrad declines visibly for an eta on F and a non-mu-referenced 
       }
     )
     .f <- .gr(.m, .d, FALSE)
-    # the fast gradient says first that it does not apply (the adjoint decline reads "a linCmt() model is not covered")
-    expect_true(any(grepl("does not apply|a linCmt\\(\\) model is not covered", .msg)))
+    expect_true(any(grepl(.cs[[3]], .msg)))
     expect_equal(.a$g, .f$g, tolerance = 1e-12)
     expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
+  }
+})
+
+test_that("FOCE with a frozen variance that depends on f: the eta = 0 solve has its derivatives", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
+  .prop <- function() {
+    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; prop.sd <- 0.2 })
+    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ prop(prop.sd) })
+  }
+  .comb <- function() {
+    ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1; prop.sd <- 0.2; add.sd <- 0.5 })
+    model({
+      ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+      cp <- linCmt(); cp ~ prop(prop.sd) + add(add.sd)
+    })
+  }
+  for (.cs in list(list(.prop, .dat(FALSE, FALSE)), list(.comb, .dat(TRUE, FALSE)))) {
+    .a <- .gr(.cs[[1]], .cs[[2]], TRUE, "foce")
+    .f <- .gr(.cs[[1]], .cs[[2]], FALSE, "foce")
+    expect_gt(.a$env$nAdjSeeded, 0L)
+    expect_equal(.a$g, .f$g, tolerance = 1e-9)
   }
 })
 
