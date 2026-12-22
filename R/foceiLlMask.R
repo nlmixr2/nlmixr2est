@@ -12,124 +12,178 @@
 #' @return list with `pred`, the masked log-density, and `nodes`, the operands for `.foceiLlMaskLines()`
 #' @noRd
 .foceiLlMask <- function(pred, moving, prefix = "rx_ll") {
-  .env <- new.env(parent = emptyenv())
-  .env$nodes <- list()
-  # the masked form of operand `raw`, whose own operands are masked in `new`
-  .mask <- function(raw, new, type, arg, pow = NULL, value) {
-    .key <- paste(type, symengine::get_str(raw))
-    .k <- match(.key, names(.env$nodes))
-    if (is.na(.k)) {
-      .k <- length(.env$nodes) + 1L
-      .env$nodes[[.key]] <- list(
-        type = type,
-        arg = arg,
-        pow = pow,
-        value = min(value, .Machine$double.xmax),
-        name = paste0(prefix, c("g_", "c_"), .k, "_")
-      )
-    }
-    .n <- .env$nodes[[.k]]$name
-    symengine::S(.n[1L]) * new + symengine::S(.n[2L])
-  }
-  # a linCmt() call of fixed parameters still moves with an eta in f() or alag()
-  .moves <- function(e) .foceiLlFlatMoves(e, moving) || grepl("linCmt", symengine::get_str(e), fixed = TRUE)
-  # a divisor of parameters alone is only 0 at a singular value of a parameter: it stays as it is, which
-  # keeps `f = state / theta` recognizable to the builders
-  .freezes <- function(e) {
-    .moves(e) &&
-      !all(grepl("^(THETA|ETA)_[0-9]+_$", vapply(symengine::free_symbols(e), symengine::get_str, "")))
-  }
-  .num <- function(e) symengine::get_type(e) %in% c("Integer", "RealDouble", "Rational")
-  .val <- function(e) as.numeric(symengine::get_str(symengine::evalf(e)))
-  .neg <- function(e) .num(e) && .val(e) < 0
-  # a power rxode2 writes in the denominator of a product
-  .isDen <- function(e) {
-    symengine::get_type(e) == "Pow" &&
-      symengine::get_type(symengine::get_args(e)[[2]]) %in% c("Integer", "Rational") &&
-      .neg(symengine::get_args(e)[[2]])
-  }
-  .walkMul <- function(a) {
-    .d <- vapply(a, .isDen, logical(1))
-    .ret <- Reduce(`*`, lapply(a[!.d], .walk), symengine::S(1))
-    if (!any(.d)) {
-      return(.ret)
-    }
-    # the denominator is protected as one product
-    .raw <- Reduce(`*`, a[.d])
-    .new <- Reduce(`*`, lapply(a[.d], .walkPow, mask = FALSE))
-    if (.freezes(.raw)) {
-      .new <- .mask(.raw, .new, "div", 1 / .raw, value = 1 / .Machine$double.eps)
-    }
-    .ret * .new
-  }
-  # a number times one power is written as the power, not as a division, inside a sum
-  .walkAdd <- function(e) {
-    .a <- if (symengine::get_type(e) == "Mul") as.list(symengine::get_args(e)) else list()
-    .n <- vapply(.a, .num, logical(1))
-    if (length(.a) == 2L && sum(.n) == 1L && .isDen(.a[!.n][[1L]])) {
-      return(.a[.n][[1L]] * .walkPow(.a[!.n][[1L]]))
-    }
-    .walk(e)
-  }
-  .walkPow <- function(e, mask = TRUE) {
-    .a <- as.list(symengine::get_args(e))
-    .b <- .walk(.a[[1]])
-    .p <- .walk(.a[[2]])
-    if (!mask || !.freezes(.a[[1]]) || (.num(.a[[2]]) && !.neg(.a[[2]]))) {
-      return(.b^.p)
-    }
-    if (.num(.a[[2]])) {
-      return(.mask(e, .b^.p, "pow", .a[[1]], value = .Machine$double.eps^.val(.p)))
-    }
-    # only the base is protected: the value still moves with the exponent
-    .mask(e, .b, "base", .a[[1]], .a[[2]], .Machine$double.eps)^.p
-  }
-  # rebuilt node by node: subs() of one power also rewrites the other powers of its base
-  .walk <- function(e) {
-    .t <- symengine::get_type(e)
-    if (.t %in% c("Symbol", "Integer", "RealDouble", "Rational", "Constant") || !.moves(e)) {
-      return(e)
-    }
-    .a <- as.list(symengine::get_args(e))
-    if (.t == "Add") {
-      return(Reduce(`+`, lapply(.a, .walkAdd)))
-    }
-    if (.t == "Mul") {
-      return(.walkMul(.a))
-    }
-    if (.t == "Pow") {
-      return(.walkPow(e))
-    }
-    if (.t == "Log") {
-      return(.mask(e, log(.walk(.a[[1]])), "log", .a[[1]], value = log(.Machine$double.eps)))
-    }
-    # a linCmt() or history call is read as it is
-    .f <- sub("\\(.*$", "", symengine::get_str(e))
-    if (.f %in% .foceiHistFn || startsWith(.f, "linCmt")) {
-      return(e)
-    }
-    .new <- lapply(.a, .walk)
-    if (identical(vapply(.a, symengine::get_str, ""), vapply(.new, symengine::get_str, ""))) {
-      return(e)
-    }
-    if (.t == "FunctionSymbol") {
-      return(symengine::FunctionSymbol(.f, .new))
-    }
-    # a function of symengine's own: its arguments go through symbols, the longest first (one can hold another)
-    .sym <- lapply(seq_along(.a), function(.i) symengine::S(paste0(prefix, "a_", .i, "_")))
-    for (.i in order(-nchar(vapply(.a, symengine::get_str, "")))) {
-      e <- symengine::subs(e, .a[[.i]], .sym[[.i]])
-    }
-    for (.i in seq_along(.a)) {
-      e <- symengine::subs(e, .sym[[.i]], .new[[.i]])
-    }
-    e
-  }
-  .pred <- .walk(symengine::S(pred))
-  if (!length(.env$nodes)) {
+  .ctx <- new.env(parent = emptyenv())
+  .ctx$nodes <- list()
+  .ctx$moving <- moving
+  .ctx$prefix <- prefix
+  .pred <- .foceiLlMaskWalk(symengine::S(pred), .ctx)
+  if (!length(.ctx$nodes)) {
     .pred <- pred
   }
-  list(pred = .pred, nodes = unname(.env$nodes))
+  list(pred = .pred, nodes = unname(.ctx$nodes))
+}
+
+#' The masked form `g * new + c` of one operand
+#' @param ctx environment of the walk: `nodes`, `moving` and `prefix`
+#' @param raw the operand (its text and `type` identify it)
+#' @param new the operand with its own operands masked
+#' @param type `"log"`, `"div"` (the denominator of a product), `"pow"` or `"base"` (of a symbolic power)
+#' @param arg the expression tested for the protection
+#' @param value the protected constant
+#' @param pow the symbolic exponent of a `"base"`
+#' @return symengine expression
+#' @noRd
+.foceiLlMaskNode <- function(ctx, raw, new, type, arg, value, pow = NULL) {
+  .key <- paste(type, symengine::get_str(raw))
+  .k <- match(.key, names(ctx$nodes))
+  if (is.na(.k)) {
+    .k <- length(ctx$nodes) + 1L
+    ctx$nodes[[.key]] <- list(
+      type = type,
+      arg = arg,
+      pow = pow,
+      value = min(value, .Machine$double.xmax),
+      name = paste0(ctx$prefix, c("g_", "c_"), .k, "_")
+    )
+  }
+  .n <- ctx$nodes[[.k]]$name
+  symengine::S(.n[1L]) * new + symengine::S(.n[2L])
+}
+
+#' Does an expression move with a parameter or a state?
+#'
+#' A `linCmt()` call of fixed parameters still moves with an eta in `f()` or `alag()`.
+#' @noRd
+.foceiLlMaskMoves <- function(e, ctx) {
+  .foceiLlFlatMoves(e, ctx$moving) || grepl("linCmt", symengine::get_str(e), fixed = TRUE)
+}
+
+#' Is a divisor (or the base of a power) masked?
+#'
+#' One of parameters alone is only 0 at a singular value of a parameter: it stays as it is, which keeps
+#' `f = state / theta` recognizable to the builders.
+#' @noRd
+.foceiLlMaskFreezes <- function(e, ctx) {
+  .foceiLlMaskMoves(e, ctx) &&
+    !all(grepl("^(THETA|ETA)_[0-9]+_$", vapply(symengine::free_symbols(e), symengine::get_str, "")))
+}
+
+.foceiLlMaskIsNum <- function(e) symengine::get_type(e) %in% c("Integer", "RealDouble", "Rational")
+
+.foceiLlMaskVal <- function(e) as.numeric(symengine::get_str(symengine::evalf(e)))
+
+#' Is this a power rxode2 writes in the denominator of a product?
+#' @noRd
+.foceiLlMaskIsDen <- function(e) {
+  if (symengine::get_type(e) != "Pow") {
+    return(FALSE)
+  }
+  .p <- symengine::get_args(e)[[2]]
+  symengine::get_type(.p) %in% c("Integer", "Rational") && .foceiLlMaskVal(.p) < 0
+}
+
+#' Mask the operands of a symengine expression
+#'
+#' The tree is rebuilt node by node: `subs()` of one power also rewrites the other powers of its base.
+#' @param e symengine expression
+#' @param ctx environment of the walk
+#' @return masked expression
+#' @noRd
+.foceiLlMaskWalk <- function(e, ctx) {
+  .t <- symengine::get_type(e)
+  if (.t %in% c("Symbol", "Constant") || .foceiLlMaskIsNum(e) || !.foceiLlMaskMoves(e, ctx)) {
+    return(e)
+  }
+  .a <- as.list(symengine::get_args(e))
+  switch(
+    .t,
+    Add = Reduce(`+`, lapply(.a, .foceiLlMaskAddTerm, ctx = ctx)),
+    Mul = .foceiLlMaskMul(.a, ctx),
+    Pow = .foceiLlMaskPow(e, ctx),
+    Log = .foceiLlMaskNode(
+      ctx,
+      e,
+      log(.foceiLlMaskWalk(.a[[1]], ctx)),
+      "log",
+      .a[[1]],
+      log(.Machine$double.eps)
+    ),
+    .foceiLlMaskFun(e, .a, ctx)
+  )
+}
+
+#' Mask one term of a sum: a number times one power is written as the power, not as a division
+#' @noRd
+.foceiLlMaskAddTerm <- function(e, ctx) {
+  .a <- if (symengine::get_type(e) == "Mul") as.list(symengine::get_args(e)) else list()
+  .n <- vapply(.a, .foceiLlMaskIsNum, logical(1))
+  if (length(.a) == 2L && sum(.n) == 1L && .foceiLlMaskIsDen(.a[!.n][[1L]])) {
+    return(.a[.n][[1L]] * .foceiLlMaskPow(.a[!.n][[1L]], ctx))
+  }
+  .foceiLlMaskWalk(e, ctx)
+}
+
+#' Mask a product with factors `a`: its denominator is protected as one product
+#' @noRd
+.foceiLlMaskMul <- function(a, ctx) {
+  .d <- vapply(a, .foceiLlMaskIsDen, logical(1))
+  .ret <- Reduce(`*`, lapply(a[!.d], .foceiLlMaskWalk, ctx = ctx), symengine::S(1))
+  if (!any(.d)) {
+    return(.ret)
+  }
+  .raw <- Reduce(`*`, a[.d])
+  .new <- Reduce(`*`, lapply(a[.d], .foceiLlMaskPow, ctx = ctx, mask = FALSE))
+  if (.foceiLlMaskFreezes(.raw, ctx)) {
+    .new <- .foceiLlMaskNode(ctx, .raw, .new, "div", 1 / .raw, 1 / .Machine$double.eps)
+  }
+  .ret * .new
+}
+
+#' Mask a power, or with `mask = FALSE` only the operands inside it
+#' @noRd
+.foceiLlMaskPow <- function(e, ctx, mask = TRUE) {
+  .a <- as.list(symengine::get_args(e))
+  .b <- .foceiLlMaskWalk(.a[[1]], ctx)
+  .p <- .foceiLlMaskWalk(.a[[2]], ctx)
+  if (!mask || !.foceiLlMaskFreezes(.a[[1]], ctx)) {
+    return(.b^.p)
+  }
+  .eps <- .Machine$double.eps
+  if (!.foceiLlMaskIsNum(.a[[2]])) {
+    # only the base is protected: the value still moves with the exponent
+    return(.foceiLlMaskNode(ctx, e, .b, "base", .a[[1]], .eps, .a[[2]])^.p)
+  }
+  .n <- .foceiLlMaskVal(.a[[2]])
+  if (.n >= 0) {
+    return(.b^.p)
+  }
+  .foceiLlMaskNode(ctx, e, .b^.p, "pow", .a[[1]], .eps^.n)
+}
+
+#' Mask the arguments `a` of a function call; a `linCmt()` or history call is read as it is
+#' @noRd
+.foceiLlMaskFun <- function(e, a, ctx) {
+  .f <- sub("\\(.*$", "", symengine::get_str(e))
+  if (.f %in% .foceiHistFn || startsWith(.f, "linCmt")) {
+    return(e)
+  }
+  .new <- lapply(a, .foceiLlMaskWalk, ctx = ctx)
+  .str <- vapply(a, symengine::get_str, "")
+  if (identical(.str, vapply(.new, symengine::get_str, ""))) {
+    return(e)
+  }
+  if (symengine::get_type(e) == "FunctionSymbol") {
+    return(symengine::FunctionSymbol(.f, .new))
+  }
+  # a function of symengine's own: its arguments go through symbols, the longest first (one can hold another)
+  .sym <- lapply(seq_along(a), function(.i) symengine::S(paste0(ctx$prefix, "a_", .i, "_")))
+  for (.i in order(-nchar(.str))) {
+    e <- symengine::subs(e, a[[.i]], .sym[[.i]])
+  }
+  for (.i in seq_along(a)) {
+    e <- symengine::subs(e, .sym[[.i]], .new[[.i]])
+  }
+  e
 }
 
 #' The suppressed `rx_llg_<k>_`/`rx_llc_<k>_` lines of the masked operands
