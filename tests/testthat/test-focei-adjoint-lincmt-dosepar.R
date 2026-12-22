@@ -1,0 +1,138 @@
+# adjointGrad = TRUE on linCmt() models with an estimated f(), alag(), rate() or dur(): no decline, and the forward
+# gradient of the same model written as ODEs (the inner problem with eventSens = "fd").
+.dpModel <- function(ncmt, oral, pars, ode = FALSE) {
+  .val <- c(f = -0.3, alag = -0.9, rate = 3, dur = 0.6)
+  .ini <- c("tcl <- 1", "tv <- 3.45", "eta.cl ~ 0.09", "eta.v ~ 0.05", "add.sd <- 0.7")
+  .mod <- c("cl <- exp(tcl + eta.cl)", "v <- exp(tv + eta.v)")
+  .par <- c(if (oral) c(ka = 0.1), if (ncmt >= 2) c(q = 0.5, vp = 3.9), if (ncmt >= 3) c(q2 = 0.1, vp2 = 3.2))
+  for (.n in names(.par)) {
+    .ini <- c(.ini, paste0("t", .n, " <- ", .par[[.n]]), paste0("eta.", .n, " ~ 0.05"))
+    .mod <- c(.mod, paste0(.n, " <- exp(t", .n, " + eta.", .n, ")"))
+  }
+  .dose <- character(0)
+  for (.i in seq_along(pars)) {
+    .n <- paste0(names(pars)[.i], pars[[.i]])
+    .ini <- c(.ini, paste0("t", .n, " <- ", .val[[names(pars)[.i]]]), paste0("eta.", .n, " ~ 0.05"))
+    .dose <- c(.dose, paste0(names(pars)[.i], "(", pars[[.i]], ") <- exp(t", .n, " + eta.", .n, ")"))
+  }
+  .cp <- if (ode) {
+    c(
+      if (oral) "d/dt(depot) <- -ka * depot",
+      paste0(
+        "d/dt(central) <- ",
+        if (oral) "ka * depot",
+        " - cl / v * central",
+        if (ncmt >= 2) " - q / v * central + q / vp * peripheral1",
+        if (ncmt >= 3) " - q2 / v * central + q2 / vp2 * peripheral2"
+      ),
+      if (ncmt >= 2) "d/dt(peripheral1) <- q / v * central - q / vp * peripheral1",
+      if (ncmt >= 3) "d/dt(peripheral2) <- q2 / v * central - q2 / vp2 * peripheral2",
+      .dose,
+      "cp <- central / v"
+    )
+  } else {
+    c(.dose, "cp <- linCmt()")
+  }
+  eval(str2lang(paste0(
+    "function() {\n ini({\n",
+    paste(.ini, collapse = "\n"),
+    "\n })\n model({\n",
+    paste(c(.mod, .cp, "cp ~ add(add.sd)"), collapse = "\n"),
+    "\n })\n }"
+  )))
+}
+
+# doses: list(time, amount, compartment, rate)
+.dpData <- function(oral, doses, n = 2L) {
+  set.seed(7)
+  .obs <- c(0.5, 1, 2, 4, 6, 9, 12, 18, 24)
+  do.call(
+    rbind,
+    lapply(seq_len(n), function(i) {
+      .dv <- 100 / exp(3.45) * exp(-0.1 * .obs) * exp(rnorm(length(.obs), 0, 0.3)) + 0.2
+      .o <- data.frame(ID = i, TIME = .obs, EVID = 0, AMT = 0, CMT = 1 + oral, RATE = 0, DV = .dv)
+      .d <- do.call(
+        rbind,
+        lapply(doses, function(.x) {
+          data.frame(ID = i, TIME = .x[1], EVID = 1, AMT = .x[2], CMT = .x[3], RATE = .x[4], DV = NA)
+        })
+      )
+      .z <- rbind(.d, .o)
+      .z[order(.z$TIME), ]
+    })
+  )
+}
+
+.dpGrad <- function(f, dat, adj, cores = 1L) {
+  .g <- NULL
+  .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+    .x <- par + 0.01 * rep_len(c(1, -1), length(par))
+    fn(.x)
+    .g <<- gr(.x)
+    list(x = par, convergence = 0L, message = "hook")
+  }
+  .msg <- character(0)
+  .fit <- withCallingHandlers(
+    suppressWarnings(nlmixr2(
+      f,
+      dat,
+      "focei",
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = TRUE,
+        adjointGrad = adj,
+        eventSens = "fd",
+        etaPolish = "none",
+        rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = cores),
+        outerOpt = .hook,
+        sigdig = 8
+      )
+    )),
+    message = function(c) {
+      .msg <<- c(.msg, conditionMessage(c))
+      invokeRestart("muffleMessage")
+    }
+  )
+  list(g = .g, n = .fit$env$nAdjSeeded, declined = any(grepl("declin|does not apply|not covered", .msg)))
+}
+
+.dpCases <- function(oral) {
+  .ce <- 1 + oral
+  .r <- list(
+    f = list(c(f = "central"), list(c(0, 100, .ce, 0), c(7, 60, .ce, 0))),
+    alag = list(c(alag = "central"), list(c(0, 100, .ce, 0), c(7, 60, .ce, 0))),
+    rate = list(c(rate = "central"), list(c(0, 100, .ce, -1), c(7, 60, .ce, -1))),
+    dur = list(c(dur = "central"), list(c(0, 100, .ce, -2), c(7, 60, .ce, -2))),
+    fRate = list(c(f = "central"), list(c(0, 100, .ce, 40), c(5, 60, .ce, 10))),
+    rateAll = list(c(f = "central", alag = "central", rate = "central"), list(c(0, 100, .ce, -1), c(3, 60, .ce, -1))),
+    durAll = list(c(f = "central", alag = "central", dur = "central"), list(c(0, 100, .ce, -2), c(1, 60, .ce, -2)))
+  )
+  if (oral) {
+    .r$depot <- list(c(f = "depot", alag = "depot"), list(c(0, 100, 1, 0), c(7, 60, 1, 0)))
+    .r$both <- list(
+      c(f = "depot", alag = "depot", dur = "central"),
+      list(c(0, 100, 1, 0), c(0, 50, 2, -2), c(7, 60, 1, 0))
+    )
+  }
+  .r
+}
+
+test_that("adjointGrad serves an estimated f(), alag(), rate() and dur() of linCmt() models", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
+  skip_if_not(.foceiLinCmtEntry("linCmtAdjObsLanes"), "rxode2lincmt without the dose lanes")
+  for (.s in list(c(1, 0, 2), c(1, 1, 1), c(2, 0, 1), c(2, 1, 2), c(3, 0, 2), c(3, 1, 1))) {
+    .cs <- .dpCases(.s[2])
+    for (.n in names(.cs)) {
+      .l <- paste(.n, "ncmt", .s[1], "oral", .s[2])
+      .d <- .dpData(.s[2], .cs[[.n]][[2]])
+      .a <- .dpGrad(.dpModel(.s[1], .s[2], .cs[[.n]][[1]]), .d, TRUE, .s[3])
+      .f <- .dpGrad(.dpModel(.s[1], .s[2], .cs[[.n]][[1]], ode = TRUE), .d, FALSE, .s[3])
+      expect_false(.a$declined, label = .l)
+      expect_gt(.a$n, 0L, label = .l)
+      expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .l)
+    }
+  }
+})
