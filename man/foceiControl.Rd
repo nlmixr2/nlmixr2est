@@ -222,8 +222,8 @@ foceiControl(
   mcetaTrace = FALSE,
   warm = c("calc", "save", "none"),
   nAGQ = 0,
-  agqLow = -Inf,
-  agqHi = Inf,
+  llikLow = -Inf,
+  llikHi = Inf,
   agqRule = c("hermite", "legendre", "stieltjes"),
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
@@ -1569,13 +1569,14 @@ disables AGQ; `1` is equivalent to Laplace. Cost grows quickly with
 ETAs: once the EBE is found, expect `nAGQ^neta` (even `nAGQ`) or
 `(nAGQ^neta)-1` (odd `nAGQ`) additional evaluations per subject.}
 
-\item{agqLow}{The lower bound for adaptive quadrature
-log-likelihood. By default this is -Inf; in the original nlmixr's
-gnlmm it was -700.}
-
-\item{agqHi}{The upper bound for adaptive quadrature
-log-likelihood.  By default this is Inf; in the original nlmixr's
-gnlmm was 400.}
+\item{llikLow, llikHi}{Lower and upper bound of a log-likelihood
+contribution (default `-Inf` and `Inf`, no bound).  The quadrature
+methods (`"agq"`, `"laplace"` and their mu-referenced variants) bound
+each node's log value for a subject; the original nlmixr's gnlmm used
+-700 and 400.  A finite bound is an error for a method that does not
+apply it, such as FOCEI (`nAGQ = 0`).  A clamped Laplace fit
+(`nAGQ = 1`) uses finite differences.  These replace `agqLow` and
+`agqHi`, which still work with a warning.}
 
 \item{agqRule}{Quadrature rule used when `nAGQ > 1`: `"hermite"`
 (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
@@ -1715,7 +1716,8 @@ formula is verified by rxode2's per-subject check (the reversed
 `d x / d eta` against the forward tangents of the same solve); one that
 fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 tighter tolerance, and only one that still fails takes the finite
-difference.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
+difference.  The tolerance a subject needed is where its later gradients
+start.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
 subjects declined.
 With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
 formed the same way: the log-density is the model output, the adjoint
@@ -1725,12 +1727,14 @@ sweep give the log-determinant derivative and the gradient of every
 structural parameter.  The per-subject reversal check, the tolerance ladder
 and the per-subject finite difference above are the same there.  Censored
 observations of a Gaussian endpoint are covered.  Censored `t` / `cauchy`
-or transformed endpoints, an eta in a modeled bioavailability, lag, rate
-or duration, steady-state doses the engine does not cross and `linCmt()`
-keep the forward gradient there.
+or transformed endpoints, an eta in a dosing modifier with steady-state
+doses or with `eventSens = "fd"` (otherwise an eta in a modeled duration, bioavailability or lag
+is covered, as is a modeled rate when rxode2 forms its second-order jump),
+steady-state doses the engine does not cross and `linCmt()` keep the
+forward gradient there.
 With `nAGQ > 1` (adaptive quadrature) the node trajectories each get one backward sweep (on a states-only
 adjoint model for Gaussian endpoints), the dependence of the node placement on the inner Hessian one
-more seed set at the mode, solved once after the nodes; `agqCenter`, `agqLow` / `agqHi` and `cholSEOpt` are
+more seed set at the mode, solved once after the nodes; `agqCenter`, `llikLow` / `llikHi` and `cholSEOpt` are
 differentiated.  An `ll()` endpoint has no forward analytic AGQ gradient: the adjoint is the only one.
 The objective is evaluated with the first-order mode correction (the
 Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
