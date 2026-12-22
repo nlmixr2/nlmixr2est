@@ -87,6 +87,12 @@
 
 ## Performance
 
+- The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
+  models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
+  term `(dc/dtheta) df/deta` of the moving scale is added from the weights of the sweep.  The Hessian of a
+  one-compartment ODE example takes 255 ms instead of 725 ms (about the cost of one gradient) and its trust fit
+  3.2 to 1.1 s; models served before give identical results.
+
 - The zero guard of the Laplace, `nlm` and `nls` models (`propZero = "focei"`) is now written as a blend that is
   linear in the residual value, `(1 - lt) * v + lt * c`, with two hard switches `lt` and `c`. The rule and its
   values are unchanged; the symbolic derivatives no longer nest an `ifelse()`, so the Laplace set-up of `prop()`
