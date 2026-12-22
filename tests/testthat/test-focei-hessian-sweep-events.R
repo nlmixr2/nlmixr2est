@@ -126,6 +126,7 @@ nmTest({
     .d$II <- ifelse(.d$EVID == 1, 24, 0)
     expect_lt(.both(.d), 1e-7)
     expect_lt(.both(.d, solver = "dop853"), 1e-7)
+    expect_lt(.both(.d, solver = "dop853+ros4"), 1e-7)
     # an infusion into the central compartment at steady state, after a first oral dose
     .d2 <- .theo()
     .d2$SS <- 0L
