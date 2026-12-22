@@ -47,10 +47,10 @@ test_that("the penalty omega map gives the user's omega and its theta gradient",
     .g <- .Call(`_nlmixr2est_likPenaltyPopOmegaGrad`, c(1, .val[[.i]]), .om, 10L)
     expect_equal(.g[1, 1], 0)
   }
-  # the R twin used for the end-of-fit report
+  # the R twin used for the end-of-fit report finds the theta by name
   for (.i in seq_along(.val)) {
-    .map <- list(nEst = 3L, slot = c(0L, 1L), theta = c(-1L, 1L), xform = c(0L, .i - 1L), fac = c(1, 1))
-    expect_equal(.likPenaltyOmegaUser(.om, .map, c(1, .val[[.i]])), diag(c(0.4, 0.25)))
+    .map <- list(slot = c(0L, 1L), thetaName = c(NA, "iov.a"), xform = c(0L, .i - 1L), fac = c(1, 1))
+    expect_equal(.likPenaltyOmegaUser(.om, .map, c(ta = 1, tb = 2, iov.a = .val[[.i]])), diag(c(0.4, 0.25)))
   }
   # no theta left (a fixed magnitude): the constant applies
   .Call(`_nlmixr2est_likPenaltyOmegaMap`, 3L, c(0L, 1L), c(-1L, -1L), c(0L, 0L), c(1, 0.25))
@@ -156,13 +156,17 @@ test_that("setOfv() on an IOV fit reads the occasion variance", {
     .likPenFoceiIovMod,
     nlmixr2LikPenaltySpec("omegaL2", par = c(1000, 0.3, 4), inObjf = TRUE)
   )
-  .foce <- function(mod) {
-    .ctl <- foceiControl(print = 0L, covMethod = "", maxOuterIterations = 0L)
+  .foce <- function(mod, ...) {
+    .ctl <- foceiControl(print = 0L, covMethod = "", maxOuterIterations = 0L, ...)
     .f <- suppressWarnings(nlmixr2(mod, .likPenIovData(), est = "focei", control = .ctl))
     suppressWarnings(setOfv(.f, "foce"))
     .f$objDf["FOCE", "OBJF"]
   }
   expect_equal(.foce(.mp) - .foce(.likPenFoceiIovMod), 1000 * (0.1 - 0.3)^2, tolerance = 1e-4)
+  # a fixed theta is a literal in setOfv()'s fit but not in this one
+  .fixed <- suppressMessages(rxode2::ini(.likPenFoceiIovMod, tcl = fix(1)))
+  .excl <- nlmixr2LikPenaltyAdd(.fixed, nlmixr2LikPenaltySpec("omegaL2", par = c(1000, 0.3, 4)))
+  expect_equal(.foce(.excl, literalFix = FALSE), .foce(.fixed, literalFix = FALSE), tolerance = 1e-6)
   expect_null(nlmixr2global$likPenaltyOmMap)
 })
 
