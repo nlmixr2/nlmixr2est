@@ -344,9 +344,13 @@ nmTest({
     theo$data <- theo$data[theo$data$EVID != 0 | theo$data$TIME > 0, ]
     for (.tr in c("boxCox", "yeoJohnson")) {
       .m <- theo
-      .m$model <- rxode2::rxode2(theo$model) |>
-        rxode2::model(str2lang(sprintf("cp ~ add(add.sd) + %s(lam)", .tr))) |>
-        rxode2::ini(lam <- 0.8)
+      .u <- rxode2::rxode2(theo$model)
+      .u <- if (.tr == "boxCox") {
+        rxode2::model(.u, cp ~ add(add.sd) + boxCox(lam))
+      } else {
+        rxode2::model(.u, cp ~ add(add.sd) + yeoJohnson(lam))
+      }
+      .m$model <- rxode2::ini(.u, lam <- 0.8)
       .g <- .covGradFit(.m, fast = TRUE, covGrad = TRUE, covMethod = "r")
       .s <- .covGradFit(.m, fast = TRUE, covGrad = FALSE, covMethod = "r", covExact = FALSE)
       expect_true(isTRUE(.g$env$covRGrad), info = .tr)
