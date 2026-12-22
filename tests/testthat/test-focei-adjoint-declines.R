@@ -89,8 +89,10 @@ nmTest({
     .d <- .theo()
     .a <- .fit(.base, .d, TRUE, outerOpt = "trust", outerTrustHessian = "analytic")
     .f <- .fit(.base, .d, FALSE, outerOpt = "trust", outerTrustHessian = "analytic")
-    # no decline is said: the sweep's own forward solve serves the gradient (so nAdjSeeded stays 0), and the fit is the forward fit
-    expect_false(any(grepl("adjointGrad", .a$msg)))
+    # no decline is said, only that no adjoint runs: the sweep's own forward solve serves the gradient (so
+    # nAdjSeeded stays 0), and the fit is the forward fit
+    expect_false(any(grepl("without the adjoint", .a$msg)))
+    expect_true(any(grepl("no adjoint is run", .a$msg)))
     expect_equal(.a$fit$objf, .f$fit$objf, tolerance = 1e-6)
     expect_equal(.a$fit$theta, .f$fit$theta, tolerance = 1e-4)
     # one derivative stack: the sweep model's. The adjoint solve is never entered and its companion is never built
@@ -103,7 +105,7 @@ nmTest({
     withr::local_options(list(nlmixr2est.outerHessianSweep = TRUE))
     .a <- .fit(.base, .theo(), TRUE, outerOpt = "trust", outerTrustHessian = "analytic", interaction = FALSE)
     .f <- .fit(.base, .theo(), FALSE, outerOpt = "trust", outerTrustHessian = "analytic", interaction = FALSE)
-    expect_false(any(grepl("adjointGrad", .a$msg)))
+    expect_true(any(grepl("no adjoint is run", .a$msg)))
     expect_equal(.a$fit$objf, .f$fit$objf, tolerance = 1e-4)
     expect_identical(.a$fit$env$nAdjSolve, 0L)
     expect_identical(.a$fit$env$nAdjSeeded, 0L)
