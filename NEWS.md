@@ -208,6 +208,11 @@
 
 ## Bug fixes
 
+- Overlapping infusions of one rate now keep their own stop times in every estimation method.
+  The processed data of a fit lost rxode2's record of which stop belongs to which start, so with
+  `f()` other than 1, or with a lagged steady-state infusion among them, an infusion could stop at
+  another one's time and the predictions differed from `rxSolve()`.
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong

@@ -6943,6 +6943,40 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 }
 
 
+#' Give infusions rxode2 would pair with another's stop a rate of their own
+#'
+#' A translated infusion is a start (`AMT` = rate) and a stop (`AMT` = -rate).
+#' When overlapping infusions share a rate, `etTrans()` says which stop belongs
+#' to which start in the attribute `rxInfPair`.  `$dataSav` is translated again
+#' for every solve, from the records alone, and rxode2 then pairs equal rates
+#' first-in-first-out: with `f()` other than 1 the stops move to wrong times.
+#' Rates that differ in the last bits (`2^-46`, relative) keep each pair
+#' recognizable, whatever rows are dropped or reordered later.  The records of a
+#' lagged steady-state infusion before its start (attribute `rxDoseRow`) are
+#' found by the same rate, so they change with it.
+#'
+#' @param et the data translated by `etTrans()`, with its attributes
+#' @return its `AMT`, with the rates of the recorded pairs made distinct
+#' @noRd
+.infPairRates <- function(et) {
+  .amt <- et$AMT
+  .pair <- attr(et, "rxInfPair")
+  if (length(.pair) == 0L) {
+    return(.amt)
+  }
+  # 1-based (start, stop) rows, 0 for a start without a stop
+  .pair <- matrix(.pair, nrow = 2L)
+  # 1-based (record, record of the dose row it comes from) rows
+  .link <- matrix(as.integer(attr(et, "rxDoseRow")), nrow = 2L)
+  .dose <- seq_along(.amt)
+  .dose[.link[1L, ]] <- .link[2L, ]
+  .key <- paste(.dose, et$CMT, abs(.amt))
+  .which <- match(.key, .key[.pair[1L, ]], nomatch = 0L)
+  .has <- .pair[2L, ] > 0L
+  .which[.pair[2L, .has]] <- which(.has)
+  .amt * (1 + .which * 2^-46)
+}
+
 #' This function process the data for use in focei
 #'
 #' The $origData is the data that is fed into the focei before modification
@@ -7033,6 +7067,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .keepL <- .lst$keepL[[1]]
   .idLvl <- .lst$idLvl
   .dat <- cbind(as.data.frame(.et), .keepL)
+  .dat$AMT <- .infPairRates(.et)
   # the linCmt() carry's hidden copies of its midpoint covariates
   .dat <- .rxFoceiLinCmtCarryAliasData(.dat, .rxFoceiLinCmtCarryMidCovs(ui))
   # Drop subjects without an EVID==0 observation; re-inserted later in
