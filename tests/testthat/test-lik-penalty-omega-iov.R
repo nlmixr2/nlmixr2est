@@ -47,6 +47,11 @@ test_that("the penalty omega map gives the user's omega and its theta gradient",
     .g <- .Call(`_nlmixr2est_likPenaltyPopOmegaGrad`, c(1, .val[[.i]]), .om, 10L)
     expect_equal(.g[1, 1], 0)
   }
+  # the R twin used for the end-of-fit report
+  for (.i in seq_along(.val)) {
+    .map <- list(nEst = 3L, slot = c(0L, 1L), theta = c(-1L, 1L), xform = c(0L, .i - 1L), fac = c(1, 1))
+    expect_equal(.likPenaltyOmegaUser(.om, .map, c(1, .val[[.i]])), diag(c(0.4, 0.25)))
+  }
   # no theta left (a fixed magnitude): the constant applies
   .Call(`_nlmixr2est_likPenaltyOmegaMap`, 3L, c(0L, 1L), c(-1L, -1L), c(0L, 0L), c(1, 0.25))
   expect_equal(.Call(`_nlmixr2est_likPenaltyPop`, 1, .om, 10L), 10 * 0.2^2)
@@ -77,6 +82,24 @@ test_that("a focei omega penalty moves the occasion variance", {
     expect_equal(.f1$likPenalty$population, 1000 * (.f1$omega$occ[1, 1] - 0.3)^2, tolerance = 1e-6, label = .n)
     if (.n == "fast") expect_gt(.f1$env$nAnalyticGradDirect, 0)
   }
+})
+
+test_that("imp and emvi move the occasion variance and report its penalty", {
+  skip_on_cran()
+  .d <- .likPenIovData()
+  .pen <- list(nlmixr2LikPenaltySpec("omegaL2", par = c(1000, 0.3, 4)))
+  .fit <- function(est) {
+    suppressWarnings(nlmixr2(.likPenFoceiIovMod, .d, est = est, control = list(print = 0L), likPenalty = .pen))
+  }
+  .f1 <- .fit("imp")
+  expect_gt(.f1$omega$occ[1, 1], 0.2)
+  expect_equal(.f1$likPenalty$population, 1000 * (.f1$omega$occ[1, 1] - 0.3)^2, tolerance = 1e-6)
+  # emvi's fit keeps the magnitude theta
+  .f2 <- .fit("emvi")
+  .v <- .f2$theta[["iov.cl"]]^2
+  expect_gt(.v, 0.2)
+  expect_equal(.f2$likPenalty$population, 1000 * (.v - 0.3)^2, tolerance = 1e-6)
+  expect_gt(.f2$objf, 0)
 })
 
 test_that("the analytic gradient of the occasion variance includes the penalty", {

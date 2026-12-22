@@ -403,6 +403,28 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   list(nEst = length(.est), slot = .zero(.slot), theta = .zero(.theta), xform = as.integer(.xform), fac = .fac)
 }
 
+#' The user's omega, in ini() eta order, from the shared IOV rewrite's
+#'
+#' R twin of `penOmUser()` (src/likPenalty.cpp).
+#' @param omega the estimated omega
+#' @param map `.likPenaltyOmegaMap()`
+#' @param theta natural-scale thetas in theta order
+#' @return matrix with one row and column per ini() eta
+#' @noRd
+.likPenaltyOmegaUser <- function(omega, map, theta) {
+  .f <- map$fac
+  for (.k in which(map$theta >= 0L)) {
+    .t <- theta[[map$theta[.k] + 1L]]
+    .f[.k] <- switch(map$xform[.k] + 1L, .t^2, abs(.t), exp(2 * .t), exp(.t))
+  }
+  .n <- length(.f)
+  .ret <- matrix(0, .n, .n)
+  .w <- which(map$slot >= 0L)
+  .s <- map$slot[.w] + 1L
+  .ret[.w, .w] <- omega[.s, .s, drop = FALSE]
+  .ret * tcrossprod(sqrt(.f))
+}
+
 #' Bounded-transform map of the estimated thetas
 #'
 #' Penalties are written on natural-scale thetas; an unbounded method
@@ -514,6 +536,11 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   }
   if (!is.matrix(.om)) {
     .om <- matrix(numeric(0), 0, 0)
+  }
+  # a method that keeps the IOV rewrite on its fit (emvi, fbvi, vae)
+  .map <- .likPenaltyOmegaMap(list(iniDf = .iniDf), names(.thetaV))
+  if (!is.null(.map) && nrow(.om) == .map$nEst) {
+    .om <- .likPenaltyOmegaUser(.om, .map, .thetaV)
   }
   .r <- .Call(`_nlmixr2est_likPenaltyEval`, as.double(.thetaV), .etaM, .om, .nobs)
   .specs <- nlmixr2global$likPenaltySpecs
