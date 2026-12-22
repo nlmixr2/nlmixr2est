@@ -7583,10 +7583,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' Models without `linCmt()` always can.  A `linCmt()` model needs the
 #' second-order reads (`.foceiLinCmtNoSecondOrder()`), no modeled lag, rate or
 #' duration (`.foceiLinCmtModeledDoseTiming()`), no ODE state beside the
-#' `linCmt()` ones (the mixed models stay on the log-density form), and, for a
-#' covariate that changes within a subject, a `locf` or `nocb` interpolation:
-#' the second-order sensitivity carry (`.foceiMaybeAddHdEta2Carry()`) steps no
-#' other.
+#' `linCmt()` ones (the mixed models stay on the log-density form), and no
+#' covariate that changes within a subject (the second-order sensitivity carry
+#' does not give the Hessian of the ODE form there).
 #' @param ui rxode2 ui
 #' @param data the fit's data
 #' @return logical
@@ -7600,8 +7599,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     !.foceiLinCmtModeledDoseTiming(ui) &&
     !is.na(.nLin) &&
     length(rxode2::rxModelVars(ui)$state) <= .nLin &&
-    (!.laplaceCovVaries(ui, data) ||
-      all(.rxFoceiLinCmtCarryInterp(ui, ui$allCovs) %in% c("locf", "nocb")))
+    !.laplaceCovVaries(ui, data)
 }
 
 #' Does a model covariate change within a subject of the data?
