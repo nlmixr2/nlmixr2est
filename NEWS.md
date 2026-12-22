@@ -195,6 +195,14 @@
 
 ## Bug fixes
 
+- `est = "saem"` with the default `nonMuTheta = "regress"` estimated a
+  covariate effect on a theta without an eta as 0: in
+  `f <- exp(tf + f.cov * COV)` with no eta on `tf`, `f.cov` went to about
+  `1e-15` once the non-mu theta refinement started and stayed there, and `tf`
+  absorbed the average effect.  Such a covariate now stays in the model, where
+  the refinement estimates its coefficient as a theta of its own (as it already
+  did for general-likelihood fits).  `nonMuTheta = "eta"` and mixture fits are
+  unchanged.
 - `est = "saem"` with `phi1Hessian = TRUE` and a general likelihood (`ll()`) crashed R while computing the
   Gaussian-quadrature objective after the fit: the post-fit prediction did not load the pooled `innerHess2` and
   `predNoLhs` models, whose compiled entry points were stale by then.  It now loads them first.
