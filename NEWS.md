@@ -448,6 +448,10 @@
   information matrix from the last iteration alone.  It is now averaged from halfway through
   the planned EM phase, or from iteration 301 if that comes first, as before; a run stopped
   earlier than that still uses its last iteration (#2331).
+- SAEM `covMethod = "sa"`, `"fim"` (and `"r,s"`, `"r"`, `"s"`) standard errors have much less
+  Monte Carlo noise: the information lost to the random effects is now summed subject by subject
+  instead of taken from the summed score.  With an `omega` near 0 that noise left the standard
+  errors too small (#2360).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
