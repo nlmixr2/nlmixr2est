@@ -232,7 +232,7 @@ nmTest({
     expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-3)
   })
 
-  test_that("AGQ with an agqLow clamp takes R from the sweep too", {
+  test_that("AGQ with an llikLow clamp takes R from the sweep too", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.covSweepOk())
@@ -249,7 +249,7 @@ nmTest({
           .free$finalUi,
           nlmixr2data::theo_sd,
           "agq",
-          agqControl(print = 0, fast = TRUE, nAGQ = 2L, outerOpt = "trust", covMethod = "r,s", agqLow = -9, ...)
+          agqControl(print = 0, fast = TRUE, nAGQ = 2L, outerOpt = "trust", covMethod = "r,s", llikLow = -9, ...)
         ))
       })
     }

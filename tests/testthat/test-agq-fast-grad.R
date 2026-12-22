@@ -121,7 +121,7 @@ nmTest({
     expect_null(.foceiGradDirect(.fs))
   })
 
-  test_that("an active agqLow/agqHi clamp: the analytic AGQ gradient matches central differences", {
+  test_that("an active llikLow/llikHi clamp: the analytic AGQ gradient matches central differences", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .mod <- function() {
@@ -159,7 +159,7 @@ nmTest({
     }
     .objf0 <- .fitAt()$objf
     # the node log-weights of theo_sd lie around -15 to -20 here: each bound clamps some of them
-    for (.args in list(list(agqLow = -15), list(agqHi = -19), list(agqLow = -17, agqHi = -14))) {
+    for (.args in list(list(llikLow = -15), list(llikHi = -19), list(llikLow = -17, llikHi = -14))) {
       .f <- do.call(.fitAt, .args)
       expect_gt(abs(.f$objf - .objf0), 0.1)
       .g <- nlmixr2ObjGrad(.f)

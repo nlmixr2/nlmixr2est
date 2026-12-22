@@ -774,7 +774,7 @@ struct FoceiAgqHessianWork {
     }
   }
 
-  // a node the agqLow/agqHi clamp holds constant: only the log|Omega| term the objective adds outside the clamp
+  // a node the llikLow/llikHi clamp holds constant: only the log|Omega| term the objective adds outside the clamp
   void clampedNode(vec &totalScore, mat &nodeHessian) const {
     totalScore.zeros(np);
     nodeHessian.zeros(np,np);
@@ -1686,7 +1686,7 @@ static double agqNodeRow(const AgqNodeGradIn &in, int k, const mat &Ginv, const 
   double lk = agqNodeLogLik(in, b, etaCur, rfk, rRk);
   double lw = 0.0, xx = 0.0;
   for (int j = 0; j < in.neta; j++) { lw += std::log(in.qw(k, j)); xx += in.qx(k, j) * in.qx(k, j); }
-  // agqLow/agqHi clamp the node's log-weight as inner.cpp does
+  // llikLow/llikHi clamp the node's log-weight as inner.cpp does
   double lc = std::min(std::max(lw + xx + lk, in.aqLow), in.aqHi);
   if (lc != lw + xx + lk) {
     for (int kk = 0; kk < in.nom; kk++) perNode(k, in.nth + in.nsg + kk) = -in.tr28[kk];
