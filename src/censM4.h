@@ -205,7 +205,7 @@ static inline double censM4LogLikT(double cens, double dv, double lim, double f,
     return log(DBL_MIN) - tail;
   }
   const double q = -(nu + 1.0) * mid / (nu + mid * mid);   // d log density
-  if (width < 1e-6 * fmax(1.0, fabs(mid)) && width * fabs(q) < 1e-6) {
+  if (z1 == z2 || (width < 1e-6 * fmax(1.0, fabs(mid)) && width * fabs(q) < 1e-6)) {
     if (dll != NULL) *dll = q * dz(x0) - dsd / sd - dTail;
     return Rf_dt(mid, nu, 1) + log(width) - tail;
   }
