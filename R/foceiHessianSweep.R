@@ -26,9 +26,11 @@
   if (!identical(.n, "liblsoda")) {
     paste0("the '", .n, "' solver is not covered (liblsoda only)")
   } else if (.foceiUsesLinCmt(ui)) {
+    # by design (#1860): solving the ODE translation for the sweep was no faster for one- and
+    # two-compartment models, and the fit keeps the closed-form solution the model asks for
     paste0(
-      "a linCmt() model is not covered (its compartments are closed-form: ",
-      "the sweep reverses the recorded steps of an ODE solve)"
+      "a linCmt() model is not covered (the sweep reverses the steps of an ODE solve; ",
+      "the fit keeps the closed-form solution)"
     )
   } else if (is.null(.f)) {
     "the data could not be read"
