@@ -23765,14 +23765,6 @@ static double adjChkMinFactor() {
 static inline bool adjChkCanTighten(double f, double fMin) {
   return f / adjChkFactor >= fMin * (1.0 - 1e-9);
 }
-// a subject whose Hessian quadratures were not symmetric failed the check like one rxode2 flagged (counted at the
-// first attempt when rxode2's own check had not already failed it)
-static void adjChkHessFlag(const std::vector<AdjSub> &S, std::vector<int> &st, bool first) {
-  for (size_t i = 0; i < st.size(); ++i) if (S[i].hBad) {
-    if (first && st[i] != 2) op_focei.nAdjChkHess++;
-    st[i] = 2;
-  }
-}
 // flag the failed subjects with a rung left, clear their pieces and tighten them a rung; their count.  A Laplace
 // subject (keepCHi) keeps its inner Hessian, which is set before the solve.
 static int adjChkStepRedo(const std::vector<int> &st, double fMin, std::vector<char> &redo, std::vector<int> &ok,
