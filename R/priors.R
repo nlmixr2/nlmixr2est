@@ -197,7 +197,7 @@
 #'   (`.nlmixr2PriorUi()`)
 #' @return the value of `expr`
 #' @noRd
-.nlmixr2PriorGateBypass <- function(expr, fit = NULL) {
+.nlmixr2PriorGateBypass <- function(expr, fit) {
   .saved <- nlmixr2global$nlmixr2PriorGateBypass
   nlmixr2global$nlmixr2PriorGateBypass <- TRUE
   on.exit(assign("nlmixr2PriorGateBypass", .saved, envir = nlmixr2global))

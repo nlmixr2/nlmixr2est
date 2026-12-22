@@ -49,4 +49,8 @@ nmTest({
       0.3
     )
   })
+  test_that("a re-run of a fit cannot leave out which fit it re-runs", {
+    # without the fit the final omega is silently the invWishart() scale
+    expect_error(.nlmixr2PriorGateBypass(NULL), "fit")
+  })
 })
