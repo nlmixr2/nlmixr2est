@@ -97,7 +97,15 @@ nmTest({
         }
       )
     })
-    list(h = .st$h, fd = .st$fd, f = .st$f, n = .fit$env$nLapInfoSweep, pen = .fit$env$nLapInfoPenal, msg = .msg)
+    list(
+      h = .st$h,
+      fd = .st$fd,
+      f = .st$f,
+      n = .fit$env$nLapInfoSweep,
+      pen = .fit$env$nLapInfoPenal,
+      msg = .msg,
+      why = .fit$env$declines$outerHessianSweep
+    )
   }
   .rel <- function(x, ref) max(abs(x - ref)) / max(abs(ref))
 
@@ -550,9 +558,13 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .r <- .lapSweepProbe(one, nlmixr2data::theo_sd)
-    expect_true(is.character(.r$h))
-    expect_null(.r$n)
-    expect_true(any(grepl("outer Hessian sweep: .*not covered; keeping", .r$msg)))
+    # the second fit reads its models from the cache and says the reason as well
+    for (.i in 1:2) {
+      .r <- .lapSweepProbe(one, nlmixr2data::theo_sd, ref = "none")
+      expect_true(is.character(.r$h))
+      expect_null(.r$n)
+      expect_identical(sum(grepl("outer Hessian sweep: .*not covered; keeping", .r$msg)), 1L)
+      expect_match(.r$why, "not covered")
+    }
   })
 })
