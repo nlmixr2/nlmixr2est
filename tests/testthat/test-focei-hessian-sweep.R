@@ -1239,4 +1239,22 @@ nmTest({
     skip_if_not(isTRUE(.b$fit$env$covRSweep), "the sweep did not serve this covariance")
     expect_equal(sum(grepl(.said, .b$msg, fixed = TRUE)), 1L)
   })
+
+  test_that("by default only trust \"auto\" asks for the sweep: a curvature or optimizer asked for by name does not", {
+    skip_if_not(.foceiSweepEngine())
+    .ask <- function(..., option = NULL) {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = option), {
+        .ui <- rxode2::rxUiDecompress(nlmixr2est::nlmixr2(.sweepModel))
+        .c <- foceiControl(fast = TRUE, ...)
+        assign("control", .c, envir = .ui)
+        .foceiHessianSweepPlan(.ui, caller = "focei")$ask
+      })
+    }
+    expect_true(.ask())
+    expect_false(.ask(outerTrustHessian = "analytic"))
+    expect_false(.ask(outerTrustHessian = "hybrid"))
+    expect_false(.ask(outerOpt = function(...) NULL))
+    expect_true(.ask(outerTrustHessian = "analytic", option = TRUE))
+    expect_true(.ask(outerOpt = function(...) NULL, option = TRUE))
+  })
 })

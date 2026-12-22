@@ -327,9 +327,16 @@ nmTest({
     .trust <- .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "analytic"))
     expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c"))))
     expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))))
-    # nlminb builds the full grid; trust with the sweep (the default) builds the minimal grid and the sweep
-    # companion: two models, two keys.  With the sweep off both read the same full-grid Hessian model.
-    expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic"))))
+    # nlminb builds the full grid; trust "auto" with the sweep (the default) builds the minimal grid and the sweep
+    # companion: two models, two keys.  An explicit "analytic" reads the same full-grid model in both optimizers,
+    # unless the sweep option is set, and so does every trust fit with the sweep off.
+    .nlminb <- .dg(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic"))
+    expect_identical(.trust, .nlminb)
+    expect_false(identical(.dg(foceiControl(fast = TRUE, outerOpt = "trust")), .nlminb))
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      .t1 <- .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "analytic"))
+      expect_false(identical(.t1, .nlminb))
+    })
     withr::with_options(list(nlmixr2est.outerHessianSweep = FALSE), {
       .t0 <- .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "analytic"))
       expect_identical(.t0, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic")))

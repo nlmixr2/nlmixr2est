@@ -446,7 +446,9 @@
 #'     \code{foceif}) default this to \code{TRUE}.  With the default
 #'     \code{outerOpt="trust"} the curvature (\code{outerTrustHessian="auto"}) is the exact outer Hessian from one
 #'     backward sweep when the installed \pkg{rxode2} has it and the fit is one it serves, else the damped-BFGS
-#'     update; \code{options(nlmixr2est.outerHessianSweep=FALSE)} keeps the BFGS update.
+#'     update; \code{options(nlmixr2est.outerHessianSweep=FALSE)} keeps the BFGS update.  A curvature or optimizer
+#'     asked for by name (\code{"analytic"}, \code{"hybrid"}, a custom \code{outerOpt} function) does not use the
+#'     sweep unless that option is set to \code{TRUE}.
 #'     \code{outerTrustHessian="analytic"} is the exact Hessian, and \code{"hybrid"} reseeds BFGS from it.
 #' @param sensPrune When \code{TRUE}, the inner and outer
 #'   sensitivity models leave out structurally zero sensitivity states (zero
