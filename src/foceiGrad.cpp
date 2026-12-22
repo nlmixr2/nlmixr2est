@@ -161,7 +161,8 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   const int np = nth + nsg + nom;
   // DV-transform chain (estimated boxCox/yeoJohnson lambda): a lambda DIRECTION also
   // moves the DV (y'=tbs(DV,lambda)), so the residual pred sensitivity is a-dvSens
-  // (dvSens=dy'/dlambda, nonzero only in the lambda column; the determinant keeps pred a).
+  // (dvSens=dy'/dlambda, nonzero only in the lambda column; the determinant's a a' keeps
+  // pred a, the f-partials of its coefficients take a-dvSens).
   const bool hasDv = (dvSens.n_cols == (unsigned) ndir && dvSens.n_rows == (unsigned) nobs);
   // per-observation rho(f,R,y) partials (normal); censored obs override rf..rRR below
   vec rf, rR, rff, rfR, rRR;
@@ -218,9 +219,11 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   vec ddff(nobs), ddfr(nobs), ddrr(nobs);
   for (int s = 0; s < ndir; s++) {
     for (int o = 0; o < nobs; o++) {
-      ddff[o] = pfff[o] * a(o, s) + pffR[o] * aR(o, s);
-      ddfr[o] = pfrf[o] * a(o, s) + pfRR[o] * aR(o, s);
-      ddrr[o] = pfRR[o] * a(o, s) + pRRR[o] * aR(o, s);
+      // the coefficients read y - f too (censored laplace): residual sensitivity for their f-partials
+      const double as = hasDv ? a(o, s) - dvSens(o, s) : a(o, s);
+      ddff[o] = pfff[o] * as + pffR[o] * aR(o, s);
+      ddfr[o] = pfrf[o] * as + pfRR[o] * aR(o, s);
+      ddrr[o] = pfRR[o] * as + pRRR[o] * aR(o, s);
       ddff[o] += lm.ffL[o] * lm.e(o, s); ddfr[o] += lm.frL[o] * lm.e(o, s); ddrr[o] += lm.rrL[o] * lm.e(o, s);
     }
     mat D(neta, neta, fill::zeros);
@@ -465,7 +468,8 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
   std::vector<mat> dHtD(ndir);
   for (int s = 0; s < ndir; s++) { mat D(neta, neta, fill::zeros);
     for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) { double v = 0.0;
-      for (int o = 0; o < nobs; o++) v += (pfff[o]*a(o,s)+pffR[o]*aRe(o,s)+lm.ffL[o]*lm.e(o,s))*a(o,l)*a(o,m)+
+      for (int o = 0; o < nobs; o++) v += (pfff[o]*(hasDv ? a(o,s)-dvSens(o,s) : a(o,s))+pffR[o]*aRe(o,s)+
+                                           lm.ffL[o]*lm.e(o,s))*a(o,l)*a(o,m)+
         (A(o,l,s)*a(o,m)+a(o,l)*A(o,m,s))*dff[o];
       D(l, m) = v; }
     dHtD[s] = D; }
@@ -1459,12 +1463,15 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             const arma::ivec& dirTh, const arma::ivec& sigCol,
                             arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
                             const arma::ivec& censv, const arma::vec& limv, int censOpt,
-                            double aqLow, double aqHi) {
+                            double aqLow, double aqHi, const arma::mat& dvSens) {
   ok_out = false;
   const int nobs = (int)a.n_rows;
   const int ndir = (int)a.n_cols;
   const int np = nth + nsg + nom;
   const int nn = (int)qx.n_rows;
+  // an estimated lambda moves y too: residual pred sensitivity a - dvSens, as in foceiGradSubjectFR_
+  const bool hasDv = (dvSens.n_cols == (unsigned) ndir && dvSens.n_rows == (unsigned) nobs);
+  auto ra = [&](const arma::mat &m, int row, int o, int d) { return hasDv ? m(row, d) - dvSens(o, d) : m(row, d); };
   // ---- eta-hat block (mirrors foceiGradSubjectFR_) ----
   vec res = yv - fv;
   vec rf = -res / Rv, rR = 0.5 * (1.0 / Rv - square(res) / square(Rv));
@@ -1486,9 +1493,11 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
     }
     for (int d = 0; d < ndir; d++) {
       double s = 0.0;
-      for (int o = 0; o < nobs; o++)
-        s += rff[o] * a(o, l) * a(o, d) + rfR[o] * (a(o, l) * aR(o, d) + aR(o, l) * a(o, d)) +
+      for (int o = 0; o < nobs; o++) {
+        double ad = ra(a, o, o, d);
+        s += rff[o] * a(o, l) * ad + rfR[o] * (a(o, l) * aR(o, d) + aR(o, l) * ad) +
           rRR[o] * aR(o, l) * aR(o, d) + rf[o] * A(o, l, d) + rR[o] * AR(o, l, d);
+      }
       N(l, d) = s;
     }
   }
@@ -1510,9 +1519,11 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
   vec ddff(nobs), ddfr(nobs), ddrr(nobs);
   for (int s = 0; s < ndir; s++) {
     for (int o = 0; o < nobs; o++) {
-      ddff[o] = pfff[o] * a(o, s) + pffR[o] * aR(o, s);
-      ddfr[o] = pfrf[o] * a(o, s) + pfRR[o] * aR(o, s);
-      ddrr[o] = pfRR[o] * a(o, s) + pRRR[o] * aR(o, s);
+      // the coefficients read y - f too (censored laplace): residual sensitivity for their f-partials
+      const double as = ra(a, o, o, s);
+      ddff[o] = pfff[o] * as + pffR[o] * aR(o, s);
+      ddfr[o] = pfrf[o] * as + pfRR[o] * aR(o, s);
+      ddrr[o] = pfRR[o] * as + pRRR[o] * aR(o, s);
     }
     mat D(neta, neta, fill::zeros);
     for (int l = 0; l < neta; l++)
@@ -1631,7 +1642,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
       double dphi;
       if (pp < nth) {
         int d = dirTh[pp] - 1; double s = 0.0;
-        for (int o = 0; o < nobs; o++) s += rfk[o] * aN(b + o, d) + rRk[o] * aRN(b + o, d);
+        for (int o = 0; o < nobs; o++) s += rfk[o] * ra(aN, b + o, o, d) + rRk[o] * aRN(b + o, d);
         dphi = s;
       } else if (pp < nth + nsg) {
         int c = sigCol[pp - nth] - 1; double s = 0.0;
