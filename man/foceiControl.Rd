@@ -148,7 +148,6 @@ foceiControl(
   muModelTol = 1e-05,
   muModelMaxCycles = 20L,
   muModelClampRetries = 10L,
-  stateTrim = Inf,
   shi21maxOuter = 0L,
   shi21maxInner = 20L,
   shi21maxInnerCov = 20L,
@@ -1200,8 +1199,6 @@ per group per regression update when a bounded mu-referenced
 parameter must be clamped to its bound (see \code{muModel}); on
 hitting the cap the current clamped-feasible solution is used.}
 
-\item{stateTrim}{Trim state amounts/concentrations to this value.}
-
 \item{shi21maxOuter}{The maximum number of steps for the
 optimization of the forward-difference step size.  When not zero,
 use this instead of Gill differences.}
@@ -1487,6 +1484,8 @@ solve.}
 \item{compress}{Should the object have compressed items}
 
 \item{rxControl}{`rxode2` ODE solving options during fitting, created with `rxControl()`.
+`rxControl(stateTrim=)` bounds the ODE states; it replaces
+`foceiControl(stateTrim=)`, which is deprecated.
 The solver's adaptive steps set the objective's noise floor, which
 grows with `rtol` and the number of observations.  For a non-stiff
 model, `rxControl(method = "dop853")` gives a much smoother objective
