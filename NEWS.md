@@ -155,10 +155,11 @@
 
 - Fits of `ll()` / generalized endpoints (`dpois()`, `t()`, `+ dnorm()`, ...) with `fast = FALSE` take the exact inner
   Hessian of the objective from one solve of the second-order model, as `fast = TRUE` does, instead of two solves per
-  eta.  An objective evaluation is about twice as fast, and the finite-difference error is gone from the objective.
-  The set-up compiles one more model (about 2 seconds for a small one).  Where that model is not available (censored
-  data, `nAGQ > 1`, mixtures, `tte()`, `lag()` of a calculated variable, `ar()`, `delay()`, `matExp()`) the fit says so
-  and keeps the finite differences.
+  eta.  On one thread an objective evaluation is 1.5 to 3 times as fast, and the finite-difference error is gone from
+  the objective.  The set-up compiles one more model (2 to 6 seconds in the models tried).  The subjects of a model with
+  doses are solved one after another on this route, also with several threads.  Where the second-order model is not
+  available (censored data, `nAGQ > 1`, mixtures, `tte()`, `lag()` of a calculated variable, `ar()`, `delay()`,
+  `matExp()`) the fit says so and keeps the finite differences.
 - The exact inner Hessian of an `ll()` endpoint now includes a subject likelihood penalty on the etas
   (`nlmixr2LikPenaltySpec()`), which `fast = TRUE` left out.
 
