@@ -83,6 +83,18 @@
   isTRUE(rxode2::rxGetControl(ui, "foceiOuterCens", FALSE)) && .foceiLapCensOk(ui)
 }
 
+#' The censoring arguments of an ll() outer model: the prediction `rx_pred_f_` and the variance `rx_rll_^2`
+#' @param ui rxode2 ui
+#' @param s symengine environment of the outer model
+#' @return list(f, v) of symengine expressions, or `NULL` when the model does not carry them
+#' @noRd
+.foceiLapCensArgs <- function(ui, s) {
+  if (!.foceiLapCensOn(ui) || !exists("rx_pred_f_", envir = s) || !exists("rx_rll_", envir = s)) {
+    return(NULL)
+  }
+  list(f = symengine::S(get("rx_pred_f_", envir = s)), v = symengine::S(get("rx_rll_", envir = s))^2)
+}
+
 #' Add the censoring arguments to a split log-density
 #'
 #' A censored row's log-density is a function of the prediction `rx_pred_f_` and the variance
@@ -95,21 +107,20 @@
 #' @param ui rxode2 ui
 #' @param s symengine environment of the outer model
 #' @param act names of the states and of the direction symbols
+#' @param args `.foceiLapCensArgs()`, masked (`.foceiLlMaskAll()`), or `NULL`
 #' @return `sp`, with `cens` the indices of the two arguments and `censAux` the named value
 #'   columns when they were added.  A df or transform that moves with a state or direction is not
 #'   a plain value, so then no censoring arguments are added and the fit takes the
 #'   finite-difference gradient.
 #' @noRd
-.foceiLapCensNodes <- function(sp, ui, s, act = character(0)) {
-  if (is.null(sp) || !.foceiLapCensOn(ui) || !exists("rx_pred_f_", envir = s) || !exists("rx_rll_", envir = s)) {
+.foceiLapCensNodes <- function(sp, ui, s, act = character(0), args = NULL) {
+  if (is.null(sp) || !length(args)) {
     return(sp)
   }
   .n <- length(sp$syms)
   .g <- function(.v, .def) {
     symengine::S(if (exists(.v, envir = s, inherits = FALSE)) get(.v, envir = s) else .def)
   }
-  .f <- symengine::S(get("rx_pred_f_", envir = s))
-  .sd <- symengine::S(get("rx_rll_", envir = s))
   if (.foceiLapCensAux(ui)) {
     .aux <- list(
       rx_cyj_ = .g("rx_yj_", 2),
@@ -128,7 +139,7 @@
     }
     sp$censAux <- .aux
   }
-  sp$nodes <- c(sp$nodes, list(.f, .sd^2))
+  sp$nodes <- c(sp$nodes, unname(args))
   sp$syms <- c(sp$syms, paste0("rx_u", .n + 1:2, "_"))
   sp$cens <- .n + 1:2
   sp
