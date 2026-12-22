@@ -890,6 +890,7 @@ nmTest({
       )
     })
     expect_equal(sum(grepl("outer Hessian sweep: a linCmt() model is not covered", .m, fixed = TRUE)), 1L)
+    expect_true(any(grepl("closed-form solution", .m, fixed = TRUE)))
     expect_false(any(grepl("a dosing modifier that reads a direction", .m, fixed = TRUE)))
   })
 
@@ -977,7 +978,7 @@ nmTest({
   test_that("the sweep Hessian equals main's with a theta-scaled eta and with a covariate on a variance-only eta", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     skip_on_cran()
-    # cl <- tcl * exp(eta.cl): the extended mu-referenced scale 1/tcl moves with tcl (the sweep declines it)
+    # cl <- tcl * exp(eta.cl): the extended mu-referenced scale 1/tcl moves with tcl: the sweep adds (dc/dtheta) df/deta
     scaled <- function() {
       ini({
         tka <- 0.45
@@ -1075,10 +1076,60 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
+    # the scaled model's whole Hessian against central differences of the analytic gradient
+    .fdHess <- function(mod) {
+      .out <- NULL
+      .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        if (is.null(.out)) {
+          fn(par)
+          gr(par)
+          .h <- control$hessian(par)
+          .fd <- matrix(0, length(par), length(par))
+          for (.j in seq_along(par)) {
+            .e <- 1e-4 * max(abs(par[.j]), 0.1)
+            .p <- par
+            .m <- par
+            .p[.j] <- .p[.j] + .e
+            .m[.j] <- .m[.j] - .e
+            .fd[, .j] <- (gr(.p) - gr(.m)) / (2 * .e)
+          }
+          .out <<- list(sweep = .h, fd = (.fd + t(.fd)) / 2)
+        }
+        list(x = par, convergence = 0L, message = "probe")
+      }
+      withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+        suppressMessages(suppressWarnings(nlmixr2(
+          mod,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 8L,
+            fast = TRUE,
+            outerOpt = .probe,
+            rxControl = rxode2::rxControl(
+              method = "liblsoda",
+              atol = 1e-11,
+              rtol = 1e-11,
+              atolSens = 1e-11,
+              rtolSens = 1e-11
+            )
+          )
+        )))
+      })
+      .out
+    }
+    .fd <- .fdHess(scaled)
+    .sc <- sqrt(abs(diag(.fd$fd)))
+    expect_lt(max(abs(.fd$sweep - .fd$fd) / outer(.sc, .sc)), 1e-3)
     for (.m in list(scaled = scaled, varOnly = varOnly, covFirst = covFirst)) {
       .sweep <- hess(.m, list(nlmixr2est.outerHessianSweep = TRUE))
       .main <- hess(.m, list(nlmixr2est.outerHessianSweep = FALSE))
       expect_true(is.matrix(.sweep) && all(is.finite(.sweep)))
+      # the sweep ran (a decline gives main's Hessian bit for bit)
+      expect_false(identical(.sweep, .main))
       expect_lt(max(abs(.sweep - .main)) / max(abs(.main)), 1e-7)
     }
   })
