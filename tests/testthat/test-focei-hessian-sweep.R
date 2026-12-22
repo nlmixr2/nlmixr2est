@@ -690,7 +690,9 @@ nmTest({
             sigdig = 3L,
             fast = TRUE,
             nAGQ = 2L,
-            outerOpt = "trust"
+            outerOpt = "trust",
+            # "auto" is the BFGS update when the sweep is off; pin the exact Hessian on both routes
+            outerTrustHessian = "analytic"
           )
         )))
       })
