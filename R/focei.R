@@ -7814,7 +7814,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .minfo("prior distribution(s): S omits the prior -- using covMethod = \"r\"")
     control$covMethod <- 2L
   } else if (identical(.slot, 1L) || identical(.slot, 3L)) {
-    warning("covMethod \"", .covMethodFromSlot(.slot), "\" omits the prior from S; \"r\" includes it", call. = FALSE)
+    .covWarn(paste0("covMethod \"", .covMethodFromSlot(.slot), "\" omits the prior from S; \"r\" includes it"))
   }
   control
 }
