@@ -365,7 +365,11 @@
     if (identical(.control$covType, "analytic") && isTRUE(.control$covMethodExplicit)) {
       message("covMethod = \"analytic\": R is from the exact sweep Hessian instead (\"r,s\" shape)")
     }
-  } else if (!(is.numeric(.control$covMethod) && identical(as.integer(.control$covMethod), 0L))) {
+  } else if (
+    !(is.numeric(.control$covMethod) && identical(as.integer(.control$covMethod), 0L)) &&
+      # the default sweep leaves a requested analytic covariance alone
+      !(identical(.control$covType, "analytic") && !.foceiSweepExplicit())
+  ) {
     .why <- get0("covSweepWhy", envir = .ret, inherits = FALSE)
     if (is.null(.why)) {
       .why <- tryCatch(.foceiHessianSweepPlan(.ret$ui)$why, error = function(e) NULL)
@@ -378,9 +382,8 @@
       "covSweep",
       .why,
       paste0("covariance R from the sweep: not used, ", .why, "; using the ", .src, " covariance"),
-      # (the sweep is the default: said only when it, or a covMethod = "analytic" it would replace, was asked for)
-      say = .foceiSweepExplicit() ||
-        (identical(.control$covType, "analytic") && isTRUE(.control$covMethodExplicit))
+      # (the sweep is the default: said only when it was asked for)
+      say = .foceiSweepExplicit()
     )
   }
   assign("covRSource", .src, envir = .ret)
