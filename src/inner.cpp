@@ -4518,10 +4518,10 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
     fInd->hess2Fail = 1;
     return 0;
   }
-  if (conditional || !op_focei.needOptimHess || !op_focei.hess2LinCmt) return -1;
+  if (conditional || !op_focei.needOptimHess || (op_focei.fast && !op_focei.hess2LinCmt)) return -1;
   // The exact Hessian is not finite for this subject (a linCmt() second-order
-  // read the kernel cannot follow reads NA): the finite difference, as
-  // without the exact Hessian.
+  // read the kernel cannot follow reads NA; under fast = FALSE any failure of
+  // the second-order solve): the finite difference, as without the exact Hessian.
   op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
   fInd->hess2Fail = 1;
   H.zeros();
@@ -4743,7 +4743,7 @@ static inline bool etaHessConditional(bool forOptimization) {
 
 // Whether the finite-difference Hessian stands in when the second-order model gave none (modelHess == 0).
 static bool etaHessFdRoute(int modelHess, bool forOptimization) {
-  return op_focei.needOptimHess || (modelHess == 0 && op_focei.detHessFd && !forOptimization);
+  return modelHess == 0 && (op_focei.needOptimHess || (op_focei.detHessFd && !forOptimization));
 }
 
 static void detHessFdRead(List &foceiO) {
@@ -4760,13 +4760,13 @@ static bool conditionalNeedsHess2() {
 // starting values of a warfarin PK/PD fit, trust ended about 2 units above n1qn1's best).
 static int innerOptAutoGauss() { return op_focei.detHessFd ? 1 : 3; }
 
-// Default Laplace (detHessFd): the second-order model sees the observations only and needs analytic eta
-// sensitivities; with a likelihood contributor or a differenced eta the Hessian is the finite difference.
+// Without fast (default Laplace, ll() endpoints): the second-order model sees the observations only and needs
+// analytic eta sensitivities; with a likelihood contributor or a differenced eta the Hessian is the finite difference.
 static void detHessFdSetup() {
-  if (!op_focei.detHessFd) return;
+  if (!op_focei.detHessFd && (op_focei.fast || op_focei.predHess2Offset < 0)) return;
   bool off = nlmixrHasLikContrib();
   for (int j = 0; j < op_focei.neta; ++j) off = off || op_focei.etaFD[j] != 0;
-  if (off) op_focei.conditionalHess2Offset = -1;
+  if (off) op_focei.conditionalHess2Offset = op_focei.predHess2Offset = -1;
 }
 
 // The Laplace adjoint gradient keeps the inner Hessian of the exact model (the one it would otherwise compute itself).
@@ -4797,7 +4797,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
   // modelHess > 0: H is already the exact model Hessian, and none of the branches
   // below may run -- the Gauss-Newton ones ASSIGN H and would replace it.
   bool fd = etaHessFdRoute(modelHess, forOptimization);
-  if (modelHess == 0 && fd) {
+  if (fd) {
     calcEtaHessianFd(eta, id, fInd, ind, H);
   } else if (modelHess == 0 && !calcEtaHessianGN(fInd, ind, H)) {
     return false;

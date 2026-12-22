@@ -104,6 +104,9 @@
   # a default Laplace fit's own use of detHessian = "conditional"
   # (.laplaceGaussInScope(), R/focei.R)
   "detHessFd",
+  # an ll() endpoint's exact inner Hessian under fast = FALSE
+  # (.foceiLlHess2Prepare(), R/focei.R)
+  "llHess2",
   # trust-region inner tolerance (trustFterm and trustMterm) of the
   # covariance step's inner problems; NULL derives each from the
   # fit's (the probe-tolerance rule, src/inner.cpp CovInnerTolGuard)

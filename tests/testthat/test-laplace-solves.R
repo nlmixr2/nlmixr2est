@@ -70,7 +70,7 @@ nmTest({
     expect_lte(.s[["seed"]], 6L * .n)
     # a central difference of the eta gradient costs 2 solves per eta (here 1 eta): the number of Hessians
     # is the evaluations of the covariance step (about 42 per subject), not twice that (about 76 before)
-    .nHess <- .s[["hessFd"]] / 2
+    .nHess <- .s[["hessFd"]] / 2 + .s[["hess2"]]
     expect_lte(.nHess, 50L * .n)
   })
 
@@ -155,7 +155,8 @@ nmTest({
     expect_equal(.fit$env$ofvType, "laplace")
     expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
     expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
-    expect_gt(.ref$env$nInnerSolves[["hessFd"]], 0L)
+    # the log-density form has a second-order model of its own
+    expect_equal(.ref$env$nInnerSolves[["hessFd"]], 0L)
     # what the user asked for is what the fit reports
     expect_identical(.fit$laplaceControl$detHessian, "focei")
   })
@@ -191,7 +192,8 @@ nmTest({
     expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
     expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
     expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
-    expect_gt(.ref$env$nInnerSolves[["hessFd"]], 0L)
+    # the log-density form has a second-order model of its own
+    expect_equal(.ref$env$nInnerSolves[["hessFd"]], 0L)
   })
 
   test_that("a proportional endpoint with zero predictions: finite-difference Hessian there, the same objective", {
