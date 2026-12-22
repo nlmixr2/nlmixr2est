@@ -39,37 +39,6 @@ nmTest({
     )
   })
 
-  # RATE = -1 with AMT = 0 and SS = 1 or 3: a steady-state constant infusion at the model's rate()
-  test_that("a modeled-rate steady-state constant infusion is a dose of a modeled rate", {
-    .dat <- function(evid, rate, ss, amt = 0) {
-      data.frame(ID = 1, TIME = c(0, 1), EVID = c(evid, 0), AMT = c(amt, 0), RATE = c(rate, 0), SS = c(ss, 0), CMT = 1)
-    }
-    .kinds <- list(
-      bolus = FALSE,
-      infDur = FALSE,
-      infRate = TRUE,
-      infFixed = FALSE,
-      infModel = TRUE,
-      infModelRate = TRUE,
-      infModelDur = FALSE
-    )
-    # an SS column, with AMT = 0 or NA
-    for (.ss in c(1, 3)) {
-      for (.amt in c(0, NA)) {
-        expect_equal(.foceiAdjointDoseKinds(.dat(1, -1, .ss, .amt)), .kinds, info = paste(.ss, .amt))
-      }
-    }
-    # classic EVIDs, which have no RATE
-    for (.evid in c(90140, 90113)) {
-      for (.amt in c(0, NA)) {
-        .d <- .dat(.evid, 0, 0, .amt)
-        .d$RATE <- NULL
-        .d$SS <- NULL
-        expect_equal(.foceiAdjointDoseKinds(.d), .kinds, info = paste(.evid, .amt))
-      }
-    }
-  })
-
   test_that("adjointGrad declines an eta in f() or alag() of a classic SS = 3 infusion", {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
@@ -184,5 +153,36 @@ nmTest({
     # a constant infusion at a modeled rate
     .constant <- .subjects(data.frame(TIME = 0, EVID = 90113, AMT = 0, II = 0, CMT = 1, DV = NA))
     .declines(.mod("rate(depot) <- 8; f(depot) <- exp(eta.d)", "eta.d ~ 0.05", lag = FALSE), .constant)
+  })
+
+  # RATE = -1 with AMT = 0 and SS = 1 or 3: a steady-state constant infusion at the model's rate()
+  test_that("a modeled-rate steady-state constant infusion is a dose of a modeled rate", {
+    .dat <- function(evid, rate, ss, amt = 0) {
+      data.frame(ID = 1, TIME = c(0, 1), EVID = c(evid, 0), AMT = c(amt, 0), RATE = c(rate, 0), SS = c(ss, 0), CMT = 1)
+    }
+    .kinds <- list(
+      bolus = FALSE,
+      infDur = FALSE,
+      infRate = TRUE,
+      infFixed = FALSE,
+      infModel = TRUE,
+      infModelRate = TRUE,
+      infModelDur = FALSE
+    )
+    # an SS column, with AMT = 0 or NA
+    for (.ss in c(1, 3)) {
+      for (.amt in c(0, NA)) {
+        expect_equal(.foceiAdjointDoseKinds(.dat(1, -1, .ss, .amt)), .kinds, info = paste(.ss, .amt))
+      }
+    }
+    # classic EVIDs, which have no RATE
+    for (.evid in c(90140, 90113)) {
+      for (.amt in c(0, NA)) {
+        .d <- .dat(.evid, 0, 0, .amt)
+        .d$RATE <- NULL
+        .d$SS <- NULL
+        expect_equal(.foceiAdjointDoseKinds(.d), .kinds, info = paste(.evid, .amt))
+      }
+    }
   })
 })
