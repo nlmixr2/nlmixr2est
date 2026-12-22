@@ -221,7 +221,7 @@ nmTest({
     expect_true(isTRUE(.re$env$covRGrad))
   })
 
-  test_that("covGrad: a penalty fall back to the stencil", {
+  test_that("covGrad: a prior is served, a penalty falls back to the stencil", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # these are the covGrad route: the sweep (on by default, ahead of covGrad) is off
