@@ -193,7 +193,7 @@ nmTest({
     expect_identical(.on$covMethod, .a$covMethod)
   })
 
-  test_that("covGrad: the fits it does not cover fall back to the stencil, silently by default", {
+  test_that("covGrad: the fits it does not cover fall back to the stencil, say so once", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .m <- .covGradModels()$theo
@@ -272,7 +272,7 @@ nmTest({
       ))
     }
     .q1 <- .fitPen(covGrad = FALSE)
-    expect_no_message(.q0 <- .fitPen(), message = "covGrad")
+    expect_message(.q0 <- .fitPen(), "covGrad: not used")
     expect_message(.q2 <- .fitPen(covGrad = TRUE), "covGrad: not used")
     expect_false(isTRUE(.q0$env$covRGrad))
     expect_false(isTRUE(.q2$env$covRGrad))
@@ -343,7 +343,7 @@ nmTest({
     # a contribution that moves the objective: declined, with the message when asked for
     expect_message(.f <- .run(-0.5, covGrad = TRUE), "covGrad: not used")
     expect_false(isTRUE(.f$env$covRGrad))
-    expect_no_message(.f0 <- .run(-0.5), message = "covGrad")
+    expect_message(.f0 <- .run(-0.5), "covGrad: not used")
     expect_false(isTRUE(.f0$env$covRGrad))
   })
 })
