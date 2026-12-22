@@ -8554,7 +8554,9 @@ attr(nlmixr2Est.focei, "iov") <- TRUE
 #' @return logical(1)
 #' @noRd
 .foceiEtasHeld <- function(control) {
-  identical(as.integer(control$maxInnerIterations), 0L) && is.null(control$covMaxInnerIterations)
+  !isTRUE(as.logical(control$fo)) &&
+    identical(as.integer(control$maxInnerIterations), 0L) &&
+    is.null(control$covMaxInnerIterations)
 }
 
 #' Warn that a fit's finite-difference covariance held its ETAs fixed

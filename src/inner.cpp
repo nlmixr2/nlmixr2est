@@ -2946,6 +2946,15 @@ static inline bool nnOuterUsable() {
   return true;
 }
 
+// a finished covariance bar, for a covariance computed after the fit (rxProgress() does not
+// reset par_progress()'s 100 % latch, nmProgressStart() does)
+extern "C" SEXP _nlmixr2est_covProgressDone(void) {
+  clock_t t0 = clock();
+  bool inPlace = nmProgressInPlace();
+  nmProgressEnd(1, nmProgressStart(1, t0), t0, inPlace);
+  return R_NilValue;
+}
+
 extern "C" SEXP _nlmixr2est_hasNnOuterFn(void) {
   return Rf_ScalarLogical(_nnOuterFn != NULL);
 }

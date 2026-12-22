@@ -1163,13 +1163,10 @@
     # (drawn at the end: the recompute's own bars would clear an open one)
     on.exit(
       {
-        rxode2::rxProgress(1L)
-        rxode2::rxTick()
-        rxode2::rxProgressStop(clear = FALSE)
-        # an in-place bar leaves the cursor on its own line
-        if (identical(as.integer(getFromNamespace("getProgSupported", "rxode2")()), 1L)) {
-          cat("\n")
-        }
+        # the recompute ran under suppressMessages(), which silences the C output until asked again
+        nmSuppressMsg()
+        rxode2::rxSuppressMsg()
+        .Call(`_nlmixr2est_covProgressDone`)
       },
       add = TRUE
     )
