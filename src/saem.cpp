@@ -4038,6 +4038,8 @@ public:
     const double full = mixLossRamp * nPhase1;
     const double span = kiter >= full ? mixLossWindow : std::max(1.0, mixLossWindow * kiter / full);
     if (mixLossAvg.n_rows != L.n_rows || mixLossAvg.n_cols != L.n_cols) {
+      // a covariance-only run has no average to hold: keep each iteration's own
+      if (gainSa <= 0.0) return;
       mixLossAvg = L;
       mixLossN.ones(L.n_rows);
       return;
