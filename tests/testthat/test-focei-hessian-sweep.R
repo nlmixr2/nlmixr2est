@@ -1452,3 +1452,80 @@ test_that("the cached model of an adjointGrad fit tells trust (sweep serves, no 
   expect_identical(.hr, .hess)
   expect_identical(.r$objf, .p$objf)
 })
+
+test_that("a custom optimizer keeps the adjoint when the sweep is planned but its option was not set", {
+  skip_on_cran()
+  # the plan of a sweep that is on by default (nlmixr2/nlmixr2est#2207), with no sweep model behind it
+  testthat::local_mocked_bindings(
+    .foceiHessianSweepPlan = function(ui, ...) list(ask = TRUE, why = NULL),
+    .foceiAdjointSweepModel = function(ui, ...) NULL
+  )
+  probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+    fn(par)
+    gr(par)
+    list(x = par, convergence = 0L, message = "probe")
+  }
+  one <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      add.sd <- 0.7
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  two <- function() {
+    ini({
+      lka <- 0.45
+      lcl <- 1
+      lv <- 3.45
+      add.err <- 0.7
+      bsv.ka ~ 0.6
+      bsv.cl ~ 0.3
+    })
+    model({
+      ka <- exp(lka + bsv.ka)
+      cl <- exp(lcl + bsv.cl)
+      v <- exp(lv)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.err)
+    })
+  }
+  fit <- function(model, option) {
+    withr::with_options(list(nlmixr2est.outerHessianSweep = option), {
+      suppressMessages(suppressWarnings(nlmixr2(
+        model,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = "",
+          fast = TRUE,
+          adjointGrad = TRUE,
+          etaPolish = "none",
+          outerOpt = probe,
+          rxControl = rxode2::rxControl(method = "liblsoda")
+        )
+      )))
+    })
+  }
+  skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+  .default <- fit(one, NULL)
+  expect_gt(sum(.default$env$nAdjSeeded), 0)
+  # the option set explicitly: the sweep was asked for, its model declined, so the fit runs the forward route
+  .asked <- fit(two, TRUE)
+  expect_equal(sum(.asked$env$nAdjSeeded), 0)
+})
