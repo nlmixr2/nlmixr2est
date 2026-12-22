@@ -208,6 +208,66 @@ nmTest({
     }
   })
 
+  test_that("the size of a hand-written negative binomial has the analytic outer gradient", {
+    skip_on_cran()
+    .z <- "Derivative(llikNbinomMu(x, s, m), s, s, s)"
+    skip_if(
+      inherits(try(rxode2::rxFromSE("tetragamma(x)"), silent = TRUE), "try-error") ||
+        !grepl("tetragamma", rxode2::rxFromSE(.z)),
+      "rxode2 without the size derivatives of llikNbinomMu()"
+    )
+    .mu <- function() {
+      ini({
+        ts <- 0.7
+        tm <- 1.4
+        es ~ 0.5
+        em ~ 0.2
+      })
+      model({
+        sz <- exp(ts + es)
+        mu <- exp(tm + em)
+        ll(ev) ~ llikNbinomMu(DV, sz, mu)
+      })
+    }
+    .prob <- function() {
+      ini({
+        ts <- 0.7
+        tm <- -0.7
+        es ~ 0.5
+        em ~ 0.2
+      })
+      model({
+        sz <- exp(ts + es)
+        p <- expit(tm + em)
+        ll(ev) ~ llikNbinom(DV, sz, p)
+      })
+    }
+    .d <- rxode2::rxWithSeed(2, {
+      .es <- stats::rnorm(8, 0, 0.7)
+      .em <- stats::rnorm(8, 0, 0.4)
+      data.frame(
+        ID = rep(1:8, each = 8),
+        TIME = rep(1:8, 8),
+        DV = as.vector(vapply(
+          1:8,
+          function(i) as.double(stats::rnbinom(8, size = 2 * exp(.es[i]), mu = 4 * exp(.em[i]))),
+          numeric(8)
+        ))
+      )
+    })
+    for (.m in list(.mu, .prob)) {
+      .fit <- .nlmixr(.m, .d, "laplace", .tight(fast = TRUE))
+      .g <- nlmixr2ObjGrad(.fit)$gradient # stops when the analytic gradient declines
+      for (.n in c("ts", "tm")) {
+        .o <- function(k) {
+          .th <- .fit$ui$theta[.n] + k * 1e-3
+          nlmixr2ObjGrad(.fit, theta = .th)$objective
+        }
+        expect_equal(.g[[.n]], (8 * (.o(1) - .o(-1)) - (.o(2) - .o(-2))) / 0.012, tolerance = 1e-6)
+      }
+    }
+  })
+
   test_that("a second derivative rxode2 does not know keeps the finite differences and says so", {
     # gammapDera() has no registered derivative in its first argument; gammap() is d(first) = gammapDera()
     .f <- .expMod(quote(ll(ev) ~ llikExp(DV, lam * (1 + gammap(1 + lam, 0.5)))))
