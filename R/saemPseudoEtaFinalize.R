@@ -9,6 +9,13 @@
     .d <- get0(.slot, envir = env, inherits = FALSE)
     if (is.data.frame(.d)) {
       assign(.slot, .d[, !(names(.d) %in% drop), drop = FALSE], envir = env)
+    } else if (is.list(.d)) {
+      # an IOV fit's $shrink is one table per level
+      assign(
+        .slot,
+        lapply(.d, function(x) if (is.data.frame(x)) x[, !(names(x) %in% drop), drop = FALSE] else x),
+        envir = env
+      )
     }
   }
 }

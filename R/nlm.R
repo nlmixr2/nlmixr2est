@@ -744,15 +744,16 @@ rxUiGet.nlmRxModel <- function(x, ...) {
   }
   # variables referenced by lag()/history functions (eg the AR(1) residual) are
   # not part of rx_pred_ itself; include their definitions so the history
-  # reference resolves in the compiled model
+  # reference resolves in the compiled model.  They precede the ODEs, which
+  # may read an rxode2 `rx_diffv<i>_` snapshot (#2284).
   .lagDefs <- .foceiLagDefs(.s)
   # rx_pred_f_/rx_r_/rx_nu_ outputs for censoring support
   .fr <- if (.spec$censFR) .nlmGetFRLines(.s) else list()
   .ret <- paste(
     c(
       .lhs,
-      .ddt,
       .lagDefs,
+      .ddt,
       ## DDE non-constant delay() pre-history (base past(state,tau)<-expr)
       rxode2::.rxPastBaseLinesFromEnv(.s),
       .prd,
