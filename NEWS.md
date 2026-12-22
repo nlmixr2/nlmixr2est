@@ -17,8 +17,10 @@
   (warfarin omega) against a tight Richardson reference; the exact route is within 0.06 percent.  The fit's own
   stencil step is left out; after the fit the covariance is computed at the converged estimates on the analytic
   gradient model (the exact sweep Hessian where it serves, else the central difference of the exact gradient).  A
-  model it does not cover (`covFull = FALSE`, a model the gradient model declines, Laplace until its sweep Hessian
-  serves it) gets the stencil afterwards and says why in one message (`fit$env$covExactNote`).  AGQ fits (`est = "agq"`) take the same route.  `foceiControl(covExact
+  model it does not cover (`covFull = FALSE`, an explicit `covGrad = FALSE`, a model the gradient model declines
+  such as one with priors, a mixture or, in some cases, fixed parameters, Laplace until its sweep Hessian
+  serves it) gets the stencil afterwards and says why in one message (`fit$env$covExactNote`).  AGQ fits (`est =
+  "agq"`) take the same route; an `agqCenter = "start"` grid keeps the fit's own step.  `foceiControl(covExact
   = FALSE)` restores the previous behaviour.  The gradient model is compiled once per model, which adds a few seconds
   to a small model and saves the stencil time (warfarin fit 26 to 22 s).
 
@@ -27,6 +29,7 @@
   the sweep engine and the model is one it serves (liblsoda, no steady-state doses, no replace records, multiply records only on compartments whose bioavailability and lag time read no direction, ...).
   The covariance step then takes R from the same sweep.  A fit the sweep cannot serve keeps the BFGS update, as before,
   and `fast = FALSE` is unchanged.  `options(nlmixr2est.outerHessianSweep = FALSE)` restores the previous behaviour.
+  A requested `covMethod = "analytic"` stays analytic; only `options(nlmixr2est.outerHessianSweep = TRUE)` replaces it.
 
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
