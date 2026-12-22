@@ -91,11 +91,12 @@ nmTest({
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-3)
   })
 
-  test_that("a subject whose Hessian quadratures are not symmetric is solved again tighter: the gradient is the forward one", {
+  test_that("with a stiff mode at rtol 6e-6 the gradient is the forward one, no subject differenced", {
     .skipAdj()
     # the second-order quadratures of a stiff mode can be wrong where the first-order check passes (one subject's Hessian
-    # off-diagonal 25.7 against 2.33 at rtol 1e-5 on an earlier layout of this model); the asymmetry of H flags it. At rtol
-    # 6e-6 the unflagged adjoint gradient was 3.8e-4 off (the forward one 1.5e-6, relative to a solve at 1e-11)
+    # off-diagonal 25.7 against 2.33 at rtol 1e-5 on an earlier layout of this model; at rtol 6e-6 the gradient was
+    # 3.8e-4 off); the asymmetry of H flags it.  With rxode2 db7ebd32b this model no longer produces such a subject (no
+    # subject flagged at rtol 3e-5 to 3e-6, gradient 1e-5 off a 1e-11 solve), so only the accuracy is asserted
     .f <- .fitMsg(.ctl(TRUE, iter = 3L))$fit
     .ui <- .uiPinTheta(.f$ui, .f)
     .rc <- rxode2::rxControl(method = "liblsoda", atol = 6e-6, rtol = 6e-6, cores = 1L)
@@ -103,10 +104,7 @@ nmTest({
     .g0 <- .g(FALSE)$gradient
     .r1 <- .g(TRUE)
     .g1 <- .r1$gradient
-    # the asymmetry of H, not rxode2's first-order check, flagged a subject, and a tighter solve (not the finite
-    # difference) fixed it
-    expect_gt(.r1$nAdjCheck[["hess"]], 0L)
-    expect_gt(.r1$nAdjCheck[["retight"]], 0L)
+    # no subject left to the finite difference, which would match the forward gradient anyway
     expect_equal(.r1$nAdjCheck[["failed"]], 0L)
     expect_equal(.r1$nOuterFdInd, 0L)
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1.5e-4)
