@@ -232,6 +232,8 @@
           parNames = .kernelNames[.gMap + 1L]
         ),
         .adjList,
+        # the sweep's solve serves the gradients and no adjoint model was derived: the setup says so
+        if (is.null(am[["adj"]]) && isTRUE(am$adjSweepServes)) list(adjSweepOnly = TRUE),
         list(hsMinimal = isTRUE(am$minimal) || !is.null(.sw$hsCols)),
         .sw
       )
