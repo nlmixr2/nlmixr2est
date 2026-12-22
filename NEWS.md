@@ -2,7 +2,6 @@
 
 ## New features
 
-- `foceiControl(adjointGrad = TRUE)`: fixes a wrong outer gradient with the same eta in `f()` and `dur()` of a modeled-duration infusion, and with a `RATE` or `DUR` column beside a classic `EVID` (rxode2 does not read those).
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
@@ -209,6 +208,7 @@
 
 ## Bug fixes
 
+- `foceiControl(adjointGrad = TRUE)`: fixes a wrong outer gradient with the same eta in `f()` and `dur()` of a modeled-duration infusion, and with a `RATE` or `DUR` column beside a classic `EVID` (rxode2 does not read those).
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
