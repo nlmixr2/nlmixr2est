@@ -3,7 +3,8 @@
 # Gauss-Hermite quadrature), pinned here.
 
 # 40 subjects, oral 1-cmt; rows at or under 1.5 are dropped and the rest are M2
-.m2Data <- function(add = 0, prop = 0) {
+# (m2 = FALSE: every row, uncensored)
+.m2Data <- function(add = 0, prop = 0, m2 = TRUE) {
   .d <- rxode2::rxWithSeed(42, {
     .tt <- c(0.5, 1, 4, 12, 24)
     .k <- rep(3 * exp(rxode2::rxnorm(0, 0.3, 40)) / 24, each = 5)
@@ -17,6 +18,9 @@
       DV = .f + .g * rxode2::rxnorm(0, 1, 200)
     )
   })
+  if (!m2) {
+    return(.d)
+  }
   .d <- .d[.d$DV > 1.5, ]
   .d$CENS <- 0
   .d$LIMIT <- 1.5
@@ -116,4 +120,12 @@ test_that("an estimated boxCox() with M2 rows recovers the exact optimum (#2406)
   # ignoring the limit gave add.sd 0.39 and lam 1.36
   expect_lt(abs(fixef(.f)[["add.sd"]] - 0.175), 0.05)
   expect_lt(abs(fixef(.f)[["lam"]] - 0.569), 0.2)
+})
+
+test_that("a combined2() endpoint refines thetas without an eta with its own SD (#2406)", {
+  skip_on_cran()
+  .f <- .m2Fit(.m2Mod("add(add.sd) + prop(prop.sd)", "add.sd <- 0.2; prop.sd <- 0.1"), .m2Data(0.6, 0.3, m2 = FALSE))
+  # scored as add.sd + prop.sd * f, tv ended at 3.210
+  expect_lt(abs(fixef(.f)[["tv"]] - 3.171), 0.015)
+  expect_lt(abs(fixef(.f)[["tka"]] - 0.475), 0.015)
 })

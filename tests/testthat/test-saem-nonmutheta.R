@@ -621,6 +621,27 @@ test_that("the newton score of a censored normal endpoint matches finite differe
   }
 })
 
+test_that("the newton score follows the endpoint's own residual SD (#2406)", {
+  skip_on_cran()
+  for (.err in c(
+    "cp ~ add(add.sd) + prop(b)",
+    "cp ~ add(add.sd) + prop(b) + combined1()",
+    "cp ~ add(add.sd) + pow(b, pw)",
+    "cp ~ add(add.sd) + propF(b) + boxCox(lam)"
+  )) {
+    .ini <- "b <- 0.2;"
+    if (grepl("pw", .err)) {
+      .ini <- "b <- 0.2; pw <- 0.7;"
+    } else if (grepl("lam", .err)) {
+      .ini <- "b <- 0.2; lam <- fix(0.5);"
+    }
+    .r <- .newtonScoreCheck(.newtonCensMod(.err, .ini), nlmixr2data::theo_sd)
+    expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)), info = .err)
+    expect_length(.r$grad, 2L)
+    expect_equal(.r$grad, .r$fd, tolerance = 1e-4, info = .err)
+  }
+})
+
 test_that("saem scores censored rows when it refines thetas without an eta (#2385)", {
   skip_on_cran()
   .mod <- function() {
