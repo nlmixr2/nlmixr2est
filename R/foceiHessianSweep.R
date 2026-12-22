@@ -36,6 +36,15 @@
   isTRUE(getOption("nlmixr2est.outerHessianSweep", NULL))
 }
 
+#' Is a boxCox / yeoJohnson lambda estimated?
+#' @param ui model UI
+#' @return logical
+#' @noRd
+.foceiEstimatedLambda <- function(ui) {
+  .ini <- ui$iniDf
+  any(!is.na(.ini$ntheta) & !is.na(.ini$err) & .ini$err %in% c("boxCox", "yeoJohnson") & !.ini$fix)
+}
+
 #' Why a trust fit asked for the sweep Hessian keeps main's exact Hessian (finite-differenced third-order
 #' sensitivities over the full second-order model), or `NULL` when the sweep serves it
 #' @param ui model UI holding the fit's control
@@ -48,6 +57,12 @@
   .n <- if (is.character(.m)) .m else names(.t)[match(.m, .t)]
   if (!identical(.n, "liblsoda")) {
     paste0("the '", .n, "' solver is not covered (liblsoda only)")
+  } else if (length(tryCatch(ui$mixProbs, error = function(e) NULL)) > 0L) {
+    "a mixture model is not covered"
+  } else if (!is.null(rxode2::rxGetControl(ui, "priorSpec", NULL))) {
+    "a model with priors is not covered"
+  } else if (.foceiEstimatedLambda(ui)) {
+    "an estimated boxCox / yeoJohnson lambda is not covered"
   } else if (.foceiUsesLinCmt(ui)) {
     # by design (#1860): solving the ODE translation for the sweep was no faster for one- and
     # two-compartment models, and the fit keeps the closed-form solution the model asks for
@@ -137,14 +152,18 @@
 #' @param why the reason
 #' @noRd
 .foceiHessianSweepSay <- function(ui, why) {
-  if (.foceiSweepExplicit() && !isTRUE(rxode2::rxGetControl(ui, "hessianSweepSaid", FALSE))) {
-    rxode2::rxAssignControlValue(ui, "hessianSweepSaid", TRUE)
-    .minfo(sprintf(
+  .foceiDecline(
+    ui,
+    "outerHessianSweep",
+    why,
+    sprintf(
       "outer Hessian sweep: %s; keeping the exact Hessian from finite-differenced third-order sensitivities",
       why
-    ))
-  }
-  invisible(NULL)
+    ),
+    # (the sweep is the default: a decline is recorded, and said only when the sweep was asked for)
+    say = .foceiSweepExplicit(),
+    fun = .minfo
+  )
 }
 
 #' The theta-curvature of the covariate directions' scales, as a function of the thetas

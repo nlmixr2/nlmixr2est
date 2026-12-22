@@ -116,7 +116,6 @@
   "adjointDataFacts",
   # what the data say the sweep Hessian needs (.foceiHessianSweepFacts()), and whether its decline was said
   "hessianSweepFacts",
-  "hessianSweepSaid",
   # whether trust's outerTrustHessian = "auto" reads the sweep's exact Hessian (.foceiHessianSweepPrepare())
   "outerAutoExact",
   # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
@@ -136,6 +135,11 @@
   "covGradDefault",
   # TRUE when sensPrune was defaulted, so it follows fast
   "sensPruneDefault",
+  # the routes that declined, route to reason (.foceiDecline(), R/foceiDecline.R): kept on the ui during
+  # set-up, so a control rebuilt from it (the refits) must accept it
+  "declines",
+  # the declines already said before a restart without adjointGrad (.foceiDeclinesReset())
+  "declinesSaid",
   # the built rx_prior_spec_t* external pointer
   # (.nlmixr2BuildPriorSpec(), R/priors.R); not a formal
   # argument, not deparseable/comparable, and rebuilt fresh
