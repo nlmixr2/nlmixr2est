@@ -17,6 +17,14 @@ nmTest({
     expect_false(any(.foceiShareDefs(.l[5:6], .l[5])))
   })
 
+  test_that(".foceiShareInline() writes the definitions into the output expressions", {
+    .l <- c("rx_expr_sf_1__~exp(x)", "rx_expr_sf_10__~2*x", "rx_expr_sf_2__~rx_expr_sf_1__+1")
+    expect_identical(
+      .foceiShareInline(.l, c(a = "rx_expr_sf_2__*rx_expr_sf_10__", b = "x")),
+      c(a = "((exp(x))+1)*(2*x)", b = "x")
+    )
+  })
+
   test_that("the adjoint and the Hessian sweep read shared text and reproduce the unshared derivatives", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")

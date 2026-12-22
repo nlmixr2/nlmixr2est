@@ -761,6 +761,24 @@
   }
 }
 
+#' Output expressions with the shared sub-expression definitions written into them
+#'
+#' `rxode2::.rxAdjointExpand()` differentiates the output expressions as they are and its companion does not
+#' compute the model's `rx_expr_*~rhs` temporaries, so an output may not read one.  A definition reads only
+#' earlier ones, so writing them in from the last to the first leaves none.
+#' @param lines model lines
+#' @param expr output expressions
+#' @return `expr` without shared definitions
+#' @noRd
+.foceiShareInline <- function(lines, expr) {
+  .re <- "^\\s*(rx_expr_[A-Za-z0-9_.]*)\\s*~\\s*(.*)$"
+  for (.l in rev(grep(.re, lines, value = TRUE))) {
+    .tok <- paste0("(?<![A-Za-z0-9_.])", sub(.re, "\\1", .l), "(?![A-Za-z0-9_.])")
+    expr <- gsub(.tok, paste0("(", sub(.re, "\\2", .l), ")"), expr, perl = TRUE)
+  }
+  expr
+}
+
 #' Replace the augmented model by its adjoint expansion
 #'
 #' Renames the eta-sensitivity states (`rx__sens_<x>_BY_<eta>__`) to base states `rx_as_<x>_<eta>`,
@@ -828,7 +846,7 @@
   .jump$lines <- .foceiUnbracket(.jump$lines)
   # the directive stays in the model (rxode2's split is idempotent): its translation finds the copies of a
   # steady-state dose through the model's splitBolus() targets
-  # the shared sub-expressions that these lines and the kernel outputs read come first
+  # the shared sub-expressions that these lines read come first; the kernel outputs have theirs written in
   .outs <- outs
   if (is.null(.outs)) {
     .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
@@ -837,8 +855,8 @@
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines[.isOut], value = TRUE)
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
-  .outE <- vapply(.outs, .outRhs, character(1))
-  .dfs <- .foceiShareDefs(.lines, c(.rev, .jump$lines, .outE))
+  .outE <- .foceiShareInline(.lines, vapply(.outs, .outRhs, character(1)))
+  .dfs <- .foceiShareDefs(.lines, c(.rev, .jump$lines))
   .rev <- c(.lines[.dfs], .jump$lines, .rev)
   # the sweep's quadrature parameters: the swept thetas, then the eta directions
   .cs <- c(split$adjTheta, mfDirs)
