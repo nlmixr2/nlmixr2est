@@ -152,6 +152,8 @@ nmTest({
       # the restart is on the forward gradient of the same maxsteps, exactly
       .fwd <- .one(FALSE, ms)
       expect_equal(.a$g, .fwd$g, tolerance = 1e-8, info = info)
+      # the restart keeps the reason
+      expect_false(is.null(.a$env$declines$adjointGrad), info = info)
     }
     .refused <- 0L
     .nmsg <- NA_integer_
