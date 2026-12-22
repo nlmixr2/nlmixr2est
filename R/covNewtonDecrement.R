@@ -112,6 +112,10 @@
 #' @return the nested fit
 #' @noRd
 .covNewtonFocei <- function(ui, fit, ctl) {
+  # the estimate minimizes the penalized objective: keep every penalty in it
+  .inMethod <- nlmixr2global$likPenaltyInMethod
+  nlmixr2global$likPenaltyInMethod <- TRUE
+  on.exit(nlmixr2global$likPenaltyInMethod <- .inMethod, add = TRUE)
   suppressMessages(suppressWarnings(.nlmixr2PriorGateBypass(
     nlmixr2(ui, nlme::getData(fit), "focei", control = ctl)
   )))

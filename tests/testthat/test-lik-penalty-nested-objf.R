@@ -97,3 +97,19 @@ test_that("saem's focei objective fallback takes the penalty off once", {
   }
   expect_equal(.objf(TRUE) - .objf(FALSE), 100, tolerance = 1e-6)
 })
+
+test_that("the stationarity check differences the penalized objective", {
+  skip_on_cran()
+  .ctl <- foceiControl(print = 0L, covMethod = "", maxOuterIterations = 0L)
+  .f <- suppressWarnings(nlmixr2(.likPenNestedMod, nlmixr2data::theo_sd, est = "focei", control = .ctl))
+  .env <- new.env(parent = emptyenv())
+  .env$ui <- .f$finalUi
+  .pen <- nlmixr2LikPenaltySpec("thetaL2", thetas = "tka", par = c(0, 0, 100))
+  .env$.nlmixr2Dots <- list(likPenalty = list(.pen))
+  class(.env) <- c("focei", "nlmixr2Est")
+  expect_true(.likPenaltyActivate(.env))
+  on.exit(.likPenaltyDeactivate())
+  .n <- .covNewtonFocei(.f$finalUi, .f, .covNewtonCtl(.f, FALSE))
+  expect_equal(.n$objf - .f$objf, 100, tolerance = 1e-4)
+  expect_false(isTRUE(nlmixr2global$likPenaltyInMethod))
+})
