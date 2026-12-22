@@ -131,4 +131,15 @@ nmTest({
       expect_equal(.off$keep[3], 0)
     }
   })
+  test_that("no subject at steady state is replayed", {
+    .skipAdj()
+    .d <- nlmixr2data::theo_sd
+    .d$EVID[.d$EVID == 101] <- 1L
+    .d$CMT <- ifelse(.d$EVID == 1L, 1L, 2L)
+    .d$SS <- as.integer(.d$EVID == 1L)
+    .d$II <- 24 * .d$SS
+    .on <- .grads(TRUE, 1L, .d)
+    expect_gt(.on$seeded[1], 0)
+    expect_equal(.on$keep[3], 0)
+  })
 })

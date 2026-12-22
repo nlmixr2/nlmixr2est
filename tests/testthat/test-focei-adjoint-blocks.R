@@ -45,21 +45,9 @@ nmTest({
   }
 
   # one fit with the adjoint gradient evaluated at fixed parameters; the options are set around the fit.  The block
-  # map handed to rxode2 (the expansion's `blk`) is read from .foceiAdjointBody().
+  # map handed to rxode2 (the expansion's `blk`) is read from the fit's model, which a cached build also carries.
   .blkGrad <- function(blocks, mod = .blkMod, adjoint = TRUE, prune = TRUE, est = "focei") {
     .g <- NULL
-    .map <- NULL
-    .orig <- nlmixr2est:::.foceiAdjointBody
-    testthat::local_mocked_bindings(
-      .foceiAdjointBody = function(...) {
-        .r <- .orig(...)
-        if (is.list(.r)) {
-          .map <<- .r[c("blk", "nBase")]
-        }
-        .r
-      },
-      .package = "nlmixr2est"
-    )
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       fn(par)
       .g <<- gr(par)
@@ -88,7 +76,7 @@ nmTest({
       g = .g,
       nBlock = .fit$env$nAdjBlock,
       nSeeded = .fit$env$nAdjSeeded,
-      map = .map,
+      map = .fit$env$foceiModel$outerMeta$adj[c("blk", "nBase")],
       nFd = .fit$env$nOuterFdInd,
       check = .fit$env$nAdjCheck
     )

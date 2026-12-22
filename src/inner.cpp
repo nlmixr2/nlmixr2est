@@ -3513,7 +3513,9 @@ static inline bool adjKeepWant(int id, const double *eta) {
     st = std::max(st, fabs(eta[j] - _akl.lastEta[(size_t)id * (size_t)op_focei.neta + j]));
   return st < _akl.stepTol;
 }
-static void adjKeepNote(int id, const double *eta, rx_solving_options_ind *ind, bool stashed) {
+// A solve that needed a retry ran looser than the factor its subject has afterwards (a scoped retry puts it back,
+// the global one does not change it): its record is never replayed
+static void adjKeepNote(int id, const double *eta, rx_solving_options_ind *ind, bool stashed, bool retried) {
   if (!_akl.on || id < 0 || id >= (int)_akl.have.size()) return;
   _akl.nSolve[(size_t)id]++;
   for (int j = 0; j < op_focei.neta; ++j) _akl.lastEta[(size_t)id * (size_t)op_focei.neta + j] = eta[j];
@@ -3521,7 +3523,7 @@ static void adjKeepNote(int id, const double *eta, rx_solving_options_ind *ind, 
   double *k = &_akl.key[(size_t)id * (size_t)_akl.stride];
   for (int j = 0; j < op_focei.neta; ++j) k[j] = eta[j];
   k[op_focei.neta] = getIndTolFactor(ind);
-  _akl.have[(size_t)id] = nmAdjKeepCtl(5, id, NULL) == 1 ? 1 : 0;
+  _akl.have[(size_t)id] = !retried && nmAdjKeepCtl(5, id, NULL) == 1 ? 1 : 0;
   if (_akl.have[(size_t)id]) _akl.nKept.fetch_add(1);
 }
 
@@ -3665,7 +3667,7 @@ double likInner0(double *eta, int id) {
         AdjKeepStashScope stashOn(stash);
         j = likInner0InnerSolve(op, ind, fInd, _rxId);
       }
-      adjKeepNote(_rxId, eta, ind, stash);
+      adjKeepNote(_rxId, eta, ind, stash, j != 0);
     } else {
       // Inner sensitivity solve failed; fall back to perturbing the simpler
       // prediction model, keeping the neq override alive through likInner0's
@@ -19033,8 +19035,9 @@ Environment foceiFitCpp_(Environment e){
       _etaPolish = m == "newton" ? 1 : m == "newton1" ? 2 : 0;
     }
   }
-  // no analytic-gradient setup (and so no in-inner eta polish) carried over from another fit
-  if (_etaPolish != 0) _gradPooled.clear();
+  // no analytic-gradient setup carried over from another fit (the in-inner eta polish and the kept inner records
+  // would read it before this fit loads its own)
+  _gradPooled.clear();
   struct EtaPolishScope {
     ~EtaPolishScope() { etaPolishReset(); }
   } _etaPolishScope;
@@ -25122,7 +25125,8 @@ static bool adjKeepOptionOff() {
 static bool adjKeepEligible(const FoceiGradPooledSetup &G) {
   if (nmAdjKeepCtl == NULL || adjKeepOptionOff()) return false;
   if (!G.ok || !G.adjOn || G.isLL || G.adjMethod != 202) return false;
-  if (G.neta <= 0 || op_focei.covFdDirect) return false;
+  // (the kept arrays are sized from the setup and filled with the fit's etas)
+  if (G.neta <= 0 || G.neta != op_focei.neta || op_focei.covFdDirect) return false;
   return rxInner.dydt_liblsoda != NULL && rxInner.dydt_liblsoda == rxVaeOuter.dydt_liblsoda &&
     rxInner.calc_lhs == rxVaeOuter.calc_lhs;
 }
@@ -25170,12 +25174,14 @@ static void adjKeepEnd() {
   nmAdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 0);
   nmAdjJacSet(NULL, 0, 0, NULL, NULL);
 }
-// subject i's kept solve is the one of this theta, eta and tolerance factor
+// subject i's kept solve is the one of this theta, eta and the tolerance factor the gradient's solve runs at
+// (OuterTolScope): its own outer factor, not tightened by an earlier reversal check, and not the covariance step's
 static bool adjKeepMatches(int i, const arma::mat &ebes, int neta) {
-  if (!_akl.have[(size_t)i] || i >= (int)op_focei.outerTolFactorPer.size()) return false;
+  const double *own = outerTolFactorOwn(i);
+  if (!_akl.have[(size_t)i] || own == NULL || outerTolTight(i) != 1.0) return false;
   const double *k = &_akl.key[(size_t)i * (size_t)_akl.stride];
   for (int j = 0; j < neta; ++j) if (k[j] != ebes(i, j)) return false;
-  return k[neta] == op_focei.outerTolFactorPer[(size_t)i];
+  return k[neta] == *own;
 }
 // the gradient's solve may replay subject i's kept record when it is at the same theta, eta and tolerance factor
 static void adjKeepAllow(const std::vector<double> &thVals, const arma::mat &ebes, int nsub, int neta) {
@@ -25183,7 +25189,7 @@ static void adjKeepAllow(const std::vector<double> &thVals, const arma::mat &ebe
   const int one = 1;
   bool same = (int)thVals.size() >= (int)_akl.theta.size();
   for (size_t t = 0; same && t < _akl.theta.size(); ++t) same = thVals[t] == _akl.theta[t];
-  long bytes = 0;
+  int64_t bytes = 0;   // (long is 32 bits on Windows)
   for (int i = 0; i < nsub; ++i) {
     bytes += nmAdjKeepCtl(6, i, NULL);
     const bool ok = same && adjKeepMatches(i, ebes, neta);
@@ -25248,7 +25254,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
     OuterTolTightScope tightOn(op_focei.adjTolTight[mode.kind == adjPop ? 1 : 0], nsub);
     const double fMin = adjChkMinFactor();
     op_focei.nAdjChkSolve += nsub;
-    if (mode.kind == adjEta) adjKeepAllow(thVals, ebes, nsub, neta);   // (a tightened factor does not match)
+    if (mode.kind == adjEta) adjKeepAllow(thVals, ebes, nsub, neta);   // (a tightened subject does not match)
     adjChkFirstFill(G, thVals, ebes, cores, op, nsub, neta, Es, pre, fMin, tightOn.tight, priv);
     if (mode.kind == adjEta) adjKeepCount(nsub);
     adjChkLadder(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok, fMin, tightOn.tight, priv);
