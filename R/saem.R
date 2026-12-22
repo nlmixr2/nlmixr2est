@@ -2468,7 +2468,8 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' (`.nlmixrSetMuRefTimeVarying()`) with mu-referenced covariates on (`muRefCov`).
 #'
 #' A mu7 typical value (`rxBoundedTr.tv = log(tv)`) keeps its log bounds as a
-#' phi1 intercept, so it is listed too.
+#' phi1 intercept, so it is listed too, as are a collapsed IOV rewrite's theta
+#' copies, whose pooled mean the M-step clamps.
 #'
 #' @param ui rxode2 ui
 #' @param timeVarying time-varying covariates (`.saemTimeVaryingCovs()`)
@@ -2480,7 +2481,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
   .mu <- ui$muRefDataFrame$theta
   # a mu-referenced typical value (the intercept) is a phi1 coefficient too (#1797)
   .int <- .iniDf$name[!is.na(.iniDf$ntheta) & !.iniDf$fix & .iniDf$name %in% .mu]
-  .int <- union(intersect(.mu7LogThetas(ui), .mu), .int)
+  .int <- union(intersect(c(.mu7LogThetas(ui), .saemIovCollapsedBoundCopies(ui)), .mu), .int)
   .cov <- character(0)
   if (!isFALSE(control$muRefCov)) {
     .df <- rxUiGet.saemMuRefCovariateDataFrame(list(ui))

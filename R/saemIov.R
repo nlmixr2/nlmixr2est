@@ -99,7 +99,8 @@
 #' @param ui rxode2 ui, with the `iov.x ~ v | occ` rows still in `iniDf`
 #' @param data data set the fit will use; the occasion levels come from it
 #' @return `NULL` when the model has no IOV.  Otherwise a list with `occVar`,
-#'   `levels`, `pars` (a data frame of `iov`/`theta`/`eta`/`est`/`fix`) and
+#'   `levels`, `pars` (a data frame of `iov`/`theta`/`eta`/`est`/`fix`, plus
+#'   the IIV variance and the theta's value, fix flag and bounds) and
 #'   `etaNames` (a list, per IOV parameter, of the per-occasion eta names).  A
 #'   model outside the scope of this handling returns a character string saying
 #'   why, so the caller can fall back to `iovMethod = "theta"`.
@@ -150,6 +151,8 @@
         iiv = .iniDf$est[.we],
         thetaEst = .iniDf$est[.wt],
         thetaFix = .iniDf$fix[.wt],
+        thetaLower = .iniDf$lower[.wt],
+        thetaUpper = .iniDf$upper[.wt],
         stringsAsFactors = FALSE
       )
     )
@@ -458,6 +461,43 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
   ui
 }
 
+#' Occasion levels in force on the records the fit scores
+#'
+#' A missing occasion is filled the way the expansion's `locf()` reads it:
+#' carried forward in time within the subject (back from its first value before
+#' that).
+#'
+#' @param data estimation data
+#' @param occVar name of the occasion variable
+#' @return the distinct non-missing occasion levels on observation records
+#' @noRd
+.saemIovObsLevels <- function(data, occVar) {
+  .d <- as.data.frame(data)
+  # an upper-case column wins over a covariate spelled the same in lower case
+  .d <- .d[, order(names(.d) != toupper(names(.d))), drop = FALSE]
+  names(.d) <- toupper(names(.d))
+  .d <- .d[, !duplicated(names(.d)), drop = FALSE]
+  .obs <- if (is.null(.d[["DV"]]) || is.null(.d[["TIME"]])) {
+    .nlmixrDataObsRows(data)
+  } else {
+    .nmObsRows(.nmWithEvid(.d))
+  }
+  .occ <- data[[occVar]]
+  .id <- if (is.null(.d[["ID"]])) rep(1L, nrow(.d)) else .d[["ID"]]
+  .time <- if (is.null(.d[["TIME"]])) seq_len(nrow(.d)) else .nmAsDouble(.d[["TIME"]])
+  for (.w in split(seq_len(nrow(.d)), .id)) {
+    # in etTrans() order: by time, events before observations at a tie
+    .w <- .w[order(.time[.w], .obs[.w])]
+    .k <- which(!is.na(.occ[.w]))
+    if (length(.k) > 0L) {
+      # the last non-missing record at or before each one
+      .occ[.w] <- .occ[.w][.k[pmax(findInterval(seq_along(.w), .k), 1L)]]
+    }
+  }
+  .occ <- .occ[.obs]
+  unique(.occ[!is.na(.occ)])
+}
+
 #' Two-level IOV expansion, as a pre-processing hook
 #'
 #' Runs at the same point in the pipeline as the shared rewrite it replaces --
@@ -489,7 +529,14 @@ attr(rxUiGet.saemOmegaPool, "rstudio") <- c(0L, 0L)
     return(NULL)
   }
   if (identical(.m, "collapsed")) {
-    return(list(ui = .saemIovExpandUiCollapsed(ui, .info)))
+    # one observed level cannot split Omega from Psi
+    if (length(.saemIovObsLevels(data, .info$occVar)) >= 2L) {
+      return(list(ui = .saemIovExpandUiCollapsed(ui, .info)))
+    }
+    warning("collapsed IOV needs 2+ observed occasions; used iovMethod='twoLevel'", call. = FALSE)
+    # the collapsed flag also switches the M-step's shared-mean pooling
+    control$iovMethod <- "twoLevel"
+    return(list(ui = .saemIovExpandUi(ui, .info), control = control))
   }
   list(ui = .saemIovExpandUi(ui, .info))
 }
@@ -575,6 +622,23 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
     return("collapsed IOV cannot do a covariate on that theta")
   }
   NULL
+}
+#' The bounded per-occasion theta copies of a collapsed IOV rewrite
+#'
+#' @param ui rxode2 ui after the collapsed rewrite
+#' @return names of the `rx.<theta>.<level>` copies with a finite bound
+#' @noRd
+.saemIovCollapsedBoundCopies <- function(ui) {
+  .info <- .uiIovEnv$iovCollapsed
+  if (is.null(.info)) {
+    return(character(0))
+  }
+  .nm <- unlist(lapply(.info$pars$theta, function(t) paste0("rx.", t, ".", .info$levels)), use.names = FALSE)
+  .iniDf <- ui$iniDf
+  .w <- match(.nm, .iniDf$name)
+  .nm <- .nm[!is.na(.w)]
+  .w <- .w[!is.na(.w)]
+  .nm[is.finite(.iniDf$lower[.w]) | is.finite(.iniDf$upper[.w])]
 }
 #' Collapse the pooled occasion columns of a saem parameter history
 #'
@@ -734,8 +798,10 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
       if ("backTransform" %in% names(.cur)) {
         .cur$backTransform <- ui$iniDf$backTransform[ui$iniDf$name == .th][1]
       }
-      .cur$lower <- -Inf
-      .cur$upper <- Inf
+      # the copies keep the theta's bounds; the M-step holds the pooled mean
+      # inside them (.saemLambda1BoundNames())
+      .cur$lower <- info$pars$thetaLower[i]
+      .cur$upper <- info$pars$thetaUpper[i]
       .cur$condition <- NA_character_
       .cur$err <- NA_character_
       .cur
@@ -993,6 +1059,58 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
     double(1)
   )
 }
+#' Shrinkage of restored etas, in the rows of an existing shrinkage table
+#'
+#' @param om named variance matrix of the etas
+#' @param eta data frame of an id column followed by one column per eta
+#' @param rows row names of the table the result is laid into
+#' @return data frame with one column per eta and the rows `rows`
+#' @noRd
+.saemIovShrinkCols <- function(om, eta, rows) {
+  .pars <- .Call(`_nlmixr2est_nlmixr2Parameters`, double(0), eta)
+  .s <- as.data.frame(.Call(`_nlmixr2est_calcShrinkOnly`, om, .pars$eta.lst, nrow(eta)))
+  .s <- .s[match(rows, rownames(.s)), colnames(om), drop = FALSE]
+  rownames(.s) <- rows
+  .s
+}
+#' Put a collapsed fit's shrinkage back on the user's etas
+#'
+#' Recomputes `$shrink` from the restored between-subject etas and occasion
+#' deviations, laid out as the shared rewrite lays it: `id` and one table per
+#' occasion variable.
+#'
+#' @inheritParams .saemIovRestoreUi
+#' @return `NULL`, called for its side effects
+#' @noRd
+.saemIovRestoreShrink <- function(env, info, parts) {
+  .sh <- get0("shrink", envir = env, inherits = FALSE)
+  .re <- get0("ranef", envir = env, inherits = FALSE)
+  if (!is.data.frame(.sh) || !is.data.frame(.re)) {
+    return(invisible())
+  }
+  .copies <- unlist(lapply(info$pars$eta, function(e) paste0("rx.", e, ".", info$levels)), use.names = FALSE)
+  .eta <- intersect(info$pars$eta, names(.re))
+  if (!any(.copies %in% names(.sh)) || length(.eta) == 0L) {
+    return(invisible())
+  }
+  .om <- env$ui$omega
+  .omId <- if (is.list(.om)) .om$id else .om
+  .rows <- rownames(.sh)
+  .id <- .sh[, !(names(.sh) %in% .copies), drop = FALSE]
+  .new <- .saemIovShrinkCols(.omId[.eta, .eta, drop = FALSE], .re[, c(names(.re)[1], .eta), drop = FALSE], .rows)
+  .id <- cbind(.id, .new)
+  .id <- .id[, c(intersect(info$etaOrder, names(.id)), setdiff(names(.id), info$etaOrder)), drop = FALSE]
+  .ret <- list(id = .id)
+  .iov <- get0("iov", envir = env, inherits = FALSE)[[info$occVar]]
+  .psi <- parts$psi[names(parts$psi) %in% names(.iov)]
+  if (is.data.frame(.iov) && length(.psi) > 0L) {
+    .pm <- diag(unname(.psi), length(.psi))
+    dimnames(.pm) <- list(names(.psi), names(.psi))
+    .ret[[info$occVar]] <- .saemIovShrinkCols(.pm, .iov[, c(names(.iov)[1], names(.psi)), drop = FALSE], .rows)
+  }
+  assign("shrink", .ret, envir = env)
+  invisible()
+}
 #' Put a collapsed fit's parameter tables back on the user's theta names
 #'
 #' Each IOV parameter's `rx.<theta>.<k>` rows become one `<theta>` row: the
@@ -1052,7 +1170,10 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
       .row[[.bsv]] <- .updateParFixedGetEtaRow(.eta, .env, .om, character(0), .ce, 3L)$v
     }
     if ("Shrink(SD)%" %in% names(.row)) {
-      .row[["Shrink(SD)%"]] <- NA_real_
+      .sh <- get0("shrink", envir = env, inherits = FALSE)
+      .sh <- if (is.list(.sh) && !is.data.frame(.sh)) .sh$id else .sh
+      .v <- if (is.data.frame(.sh) && info$pars$eta[.i] %in% names(.sh)) .sh["sd shrinkage (%)", info$pars$eta[.i]]
+      .row[["Shrink(SD)%"]] <- if (length(.v) == 1L) .v else NA_real_
     }
     .pf <- rbind(.pf, .row)
     .drop <- c(.drop, .tn)
@@ -1103,6 +1224,7 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
     .parts <- .saemIovCollapsedParts(.om, ret$env$fixef, .info)
     .saemIovRestoreUi(ret$env, .info, .parts)
     .saemIovRestoreEst(ret$env, .info, .parts)
+    .saemIovRestoreShrink(ret$env, .info, .parts)
     .saemIovRestoreParFixed(ret$env, .info, .parts)
     # the occasion etas are saem's own, not the rewrite's (nmObjGet.etaMat())
     assign("iovNative", "collapsed", envir = ret$env)
