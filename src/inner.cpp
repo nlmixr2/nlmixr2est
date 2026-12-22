@@ -1733,9 +1733,8 @@ struct focei_ind {
   double *etaGradPrevQN; // [neta]
   double *etaPrevQN;     // [neta]
   int etaHasPrevQN;      // 0/1: reset once per trust_solve_c() attempt
-  // 1 once this subject's exact (model) eta Hessian was not finite: which
-  // records a linCmt() second-order read cannot follow is fixed by the data
-  // and the model, so later calls go straight to the finite difference
+  // 1 once this subject's exact (model) eta Hessian was not finite; only counts
+  // the subject once for the warning, every evaluation tries the exact one
   int hess2Fail;
   double *thetaGrad; // Theta gradient; Calculated on the individual level for S matrix calculation
   double thVal[2]; // thVal[0] = lower; thVal[2] = upper
@@ -4508,8 +4507,6 @@ static void penEtaHessAdd(arma::mat &H, int id, double *eta, focei_ind *fInd) {
 static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
                                rx_solving_options_ind *ind, mat &H, bool conditional,
                                FoceiInnerResult *evaluation) {
-  // known not finite for this subject: the finite difference
-  if (fInd->hess2Fail && (op_focei.detHessFd || (!conditional && op_focei.needOptimHess))) return 0;
   if (op_focei.predHess2Offset < 0 && !conditional) return 0;
   FoceiInnerResult result;
   if (calcModelEtaHessian(eta,id,fInd,ind,H,conditional,result)) {
@@ -4517,14 +4514,15 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
     return 1;
   }
   if (op_focei.detHessFd) {
-    fInd->hess2Fail = 1;
+    H.zeros();
     return 0;
   }
   if (conditional || !op_focei.needOptimHess || (op_focei.fast && !op_focei.hess2LinCmt)) return -1;
   // The exact Hessian is not finite for this subject (a linCmt() second-order
   // read the kernel cannot follow reads NA; under fast = FALSE any failure of
-  // the second-order solve): the finite difference, as without the exact Hessian.
-  op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
+  // the second-order solve): the finite difference for this evaluation only, so the
+  // objective at a point does not depend on the points evaluated before it.
+  if (!fInd->hess2Fail) op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
   fInd->hess2Fail = 1;
   H.zeros();
   return 0;
@@ -4764,11 +4762,18 @@ static int innerOptAutoGauss() { return op_focei.detHessFd ? 1 : 3; }
 
 // Without fast (default Laplace, ll() endpoints): the second-order model sees the observations only and needs
 // analytic eta sensitivities; with a likelihood contributor or a differenced eta the Hessian is the finite difference.
-static void detHessFdSetup() {
+static void detHessFdSetup(Environment e) {
   if (!op_focei.detHessFd && (op_focei.fast || op_focei.predHess2Offset < 0)) return;
-  bool off = nlmixrHasLikContrib();
+  const bool contrib = nlmixrHasLikContrib();
+  bool off = contrib;
   for (int j = 0; j < op_focei.neta; ++j) off = off || op_focei.etaFD[j] != 0;
-  if (off) op_focei.conditionalHess2Offset = op_focei.predHess2Offset = -1;
+  if (!off) return;
+  if (!op_focei.detHessFd) {
+    Environment ns = Environment::namespace_env("nlmixr2est");
+    Function decline = as<Function>(ns[".foceiLlHess2Decline"]);
+    decline(e, contrib ? "a likelihood contributor" : "an eta without analytic sensitivities");
+  }
+  op_focei.conditionalHess2Offset = op_focei.predHess2Offset = -1;
 }
 
 // The Laplace adjoint gradient keeps the inner Hessian of the exact model (the one it would otherwise compute itself).
@@ -19198,7 +19203,7 @@ Environment foceiFitCpp_(Environment e){
         std::copy(eventEta.begin(), eventEta.end(),&op_focei.etaFD[0]);
         foceiRequireFdPred();
       }
-      detHessFdSetup();
+      detHessFdSetup(e);
       if (conditionalNeedsHess2()) {
         if (op_focei.conditionalHess2Offset < 0) stop("Conditional inner Hessian model is unavailable");
         for (int j = 0; j < op_focei.neta; ++j) {

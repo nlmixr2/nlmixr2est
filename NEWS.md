@@ -163,7 +163,13 @@
   the objective.  The set-up compiles one more model (2 to 6 seconds in the models tried).   Where the second-order model is not
   available (censored data, `nAGQ > 1`, mixtures, `tte()`, `lag()` of a calculated variable, `ar()`, `delay()`,
   `matExp()`) the fit says so and keeps the finite differences.  So does a fit that sets `hessianMethod` to a
-  quasi-Newton update, or `hessEtaStepMin` to another value than the default: only that route reads them.
+  quasi-Newton update, or `optimHessType`, `hessEtaStepMin`, `shi21maxInner` or `shi21hMax` to another value than
+  the default: only that route reads them.  The reason is kept in `fit$env$declines$innerHessian`.
+- An `ll()` model that uses a function whose second derivative rxode2 does not know keeps the finite-difference inner
+  Hessian, with a message, with and without `fast`.  Before, `fast = TRUE` put a difference with a fixed step in the
+  exact Hessian without saying so.
+- A subject whose second-order solve fails takes the finite-difference inner Hessian for that evaluation only.  Before,
+  it kept it for the rest of the fit, so the objective depended on the points evaluated earlier.
 - The exact inner Hessian of an `ll()` endpoint now includes a subject likelihood penalty on the etas
   (`nlmixr2LikPenaltySpec()`), which `fast = TRUE` left out.
 

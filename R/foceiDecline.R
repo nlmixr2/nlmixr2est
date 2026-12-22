@@ -66,7 +66,12 @@
 #' @return invisibly the named list (route to reason)
 #' @noRd
 .foceiDeclinesFinish <- function(ui, ret, control) {
-  assign("declines", rxode2::rxGetControl(ui, "declines", list()), envir = ret)
+  # (a reason the C++ set-up gave is in the environment already)
+  .d <- utils::modifyList(
+    as.list(get0("declines", envir = ret, inherits = FALSE)),
+    as.list(rxode2::rxGetControl(ui, "declines", list()))
+  )
+  assign("declines", .d, envir = ret)
   # covMethod = "analytic": the reason the analytic R gave (its message came with it)
   .why <- get0(".analyticReason", envir = ret, inherits = FALSE)
   if (identical(control$covType, "analytic") && !is.null(.why)) {

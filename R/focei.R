@@ -3480,7 +3480,11 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .pred <- if (is.null(pred)) get("rx_pred_", .s) else pred
   .Dn <- function(.e, .v) symengine::D(.e, symengine::S(.v))
   .sn1 <- function(.j, ...) .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
-  .toRx <- function(.l) rxode2::rxFromSE(.l)
+  # a derivative rxode2 does not know stops an ll() endpoint here (the caller keeps the finite-difference
+  # Hessian) instead of turning into a difference with a fixed step inside the exact Hessian; the conditional
+  # Hessian of a Gaussian endpoint has no such fallback
+  .unknown <- if (conditional) "forward" else "error"
+  .toRx <- function(.l) rxode2::rxFromSE(.l, unknownDerivatives = .unknown)
   # eta directions are always model directions, so the aug-model .g1/.g2 direction guards
   # are unconditionally true here.
   .g1 <- function(.ex, .p) {
@@ -3993,11 +3997,33 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       !.foceiWantsLlHess2(ui) ||
       !.foceiLLGradInScope(ui)
   ) {
+    if (.foceiWantsLlHess2(ui) && .foceiLLGradInScope(ui)) {
+      .foceiLlHess2Decline(ui, "no second-order linCmt() sensitivities for its covariates or dose modifiers")
+    }
     return(.s)
   }
   .malert("calculate d2(f)/d(eta) through the linCmt() eta-space carry")
   .r <- tryCatch(.foceiAddHdEta2Carry(.s), error = function(e) NULL)
-  if (is.null(.r)) .s else .r
+  if (is.null(.r)) {
+    .foceiLlHess2Decline(ui, "no second derivatives through the linCmt() sensitivity carry")
+    return(.s)
+  }
+  .r
+}
+
+#' Say and record that an `ll()` endpoint keeps the finite-difference inner Hessian
+#' @param ui rxode2 ui
+#' @param why the reason
+#' @return invisibly, see [.foceiDecline()]
+#' @noRd
+.foceiLlHess2Decline <- function(ui, why) {
+  .foceiDecline(
+    ui,
+    "innerHessian",
+    why,
+    paste0("log-likelihood endpoint: inner Hessian by finite differences (", why, ")"),
+    fun = .minfo
+  )
 }
 
 #' Does this build carry the second-order model of an `ll()` endpoint's exact inner Hessian?
@@ -4017,10 +4043,18 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @noRd
 .foceiLlHess2Why <- function(ui, control, data) {
   # options that only the finite-difference inner Hessian reads keep that route
-  if (isTRUE(control$hessianMethod > 1L)) {
-    "hessianMethod was set"
-  } else if (!identical(as.double(control$hessEtaStepMin), eval(formals(foceiControl)$hessEtaStepMin))) {
-    "hessEtaStepMin was set"
+  .num <- c("hessEtaStepMin", "shi21maxInner", "shi21hMax")
+  .set <- c(
+    if (isTRUE(control$hessianMethod > 1L)) "hessianMethod",
+    if (isTRUE(control$optimHessType != 1L)) "optimHessType", # not "central"
+    .num[vapply(
+      .num,
+      function(n) !is.null(control[[n]]) && as.double(control[[n]]) != as.double(eval(formals(foceiControl)[[n]])),
+      logical(1)
+    )]
+  )
+  if (length(.set) > 0L) {
+    paste(.set[1L], "was set")
   } else if (.nlmixrDataHasCens(data)) {
     "censored data"
   } else if (as.integer(control$nAGQ) > 1L) {
@@ -4061,13 +4095,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       rxode2::rxAssignControlValue(ui, "sensPrune", TRUE)
     }
   } else {
-    .foceiDecline(
-      ui,
-      "innerHessian",
-      .why,
-      paste0("log-likelihood endpoint: inner Hessian by finite differences (", .why, ")"),
-      fun = .minfo
-    )
+    .foceiLlHess2Decline(ui, .why)
   }
   invisible(NULL)
 }
@@ -4128,7 +4156,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         }
       ),
       error = function(e) {
-        .minfo("log-likelihood endpoint: no second derivatives for this model; inner Hessian by finite differences")
+        .foceiLlHess2Decline(x[[1]], "no second derivatives for this model")
         .s
       }
     )

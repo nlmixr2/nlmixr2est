@@ -175,4 +175,50 @@ nmTest({
       expect_match(.fit$env$declines$innerHessian, paste(names(.args)[1], "was set"), fixed = TRUE)
     }
   })
+
+  .expMod <- function(line) {
+    .f <- function() {
+      ini({
+        tl <- -9.2
+        eta.l ~ 0.3
+      })
+      model({
+        lam <- exp(tl + eta.l)
+      })
+    }
+    body(.f)[[3]][[2]][[3]] <- line
+    .f
+  }
+  .expData <- function() {
+    data.frame(
+      ID = rep(1:6, each = 5),
+      TIME = rep(1:5, 6),
+      DV = rxode2::rxWithSeed(1, rxode2::rxexp(1e-4, n = 30))
+    )
+  }
+
+  test_that("a hand-written llik*() at a small rate has the objective of the built-in endpoint", {
+    .z <- "Derivative(llikExpDrate(x, r), r)"
+    skip_if(grepl("llik", rxode2::rxFromSE(.z)), "rxode2 without second derivatives of llik*()")
+    for (.fast in c(TRUE, FALSE)) {
+      .ll <- .nlmixr(.expMod(quote(ll(ev) ~ llikExp(DV, lam))), .expData(), "laplace", .tight(fast = .fast))
+      .d <- .nlmixr(.expMod(quote(ev ~ dexp(lam))), .expData(), "laplace", .tight(fast = .fast))
+      expect_equal(.ll$objf, .d$objf, tolerance = 1e-8)
+      .expectHess2(.ll)
+    }
+  })
+
+  test_that("a second derivative rxode2 does not know keeps the finite differences and says so", {
+    # gammapDera() has no registered derivative in its first argument; gammap() is d(first) = gammapDera()
+    .f <- .expMod(quote(ll(ev) ~ llikExp(DV, lam * (1 + gammap(1 + lam, 0.5)))))
+    .fit <- .nlmixr(.f, .expData(), "laplace", .tight(fast = FALSE))
+    .expectFd(.fit)
+    expect_match(.fit$env$declines$innerHessian, "no second derivatives")
+  })
+
+  test_that("the options of the difference Hessian keep it", {
+    .fit <- .nlmixr(.linMod, .linData(), "laplace", .tight(optimHessType = "forward"))
+    .expectFd(.fit)
+    expect_match(.fit$env$declines$innerHessian, "optimHessType was set")
+  })
 })
