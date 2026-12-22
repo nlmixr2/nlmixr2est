@@ -2703,6 +2703,9 @@ foceiControl <- function(
       "a method without quadrature nodes (nAGQ = 0); use est=\"agq\" or est=\"laplace\""
     )
   }
+  if (!is.na(covMethodDeferred)) {
+    .llikClampRefuse(list(llikLow = llikLow, llikHi = llikHi), paste0("covMethod=\"", covMethodDeferred, "\""))
+  }
   agqRule <- match.arg(agqRule)
   agqCenter <- match.arg(agqCenter)
   checkmate::assertFlag(agqCheck)
