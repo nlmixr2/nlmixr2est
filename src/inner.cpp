@@ -11961,8 +11961,8 @@ static void poolParamsSpelling_(SEXP pool, CharacterVector &paramsNames) {
   List mv = rxode2::rxModelVars_(RObject(pool));
   CharacterVector pars = as<CharacterVector>(mv["params"]);
   for (int q = 0; q < pars.size(); ++q) {
-    const std::string alias = poolParamAlias(as<std::string>(pars[q]));
-    if (alias.empty()) continue;
+    const std::string own = as<std::string>(pars[q]), alias = foceiBracketPar_(own);
+    if (alias == own) continue;
     for (int r = 0; r < paramsNames.size(); ++r)
       if (as<std::string>(paramsNames[r]) == alias) paramsNames[r] = pars[q];
   }
@@ -25115,6 +25115,7 @@ static bool adjKeepEligible(const FoceiGradPooledSetup &G) {
   return rxInner.dydt_liblsoda != NULL && rxInner.dydt_liblsoda == rxVaeOuter.dydt_liblsoda &&
     rxInner.calc_lhs == rxVaeOuter.calc_lhs;
 }
+static void adjPairSetBlocks(const FoceiGradPooledSetup &G);
 // the registrations of the gradient's solve, so that the kept record has the form that solve asks for
 static void adjKeepRegister(const FoceiGradPooledSetup &G) {
   nmAdjSeedKSet(adjKeepCbNone, NULL, G.neta + 1);
