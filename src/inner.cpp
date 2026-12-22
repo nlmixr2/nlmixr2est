@@ -287,7 +287,6 @@ extern "C" {
   nmAdjPairSet_t nmAdjPairSet = NULL;
   nmAdjSeedKSet_t nmAdjSeedKSet = NULL;
   nmLinCmtAdjSet_t nmLinCmtAdjSet = NULL;
-  nmLinCmtAdjGrad_t nmLinCmtAdjGrad = NULL;
   nmAdjCheckSet_t nmAdjCheckSet = NULL;
   nmAdjCheckStat_t nmAdjCheckStat = NULL;
   nmPeerSolvable_t nmPeerSolvable = NULL;
@@ -330,7 +329,6 @@ extern "C" {
     // remove with test-dependency-workarounds.R's slot-146 block
     {"peerSolvable", 146, "rxPeerSolvable", (DL_FUNC *) &nmPeerSolvable},
     {"linCmtAdjSet", 149, "rxode2LinCmtAdjSet", (DL_FUNC *) &nmLinCmtAdjSet},
-    {"linCmtAdjGrad", 150, "rxode2LinCmtAdjGrad", (DL_FUNC *) &nmLinCmtAdjGrad},
   };
   static const int rxode2OptionalN =
     (int)(sizeof(rxode2OptionalSlots) / sizeof(rxode2OptionalSlots[0]));
