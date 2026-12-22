@@ -24625,7 +24625,7 @@ static bool gradPooledAgqFixedGrid(const arma::mat &Oi, int nsub, int neta,
   return true;
 }
 
-// The adaptive grid's scale chol(Ht)^-1 of one subject; 0, or the site to decline at.
+// The adaptive grid's scale chol(Ht)^-1 of one subject (Ht as the objective factored it); 0, or the site to decline at.
 static int gradPooledAgqModeScale(const FoceiGradPooledSetup &G, const VaeOuterE &E, int i,
                                   const GradPooledBlocks &observations, const arma::mat &Oi,
                                   int neta, arma::mat &scale) {
@@ -24645,7 +24645,9 @@ static int gradPooledAgqModeScale(const FoceiGradPooledSetup &G, const VaeOuterE
       Ht(l, m) += arma::accu(eff % E.a.col(l) % E.a.col(m) +
                              efr % E.a.col(l) % E.aR.col(m) + efr % E.aR.col(l) % E.a.col(m) +
                              eRR % E.aR.col(l) % E.aR.col(m));
-  // A non-PD Ht means the OBJECTIVE took its nmNearPD/cholSE branch -- a different,
+  arma::cube dE;
+  if (!foceiFactoredHess(arma::mat(Ht), cholSETolOf(i), Ht, dE)) return 34;
+  // A non-PD Ht means the OBJECTIVE took its nmNearPD branch -- a different,
   // non-smooth function -- so differentiating a Cholesky here would be answering the
   // wrong question.  arma's is_sympd() and a plain chol() disagree near the boundary,
   // hence the explicit rcond margin rather than trusting chol() alone.
@@ -25407,7 +25409,7 @@ static int lamThetaPos(const FoceiGradPooledSetup &G, size_t q) {
 }
 
 // cholSEOpt: whether the objective's log|Ht| (or its adaptive grid) used a corrected Ht, which the
-// adaptive grid's kernel and the outer Hessian do not differentiate.
+// outer Hessian does not differentiate.
 static bool cholSECorrectedAny() {
   if (_aqn > 1 && op_focei.aqCenter != 0) return false;   // a fixed grid does not use Ht
   const int nind = (int)getRxNsubAndMix(getRxSolve_());
@@ -25423,7 +25425,6 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                            arma::vec &gOut, arma::cube &etaPOut, arma::vec &jacLam) {
   _gradIndKer.reset();
   if (!G.ok) return declineHere(1);
-  if (G.nAGQ > 1 && cholSECorrectedAny()) return declineHere(34);
   // Shape gate.  .foceiGradPooledSetup reports interaction = 0 for an ll() fit as well as
   // for FOCE, so isLL is tested FIRST -- an ll() endpoint has no variance model and its
   // rx_pred_ is the log-density, so assembling it with the (f,R) kernel would be silently
@@ -25622,7 +25623,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                                ebesUse.row(i).t(), Oi, dOiEst, tr28,
                                neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, okI, censi, limi, G.censOpt,
                                op_focei.aqLow, op_focei.aqHi, dvi,
-                               fixedGrid.empty() ? nullptr : &fixedGrid[(size_t)i]);
+                               fixedGrid.empty() ? nullptr : &fixedGrid[(size_t)i], cholSETolOf(i));
         // The AGQ kernel reports failure rather than throwing (non-PD H0 at a node, a
         // non-finite log-weight).  A subject the quadrature could not assemble makes the
         // whole gradient wrong, not just that column, so poison it and let the finite

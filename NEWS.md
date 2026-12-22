@@ -76,9 +76,8 @@
   gradient (`fast = TRUE`) for Gaussian endpoints instead of finite differences.  `nlmixr2ObjGrad()` of an
   `agqCenter = "start"` fit evaluates on the grid the fit froze (#1842).
 - `fast = TRUE` keeps the analytic (and adjoint) outer gradient when `cholSEOpt = TRUE` corrects an ETA Hessian:
-  the diagonal the generalized Cholesky adds is differentiated too (FOCEI, FOCE and Laplace; #2359).
-- AGQ fits with `cholSEOpt = TRUE` now get the analytic outer gradient (`fast = TRUE`); only an evaluation
-  whose generalized Cholesky factor had to correct a subject's Hessian uses finite differences (#1842).
+  the diagonal the generalized Cholesky adds is differentiated too (FOCEI, FOCE, Laplace and AGQ; #2359).
+- AGQ fits with `cholSEOpt = TRUE` now get the analytic outer gradient (`fast = TRUE`) (#1842).
 - AGQ fits with a finite `llikLow`/`llikHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).
