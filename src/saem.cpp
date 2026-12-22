@@ -1164,7 +1164,11 @@ public:
           for (int j = 0; j < ntotal; ++j) (*subjectLoss)(obs_subject(j)) -= fMat(k * ntotal + j, 0);
       }
     } else {
+      // these eta steps never wait for the end of the burn-in: _phi0M2 guards phi0
+      const bool m2 = _phi0M2;
+      _phi0M2 = true;
       v = phi0NormalSSR(fMat, subjectLoss);
+      _phi0M2 = m2;
     }
     return std::isfinite(v) ? v : 1e300;
   }
