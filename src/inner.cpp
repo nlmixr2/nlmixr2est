@@ -445,7 +445,6 @@ void restoreFromEnvironment(Environment e);
 // that was harmless, but passing the mapped id straight through is clearer.)
 // (no vaeOuterOde macro: the augmented solve goes through odeSwapSolveInd(slot, rxId),
 // which is the same call for whichever augmented model the caller names.)
-// bumped whenever the _rxInv handle or its theta changes: innerOpt() memoises its omega reads on it
 #define getCholOmegaInv() (as<arma::mat>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "chol.omegaInv", R_NilValue)))
 #define getOmega() (as<NumericMatrix>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "omega", R_NilValue)))
 #define getOmegaMat() (as<arma::mat>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "omega", R_NilValue)))
