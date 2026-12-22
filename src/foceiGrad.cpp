@@ -161,7 +161,8 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   const int np = nth + nsg + nom;
   // DV-transform chain (estimated boxCox/yeoJohnson lambda): a lambda DIRECTION also
   // moves the DV (y'=tbs(DV,lambda)), so the residual pred sensitivity is a-dvSens
-  // (dvSens=dy'/dlambda, nonzero only in the lambda column; the determinant keeps pred a).
+  // (dvSens=dy'/dlambda, nonzero only in the lambda column; the determinant's a a' keeps
+  // pred a, the f-partials of its coefficients take a-dvSens).
   const bool hasDv = (dvSens.n_cols == (unsigned) ndir && dvSens.n_rows == (unsigned) nobs);
   // per-observation rho(f,R,y) partials (normal); censored obs override rf..rRR below
   vec rf, rR, rff, rfR, rRR;
@@ -218,9 +219,11 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   vec ddff(nobs), ddfr(nobs), ddrr(nobs);
   for (int s = 0; s < ndir; s++) {
     for (int o = 0; o < nobs; o++) {
-      ddff[o] = pfff[o] * a(o, s) + pffR[o] * aR(o, s);
-      ddfr[o] = pfrf[o] * a(o, s) + pfRR[o] * aR(o, s);
-      ddrr[o] = pfRR[o] * a(o, s) + pRRR[o] * aR(o, s);
+      // the coefficients read y - f too (censored laplace): residual sensitivity for their f-partials
+      const double as = hasDv ? a(o, s) - dvSens(o, s) : a(o, s);
+      ddff[o] = pfff[o] * as + pffR[o] * aR(o, s);
+      ddfr[o] = pfrf[o] * as + pfRR[o] * aR(o, s);
+      ddrr[o] = pfRR[o] * as + pRRR[o] * aR(o, s);
       ddff[o] += lm.ffL[o] * lm.e(o, s); ddfr[o] += lm.frL[o] * lm.e(o, s); ddrr[o] += lm.rrL[o] * lm.e(o, s);
     }
     mat D(neta, neta, fill::zeros);
@@ -412,9 +415,10 @@ void foceiAdjGrad(const FoceiAdj& K, const arma::vec& ehat, const arma::mat& Oi,
   }
 }
 
-// FOCE's objective-Lagrangian multiplier H^-1 (d log det Ht / d eta)^T (foce+ only: `fp` = 1)
-static void foceiLagrangeLamFoce(arma::vec* lamOut, int fp, const mat& HfInv, const vec& Cen) {
-  if (lamOut != nullptr && !fp) *lamOut = HfInv * (2.0 * Cen);
+// FOCE's objective-Lagrangian multiplier H^-1 (d log det Ht / d eta)^T.  The caller asks for it
+// by flavor: `fp` is also 1 for a "nonmem" fit whose variance does not depend on f (#2060).
+static void foceiLagrangeLamFoce(arma::vec* lamOut, const mat& HfInv, const vec& Cen) {
+  if (lamOut != nullptr) *lamOut = HfInv * (2.0 * Cen);
 }
 
 // (f,R) FOCE per-subject outer gradient.  The
@@ -464,12 +468,13 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
   std::vector<mat> dHtD(ndir);
   for (int s = 0; s < ndir; s++) { mat D(neta, neta, fill::zeros);
     for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) { double v = 0.0;
-      for (int o = 0; o < nobs; o++) v += (pfff[o]*a(o,s)+pffR[o]*aRe(o,s)+lm.ffL[o]*lm.e(o,s))*a(o,l)*a(o,m)+
+      for (int o = 0; o < nobs; o++) v += (pfff[o]*(hasDv ? a(o,s)-dvSens(o,s) : a(o,s))+pffR[o]*aRe(o,s)+
+                                           lm.ffL[o]*lm.e(o,s))*a(o,l)*a(o,m)+
         (A(o,l,s)*a(o,m)+a(o,l)*A(o,m,s))*dff[o];
       D(l, m) = v; }
     dHtD[s] = D; }
   vec Cen(neta); for (int l = 0; l < neta; l++) Cen[l] = 0.5 * trace(Hti * dHtD[l]);
-  foceiLagrangeLamFoce(lamOut, fp, HfInv, Cen);
+  foceiLagrangeLamFoce(lamOut, HfInv, Cen);
   auto ouRc = [&](const arma::vec& v) { mat M(neta, neta, fill::zeros);
     for (int l = 0; l < neta; l++) for (int m = 0; m < neta; m++) { double s = 0.0; for (int o = 0; o < nobs; o++) s += v[o] * a(o, l) * a(o, m); M(l, m) = s; } return M; };
   auto typ = [&](int p) { return p < nth ? 0 : (p < nth + nsg ? 1 : 2); };
@@ -625,6 +630,39 @@ struct FoceiAgqHessianWork {
     }
   }
 
+  // a node the agqLow/agqHi clamp holds constant: only the log|Omega| term the objective adds outside the clamp
+  void clampedNode(vec &totalScore, mat &nodeHessian) const {
+    totalScore.zeros(np);
+    nodeHessian.zeros(np,np);
+    for (int p = ndirP; p < np; ++p) {
+      totalScore[p] = -0.5*trace(omega*dOi.slice(omc(p)));
+      for (int q = ndirP; q < np; ++q) nodeHessian(p,q) = 0.5*d2LD(omc(p),omc(q));
+    }
+  }
+
+  // Node k: its (clamped) log-weight, total score and Hessian, and the eta score the mode correction reads
+  double nodeTerms(unsigned int k, vec &totalScore, mat &nodeHessian, vec &etaScore) const {
+    vec node = quadrature->points.row(k).t(), eta = ehat+M_SQRT2*inverseChol*node;
+    FoceiHessianNode e;
+    if (!quadrature->evaluate(eta,e)) throw std::runtime_error("AGQ sensitivity solve failed");
+    vec score;
+    mat partial;
+    double phi = density(eta,e,score,partial);
+    double logWeight = accu(log(quadrature->weights.row(k)))+dot(node,node)-phi;
+    const double clamped = std::min(std::max(logWeight,quadrature->low),quadrature->hi);
+    if (clamped != logWeight) {
+      // a clamped node does not move with the mode
+      clampedNode(totalScore,nodeHessian);
+      etaScore.zeros(neta);
+    } else {
+      nodeDerivatives(node,eta,score,partial,totalScore,nodeHessian);
+      etaScore = Oi*eta+score.head(neta);
+    }
+    if (!std::isfinite(clamped) || !totalScore.is_finite() || !nodeHessian.is_finite())
+      throw std::runtime_error("Non-finite AGQ curvature");
+    return clamped;
+  }
+
   mat calculate() {
     prepare();
     mat sumH(np,np,fill::zeros), centeredGG(np,np,fill::zeros);
@@ -634,17 +672,10 @@ struct FoceiAgqHessianWork {
     std::vector<double> logWeights;
     std::vector<vec> nodeScores;
     for (unsigned int k = 0; k < quadrature->points.n_rows; ++k) {
-      vec node = quadrature->points.row(k).t(), eta = ehat+M_SQRT2*inverseChol*node;
-      FoceiHessianNode e;
-      if (!quadrature->evaluate(eta,e)) throw std::runtime_error("AGQ sensitivity solve failed");
-      vec score, totalScore;
-      mat partial, nodeHessian;
-      double phi = density(eta,e,score,partial);
-      nodeDerivatives(node,eta,score,partial,totalScore,nodeHessian);
-      double logWeight = accu(log(quadrature->weights.row(k)))+dot(node,node)-phi;
-      if (!std::isfinite(logWeight) || !totalScore.is_finite() || !nodeHessian.is_finite())
-        throw std::runtime_error("Non-finite AGQ curvature");
-      if (modeSweep) { logWeights.push_back(logWeight); nodeScores.push_back(Oi*eta+score.head(neta)); }
+      vec totalScore, etaScore;
+      mat nodeHessian;
+      double logWeight = nodeTerms(k,totalScore,nodeHessian,etaScore);
+      if (modeSweep) { logWeights.push_back(logWeight); nodeScores.push_back(etaScore); }
       if (logWeight > maxLogWeight) {
         double scale = std::exp(maxLogWeight-logWeight);
         sumH *= scale; centeredGG *= scale; totalWeight *= scale; maxLogWeight = logWeight;
@@ -1458,12 +1489,15 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             const arma::ivec& dirTh, const arma::ivec& sigCol,
                             arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
                             const arma::ivec& censv, const arma::vec& limv, int censOpt,
-                            double aqLow, double aqHi) {
+                            double aqLow, double aqHi, const arma::mat& dvSens) {
   ok_out = false;
   const int nobs = (int)a.n_rows;
   const int ndir = (int)a.n_cols;
   const int np = nth + nsg + nom;
   const int nn = (int)qx.n_rows;
+  // an estimated lambda moves y too: residual pred sensitivity a - dvSens, as in foceiGradSubjectFR_
+  const bool hasDv = (dvSens.n_cols == (unsigned) ndir && dvSens.n_rows == (unsigned) nobs);
+  auto ra = [&](const arma::mat &m, int row, int o, int d) { return hasDv ? m(row, d) - dvSens(o, d) : m(row, d); };
   // ---- eta-hat block (mirrors foceiGradSubjectFR_) ----
   vec res = yv - fv;
   vec rf = -res / Rv, rR = 0.5 * (1.0 / Rv - square(res) / square(Rv));
@@ -1485,9 +1519,11 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
     }
     for (int d = 0; d < ndir; d++) {
       double s = 0.0;
-      for (int o = 0; o < nobs; o++)
-        s += rff[o] * a(o, l) * a(o, d) + rfR[o] * (a(o, l) * aR(o, d) + aR(o, l) * a(o, d)) +
+      for (int o = 0; o < nobs; o++) {
+        double ad = ra(a, o, o, d);
+        s += rff[o] * a(o, l) * ad + rfR[o] * (a(o, l) * aR(o, d) + aR(o, l) * ad) +
           rRR[o] * aR(o, l) * aR(o, d) + rf[o] * A(o, l, d) + rR[o] * AR(o, l, d);
+      }
       N(l, d) = s;
     }
   }
@@ -1509,9 +1545,11 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
   vec ddff(nobs), ddfr(nobs), ddrr(nobs);
   for (int s = 0; s < ndir; s++) {
     for (int o = 0; o < nobs; o++) {
-      ddff[o] = pfff[o] * a(o, s) + pffR[o] * aR(o, s);
-      ddfr[o] = pfrf[o] * a(o, s) + pfRR[o] * aR(o, s);
-      ddrr[o] = pfRR[o] * a(o, s) + pRRR[o] * aR(o, s);
+      // the coefficients read y - f too (censored laplace): residual sensitivity for their f-partials
+      const double as = ra(a, o, o, s);
+      ddff[o] = pfff[o] * as + pffR[o] * aR(o, s);
+      ddfr[o] = pfrf[o] * as + pfRR[o] * aR(o, s);
+      ddrr[o] = pfRR[o] * as + pRRR[o] * aR(o, s);
     }
     mat D(neta, neta, fill::zeros);
     for (int l = 0; l < neta; l++)
@@ -1630,7 +1668,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
       double dphi;
       if (pp < nth) {
         int d = dirTh[pp] - 1; double s = 0.0;
-        for (int o = 0; o < nobs; o++) s += rfk[o] * aN(b + o, d) + rRk[o] * aRN(b + o, d);
+        for (int o = 0; o < nobs; o++) s += rfk[o] * ra(aN, b + o, o, d) + rRk[o] * aRN(b + o, d);
         dphi = s;
       } else if (pp < nth + nsg) {
         int c = sigCol[pp - nth] - 1; double s = 0.0;
