@@ -537,7 +537,8 @@
 
 - `est = "saem"` with the default `nonMuTheta = "regress"` refined a theta without an eta with the residual SD
   `add.sd + prop.sd * |f|`, whatever the endpoint's own form was.  A `combined2()` (the default), `pow()` or
-  `propF()` endpoint now uses its own SD there, as in the rest of the fit (#2406).
+  `propF()` endpoint now uses its own SD there, as in the rest of the fit.  A `pow()` fit
+  could run away (#2406).
 - `est = "saem"` with the default `nonMuTheta = "regress"` read a censored row (`CENS = 1` or `-1`) of a normal
   endpoint as an observation at the limit when it refined a theta without an eta, which biased that theta and
   the ones it trades off with.  Such a row now takes its censored likelihood there, as in the rest of the fit (#2385).

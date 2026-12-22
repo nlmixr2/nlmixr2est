@@ -627,7 +627,8 @@ test_that("the newton score follows the endpoint's own residual SD (#2406)", {
     "cp ~ add(add.sd) + prop(b)",
     "cp ~ add(add.sd) + prop(b) + combined1()",
     "cp ~ add(add.sd) + pow(b, pw)",
-    "cp ~ add(add.sd) + propF(b, cp) + boxCox(lam)"
+    "cp ~ add(add.sd) + propF(b, cp) + boxCox(lam)",
+    "cp ~ add(add.sd) + propT(b) + boxCox(lam)"
   )) {
     .ini <- "b <- 0.2;"
     if (grepl("pw", .err)) {
