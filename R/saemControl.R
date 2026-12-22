@@ -470,13 +470,17 @@
 #'   SAEM mean update barely moves a mean whose random effect is small relative
 #'   to the data's information about it; this step does.  It costs a few model
 #'   solves per iteration, and on well-informed random effects it changes
-#'   nothing.  Non-mixture fits only.
+#'   nothing.  Not used by a mixture or inter-occasion variability fit, which
+#'   notes it in `$runInfo`.
 #'
 #' @param omegaNonCentered Boolean (default `FALSE`); the scale counterpart of
 #'   `muNonCentered`: rescale each estimated mu-referenced random effect with
 #'   every subject's standardized deviation held fixed, scored on the data
 #'   likelihood by one BHHH step.  Chains, `Omega` and SAEM's sufficient
-#'   statistics are rescaled together.  Non-mixture fits only.
+#'   statistics are rescaled together.  With `muNonCentered` this is a
+#'   parameter-expanded SAEM update (PX-SAEM; Lavielle and Meza 2007) with a
+#'   diagonal scale, which helps most when `Omega` starts far from its
+#'   estimate.  Not used by the same fits as `muNonCentered`.
 #'
 #' @param nonCenteredPhase When `muNonCentered`/`omegaNonCentered` run:
 #'   `"all"` (every iteration) or `"burnin"` (only while the stochastic
@@ -576,6 +580,10 @@
 #' Kuhn E, Lavielle M (2005). "Maximum likelihood estimation in nonlinear mixed
 #' effects models." Computational Statistics & Data Analysis, 49(4), 1020-1038.
 #' \doi{10.1016/j.csda.2004.07.002}
+#'
+#' Lavielle M, Meza C (2007). "A parameter expansion version of the SAEM
+#' algorithm." Statistics and Computing, 17(2), 121-130.
+#' \doi{10.1007/s11222-006-9007-6}
 #'
 #' Jiang L, Roy A, Balasubramanian K, Davis D, Drusvyatskiy D, Na S (2025).
 #' "Online Covariance Estimation in Nonsmooth Stochastic Approximation."
