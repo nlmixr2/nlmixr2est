@@ -2,6 +2,10 @@
 
 ## New features
 
+- `adjointGrad = TRUE` serves data with replace (EVID 5), multiply (EVID 6), compartment-off and EVID 7 records
+  with an rxode2 that jumps the adjoint model's tangent states at them.  An eta in `f()` or `alag()` together
+  with these records still uses the forward gradient.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
