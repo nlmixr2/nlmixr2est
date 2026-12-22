@@ -5211,8 +5211,21 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
 #' @noRd
 .foceiLazySetCache <- new.env(parent = emptyenv())
 
+# (the caller is not in the digest: a SAEM phi1 build leaves the outer models out)
 .foceiLazySetKey <- function(spec) {
-  paste(rxUiGet.foceiModelDigest(spec$x), spec$kind, sep = "|")
+  paste(rxUiGet.foceiModelDigest(spec$x), spec$kind, .analyticGradCaller(spec$x[[1]]), sep = "|")
+}
+
+#' Did the build give every model a fit solves?  A set missing one (a build that failed, or one that leaves the
+#' outer models out) is not kept, so the next request builds it again
+#' @noRd
+.foceiLazySetComplete <- function(set, ui, plain) {
+  .names <- if (plain) {
+    c("inner", "predOnly")
+  } else {
+    c("predOnlyLlik", "outerLlik", if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) "outerNodeLlik")
+  }
+  all(vapply(set[.names], inherits, logical(1), what = "rxode2"))
 }
 
 #' Can a kept lazy set still be solved?  `FALSE` when a dll is gone and cannot be rebuilt
@@ -5246,7 +5259,9 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     } else {
       .foceiLlikSet(spec$x, .envFun, skip = "predNoLhs")
     }
-    .foceiLazySetCache[[.grp]] <- list(key = .key, set = .set)
+    if (.foceiLazySetComplete(.set, spec$x[[1]], .plain)) {
+      .foceiLazySetCache[[.grp]] <- list(key = .key, set = .set)
+    }
   }
   for (.n in .names) {
     assign(.n, .set[[.n]], envir = spec$env)
