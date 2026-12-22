@@ -536,6 +536,8 @@
   the minimal second-order model and the call failed with status -4.  Register it with the new argument
   `hessian = TRUE` to get the exact outer Hessian; without it the error now says so.
 
+- `est = "saem"` also ignored the `LIMIT` of an M2 row when it optimized a combined, power or Box-Cox/Yeo-Johnson
+  residual model (`add() + prop()`, `pow()`, `boxCox()`, ...).  These objectives now condition on it (#2406).
 - `est = "saem"` ignored the `LIMIT` of an M2 row (`CENS = 0` with a `LIMIT`) when it updated an `add()` or `prop()`
   residual SD, or an `ar()` correlation, although it sampled the etas with it.  The SD was biased and a
   proportional one could run away.  The update now conditions on `LIMIT` (#2406).
