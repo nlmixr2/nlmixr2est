@@ -209,6 +209,8 @@ private:
   void unshift();                                  // restore what shift() overwrote
   std::vector<std::pair<int,int> > _saved;         // (row, pool-basis CMT) shift() wrote
 };
+// Does OdeSwapCmtScope rewrite the CMT rows for `slot`'s model?
+bool odeSwapCmtRebased(int slot);
 SEXP odeSwapModelSEXP(int slot); // R_NilValue when unloaded
 
 // Private trailing parameters of a pooled model.

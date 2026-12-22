@@ -830,6 +830,12 @@ void OdeSwapCmtScope::unshift() {
 static thread_local const rx_solving_options_ind *_cmtScopeInd = NULL;
 static thread_local int _cmtScopeSlot = -1;
 
+bool odeSwapCmtRebased(int slot) {
+  const OdePoolPlan &p = odeSwapPlan();
+  if (p.poolSlot < 0 || p.poolSlot == slot || !odeSwapLoaded(p.poolSlot) || !odeSwapLoaded(slot)) return false;
+  return _odeReg[p.poolSlot].nSens != _odeReg[slot].nSens || _odeReg[p.poolSlot].neq != _odeReg[slot].neq;
+}
+
 OdeSwapCmtScope::OdeSwapCmtScope(int slot, rx_solving_options *op,
                                  rx_solving_options_ind *ind) {
   if (op == NULL || ind == NULL || !odeSwapLoaded(slot)) return;   // no cmtCov -> accessors no-op

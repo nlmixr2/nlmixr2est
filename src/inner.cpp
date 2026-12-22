@@ -3095,7 +3095,7 @@ static void lhsStoreFoceiEnsure(rx_solve *rx) {
 // the solve left the last record's: the rows are used only when every observation had those.
 static const double *lhsStoreRows(rx_solve *rx, rx_solving_options_ind *ind, int rxId,
                                   const OdeSwapScope *g) {
-  if (!_lhsStoreFocei || g == NULL || g->usesScratch() || odeSwapCmtDelta(odeSlotInner) != 0)
+  if (!_lhsStoreFocei || g == NULL || g->usesScratch() || odeSwapCmtRebased(odeSlotInner))
     return NULL;
   int w = 0;
   const double *s = nmLhsStoreGet(rx, rxId, &w);
