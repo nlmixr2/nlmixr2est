@@ -65,6 +65,12 @@
   "n1qn1",
   "lbfgsb3c",
   "optim",
+  "neldermead",
+  "bfgs",
+  "cg",
+  "lbfgsb",
+  "sann",
+  "brent",
   "nls",
   "trust"
 )

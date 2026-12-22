@@ -22,9 +22,11 @@ list with the translated ui and renumbered data, or `NULL` when
   nothing to do
 }
 \description{
-An eta or theta on `rate()` or `dur()` of a `linCmt()` compartment had a
-sensitivity of 0, one on `f()` a wrong one with infusions, and one on
-`alag()` none (`NA`) with a steady-state infusion.  The ODE translation has
-the exact event sensitivities (`eventSens = "jump"`).  With
-`eventSens = "fd"` the model keeps `linCmt()`.
+The model keeps `linCmt()` only when every sensitivity to a parameter of
+`f()`, `alag()`, `rate()` or `dur()` that the estimation method uses is one
+`linCmt()` has for the doses in the data; otherwise the fit would go on
+with a sensitivity that is 0, wrong or `NA`.  The ODE translation has the
+exact event sensitivities (`eventSens = "jump"`).  The model keeps `linCmt()`
+in the FOCEi family with `eventSens = "fd"` and `fast = FALSE`, and with
+`linCmtSensCarry = "none"` where only the sensitivity carry is missing.
 }

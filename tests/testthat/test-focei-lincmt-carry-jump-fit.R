@@ -172,15 +172,14 @@ test_that("a 2-cmt A/B/alpha/beta model with a covariate on B fits like its ODE"
   expect_gt(abs(fN$objective - fO$objective), abs(fC$objective - fO$objective) * 10)
 })
 
-test_that("doses outside the f()/alag() compartment fall back with a runInfo note", {
+test_that("doses outside the f()/alag() compartment are solved as ODEs with a runInfo note", {
   skip_on_cran()
   skip_if_not(.carryJumpFitCapable())
   d <- .carryFitDat(2L)
   d$cmt <- ifelse(d$evid == 1 & d$time > 20, 2, 1) # later doses go to central
   d$dv <- ifelse(d$evid == 0, 3, 0)
   fit <- .carryJumpFit(.carryModJump, d, "auto")
-  expect_identical(fit$foceiControl$linCmtSensCarry, "none")
-  expect_true(any(grepl("carry gradient off", unlist(fit$runInfo))))
+  expect_true(any(grepl("linCmt() solved as ODEs", unlist(fit$runInfo), fixed = TRUE)))
 })
 
 test_that("an infusion with a lag channel is solved as ODEs with a runInfo note", {

@@ -208,13 +208,17 @@
 
 ## Bug fixes
 
-- `linCmt()` models with an estimated `rate()` or `dur()` gave wrong etas, objectives and estimates with the
-  FOCEi family (the default `eventSens = "jump"`): the prediction's sensitivity to that eta was 0.  So did an
-  estimated `f()` with infusions, and an estimated `alag()` with steady-state infusions stopped with "Could not
-  fit data"; with a time-varying covariate, `f()` and `alag()` were also wrong with steady-state doses,
-  given in an `SS` column or as classic event ids (110).  In the `nlm` family the gradient of a theta that enters only such
-  a dose was 0 (#1334).  These models are now solved as ODEs (`rxode2::linToOde()`), with a warning.
-  `est = "saem"` was right and keeps `linCmt()`.
+- `est = "saem"` with default settings did not estimate a parameter without an eta that enters only `alag()`,
+  `f()`, `rate()` or `dur()` of a `linCmt()` model: it stayed at its initial value and the other estimates were
+  wrong.  The same held for `est = "impmap"` and its relatives and the gradient-based `nlm` family (#1334).  In the
+  FOCEi family an eta on `rate()` or `dur()`, on `f()` with infusions, or on an `alag()` that changes between doses
+  gave wrong etas, objectives and estimates.  Fits of such models should be repeated.  A `linCmt()` model is now
+  solved as ODEs (`rxode2::linToOde()`), with a warning that gives the reason, unless every sensitivity to a dosing
+  parameter that the estimation method uses is one `linCmt()` has for the doses in the data.
+- A parameter that enters only `f()`, `alag()`, `rate()` or `dur()` of a `linCmt()` compartment is no longer
+  reported as "does not affect the objective function".
+- `est = "bfgs"`, `"cg"`, `"lbfgsb"`, `"neldermead"`, `"sann"` and `"brent"` translate a combined
+  `linCmt()`/ODE model as `est = "optim"` does.
 
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its

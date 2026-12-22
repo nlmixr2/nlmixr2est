@@ -8,7 +8,7 @@ nmTest({
     alag = "alag(central) <- exp(tp + eta.p)"
   )
   .tp <- c(rate = 2.7, dur = 0.8, f = -0.3, alag = -0.6)
-  .mod <- function(lin, par, cov = FALSE, eta = TRUE) {
+  .mod <- function(lin, par, cov = FALSE, eta = TRUE, cl = FALSE) {
     .txt <- paste0(
       "function() {\n ini({ tcl <- -0.5; tv <- 1.4; tp <- ",
       .tp[[par]],
@@ -21,7 +21,9 @@ nmTest({
       "\n cp ~ add(add.sd) })\n}"
     )
     if (!eta) {
-      .txt <- gsub(" \\+ eta\\.(cl|p)", "", gsub("eta\\.(cl|p) ~ [0-9.]+;", "", .txt))
+      # cl: keep the eta of the clearance
+      .n <- if (cl) "eta\\.p" else "eta\\.(cl|p)"
+      .txt <- gsub(paste0(" \\+ ", .n), "", gsub(paste0(.n, " ~ [0-9.]+;"), "", .txt))
     }
     eval(parse(text = .txt))
   }
@@ -58,7 +60,14 @@ nmTest({
     .d
   }
   .fit <- function(mod, data, est = "focei", ...) {
-    .ctl <- if (est == "nlm") nlmControl else foceiControl
+    .ctl <- switch(
+      est,
+      nlm = nlmControl,
+      bfgs = optimControl,
+      saem = function(...) saemControl(nBurn = 30L, nEm = 20L, ...),
+      impmap = function(...) impmapControl(nIter = 10L, ...),
+      foceiControl
+    )
     .w <- character(0)
     .f <- withCallingHandlers(
       suppressMessages(nlmixr2(
@@ -78,7 +87,10 @@ nmTest({
         invokeRestart("muffleWarning")
       }
     )
-    list(fit = .f, asOde = any(grepl("no linCmt() sensitivity", c(.w, unlist(.f$runInfo)), fixed = TRUE)))
+    list(
+      fit = .f,
+      asOde = any(grepl("solved as ODEs: no exact linCmt() sensitivity", c(.w, unlist(.f$runInfo)), fixed = TRUE))
+    )
   }
 
   .cases <- data.frame(
@@ -112,23 +124,60 @@ nmTest({
     }
   })
 
-  test_that("doses with a linCmt() sensitivity keep linCmt()", {
+  test_that("doses with an exact linCmt() sensitivity keep linCmt()", {
     for (.p in c("f", "alag")) {
-      .d <- .data(.p, 0, 1)
+      .d <- .data(.p, 0, as.numeric(.p == "alag"))
       .l <- .fit(.mod(TRUE, .p), .d, maxOuterIterations = 0L)
       expect_false(.l$asOde)
       expect_equal(.l$fit$objf, .fit(.mod(FALSE, .p), .d, maxOuterIterations = 0L)$fit$objf, tolerance = 1e-5)
     }
+    # a theta alone: the outer gradient is differenced with fast = FALSE
+    .d <- .data("rate", -1, 0)
+    .l <- .fit(.mod(TRUE, "rate", eta = FALSE, cl = TRUE), .d)
+    expect_false(.l$asOde)
+    expect_equal(.l$fit$objf, .fit(.mod(FALSE, "rate", eta = FALSE, cl = TRUE), .d)$fit$objf, tolerance = 1e-3)
   })
 
-  test_that("nlm moves a theta that enters only a dose", {
-    .d <- .data("rate", -1, 0)
-    .l <- .fit(.mod(TRUE, "rate", eta = FALSE), .d, "nlm")
-    .o <- .fit(.mod(FALSE, "rate", eta = FALSE), .d, "nlm")
+  test_that("a lag that changes between bolus doses equals the ODE model", {
+    .d <- .data("alag", 0, 0)
+    .d <- rbind(.d, transform(.d[.d$EVID == 1, ], TIME = 5))
+    .d <- .d[order(.d$ID, .d$TIME), ]
+    .d$WT <- ifelse(.d$TIME < 5, 60, 110)
+    .lag <- function(lin) {
+      .m <- deparse(.mod(lin, "alag"))
+      eval(parse(text = gsub("exp(tp + eta.p)", "exp(tp + eta.p) * (WT / 70)", .m, fixed = TRUE)))
+    }
+    .l <- .fit(.lag(TRUE), .d, maxOuterIterations = 0L)
     expect_true(.l$asOde)
-    expect_gt(abs(.o$fit$theta[["tp"]] - 2.7), 0.01)
-    expect_equal(.l$fit$objf, .o$fit$objf, tolerance = 1e-4)
+    expect_equal(.l$fit$objf, .fit(.lag(FALSE), .d, maxOuterIterations = 0L)$fit$objf, tolerance = 1e-5)
   })
+
+  test_that("an eta with a fixed variance on rate() equals the ODE model", {
+    .d <- .data("rate", -1, 0)
+    .fixed <- function(lin) {
+      .m <- deparse(.mod(lin, "rate"))
+      .m <- gsub("eta.p ~ 0.09", "eta.p ~ fix(0.09)", .m, fixed = TRUE)
+      eval(parse(text = gsub("tp <- 2.7", "tp <- fix(2.7)", .m, fixed = TRUE)))
+    }
+    .l <- .fit(.fixed(TRUE), .d, maxOuterIterations = 0L)
+    .o <- .fit(.fixed(FALSE), .d, maxOuterIterations = 0L)
+    expect_true(.l$asOde)
+    expect_gt(sd(.l$fit$eta$eta.p), 0.05)
+    expect_equal(.l$fit$objf, .o$fit$objf, tolerance = 1e-5)
+  })
+
+  # a theta without an eta in a lag: its value never left the start
+  for (.est in c("saem", "impmap", "nlm", "bfgs")) {
+    test_that(paste0("a lag without an eta moves as in the ODE model: ", .est), {
+      .pop <- .est %in% c("nlm", "bfgs")
+      .d <- .data("alag", 0, 0)
+      .l <- .fit(.mod(TRUE, "alag", eta = FALSE, cl = !.pop), .d, .est)
+      .o <- .fit(.mod(FALSE, "alag", eta = FALSE, cl = !.pop), .d, .est)
+      expect_true(.l$asOde)
+      expect_gt(abs(.l$fit$theta[["tp"]] + 0.6), 0.001)
+      expect_equal(.l$fit$theta, .o$fit$theta, tolerance = 1e-3)
+    })
+  }
 })
 
 test_that("the dosing modifiers that need the ODEs are read from the model and the data", {
@@ -143,15 +192,58 @@ test_that("the dosing modifiers that need the ODEs are read from the model and t
       )
     ))))
   }
-  expect_equal(.linCmtDoseEstimated(.ui("rate(central) <- y", "f(central) <- 0.8")), "rate")
-  expect_equal(.linCmtDoseEstimated(.ui("z <- y", "alag(central) <- 2 * z")), "lag")
-  expect_length(.linCmtDoseEstimated(.ui("z <- y")), 0L)
-  .bol <- data.frame(id = 1, time = 0:1, amt = c(1, 0), evid = c(1, 0))
-  .f <- .ui("f(central) <- y")
-  expect_length(.linCmtDoseNoSens(.f, "focei", .bol), 0L)
-  expect_equal(.linCmtDoseNoSens(.f, "focei", transform(.bol, rate = c(2, 0))), "f")
-  expect_equal(.linCmtDoseNoSens(.f, "nlm", .bol), "f")
-  expect_equal(.linCmtDoseKinds(transform(.bol, evid = c(10110, 0))), c(inf = TRUE, ss = TRUE, ssInf = TRUE))
-  expect_equal(.linCmtDoseKinds(transform(.bol, evid = c(110, 0))), c(inf = FALSE, ss = TRUE, ssInf = FALSE))
-  expect_equal(.linCmtDoseKinds(transform(.bol, evid = c(101, 0))), c(inf = FALSE, ss = FALSE, ssInf = FALSE))
+  .bol <- data.frame(id = 1, time = c(0, 1), amt = c(1, 0), evid = c(1, 0), wt = 70)
+  .why <- function(model, est = "focei", data = .bol, ...) names(.linCmtDoseNoSens(.ui(model), est, data, list(...)))
+  .f <- "f(central) <- y"
+  .lag <- "alag(central) <- y"
+  expect_equal(.why(c("rate(central) <- y", "f(central) <- 0.8")), "rate")
+  expect_null(.why("z <- y"))
+  expect_null(.why("rate(central) <- 3"))
+  # kinds of records
+  .classic <- function(evid) {
+    .bol$evid[1] <- evid
+    .bol
+  }
+  for (.d in list(.bol, .classic(101))) {
+    expect_null(.why(.f, data = .d))
+    expect_null(.why(.lag, data = .d))
+  }
+  for (.d in list(transform(.bol, ss = c(1, 0)), .classic(110))) {
+    expect_equal(.why(.f, data = .d), "f")
+    expect_null(.why(.lag, data = .d))
+  }
+  .inf <- transform(.bol, rate = c(2, 0))
+  expect_equal(.why(.f, data = .inf), "f")
+  expect_null(.why(.lag, data = .inf))
+  .other <- c(
+    list(transform(.inf, ss = c(1, 0)), transform(.bol, ss = c(2, 0)), NULL),
+    lapply(3:7, .classic),
+    lapply(c(10110, 120, 140, 40101, 50101), .classic)
+  )
+  for (.d in .other) {
+    expect_equal(.why(.f, data = .d), "f")
+    expect_equal(.why(.lag, data = .d), "lag")
+  }
+  # what changes between doses
+  expect_equal(.why("alag(central) <- y * (time > 3)"), "lag")
+  expect_equal(.why("alag(central) <- y * tad()"), "lag")
+  expect_equal(.why("alag(central) <- y * wt", data = transform(.bol, wt = c(60, 70))), "lag")
+  expect_null(.why("alag(central) <- y * wt"))
+  # parameters a method has a sensitivity to
+  .theta <- "alag(central) <- exp(tp)"
+  expect_equal(.why(.theta, "saem"), "lag")
+  expect_null(.why(.theta, "saem", nonMuThetaOpt = "nelderMead"))
+  expect_equal(.why(.theta, "impmap"), "lag")
+  expect_null(.why("rate(central) <- exp(tp)", "focei"))
+  expect_equal(.why("rate(central) <- exp(tp)", "focei", fast = TRUE), "rate")
+  expect_equal(.why(.f, fast = TRUE), "f")
+  expect_null(.why(.lag, fast = TRUE))
+  for (.e in c("nlm", "nlminb", "bfgs", "cg", "lbfgsb", "nls", "trust")) {
+    expect_equal(.why(.theta, .e), "lag")
+  }
+  for (.e in c("bobyqa", "neldermead", "optim")) {
+    expect_null(.why(.theta, .e))
+  }
+  expect_equal(.why(.theta, "optim", method = "BFGS"), "lag")
+  expect_null(.why(.theta, "nlm", solveType = 1L))
 })
