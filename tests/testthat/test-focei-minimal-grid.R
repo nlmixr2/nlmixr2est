@@ -156,7 +156,14 @@ nmTest({
   # the non-conditional AGQ kernel (foceiGradSubjectAgqFR_) reads the same eta x direction rows
   .mgOuter <- function(.m, nAGQ, outerOpt = "lbfgsb3c", outerTrustHessian = "auto") {
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.m))
-    .ctl <- agqControl(fast = TRUE, nAGQ = nAGQ, outerOpt = outerOpt, outerTrustHessian = outerTrustHessian)
+    # unpruned, like .mgBuild(): the state counts compare grids, not pruning
+    .ctl <- agqControl(
+      fast = TRUE,
+      nAGQ = nAGQ,
+      outerOpt = outerOpt,
+      outerTrustHessian = outerTrustHessian,
+      dropZeroSens = FALSE
+    )
     assign("control", .ctl, envir = .ui)
     suppressMessages(suppressWarnings(rxUiGet.foceiOuter(list(.ui))))
   }

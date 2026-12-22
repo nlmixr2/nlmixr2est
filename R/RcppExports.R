@@ -91,6 +91,10 @@ likInner <- function(eta, id = 1L) {
     .Call(`_nlmixr2est_foceiCalcGradGet`)
 }
 
+.foceiEtaPolishWhy <- function() {
+    .Call(`_nlmixr2est_foceiEtaPolishWhyGet`)
+}
+
 .foceiOuterDeclined <- function() {
     .Call(`_nlmixr2est_foceiOuterDeclinedGet`)
 }
@@ -688,6 +692,10 @@ npThetaSensScore_ <- function(support, w, idx, val, cores) {
     .Call(`_nlmixr2est_npThetaSensScore_`, support, w, idx, val, cores)
 }
 
+npRegressTrial_ <- function(support, w, idx, step, h, cores) {
+    .Call(`_nlmixr2est_npRegressTrial_`, support, w, idx, step, h, cores)
+}
+
 nmTextReads <- function(txt, nm) {
     .Call(`_nlmixr2est_nmTextReads`, txt, nm)
 }
@@ -765,6 +773,10 @@ saemPlateauTest_ <- function(w, nTh, nOm, offScale, tol) {
 
 saemPhi1RefineN_ <- function() {
     .Call(`_nlmixr2est_saemPhi1RefineN_`)
+}
+
+saemPhi1AnalyticHessN_ <- function() {
+    .Call(`_nlmixr2est_saemPhi1AnalyticHessN_`)
 }
 
 saemFsaveRefresh_ <- function() {
