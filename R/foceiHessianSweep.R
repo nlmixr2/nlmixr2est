@@ -87,11 +87,6 @@
       as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 0L
   ) {
     "AGQ without interaction is not covered"
-  } else if (
-    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
-      (is.finite(rxode2::rxGetControl(ui, "agqLow", -Inf)) || is.finite(rxode2::rxGetControl(ui, "agqHi", Inf)))
-  ) {
-    "AGQ with a clamped grid (agqLow/agqHi) is not covered"
   } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
     "the conditional determinant Hessian is not covered"
   } else {
