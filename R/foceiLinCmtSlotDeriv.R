@@ -29,7 +29,7 @@
   .txt <- vapply(seq_along(.a), function(i) .foceiEcSe(.a[[i]]), character(1))
   .const <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
   # (rxS(pkTime = TRUE) loads a PK-type `t` as rx_time_pk; the time and dose-time functions are calls)
-  .tvSyms <- c(setdiff(ui$allCovs, .const), "t", "time", .rxFoceiCarryTimeSyms, "newind")
+  .tvSyms <- c(setdiff(ui$allCovs, .const), "t", "time", .rxFoceiCarryTimeSyms, "newind", "NEWIND")
   # the dose-history functions rxode2 itself treats as time-varying (tad(), tafd0(), tlast0(), dose0(), ...)
   .tvFns <- c(
     get0(".rxToSEDualVarFunction", envir = asNamespace("rxode2"), inherits = FALSE),

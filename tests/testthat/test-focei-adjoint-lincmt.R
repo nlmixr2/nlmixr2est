@@ -206,7 +206,11 @@ test_that("adjointGrad declines visibly when the rxode2 driver lacks seed sets a
   withr::local_options(nlmixr2est.lincmtDriverCaps = character(0))
   .ok <- .foceiLinCmtAdjOk()
   expect_false(isTRUE(.ok))
-  expect_match(attr(.ok, "reason"), "lacks seed sets and the second-order slot terms", fixed = TRUE)
+  expect_match(attr(.ok, "reason"), "lacks seed sets", fixed = TRUE)
+  # a driver that binds inside the parallel loop or drops the first-record volume term reports neither fix
+  for (.caps in list(c("nSet", "d2slot"), c("nSet", "d2slot", "mainBind"), c("nSet", "d2slot", "firstObs"))) {
+    withr::with_options(list(nlmixr2est.lincmtDriverCaps = .caps), expect_false(isTRUE(.foceiLinCmtDriverOk())))
+  }
   .m <- function() {
     ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
     model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
@@ -543,10 +547,23 @@ test_that("adjointGrad declines peripheral doses and steady-state doses, and ser
   .ssInf$CMT <- 1
   .ssInf$SS <- ifelse(.ssInf$EVID == 1, 1, 0)
   .ssInf$II <- ifelse(.ssInf$EVID == 1, 12, 0)
-  for (.cs in list(
-    list("peripheral bolus", .iv2, .per, "other than the depot or central"),
-    list("SS bolus", .iv1, .ss, "steady-state doses"),
-    list("SS infusion", .iv1, .ssInf, "steady-state doses")
+  # the compartment column under the other names etTrans() takes, and a classic SS = 3 record without an SS column
+  .alias <- lapply(c("YTYPE", "STATE", "VAR"), function(.n) {
+    .d <- .per
+    names(.d)[names(.d) == "CMT"] <- .n
+    list(paste("peripheral bolus as", .n), .iv2, .d, "other than the depot or central")
+  })
+  .ss3 <- .d1
+  .ss3$EVID[.ss3$EVID == 1] <- 111
+  .ss3$II <- ifelse(.ss3$EVID == 111, 12, 0)
+  for (.cs in c(
+    .alias,
+    list(
+      list("classic SS = 3 bolus", .iv1, .ss3, "steady-state doses"),
+      list("peripheral bolus", .iv2, .per, "other than the depot or central"),
+      list("SS bolus", .iv1, .ss, "steady-state doses"),
+      list("SS infusion", .iv1, .ssInf, "steady-state doses")
+    )
   )) {
     .msg <- character(0)
     .a <- withCallingHandlers(
@@ -582,7 +599,66 @@ test_that("adjointGrad declines peripheral doses and steady-state doses, and ser
   for (.when in c(0, 6, 24)) {
     .d <- .at(.when)
     .f <- .gr(.iv1, .d, FALSE)
-    .a <- .gr(.iv1, .d, TRUE)
-    expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = paste("obs at bolus time", .when))
+    .msg <- character(0)
+    .a <- withCallingHandlers(
+      .gr(.iv1, .d, TRUE),
+      message = function(c) {
+        .msg <<- c(.msg, conditionMessage(c))
+        invokeRestart("muffleMessage")
+      }
+    )
+    .l <- paste("obs at bolus time", .when)
+    expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .l)
+    # which path ran: the sweep for the first and intermediate times; after a terminal bolus every subject is refused
+    if (.when < 24) {
+      expect_gt(.a$env$nAdjSeeded, 0L, label = .l)
+      expect_false(any(grepl("declined", .msg, fixed = TRUE)), label = .l)
+    } else {
+      expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L, label = .l)
+    }
+  }
+})
+
+test_that("a bolus at the last observation time up to rounding is not swept", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
+  .iv1 <- function() {
+    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
+  }
+  # the solver takes 0.3 and 0.1 + 0.2 as one time, so the tape has no row after the second bolus
+  .d <- do.call(
+    rbind,
+    lapply(1:8, function(i) {
+      data.frame(
+        ID = i,
+        TIME = c(0, 0.2, 0.3, 0.1 + 0.2),
+        DV = c(NA, 3 + i / 10, NA, 5 + i / 10),
+        AMT = c(100, 0, 50, 0),
+        EVID = c(1, 0, 1, 0),
+        CMT = 1
+      )
+    })
+  )
+  .f <- .gr(.iv1, .d, FALSE)
+  .a <- .gr(.iv1, .d, TRUE)
+  expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8)
+  expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
+})
+
+test_that("the linCmt() sweep declines NEWIND in a slot, in both spellings", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
+  for (.n in c("newind", "NEWIND")) {
+    .m <- eval(str2lang(sprintf(
+      paste0(
+        "function() { ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 }); ",
+        "model({ cl <- exp(tcl + eta.cl) * %s; v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) }) }"
+      ),
+      .n
+    )))
+    .ok <- .foceiLinCmtAdjOk(rxode2::rxode2(.m))
+    expect_false(isTRUE(.ok), label = .n)
+    expect_match(attr(.ok, "reason"), "time-varying", fixed = TRUE, label = .n)
   }
 })

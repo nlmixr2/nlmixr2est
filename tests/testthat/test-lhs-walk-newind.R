@@ -77,6 +77,7 @@ test_that(".rxode2Optional() reports each entry from rxode2's pointer table", {
     adjJac2Set = list(136L, "rxode2AdjJac2Set"),
     adjCheckSet = list(138L, "rxode2AdjCheckSet"),
     adjCheckStat = list(139L, "rxode2AdjCheckStat"),
+    peerSolvable = list(146L, "rxPeerSolvable"),
     linCmtAdjSet = list(149L, "rxode2LinCmtAdjSet"),
     linCmtAdjGrad = list(150L, "rxode2LinCmtAdjGrad")
   )

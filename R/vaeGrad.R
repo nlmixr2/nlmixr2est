@@ -137,7 +137,7 @@
     return(NULL)
   }
   if (.hasT) {
-    .t <- .ix(c("rx_tyj_", "rx_tlambda_", "rx_tlow_", "rx_thi_"))
+    .t <- .ix(c("rx_tyj_", "rx_tlambda_", "rx_tlow_", "rx_thi_", am$lamD))
     if (is.null(.t)) {
       return(NULL)
     }
