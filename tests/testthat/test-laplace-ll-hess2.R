@@ -39,7 +39,8 @@ nmTest({
       )
     })
   }
-  # -2 log of the Laplace marginal of one subject, by Newton's method in R
+  # the Laplace objective of one subject, by Newton's method in R: -2 log of the marginal likelihood without the
+  # log(2 * pi) of each observation, as the fit reports it
   .linRef <- function(d, lambda = 0) {
     .x <- cbind(1, d$TIME)
     .om <- c(0.3, 0.02)
@@ -56,7 +57,8 @@ nmTest({
       sum(stats::dpois(d$DV, .lam, log = TRUE)) +
       sum(.e^2 * .pr) +
       sum(log(.om)) +
-      as.numeric(determinant(.h)$modulus)
+      as.numeric(determinant(.h)$modulus) -
+      nrow(d) * log(2 * pi)
   }
   # one compartment, a count endpoint, etas on the clearance and the rate
   .odeMod <- function() {

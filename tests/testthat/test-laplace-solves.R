@@ -68,10 +68,10 @@ nmTest({
     # finite-difference Hessian, 2 solves per eta), about 1000 start solves for these 20 subjects
     # a kept Hessian seeds only a derivative leg or a repeated evaluation (same theta), not a line search's move
     expect_lte(.s[["seed"]], 6L * .n)
-    # a central difference of the eta gradient costs 2 solves per eta (here 1 eta): the number of Hessians
-    # is the evaluations of the covariance step (about 42 per subject), not twice that (about 76 before)
-    .nHess <- .s[["hessFd"]] / 2 + .s[["hess2"]]
-    expect_lte(.nHess, 50L * .n)
+    # one second-order solve per evaluation of the covariance step and of its derivative legs: about 57 per
+    # subject (a second Hessian per evaluation would double it), and no finite-difference Hessian
+    expect_equal(.s[["hessFd"]], 0L)
+    expect_lte(.s[["hess2"]], 65L * .n)
   })
 
   test_that("the covariance step's R keeps a non-identifiable direction singular at the default tolerance", {
@@ -241,8 +241,9 @@ nmTest({
       "laplace",
       laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, propZero = "legacy")
     )
-    expect_equal(.fit$env$nInnerSolves[["hess2"]], 0L)
-    expect_gt(.fit$env$nInnerSolves[["hessFd"]], 0L)
+    # the (f, R) form would build the conditional Hessian
+    expect_equal(.fit$env$nConditionalInnerHessian, 0L)
+    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
   })
 
   test_that("a power endpoint takes the second-order route, the same objective", {
