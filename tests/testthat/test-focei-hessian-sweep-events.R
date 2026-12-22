@@ -237,9 +237,16 @@ nmTest({
     }
     .t <- .theo()
     .t$RATE <- ifelse(.t$EVID == 1, -2, 0)
-    expect_lt(.both(.t, mod = oneM, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
+    expect_lt(.both(.t, mod = oneM, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-10)
+    expect_lt(.both(.t, mod = oneM, meth = "agq", ctl = agqControl, nAGQ = 2L), 1e-10)
     # the same model with bolus doses: a lag time and a bioavailability that read an eta
-    expect_lt(.both(.theo(), mod = oneM, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
+    expect_lt(.both(.theo(), mod = oneM, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-10)
+    # a modeled rate (RATE = -1) under AGQ (#1834)
+    oneR <- oneM |> model(rate(depot) <- exp(tdur + 0.5 * eta.d)) |> model(-dur(depot))
+    .t1 <- .theo()
+    .t1$RATE <- ifelse(.t1$EVID == 1, -1, 0)
+    expect_lt(.both(.t1, mod = oneR, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-10)
+    expect_lt(.both(.t1, mod = oneR, meth = "agq", ctl = agqControl, nAGQ = 2L), 1e-10)
     # FOCE has no such limit (main's Hessian is matched)
     expect_lt(.both(.t, mod = oneM, meth = "foce", ctl = foceControl), 1e-7)
     # a modeled bioavailability with infusion doses under AGQ
@@ -275,8 +282,8 @@ nmTest({
     .r$RATE <- .r$AMT / 3
     .i <- rbind(.i, .r)
     .i <- .i[order(.i$ID, .i$TIME, -.i$EVID), ]
-    expect_lt(.both(.i, mod = oneF, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-9)
-    expect_lt(.both(.i, mod = oneF, meth = "agq", ctl = agqControl, nAGQ = 2L), 1e-9)
+    expect_lt(.both(.i, mod = oneF, meth = "agq", ctl = agqControl, nAGQ = 3L), 1e-10)
+    expect_lt(.both(.i, mod = oneF, meth = "agq", ctl = agqControl, nAGQ = 2L), 1e-10)
   })
 
   test_that("AGQ with a single eta: the sweep Hessian equals main's, also with a modeled lag time", {
