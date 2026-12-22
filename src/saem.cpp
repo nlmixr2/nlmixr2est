@@ -4046,8 +4046,8 @@ public:
     const double jump = 4.0 * std::sqrt((double)std::max(nphi1, 1) / nmc);
     for (uword i = 0; gainSa > 0.0 && i < L.n_rows; ++i) {
       rowvec d = L.row(i) - mixLossAvg.row(i);
-      const double move = d.max() - d.min();
-      if (!std::isfinite(move) || move > jump) {
+      // a non-finite difference (Inf - Inf included) also restarts
+      if (!d.is_finite() || d.max() - d.min() > jump) {
         mixLossAvg.row(i) = L.row(i);
         mixLossN(i) = 1.0;
       } else {
