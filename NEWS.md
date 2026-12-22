@@ -270,6 +270,12 @@
   not yet through `etTrans()` again matches it for an `EVID` 0 record with a
   `NaN` `DV` and a dose amount (a dose) or a missing `DV` and a `NaN` amount (an
   observation) (#2102).
+- `est = "saem"` mixtures with `mixSampleMethod = "parallel"` and soft membership
+  (`mixProbMethod = "regularized"` or `"annealed"`) no longer merge overlapping
+  components on sparse data.  Each iteration's membership probabilities came from
+  a few noisy draws, which flattened them; the likelihood behind them is now
+  averaged over iterations.  Components on a shared eta that start at the same
+  value are spread apart instead of relying on that noise (#2361).
 - `fast = TRUE` FOCE (`interaction = FALSE`, `foce = "nonmem"`) with a variance that does not
   depend on the prediction (e.g. additive error on a fixed `boxCox()` scale) now applies the
   objective-Lagrangian mode correction (forward and `adjointGrad = TRUE` routes), so its objective
