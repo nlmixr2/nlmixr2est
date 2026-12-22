@@ -1,6 +1,7 @@
 #define STRICT_R_HEADER
 #include "res.h"
 #include "cwres.h"
+#include "residVar.h"
 // Eta sensitivities of the rows `idx` as a sparse neta x nrow matrix: column r
 // is row r's gradient.  IOV occasion and mixture-owned etas are zero on most
 // rows, and nothing here needs a dense nobs x nobs product.
@@ -145,11 +146,10 @@ extern "C" SEXP _nlmixr2est_cwresCalc(SEXP ipredPredListSEXP, SEXP omegaMatSEXP,
   arma::mat omegaMat = as<arma::mat>(omegaMatSEXP);
   unsigned int neta = omegaMat.n_rows;
 
-  arma::vec rpv(REAL(predL[getDfColIndex(predL, "rx_r_")]), ncalc, false, true);
-  arma::vec riv(REAL(ipredL[getDfColIndex(ipredL, "rx_r_")]), ncalc, false, true);
-
   bool doSim = true;
   List opt = as<List>(cwresOpt);
+  arma::vec rpv = residVarTable(arma::vec(REAL(predL[getDfColIndex(predL, "rx_r_")]), ncalc, false, true), opt);
+  arma::vec riv = residVarTable(arma::vec(REAL(ipredL[getDfColIndex(ipredL, "rx_r_")]), ncalc, false, true), opt);
   if (opt.containsElementNamed("doSim")) {
     RObject tmp = opt["doSim"];
     if (TYPEOF(tmp) == LGLSXP) {

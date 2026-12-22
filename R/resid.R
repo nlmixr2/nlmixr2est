@@ -603,6 +603,7 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
   checkmate::assertLogical(subsetNonmem, len = 1, any.missing = FALSE)
   checkmate::assertLogical(npde, len = 1, any.missing = FALSE)
   keep <- unique(c(keep, "nlmixrRowNums"))
+  table$propZero <- .condDistLikControl(fit)$propZero
   # npde's DV (censored rows imputed) arrives as a one-column matrix
   if (!is.numeric(dv)) {
     dv <- .prdLst$ipred$dv
@@ -776,6 +777,7 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
   if (!inherits(table, "tableControl")) {
     table <- do.call(tableControl, table)
   }
+  table$propZero <- .condDistLikControl(fit)$propZero
   .keep <- keep
   .names <- names(data)
   .lowerNames <- tolower(.names)

@@ -1,5 +1,6 @@
 #define STRICT_R_HEADER
 #include "res.h"
+#include "residVar.h"
 #include "rxProtect.h"
 #include <boost/algorithm/string.hpp>
 #include <string>
@@ -246,9 +247,6 @@ extern "C" SEXP _nlmixr2est_resCalc(SEXP ipredPredListSEXP, SEXP omegaMatSEXP,
   arma::vec dv(REAL(dvIn), ncalc);
   arma::vec dvt(ncalc);
 
-  arma::vec rpv(REAL(predL[getDfColIndex(predL, "rx_r_")]), ncalc, false, true);
-  arma::vec riv(REAL(ipredL[nr]), ncalc, false, true);
-
 
   arma::Col<int> cens;
   if (Rf_isNull(censIn)) {
@@ -278,6 +276,7 @@ extern "C" SEXP _nlmixr2est_resCalc(SEXP ipredPredListSEXP, SEXP omegaMatSEXP,
 
   bool doSim = true;
   List opt = as<List>(resOpt);
+  arma::vec riv = residVarTable(arma::vec(REAL(ipredL[nr]), ncalc, false, true), opt);
   if (opt.containsElementNamed("doSim")) {
     RObject tmp = opt["doSim"];
     if (TYPEOF(tmp) == LGLSXP) {
