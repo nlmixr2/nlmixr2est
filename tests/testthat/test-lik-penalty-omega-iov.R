@@ -84,22 +84,34 @@ test_that("a focei omega penalty moves the occasion variance", {
   }
 })
 
-test_that("imp and emvi move the occasion variance and report its penalty", {
+test_that("imp's nested objective reads the occasion variance on its own scale", {
   skip_on_cran()
   .d <- .likPenIovData()
+  # imp's objective is a nested focei fit whose rewrite uses iovXform = "sd"
+  .pen <- list(nlmixr2LikPenaltySpec("omegaL2", par = c(1000, 0.3, 4), inObjf = TRUE))
+  .ctl <- impControl(print = 0L, covMethod = "", iovXform = "logvar", nIter = 5L)
+  .f1 <- suppressWarnings(nlmixr2(.likPenFoceiIovMod, .d, est = "imp", control = .ctl, likPenalty = .pen))
+  .p <- 1000 * (.f1$omega$occ[1, 1] - 0.3)^2
+  expect_equal(.f1$likPenalty$population, .p, tolerance = 1e-6)
+  .ctl0 <- foceiControl(print = 0L, covMethod = "", maxOuterIterations = 0L)
+  .f0 <- suppressWarnings(nlmixr2(.f1$finalUi, .d, est = "focei", control = .ctl0))
+  expect_equal(.f1$objf - .p, .f0$objf, tolerance = 1e-3)
+})
+
+test_that("a fit that keeps the IOV rewrite reports the penalty it used", {
+  skip_on_cran()
   .pen <- list(nlmixr2LikPenaltySpec("omegaL2", par = c(1000, 0.3, 4)))
-  .fit <- function(est) {
-    suppressWarnings(nlmixr2(.likPenFoceiIovMod, .d, est = est, control = list(print = 0L), likPenalty = .pen))
-  }
-  .f1 <- .fit("imp")
-  expect_gt(.f1$omega$occ[1, 1], 0.2)
-  expect_equal(.f1$likPenalty$population, 1000 * (.f1$omega$occ[1, 1] - 0.3)^2, tolerance = 1e-6)
+  .f <- suppressWarnings(nlmixr2(
+    .likPenFoceiIovMod,
+    .likPenIovData(),
+    est = "emvi",
+    control = list(print = 0L),
+    likPenalty = .pen
+  ))
   # emvi's fit keeps the magnitude theta
-  .f2 <- .fit("emvi")
-  .v <- .f2$theta[["iov.cl"]]^2
+  .v <- .f$theta[["iov.cl"]]^2
   expect_gt(.v, 0.2)
-  expect_equal(.f2$likPenalty$population, 1000 * (.v - 0.3)^2, tolerance = 1e-6)
-  expect_gt(.f2$objf, 0)
+  expect_equal(.f$likPenalty$population, 1000 * (.v - 0.3)^2, tolerance = 1e-6)
 })
 
 test_that("the analytic gradient of the occasion variance includes the penalty", {

@@ -388,6 +388,17 @@ extern "C" SEXP _nlmixr2est_likPenaltyBuiltin(SEXP nameSxp) {
 
 // --- R interface ----------------------------------------------------------------
 
+// The validated bundle behind the i-th (0-based) spec's external pointer.
+static const nlmixrLikPenalty *penSpecBundle(SEXP pp, int i) {
+  if (TYPEOF(pp) != EXTPTRSXP) Rf_error("likelihood penalty %d is not an external pointer", i + 1);
+  const nlmixrLikPenalty *pen = (const nlmixrLikPenalty *)R_ExternalPtrAddr(pp);
+  if (pen == NULL) Rf_error("likelihood penalty %d is a NULL pointer", i + 1);
+  if (pen->abi != NLMIXR_PEN_ABI) {
+    Rf_error("likelihood penalty %d has ABI %d, expected %d", i + 1, pen->abi, NLMIXR_PEN_ABI);
+  }
+  return pen;
+}
+
 // ptrs: list of EXTPTRSXP (nlmixrLikPenalty*); sel: list of 0-based integer
 // vectors; par: list of doubles; data: list of EXTPTRSXP or NULL; inObjf: int
 // (NA -> the bundle's own flag).
@@ -396,20 +407,12 @@ extern "C" SEXP _nlmixr2est_likPenaltyActivate(SEXP ptrs, SEXP sel, SEXP par,
   _penFit.clear();
   int n = Rf_length(ptrs);
   for (int i = 0; i < n; ++i) {
-    SEXP pp = VECTOR_ELT(ptrs, i);
-    if (TYPEOF(pp) != EXTPTRSXP) Rf_error("likelihood penalty %d is not an external pointer", i + 1);
-    const nlmixrLikPenalty *pen = (const nlmixrLikPenalty *)R_ExternalPtrAddr(pp);
-    if (pen == NULL) Rf_error("likelihood penalty %d is a NULL pointer", i + 1);
-    if (pen->abi != NLMIXR_PEN_ABI) {
-      Rf_error("likelihood penalty %d has ABI %d, expected %d", i + 1, pen->abi, NLMIXR_PEN_ABI);
-    }
+    const nlmixrLikPenalty *pen = penSpecBundle(VECTOR_ELT(ptrs, i), i);
     nlmixrPenEntry e;
     e.pen = pen;
-    SEXP s = VECTOR_ELT(sel, i);
-    for (int j = 0; j < Rf_length(s); ++j) e.sel.push_back(INTEGER(s)[j]);
-    SEXP pr = VECTOR_ELT(par, i);
-    for (int j = 0; j < Rf_length(pr); ++j) e.par.push_back(REAL(pr)[j]);
-    SEXP d = VECTOR_ELT(data, i);
+    SEXP s = VECTOR_ELT(sel, i), pr = VECTOR_ELT(par, i), d = VECTOR_ELT(data, i);
+    if (Rf_length(s) > 0) e.sel.assign(INTEGER(s), INTEGER(s) + Rf_length(s));
+    if (Rf_length(pr) > 0) e.par.assign(REAL(pr), REAL(pr) + Rf_length(pr));
     e.data = (TYPEOF(d) == EXTPTRSXP) ? R_ExternalPtrAddr(d) : pen->data;
     int io = INTEGER(inObjf)[i];
     e.inObjf = (io == NA_INTEGER) ? ((pen->flags & NLMIXR_PEN_IN_OBJF) ? 1 : 0) : io;
