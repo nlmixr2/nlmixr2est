@@ -32,6 +32,34 @@ nmTest({
       ))
     })
   }
+  # the sweep route's R at the estimates of an existing fit (no outer iterations)
+  .covSweepAt <- function(fit, fun = nlmixr, ctl = foceiControl, method = "focei", ...) {
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      suppressWarnings(fun(
+        fit$finalUi,
+        nlmixr2data::theo_sd,
+        method,
+        ctl(print = 0, fast = TRUE, outerOpt = "trust", maxOuterIterations = 0L, covMethod = "r,s", ...)
+      ))
+    })
+  }
+  # R of the two routes at ONE point: the theta block and the omega block (eta rows) separately.
+  # Two separate fits stop about 7e-5 (relative) apart in theta, and R moves about 5x faster than theta,
+  # so fits compared against each other differ by 2e-5 to 3e-4. At one point the routes agree to
+  # about 5e-8 and covGrad's differencing error is at most about 1e-7.
+  .expectSameR <- function(sw, gr, tol = 1e-6, info = NULL) {
+    .R <- sw$env$.fdFullR
+    .Rg <- gr$env$.fdFullR
+    expect_identical(dimnames(.R), dimnames(.Rg), info = info)
+    .om <- grepl("^om\\.", rownames(.Rg))
+    .sc <- max(abs(.Rg))
+    expect_true(any(.om) && any(!.om), info = info)
+    expect_lt(max(abs(.R - .Rg)) / .sc, tol, label = info)
+    if (any(.om) && any(!.om)) {
+      expect_lt(max(abs((.R - .Rg)[!.om, !.om])) / .sc, tol, label = paste(info, "theta block"))
+      expect_lt(max(abs((.R - .Rg)[.om, .om])) / .sc, tol, label = paste(info, "omega block"))
+    }
+  }
   .covSweepOk <- function() {
     withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep())
   }
@@ -47,10 +75,10 @@ nmTest({
     expect_true(isTRUE(.sw$env$covRSweep))
     expect_identical(.sw$env$covRSource, "sweep")
     expect_identical(.gr$env$covRSource, NULL)
-    .R <- .sw$env$.fdFullR
-    .Rg <- .gr$env$.fdFullR
-    expect_identical(dimnames(.R), dimnames(.Rg))
-    expect_lt(max(abs(.R - .Rg)) / max(abs(.Rg)), 1e-6)
+    # the two fits stop at different estimates: evaluate the sweep at the covGrad fit's estimates
+    .sw <- .covSweepAt(.gr, rxControl = .tight)
+    expect_true(isTRUE(.sw$env$covRSweep))
+    .expectSameR(.sw, .gr)
     expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-4)
   })
 
@@ -88,7 +116,9 @@ nmTest({
       .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, interaction = FALSE, foce = .foce)
       expect_true(isTRUE(.sw$env$covRSweep), info = .foce)
       expect_identical(.sw$env$covRSource, "sweep", info = .foce)
-      expect_lt(max(abs(.sw$env$.fdFullR - .gr$env$.fdFullR)) / max(abs(.gr$env$.fdFullR)), 1e-5, label = .foce)
+      .sw <- .covSweepAt(.gr, interaction = FALSE, foce = .foce)
+      expect_true(isTRUE(.sw$env$covRSweep), info = .foce)
+      .expectSameR(.sw, .gr, info = .foce)
       expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-4, info = .foce)
     }
   })
@@ -137,6 +167,40 @@ nmTest({
     }
     .sw <- .agq(TRUE)
     .gr <- .agq(FALSE, covGrad = TRUE)
+    expect_true(isTRUE(.sw$env$covRSweep))
+    expect_identical(.sw$env$covRSource, "sweep")
+    # at one point; covGrad re-converges the modes at its differencing step 1e-3, which costs about 3e-6 here
+    .sw <- .covSweepAt(.gr, nlmixr2, agqControl, "agq", nAGQ = 2L)
+    expect_true(isTRUE(.sw$env$covRSweep))
+    .expectSameR(.sw, .gr, tol = 1e-5)
+    expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-3)
+  })
+
+  test_that("AGQ with an agqLow clamp takes R from the sweep too", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.covSweepOk())
+    # from the free grid's estimates: a clamp active at the start drives add.sd to its boundary
+    .free <- suppressMessages(suppressWarnings(nlmixr2(
+      .covSweepModel,
+      nlmixr2data::theo_sd,
+      "agq",
+      agqControl(print = 0, fast = TRUE, nAGQ = 2L, outerOpt = "trust", covMethod = "")
+    )))
+    .agq <- function(sweep, ...) {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
+        suppressWarnings(nlmixr2(
+          .free$finalUi,
+          nlmixr2data::theo_sd,
+          "agq",
+          agqControl(print = 0, fast = TRUE, nAGQ = 2L, outerOpt = "trust", covMethod = "r,s", agqLow = -9, ...)
+        ))
+      })
+    }
+    .sw <- .agq(TRUE)
+    .gr <- .agq(FALSE, covGrad = TRUE)
+    # the clamp is active at the estimates
+    expect_gt(abs(.sw$objf - .free$objf), 1)
     expect_true(isTRUE(.sw$env$covRSweep))
     expect_identical(.sw$env$covRSource, "sweep")
     expect_lt(max(abs(.sw$env$.fdFullR - .gr$env$.fdFullR)) / max(abs(.gr$env$.fdFullR)), 1e-4)
