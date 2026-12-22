@@ -78,6 +78,11 @@
 
 ## Performance
 
+- `est = "laplace"` / `ll()` with `fast = TRUE` and a floored residual model (`prop()`, `add()` +
+  `prop()`) builds its outer and inner Hessian models much faster: a derivative of the floored
+  standard deviation is now taken piece by piece (`ifelse(c, da, db)`), not through symengine's
+  substituted derivatives, which rxode2 translated with a slow R walker (theophylline add + prop
+  set-up 29 to 6 s, warfarin PK/PD 157 to 57 s; the same objective and gradient) (#1906).
 - `foceiControl(fast = TRUE)` with `outerOpt = "trust"`: `outerTrustHessian = "auto"`
   now uses the damped-BFGS update instead of the analytic outer Hessian at every
   iteration (warfarin PK/PD 139 to 39 s, a 5-state model from more than 30 min to
