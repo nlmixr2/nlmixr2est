@@ -55,7 +55,7 @@
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
 
-- AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
+- AGQ fits with a finite `llikLow`/`llikHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).
 - Fitting now warns when a `logitNorm()`/`probitNorm()` endpoint (alone or with
@@ -65,7 +65,7 @@
 
 - The exact outer Hessian of `outerOpt = "trust"` (main's and the one-sweep one,
   `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
-  `agqLow`/`agqHi`, and with the option the covariance takes its R from the sweep
+  `llikLow`/`llikHi`, and with the option the covariance takes its R from the sweep
   too.  These fits used to have no exact Hessian (#1835).
 
 - AGQ without interaction (`agqControl(interaction = FALSE)`) and an additive
@@ -76,6 +76,11 @@
 - A `logitNorm()`/`probitNorm()` + `boxCox()` endpoint (lambda not fixed at 1)
   also warns on uncensored DV at or below the midpoint of its bounds, where the
   logit/probit value Box-Cox is applied to is not positive (#2038).
+
+- The log-likelihood clamp of the quadrature methods is now `llikLow`/`llikHi`,
+  names that do not depend on the method, instead of `agqLow`/`agqHi`.  The old
+  names still work and warn.  A finite bound is now an error for a method that
+  does not apply it (FOCE, FOCEI, imp, ...); it used to be ignored (#1835).
 
 ## Performance
 
@@ -88,6 +93,8 @@
   leaves the Newton decrement at the end of a run in doubt, a finite-difference
   Hessian (for `"hybrid"`, the exact one) decides, so a fit is not reported as
   stopped short of a stationary point because of the approximation.
+- `foceiControl(muRefExt = TRUE)` now also folds thetas onto an eta's analytic sensitivities in models with
+  inter-occasion variability, when the scale is proven free of the occasion etas (#2149).
 - FOCEi-family set-up is shorter: the model function is evaluated without the byte-code compiler's JIT, the pruned
   symengine environment is derived once per model and shared by every inner, outer, sweep and Hessian build, the
   outer-direction table is memoised per fit, and the sweep model and the `adjointGrad` plain models are compiled
@@ -212,6 +219,11 @@
   parameters were inflated, e.g. a proportional error of 1.0 instead of 0.1): the exact-Newton model of
   `nonMuThetaOpt = "newton"` put its sensitivity states ahead of the `linCmt()` compartments, so the dose went
   to a sensitivity state.  That model now solves the linear part as ODEs, numbered as in the saem model.
+- A fast (`fast = TRUE`) gradient-only `outerOpt = "nlminb"` fit that stops on
+  relative convergence is re-entered at a 1000 times tighter `rel.tol`; when that
+  lowers the objective by more than `rel.tol`, the fit keeps the lower result and
+  `$runInfo` says so.  It used to stop 6.7 OFV short of the minimum without a
+  warning on the #1114 model (#2099).
 - FOCEI/FOCE with a log-scale DV transform (`lnorm()`, `boxCox()`): an observation whose
   prediction is 0 (e.g. a sample at the dose time) gave a 0/0 eta sensitivity, which left
   every eta at 0.  The floored prediction is now constant in eta, so the inner problem finds
