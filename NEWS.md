@@ -161,6 +161,10 @@
 
 ## Bug fixes
 
+- The observation count the VAE/VI data preps and `augPred()` take from data
+  not yet through `etTrans()` again matches it for an `EVID` 0 record with a
+  `NaN` `DV` and a dose amount (a dose) or a missing `DV` and a `NaN` amount (an
+  observation) (#2102).
 - `fast = TRUE` FOCE (`interaction = FALSE`, `foce = "nonmem"`) with a variance that does not
   depend on the prediction (e.g. additive error on a fixed `boxCox()` scale) now applies the
   objective-Lagrangian mode correction (forward and `adjointGrad = TRUE` routes), so its objective
