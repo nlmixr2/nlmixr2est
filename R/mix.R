@@ -660,7 +660,7 @@
   names(.mixList) <- paste0("mix", seq_len(.nMix))
 
   # a hard (0/1) membership carries no per-class likelihood to compare, and
-  # soft weights come from one MCMC draw, which overstates the evidence: this
+  # soft weights can come from one iteration's draws, which overstates the evidence: this
   # pair check can miss a merge but not invent one
   .w <- as.matrix(.mixWeights)
   .ll <- NULL
@@ -668,7 +668,9 @@
     .ll <- suppressWarnings(log(.w) - rep(log(.mixProbabilities), each = .nSub))
   }
   .chk <- .mixCollapseCheck(.w, .ll)
-  .mixMergeCheck(.w, .chk)
+  # one iteration's draws can spread merged classes; prefer the averaged weights
+  .avg <- .saem$mixWeightsAvg
+  .mixMergeCheck(if (is.matrix(.avg) && identical(dim(.avg), dim(.w))) .avg else .w, .chk)
 
   # Create mixNum: best mixture assignment per subject (1-indexed)
   .mixNum <- data.frame(ID = .etaObf$ID, mixnum = as.integer(.bestMix))

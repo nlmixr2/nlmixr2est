@@ -150,5 +150,11 @@ nmTest({
       "mixture classes 1 and 2 nearly merged; their SEs are unreliable"
     )
     expect_length(.warn(.mixMergeFit(.mixMergeMod, .d, 1)), 0L)
+    # tka free without an eta: its sampling keeps the weights at one iteration's
+    # draws, whose noise hid the merge
+    .free <- rxode2::ini(.near, tka = unfix(log(1.5)))
+    .fit <- .mixMergeFit(.free, .d, 1)
+    expect_length(.warn(.fit), 1L)
+    expect_false(isTRUE(all.equal(.fit$env$saem$mixWeights, .fit$env$saem$mixWeightsAvg)))
   })
 })
