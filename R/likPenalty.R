@@ -342,10 +342,7 @@ nlmixr2LikPenaltyUdf <- function(spec) {
     vapply(.specs, function(s) if (is.na(s$inObjf)) NA_integer_ else as.integer(s$inObjf), integer(1))
   )
   .Call(`_nlmixr2est_likPenaltyThetaTr`, .tr$type, .tr$lower, .tr$upper)
-  .om <- .likPenaltyOmegaMap(.ui, .thetaNames)
-  if (!is.null(.om)) {
-    .Call(`_nlmixr2est_likPenaltyOmegaMap`, .om$nEst, .om$slot, .om$theta, .om$xform, .om$fac)
-  }
+  .likPenaltyOmegaMapSet(.likPenaltyOmegaMap(.ui, .thetaNames))
   nlmixr2global$likPenaltyActive <- TRUE
   nlmixr2global$likPenaltySpecs <- .specs
   nlmixr2global$likPenaltyLevel <- .level
@@ -363,7 +360,8 @@ nlmixr2LikPenaltyUdf <- function(spec) {
 #' @return `NULL` without the rewrite, or a list of `nEst` (estimated omega
 #'   dimension) and, per ini() eta, `slot` and `theta` (0-based, -1 for none),
 #'   `xform` (0 sd, 1 var, 2 logsd, 3 logvar) and `fac` (the variance
-#'   multiplier used without a theta)
+#'   multiplier used without a theta); `etas` names the estimated etas
+#'   and `thetaName` the magnitude thetas
 #' @noRd
 .likPenaltyOmegaMap <- function(ui, thetaNames) {
   .scale <- .uiIovEnv$iovScale
@@ -400,7 +398,52 @@ nlmixr2LikPenaltyUdf <- function(spec) {
     x[is.na(x)] <- -1L
     x
   }
-  list(nEst = length(.est), slot = .zero(.slot), theta = .zero(.theta), xform = as.integer(.xform), fac = .fac)
+  list(
+    nEst = length(.est),
+    slot = .zero(.slot),
+    theta = .zero(.theta),
+    xform = as.integer(.xform),
+    fac = .fac,
+    etas = .est,
+    thetaName = ifelse(.occ, .nm, NA_character_)
+  )
+}
+
+#' Install an omega map, or clear it
+#' @param map `.likPenaltyOmegaMap()`, or `NULL` for none
+#' @return nothing
+#' @noRd
+.likPenaltyOmegaMapSet <- function(map) {
+  if (is.null(map)) {
+    .Call(`_nlmixr2est_likPenaltyOmegaMap`, 0L, integer(0), integer(0), integer(0), double(0))
+  } else {
+    .Call(`_nlmixr2est_likPenaltyOmegaMap`, map$nEst, map$slot, map$theta, map$xform, map$fac)
+  }
+  nlmixr2global$likPenaltyOmMap <- map
+  invisible()
+}
+
+#' Give a nested estimation the omega map of its own ui
+#'
+#' A nested fit (an imp fit's objective, a covariance refit) runs its own IOV
+#' rewrite, whose magnitude scale and theta order can differ from the outer
+#' fit's.  One that starts from an already rewritten ui keeps the outer map,
+#' with its thetas matched again by name.
+#' @param env estimation environment
+#' @return the outer map, for `.likPenaltyOmegaMapSet()` on exit
+#' @noRd
+.likPenaltyOmegaMapNest <- function(env) {
+  .outer <- nlmixr2global$likPenaltyOmMap
+  .ui <- get("ui", envir = env)
+  .thetaNames <- .likPenaltyThetaIni(.ui)$name
+  .map <- .likPenaltyOmegaMap(.ui, .thetaNames)
+  if (is.null(.map) && !is.null(.outer) && identical(.likPenaltyEtaNames(.ui$iniDf), .outer$etas)) {
+    .map <- .outer
+    .t <- match(.map$thetaName, .thetaNames)
+    .map$theta <- ifelse(is.na(.t), -1L, .t - 1L)
+  }
+  .likPenaltyOmegaMapSet(.map)
+  .outer
 }
 
 #' The user's omega, in ini() eta order, from the shared IOV rewrite's
@@ -467,6 +510,7 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   nlmixr2global$likPenaltyActive <- NULL
   nlmixr2global$likPenaltySpecs <- NULL
   nlmixr2global$likPenaltyLevel <- NULL
+  nlmixr2global$likPenaltyOmMap <- NULL
   invisible()
 }
 
@@ -537,9 +581,10 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   if (!is.matrix(.om)) {
     .om <- matrix(numeric(0), 0, 0)
   }
-  # a method that keeps the IOV rewrite on its fit (emvi, fbvi, vae)
-  .map <- .likPenaltyOmegaMap(list(iniDf = .iniDf), names(.thetaV))
-  if (!is.null(.map) && nrow(.om) == .map$nEst) {
+  # a method that keeps the IOV rewrite on its fit (emvi, fbvi, vae); its
+  # nested refits have cleared .uiIovEnv by now, so use the activated map
+  .map <- nlmixr2global$likPenaltyOmMap
+  if (!is.null(.map) && identical(.etaNames, .map$etas) && nrow(.om) == .map$nEst) {
     .om <- .likPenaltyOmegaUser(.om, .map, .thetaV)
   }
   .r <- .Call(`_nlmixr2est_likPenaltyEval`, as.double(.thetaV), .etaM, .om, .nobs)

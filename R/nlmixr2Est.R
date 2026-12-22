@@ -323,6 +323,9 @@ nlmixr2Est0 <- function(env, ...) {
   # likelihood penalties are on for this (outermost) estimation only
   if (.likPenaltyActivate(env)) {
     on.exit(.likPenaltyDeactivate(), add = TRUE)
+  } else if (isTRUE(nlmixr2global$likPenaltyActive)) {
+    .omMap <- .likPenaltyOmegaMapNest(env)
+    on.exit(.likPenaltyOmegaMapSet(.omMap), add = TRUE)
   }
   if (!exists("missingTable", envir = env)) {
     assign("missingTable", FALSE, envir = env)

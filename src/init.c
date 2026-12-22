@@ -510,6 +510,7 @@ void R_init_nlmixr2est(DllInfo *dll)
 void rxOptionsFreeFocei(void);
 void nmTlsFreeAllC(void);
 void R_unload_nlmixr2est(DllInfo *info){
+  (void)info;
   rxOptionsFreeFocei();
   nmTlsFreeAllC();
 }
