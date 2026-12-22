@@ -180,6 +180,7 @@
     .i <- lag$defVar[k]
     .hit <- .hitName(.i)
     .rhs <- lag$rhs[[k]]
+    .dRhs <- if (is.null(lag$rhsMask)) .rhs else lag$rhsMask[[k]]
     .src <- match(symengine::get_str(.rhs), lag$vars)
     if (!is.na(.src)) {
       # a snapshot copies the hit and step of the variable it reads
@@ -197,7 +198,7 @@
       vapply(
         dirs,
         function(d) {
-          .sens <- if (.last) paste0("rx_lsens_", .i, "_", d) else paste0("(", lag$txt(lag$dfe(.rhs, d), d), ")")
+          .sens <- if (.last) paste0("rx_lsens_", .i, "_", d) else paste0("(", lag$txt(lag$dfe(.dRhs, d), d), ")")
           paste0(
             .step(.i, d),
             "=",

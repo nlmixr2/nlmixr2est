@@ -58,6 +58,9 @@ nmTest({
       # an argument that holds another one, in either order
       list("ifelse(rxEq(CMT,2),log(THETA_1_*DV),log(THETA_1_*DV)+log(THETA_1_*ON))*ETA_1_", 2L),
       list("ifelse(rxEq(CMT,1),log(THETA_1_*DV)+log(THETA_1_*ON),log(THETA_1_*DV))*ETA_1_", 2L),
+      # a log() rxode2 writes as a function it does not protect
+      list("ETA_1_*log(beta(600+THETA_1_,600+x))+THETA_1_^2", 1L),
+      list("ETA_1_*(exp(THETA_1_)-exp(ETA_1_+THETA_1_*log(2-exp(-x))))", 1L),
       # a log() of parameters alone
       list("ETA_1_*log(ETA_1_-THETA_1_)+THETA_1_^2", 1L)
     )
@@ -213,6 +216,11 @@ nmTest({
     .carry <- eval(parse(
       text = sub("tcl + eta.cl", "tcl + eta.cl + 0.3 * LATE", paste(deparse(.linCmt), collapse = "\n"), fixed = TRUE)
     ))
+    .ui <- rxode2::rxUiDecompress(rxode2::assertRxUi(.carry))
+    assign("control", .ctl, envir = .ui)
+    .s <- suppressMessages(rxUiGet.foceiEnv(list(.ui)))
+    expect_false(is.null(.s$..linCmtCarryPairs))
+    expect_match(.s$..inner, "rx_llg_1_", fixed = TRUE)
     for (.m in list(.linCmt, .carry)) {
       .f <- .fit(.m)
       .f0 <- .fit(.ref(.m))
@@ -272,6 +280,29 @@ nmTest({
     expect_equal(.f$objf, .f0$objf, tolerance = 1e-8)
   })
 
+  test_that("the guard of a reassigned lag()ged variable steps by what still moves in it", {
+    skip_on_cran()
+    .m <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        haz <- exp(tl + eta.l) * ON
+        v <- DV * log(haz) - (tl + eta.l)
+        w <- v
+        v <- 2 * v + 1
+        ll(err) ~ w + 0 * lag0(v, 1) - 0.1 * ON * exp(tl + eta.l)
+      })
+    }
+    .d <- .dat[.dat$EVID == 0, ]
+    .d$FZ <- 1L - .d$ON
+    .f <- .fit(.m, .d)
+    .f0 <- .fit(.ref(.m), .d)
+    expect_equal(.f$eta$eta.l, .f0$eta$eta.l, tolerance = 1e-6)
+    expect_equal(.f$objf, .f0$objf, tolerance = 1e-8)
+  })
+
   test_that("the exact Hessian of a closed-form density built apart from the inner model is masked", {
     skip_on_cran()
     .m <- function() {
@@ -300,6 +331,17 @@ nmTest({
     .s <- .foceiAddHdEta2(.s, pred = .p)
     expect_true(any(startsWith(.s$..HdEta2, "rxh_llg_1_~")))
     expect_true(any(grepl("rxh_llg_1_", .s$..HdEta2[!startsWith(.s$..HdEta2, "rxh_ll")], fixed = TRUE)))
+    # an observation at a zero prediction has no curvature, one at a positive prediction has
+    .e <- suppressMessages(rxUiGet.foceiEnv(list(.ui)))
+    .h <- suppressMessages(rxode2::rxode2(paste0(.uiGetThetaEtaParams(.ui, TRUE), "\n", .e$..innerHess2)))
+    .d <- .dat[.dat$ID == 1, c("ID", "TIME", "AMT", "EVID", "CMT")]
+    .d$DV <- 1
+    .p <- c("THETA[1]" = 0.45, "THETA[2]" = 1, "THETA[3]" = 32, "THETA[4]" = 0.2, "ETA[1]" = 0.1, "ETA[2]" = 0.1)
+    .r <- rxode2::rxSolve(.h, .p, .d, returnType = "data.frame")
+    .r <- as.matrix(.r[startsWith(names(.r), "rx__d2pred_")])
+    expect_equal(ncol(.r), 3L)
+    expect_true(all(.r[1, ] == 0))
+    expect_true(all(is.finite(.r)) && all(.r[2, ] != 0))
   })
 
   test_that("a theta that divides the prediction keeps the chain rule over the density's arguments", {
