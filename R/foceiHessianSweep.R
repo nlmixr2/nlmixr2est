@@ -74,7 +74,7 @@
     "the data could not be read"
   } else if (isTRUE(.f$ss)) {
     if (isTRUE(.f$evPairs)) {
-      "lagged steady-state doses in classic EVID form are not covered"
+      "lagged steady-state doses are not covered"
     } else {
       "steady-state doses are not covered"
     }
@@ -101,8 +101,9 @@
 #' The grid decision of a trust fit that may use the sweep Hessian
 #'
 #' Made once, at model-build time, from the option, the control and the data facts (the cache digest
-#' records it).  `ask`: the sweep Hessian is on and applies to this kind of fit (FOCEI or FOCE,
-#' `outerOpt = "trust"` with the analytic outer Hessian); `why`: the reason it cannot serve it, or
+#' records it).  `ask`: the sweep Hessian is on and applies to this kind of fit (FOCEI or FOCE with
+#' `outerOpt = "trust"` and `outerTrustHessian = "auto"`; `"analytic"`, `"hybrid"` or a custom optimizer only when
+#' `options(nlmixr2est.outerHessianSweep = TRUE)` is set); `why`: the reason it cannot serve it, or
 #' `NULL` when it can (the model-dependent reason, that the sweep model does not build, is added by
 #' `rxUiGet.foceiOuter`).
 #' @param ui model UI holding the fit's control
@@ -112,6 +113,9 @@
 #' @noRd
 .foceiHessianSweepPlan <- function(ui, caller = .analyticGradCaller(ui), dirLL = NULL) {
   .ask <- .foceiSweepOn() &&
+    # by default only trust with outerTrustHessian = "auto" moves to the sweep: a curvature or optimizer
+    # asked for by name keeps its routes unless the option itself is set
+    (.foceiSweepExplicit() || .foceiOuterAutoTrust(ui)) &&
     .foceiHessianSweepOpt(ui) &&
     .foceiOuterWantsHessian(ui, auto = TRUE) &&
     identical(caller, "focei") &&
@@ -427,9 +431,10 @@
 #'
 #' `evBad`: records the sweep does not transpose; `ss`: steady-state doses it does not cover.  With an
 #' rxode2 whose pair rows cross event records (`evPairs`, nlmixr2/rxode2#2180) these are compartment-off
-#' and EVID 7 records (and lagged steady-state doses in classic EVID form); EVID 2, missing-DV, MDV = 1,
-#' replace and multiply records and steady-state doses (ss = 1 and ss = 2) are covered.  With an older
-#' rxode2 all of them are refused.
+#' and EVID 7 records, and lagged steady-state doses (`.foceiLaggedSsDose()`: rxode2's pair rows ignore the
+#' lag in the steady-state period, unless it reports `sweepLagSs`); EVID 2, missing-DV, MDV = 1, replace and
+#' multiply records and the other steady-state doses (ss = 1 and ss = 2) are covered.  With an older rxode2
+#' all of them are refused.
 #' @param ui model UI
 #' @param data the fit's data
 #' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, multCmt, anySs2), or NULL when the data cannot be read
@@ -444,7 +449,7 @@
   # classic rxode2 EVIDs (> 100) carry the dose kind in their digits: the 10000s replace (4)
   # / multiply (5), the last two compartment off (30) / steady state
   .cls <- !is.na(.evid) & .evid > 100
-  .wh0 <- .evid[.cls] %% 100
+  .wh0 <- .foceiClassicDoseFlag(.evid[.cls])
   .whI <- (.evid[.cls] %/% 10000) %% 10
   .ss <- any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40))
   .cmt <- if ("CMT" %in% names(.rd)) .rd[["CMT"]] else NULL
@@ -459,8 +464,7 @@
   .rm <- any(.evid %in% c(5, 6)) || any(.whI %in% c(4, 5))
   .evPairs <- .foceiHessianSweepEvents()
   if (.evPairs && .ss) {
-    # (the classic EVIDs of a lagged steady-state dose: not looked at)
-    .ss <- any(.wh0 %in% c(9, 19))
+    .ss <- !.foceiAdjointDoseCaps()[["sweepLagSs"]] && .foceiLaggedSsDose(.rd, ui)
   }
   list(
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,

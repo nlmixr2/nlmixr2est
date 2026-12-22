@@ -21,9 +21,11 @@
 
 - User-visible change: with `fast = TRUE` and the default `outerOpt = "trust"`, `outerTrustHessian = "auto"` now
   uses the exact outer Hessian from one backward sweep (it was the damped-BFGS update) when the installed rxode2 has
-  the sweep engine and the model is one it serves (liblsoda, no steady-state doses, no replace records, multiply records only on compartments whose bioavailability and lag time read no direction, ...).
-  The covariance step then takes R from the same sweep.  A fit the sweep cannot serve keeps the BFGS update, as before,
+  the sweep engine and the model is one it serves (a liblsoda FOCEi/FOCE fit; not a `linCmt()`, mixture or prior
+  model, an estimated lambda, compartment-off or `EVID = 7` records, or a lagged steady-state dose on an rxode2
+  that does not report `sweepLagSs`).  The covariance step then takes R from the same sweep.  A fit the sweep cannot serve keeps the BFGS update, as before,
   and `fast = FALSE` is unchanged.  `options(nlmixr2est.outerHessianSweep = FALSE)` restores the previous behaviour.
+  `outerTrustHessian = "analytic"` or `"hybrid"` and a custom `outerOpt` function behave as before.
   A requested `covMethod = "analytic"` stays analytic; only `options(nlmixr2est.outerHessianSweep = TRUE)` replaces it.
 
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
@@ -232,6 +234,18 @@
 
 ## Bug fixes
 
+- The covariance recomputed after a fit (the mu-referenced FOCEi families, `nlme`, `imp`,
+  `npag`) now finds a `backTransform()` function defined where the fit was called; the
+  parameter table silently showed `exp()` values instead.
+
+- `adjointGrad = TRUE`, the sweep Hessian and the Laplace adjoint read classic `EVID`
+  flags 11, 12 and 13 (`SS = 3`) as the steady-state doses they are.  Before, an eta in
+  `alag()` of a lagged `SS = 3` infusion written that way gave a silently wrong adjoint
+  gradient.  The adjoint also counts an `SS = 3` constant infusion (`AMT = 0`) as a dose.
+- The outer Hessian sweep declines lagged steady-state doses written with an `SS` column, as it
+  already did their classic `EVID` form.  rxode2's pair rows ignore the lag in the steady-state
+  period (nlmixr2/rxode2#2224), so with a constant `alag()` the Hessian was wrong by up to 28%.
+  The fit keeps the other exact Hessian.
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
