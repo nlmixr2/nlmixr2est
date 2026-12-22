@@ -477,7 +477,7 @@ nmTest({
     expect_equal(.r$AR[1, , ], rbind(c(0.02, 0.2, 0.4), c(0.2, 0.3, 0.05), c(0.4, 0.05, 0.6)), tolerance = 1e-12)
   })
 
-  test_that(".foceiAnalyticFD3Alloc(), Store() and Central() keep each slot apart", {
+  test_that(".foceiAnalyticFD3Alloc(), and Store() keep each slot apart", {
     .t <- .foceiAnalyticFD3Alloc(2L, 2L, 1L, 1L, TRUE, TRUE)
     expect_identical(names(.t), c("Ath", "AthR", "RsigDirEta", "Rsig2Eta"))
     expect_identical(dim(.t$RsigDirEta), c(2L, 2L, 1L, 1L))
@@ -495,9 +495,31 @@ nmTest({
       rep(c(1, 2, 3, 4), each = 2)
     )
     expect_identical(c(.t$Ath[, 1, , ], .t$AthR[, 1, , ]), rep(0, 4))
-    # x^3 at 1: the central difference at h is 3 + h^2
-    .s <- function(h) list(Ep = list(list(A = (1 + h)^3)), Em = list(list(A = (1 - h)^3)), h = h)
-    expect_equal(.foceiAnalyticCentral(.s(0.1), 1L, "A"), 3 + 0.1^2, tolerance = 1e-12)
+  })
+
+  test_that(".foceiAnalyticSideDiff() uses one side of a jump for the whole observation", {
+    .h <- 0.01
+    # columns: exp(x), a value that jumps by 0.2 past x = c, one that only changes slope there
+    .f <- function(x, c, s = 1) cbind(exp(x), exp(x) + 0.2 * (s * x > c), 1 + x + 0.5 * pmax(s * x - c, 0))
+    .at <- function(x, f) do.call(rbind, lapply(seq_along(f), function(.i) f[[.i]](x)))
+    # no event, one just above the centre, one between h/2 and h, one just below
+    .fs <- list(
+      function(x) .f(x, 1),
+      function(x) .f(x, 1e-7),
+      function(x) .f(x, 0.007),
+      function(x) .f(x, 1e-7, -1)
+    )
+    .v <- lapply(c(0, .h, -.h, .h / 2, -.h / 2), .at, f = .fs)
+    .d <- .foceiAnalyticSideDiff(.v[[1]], .v[[2]], .v[[3]], .v[[4]], .v[[5]], .h, 1e-7)
+    expect_equal(.d, matrix(1, 4, 3), tolerance = 1e-4)
+    expect_equal(.d[1, ], rep(1, 3), tolerance = 1e-9)
+    expect_true(.foceiAnalyticPairJump(.v[[1]], .v[[2]], .v[[3]], 1e-7))
+    .one <- lapply(.v, function(.x) .x[1, , drop = FALSE])
+    expect_false(.foceiAnalyticPairJump(.one[[1]], .one[[2]], .one[[3]], 1e-7))
+    # an event on each side leaves no side to use
+    .two <- function(x) matrix(exp(x) + 0.2 * (x > 1e-3) - 0.1 * (x < -1e-3), 1)
+    .v <- lapply(c(0, .h, -.h, .h / 2, -.h / 2), .two)
+    expect_null(.foceiAnalyticSideDiff(.v[[1]], .v[[2]], .v[[3]], .v[[4]], .v[[5]], .h, 1e-7))
   })
 
   test_that(".foceiAnalyticRouteA() counts Rsig columns only for a caller that dropped sigmas", {

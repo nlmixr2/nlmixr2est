@@ -3487,10 +3487,55 @@
   T3
 }
 
-#' Subject `i`'s central difference of `slot` from the batched solves at step h (`s`)
+#' Do the points at +h and -h disagree by more than a smooth curve can?
+#'
+#' An event time that moves with the eta (the stop of an infusion) can pass an
+#' observation between them: the second derivatives jump there.
+#' @param at,p,m values at the centre, +h and -h, observations in rows
+#' @param noise the relative noise of the solves
 #' @noRd
-.foceiAnalyticCentral <- function(s, i, slot) {
-  (s$Ep[[i]][[slot]] - s$Em[[i]][[slot]]) / (2 * s$h)
+.foceiAnalyticPairJump <- function(at, p, m, noise) {
+  .s <- .foceiAnalyticColScale(at)
+  .row <- function(x) apply(abs(x) / .s, 1L, max)
+  .bend <- .row(p - 2 * at + m)
+  any(.bend > noise & .bend > 0.1 * pmax(.row(p - at), .row(at - m)))
+}
+
+#' Each column's size, not below 1e-4 of the largest one, as a matrix like `at`
+#' @noRd
+.foceiAnalyticColScale <- function(at) {
+  .m <- apply(abs(at), 2L, max)
+  matrix(pmax(.m, 1e-4 * max(.m), .Machine$double.xmin), nrow(at), ncol(at), byrow = TRUE)
+}
+
+#' The derivative at the centre from the points at h and h/2, one side per observation
+#'
+#' The rule of `DiffSideScan` and `diffSideRule()` in `inner.cpp`: Richardson, or
+#' second order from the side without a jump, which the element where the two sides
+#' disagree most decides for the whole observation.
+#' @param at,p,m,p2,m2 values at the centre, +h, -h, +h/2 and -h/2, observations in rows
+#' @inheritParams .foceiAnalyticPairJump
+#' @return the derivatives, or `NULL` when both sides of an observation hold a jump
+#' @noRd
+.foceiAnalyticSideDiff <- function(at, p, m, p2, m2, h, noise) {
+  .s <- .foceiAnalyticColScale(at)
+  .u <- (p - 2 * p2 + at) / .s
+  .d <- (m - 2 * m2 + at) / .s
+  .k <- cbind(seq_len(nrow(at)), max.col(abs(.u - .d), ties.method = "first"))
+  .apart <- abs(.u - .d)[.k]
+  .size <- apply(pmax(abs(.u), abs(.d)), 1L, max)
+  .up <- abs(.u[.k])
+  .dn <- abs(.d[.k])
+  .jump <- .apart > noise & .apart > 0.1 * .size
+  if (any(.jump & pmin(.up, .dn) > pmax(100 * noise, 0.01 * pmax(.up, .dn)))) {
+    return(NULL)
+  }
+  .out <- (8 * (p2 - m2) - (p - m)) / (6 * h)
+  .r <- .jump & .up < .dn
+  .out[.r, ] <- ((4 * p2 - p - 3 * at) / h)[.r, ]
+  .r <- .jump & .up >= .dn
+  .out[.r, ] <- ((3 * at - 4 * m2 + m) / h)[.r, ]
+  .out
 }
 
 #' Solve the direction-set 2nd-order model for one subject and recover the
@@ -3738,7 +3783,6 @@
   .rsig <- nsig > 0L
   # the sigma slots' eta-derivatives are differenced with AR (withR) under Route A
   .dRsig <- withR && .rsig
-  .slots <- c("A", if (withR) "AR", if (.dRsig) c("RsigDir", "Rsig2"))
   .T3 <- lapply(E0, function(E) .foceiAnalyticFD3Alloc(nrow(E$a), neta, nd, nsig, withR, .dRsig))
   # one central difference at the base's tolerance: its O(h^2) and tol/h errors stay far
   # below the solver's on R (a Richardson pair at 1e-12 cost ~10x for no visible change)
@@ -3758,16 +3802,60 @@
     }
     list(Ep = Ep, Em = Em, h = h)
   }
-  for (li in seq_len(neta)) {
-    # ETA_li coordinate == ebes column li
-    h <- fdEps * max(abs(ebes[, li]), 1)
+  # one subject's values, observations in rows
+  .flat <- function(E) matrix(.foceiAnalyticFD3Flat(E, withR, .dRsig), nrow(E$a))
+  .f0 <- lapply(E0, .flat)
+  .noise <- max(1e-7, 1e3 * max(tol, na.rm = TRUE))
+  # every subject's derivatives along eta li: NULL when a solve fails, and a list with a
+  # NULL element when an observation has a jump on both sides
+  .diff <- function(li, h) {
     s1 <- .cdiff(li, h)
     if (is.null(s1)) {
       return(NULL)
     }
+    .p <- lapply(s1$Ep, .flat)
+    .m <- lapply(s1$Em, .flat)
+    if (!any(mapply(.foceiAnalyticPairJump, .f0, .p, .m, MoreArgs = list(noise = .noise)))) {
+      return(Map(function(p, m) (p - m) / (2 * h), .p, .m))
+    }
+    s2 <- .cdiff(li, h / 2)
+    if (is.null(s2)) {
+      return(NULL)
+    }
+    Map(
+      .foceiAnalyticSideDiff,
+      .f0,
+      .p,
+      .m,
+      lapply(s2$Ep, .flat),
+      lapply(s2$Em, .flat),
+      MoreArgs = list(h = h, noise = .noise)
+    )
+  }
+  for (li in seq_len(neta)) {
+    # ETA_li coordinate == ebes column li
+    h <- fdEps * max(abs(ebes[, li]), 1)
+    .d <- .diff(li, h)
+    if (!is.null(.d) && any(vapply(.d, is.null, logical(1)))) {
+      .d <- .diff(li, h / 16)
+    }
+    if (is.null(.d)) {
+      return(NULL)
+    }
+    .both <- which(vapply(.d, is.null, logical(1)))
+    if (length(.both) > 0L) {
+      return(.foceiAnalyticNote(paste0(
+        "subject ",
+        labels[.both[1L]],
+        ": an observation lies between two event times that move with an eta, too close to difference on either side"
+      )))
+    }
     for (i in seq_len(nsub)) {
-      .d <- setNames(lapply(.slots, function(.s) .foceiAnalyticCentral(s1, i, .s)), .slots)
-      .T3[[i]] <- .foceiAnalyticFD3Store(.T3[[i]], li, .d)
+      .T3[[i]] <- .foceiAnalyticFD3Store(
+        .T3[[i]],
+        li,
+        .foceiAnalyticFD3Unflat(as.vector(.d[[i]]), nrow(E0[[i]]$a), nd, nsig, withR, .dRsig)
+      )
     }
   }
   for (i in seq_len(nsub)) {
