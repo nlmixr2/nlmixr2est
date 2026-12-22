@@ -4016,7 +4016,12 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return the reason, or `NULL` when the second-order model can give the Hessian
 #' @noRd
 .foceiLlHess2Why <- function(ui, control, data) {
-  if (.nlmixrDataHasCens(data)) {
+  # options that only the finite-difference inner Hessian reads keep that route
+  if (isTRUE(control$hessianMethod > 1L)) {
+    "hessianMethod was set"
+  } else if (!identical(as.double(control$hessEtaStepMin), eval(formals(foceiControl)$hessEtaStepMin))) {
+    "hessEtaStepMin was set"
+  } else if (.nlmixrDataHasCens(data)) {
     "censored data"
   } else if (as.integer(control$nAGQ) > 1L) {
     "nAGQ > 1"
