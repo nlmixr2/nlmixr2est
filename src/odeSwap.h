@@ -65,7 +65,8 @@ enum OdeSwapDeny {
   odeDenyNone = 0,
   odeDenyNotLoaded,      // slot never registered / calc_lhs NULL
   odeDenyPoolNotSized,   // this model needs more states than the pool has
-  odeDenyNlhsUnknown     // lhs width unknown, so no buffer can be sized
+  odeDenyNlhsUnknown,    // lhs width unknown, so no buffer can be sized
+  odeDenyPeerLayout      // rxode2's rxPeerSolvable() refuses it on the live solve
 };
 
 // ---- registration -------------------------------------------------------
@@ -284,6 +285,11 @@ bool odeSwapParLayoutMatch(const std::vector<std::string> &m,
                            const std::vector<std::string> &pool);
 
 int odeSwapCanPool(int slot);   // OdeSwapDeny reason code
+// Can rxode2 solve this slot as a peer of the live solve (rxPeerSolvable(),
+// rxode2#2300)?  Serial only; true when the installed rxode2 cannot say.
+bool odeSwapPeerOk(int slot);
+long odeSwapPeerAskedN();
+long odeSwapPeerRefusedN();
 
 // ---- per-individual solve scope ----------------------------------------
 
