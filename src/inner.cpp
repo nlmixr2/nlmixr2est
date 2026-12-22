@@ -900,6 +900,9 @@ struct focei_options {
   std::atomic<int> nTrustPush{0};    // converged flag withdrawn by the Newton-decrement gate
   std::atomic<int> nTrustRetry{0};   // radius-escalation retries attempted
   std::atomic<int> nTrustWarm{0};    // same-radius re-solves from the point just found
+  // inner modes with a nearly flat direction, and those moved to a lower mode along it (#1811)
+  std::atomic<int> nEtaRidge{0};
+  std::atomic<int> nEtaRidgeMoved{0};
   std::atomic<int> nTrustPolish{0};  // accepted Newton polish steps after a converged solve
   std::atomic<int> nTrustTight{0};   // accepted tight re-entries after the cascade (#1152)
   std::atomic<int> nTrustNudge{0};   // nudge-cascade attempts
@@ -4676,9 +4679,12 @@ static std::vector<double> _hessLamMin, _hessLamMax;
 // eigenvalue is no better than the noise of an ODE-based Hessian.
 static const double kHessSingTol = 1e-8;
 
+// Set while etaRidgeSearch() evaluates its trial etas: their Hessians are not the subject's reported one.
+static thread_local bool _etaRidgeTrial = false;
+
 // Records only the final objective's conditional (log-determinant) Hessian.
 static void hessEigNote(int id, const mat &H, bool conditional, bool forOptimization) {
-  if (!conditional || forOptimization || !_finalObfCalc) return;
+  if (!conditional || forOptimization || !_finalObfCalc || _etaRidgeTrial) return;
   if (id < 0 || id >= (int)_hessLamMin.size() || !H.is_finite()) return;
   arma::vec ev;
   if (!arma::eig_sym(ev, arma::symmatu(H))) return;
@@ -4729,7 +4735,7 @@ static void etaHessNearPd(mat &H) {
   if (how <= 0) return;
   H = H2;
   // reported after the fit; this can run on any thread
-  if (how == 2) op_focei.nNearPdDiag.fetch_add(1, std::memory_order_relaxed);
+  if (how == 2 && !_etaRidgeTrial) op_focei.nNearPdDiag.fetch_add(1, std::memory_order_relaxed);
 }
 
 // The conditional model serves two consumers that can be switched on
@@ -4772,7 +4778,7 @@ static void detHessFdSetup() {
 // The Laplace adjoint gradient keeps the inner Hessian of the exact model (the one it would otherwise compute itself).
 static void etaHessKeepLap(double *eta, int likId, int id, rx_solving_options_ind *ind, const mat &H,
                            bool conditional, int modelHess, bool forOptimization) {
-  if (forOptimization || likId != 0 || _lapH.ok.empty()) return;
+  if (forOptimization || likId != 0 || _lapH.ok.empty() || _etaRidgeTrial) return;
   if (modelHess == 1 && !conditional && (int)curOmegaInv().n_rows == op_focei.neta) {
     std::vector<double> th((size_t)op_focei.ntheta);
     for (int t = 0; t < (int)op_focei.ntheta; ++t) th[(size_t)t] = getIndParPtr(ind, op_focei.thetaTrans[t]);
@@ -5125,6 +5131,101 @@ static void etaNewtonPolish(double *eta, int id, focei_ind *fInd, rx_solving_opt
   lik = -f;
 }
 
+// ---- second inner mode along a flat direction (#1811) ----
+// Below this curvature, in units of the prior's, the data cancel nearly all of the prior along some direction: the
+// inner objective is flat there and can have another mode (or none where the search stopped), with another log det H.
+static const double kEtaRidgeCurv = 0.1;
+// inner objective decrease that counts as a better mode, above the noise of the solves
+static const double kEtaRidgeGain = 1e-6;
+
+// Whether H is the exact inner Hessian (a Gauss-Newton one is never flatter than the prior) of an objective at a
+// searched mode.  A derivative leg stays in the mode of its base point.
+static bool etaRidgeApplies(const double *eta, int likId, const focei_ind *fInd) {
+  const bool exact = op_focei.needOptimHess || (op_focei.interaction != 0 && etaHessConditional(false));
+  return exact && _aqn <= 1 && likId == 0 && eta == fInd->eta && op_focei.maxInnerIterations > 0 &&
+    !op_focei.calcGrad && !_covEtaStartOn && !op_focei.freezeOde;
+}
+
+// The flattest direction of H as a move of one prior sd (v' Omega^-1 v = 1); false when none is under the cutoff.
+static bool etaRidgeDirection(const mat &H, const mat &R, arma::vec &v) {
+  mat Ri, U;
+  arma::vec ev;
+  if (!arma::inv(Ri, arma::trimatu(R)) || !arma::eig_sym(ev, U, arma::symmatu(Ri.t() * H * Ri))) return false;
+  if (!(ev[0] < kEtaRidgeCurv)) return false;
+  v = Ri * U.col(0);
+  return v.is_finite();
+}
+
+// Damped Newton descent of the inner objective from e, each step at most a quarter prior sd (R = chol(Omega^-1)).
+// False when it fails or returns to the mode e0 it is meant to leave.
+static bool etaRidgeDescend(int id, int likId, focei_ind *fInd, rx_solving_options_ind *ind, const mat &R,
+                            const arma::vec &e0, arma::vec &e, double &f) {
+  const int neta = op_focei.neta;
+  f = likInner0(e.memptr(), id);
+  for (int it = 0; it < 20 && R_FINITE(f); ++it) {
+    const arma::vec g(fInd->lp, neta);
+    mat H(neta, neta, fill::zeros), H0(neta, neta, fill::zeros);
+    arma::vec s;
+    if (!g.is_finite() || !calcEtaHessian(e.memptr(), likId, id, fInd, ind, H, H0) ||
+        !arma::solve(s, H, g, arma::solve_opts::no_approx) || !s.is_finite()) return false;
+    const double dec = arma::dot(g, s);
+    if (dec < 1e-9) break;
+    s *= std::min(1.0, 0.25 / arma::norm(R * s, 2));
+    arma::vec e1;
+    double f1 = R_PosInf;
+    const double slope = arma::dot(g, s);
+    const bool ok = newtonBacktrack(1.0, 2.0, 8, [&](double t) {
+      e1 = e - t * s;
+      f1 = likInner0(e1.memptr(), id);
+      return R_FINITE(f1) && f1 <= f - 1e-4 * t * slope;
+    });
+    if (!ok) break;     // the solves' noise floor
+    e = e1;
+    f = f1;
+    if (arma::norm(R * (e - e0), 2) < 1e-3) return false;
+  }
+  return R_FINITE(f);
+}
+
+// Looks for a lower inner mode on both sides of the flat direction of one subject's Hessian, so the mode the
+// objective is taken at does not depend on where the inner search started.  eta, H, H0 and lik follow the lower one.
+static void etaRidgeSearch(double *eta, int id, focei_ind *fInd, rx_solving_options_ind *ind, int likId,
+                           mat &H, mat &H0, double &lik) {
+  if (!etaRidgeApplies(eta, likId, fInd)) return;
+  const int neta = op_focei.neta;
+  const mat &Oi = curOmegaInv();
+  mat R;
+  arma::vec v;
+  if ((int)Oi.n_rows != neta || !arma::chol(R, arma::symmatu(Oi)) || !etaRidgeDirection(H, R, v)) return;
+  op_focei.nEtaRidge.fetch_add(1, std::memory_order_relaxed);
+  const arma::vec e0(eta, neta);
+  arma::vec best = e0;
+  double fBest = -lik - kEtaRidgeGain;
+  bool moved = false;
+  {
+    ScopedRestore<bool> _trial(_etaRidgeTrial);
+    _etaRidgeTrial = true;
+    for (double side : {0.5, -0.5}) {
+      arma::vec e = e0 + side * v;
+      double f;
+      if (etaRidgeDescend(id, likId, fInd, ind, R, e0, e, f) && f < fBest) {
+        best = e; fBest = f; moved = true;
+      }
+    }
+  }
+  if (moved) {
+    mat Hn(neta, neta, fill::zeros), Hn0(neta, neta, fill::zeros);
+    const double f = likInner0(best.memptr(), id);
+    if (R_FINITE(f) && calcEtaHessian(best.memptr(), likId, id, fInd, ind, Hn, Hn0)) {
+      std::copy(best.begin(), best.end(), eta);
+      H = Hn; H0 = Hn0; lik = -f;
+      op_focei.nEtaRidgeMoved.fetch_add(1, std::memory_order_relaxed);
+    }
+  }
+  // the solve state (lp, a, c, ...) back at the eta kept
+  likInner0(eta, id);
+}
+
 double LikInner2(double *eta, int likId, int id) {
   focei_ind *fInd = &(inds_focei[id]);
   lagCorrReset(likId, id);
@@ -5160,6 +5261,7 @@ double LikInner2(double *eta, int likId, int id) {
     if (!calcEtaHessian(eta, likId, id, fInd, ind, H, H0)) {
       return NA_REAL;
     }
+    etaRidgeSearch(eta, id, fInd, ind, likId, H, H0, lik);
     // A subject whose inner Hessian is nearly singular carries an objective error of about
     // |H^-1 g| / lambda_min (log det H moves with the mode as 1/lambda), however small the
     // inner optimizer's own stopping test was.
@@ -12652,6 +12754,8 @@ NumericVector foceiSetup_(const RObject &obj,
   op_focei.nTrustPush.store(0, std::memory_order_relaxed);
   op_focei.nTrustRetry.store(0, std::memory_order_relaxed);
   op_focei.nTrustWarm.store(0, std::memory_order_relaxed);
+  op_focei.nEtaRidge.store(0, std::memory_order_relaxed);
+  op_focei.nEtaRidgeMoved.store(0, std::memory_order_relaxed);
   op_focei.nTrustPolish.store(0, std::memory_order_relaxed);
   op_focei.nTrustTight.store(0, std::memory_order_relaxed);
   op_focei.nTrustNudge.store(0, std::memory_order_relaxed);
@@ -17606,6 +17710,9 @@ void foceiFinalizeTables(Environment e){
         // ... and solves where a failed attempt WAS dropped because a
         // succeeded one was available.
         _["dropped"] = op_focei.nInnerDropped.load(std::memory_order_relaxed));
+      e["nEtaRidge"] = IntegerVector::create(
+        _["flat"] = op_focei.nEtaRidge.load(std::memory_order_relaxed),
+        _["moved"] = op_focei.nEtaRidgeMoved.load(std::memory_order_relaxed));
       e["nConditionalInnerHessian"] = op_focei.nConditionalInnerHessian.load(std::memory_order_relaxed);
       if (op_focei.warm == 0) {
         // warm="save" reuse (#1043): "reused" counts inner solves entered with the
