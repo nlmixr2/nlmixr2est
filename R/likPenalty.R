@@ -353,8 +353,9 @@ nlmixr2LikPenaltyUdf <- function(spec) {
 #'
 #' The rewrite (`.uiApplyIov()`) estimates an occasion variance as a magnitude
 #' theta times unit-variance etas, or as a repeated omega block; a penalty
-#' still reads one variance per ini() eta.  saem's own rewrites are mapped by
-#' `.saemLikPenaltyOmegaMap()`.
+#' still reads one variance per ini() eta.  saem hands the penalty the user's
+#' omega itself (`.saemLikPenaltyOmegaMap()`); the map of its two-level rewrite
+#' serves the nested focei fits, and its collapsed one has none.
 #' @param ui the estimated (possibly rewritten) ui
 #' @param thetaNames theta names in theta order
 #' @return `NULL` without the rewrite, or a list of `nEst` (estimated omega
@@ -365,13 +366,12 @@ nlmixr2LikPenaltyUdf <- function(spec) {
 #' @noRd
 .likPenaltyOmegaMap <- function(ui, thetaNames) {
   .scale <- .uiIovEnv$iovScale
+  if (!is.null(.uiIovEnv$iovTwoLevel)) {
+    # pooled occasion etas carry the variance themselves
+    .scale <- lapply(.uiIovEnv$iovTwoLevel, function(e) list(eta = e[1], xform = "sd", fac = 1))
+  }
   .orig <- .uiIovEnv$ui
-  if (
-    length(.scale) == 0L ||
-      !inherits(.orig, "rxUi") ||
-      !is.null(.uiIovEnv$iovTwoLevel) ||
-      !is.null(.uiIovEnv$iovCollapsed)
-  ) {
+  if (length(.scale) == 0L || !inherits(.orig, "rxUi") || !is.null(.uiIovEnv$iovCollapsed)) {
     return(NULL)
   }
   .est <- .likPenaltyEtaNames(ui$iniDf)
