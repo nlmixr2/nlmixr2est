@@ -243,7 +243,7 @@ static inline double dCensT1(double cens, double limDv, double lim,
     if (hasFiniteLimit(lim)) {
       double dll4;
       (void)censM4LogLikT(cens, limDv, lim, f, sd, nu, df, dsd, &dll4);
-      return R_FINITE(dll4) ? dll4 : 0.0;
+      return ISNAN(f) || ISNAN(r) ? R_NaN : (R_FINITE(dll4) ? dll4 : 0.0);
     } else {
       double z = cens*(limDv - f)/sd;
       double dzv = dz(limDv, cens);
