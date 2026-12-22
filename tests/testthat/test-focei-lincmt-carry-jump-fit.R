@@ -183,7 +183,7 @@ test_that("doses outside the f()/alag() compartment fall back with a runInfo not
   expect_true(any(grepl("carry gradient off", unlist(fit$runInfo))))
 })
 
-test_that("an infusion with a lag channel falls back with a runInfo note", {
+test_that("an infusion with a lag channel is solved as ODEs with a runInfo note", {
   skip_on_cran()
   skip_if_not(.carryJumpFitCapable())
   d <- .carryFitDat(2L)
@@ -191,6 +191,5 @@ test_that("an infusion with a lag channel falls back with a runInfo note", {
   d$rate <- ifelse(d$evid == 1, d$amt / 2, 0)
   d$dv <- ifelse(d$evid == 0, 3, 0)
   fit <- .carryJumpFit(.carryModJump, d, "auto")
-  expect_identical(fit$foceiControl$linCmtSensCarry, "none")
-  expect_true(any(grepl("carry gradient off", unlist(fit$runInfo))))
+  expect_true(any(grepl("linCmt() solved as ODEs", unlist(fit$runInfo), fixed = TRUE)))
 })

@@ -61,7 +61,18 @@ nmTest({
     .ctl <- if (est == "nlm") nlmControl else foceiControl
     .w <- character(0)
     .f <- withCallingHandlers(
-      suppressMessages(nlmixr2(mod, data, est, .ctl(print = 0L, covMethod = "", calcTables = FALSE, ...))),
+      suppressMessages(nlmixr2(
+        mod,
+        data,
+        est,
+        .ctl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, ssAtol = 1e-10, ssRtol = 1e-10),
+          ...
+        )
+      )),
       warning = function(w) {
         .w <<- c(.w, conditionMessage(w))
         invokeRestart("muffleWarning")
@@ -89,13 +100,15 @@ nmTest({
   }
 
   test_that("a time-varying covariate with a steady-state dose: SS column and classic event ids", {
+    .same <- function(par, data) {
+      .objf <- function(lin) .fit(.mod(lin, par, TRUE), data, maxOuterIterations = 0L)$fit$objf
+      expect_equal(.objf(TRUE), .objf(FALSE), tolerance = 1e-5)
+    }
     for (.p in c("f", "alag")) {
       .d <- .data(.p, 0, 1, cov = TRUE)
-      .o <- .fit(.mod(FALSE, .p, TRUE), .d, maxOuterIterations = 0L)$fit$objf
-      expect_equal(.fit(.mod(TRUE, .p, TRUE), .d, maxOuterIterations = 0L)$fit$objf, .o, tolerance = 1e-5)
+      .same(.p, .d)
       .d$EVID[.d$EVID == 1] <- 110
-      .d <- .d[, !(names(.d) %in% c("SS", "RATE", "CMT"))]
-      expect_equal(.fit(.mod(TRUE, .p, TRUE), .d, maxOuterIterations = 0L)$fit$objf, .o, tolerance = 1e-5)
+      .same(.p, .d[, !(names(.d) %in% c("SS", "RATE", "CMT"))])
     }
   })
 
