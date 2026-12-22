@@ -2740,8 +2740,9 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @param ... passed to `rxode2::.rxSens()`
 #' @param prune pruning (default: the env's decision)
 #' @param symmetric store each unordered second-order pair once (only when this rxode2 can)
+#' @param share write the sensitivity text shared (only when this rxode2 can)
 #' @noRd
-.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune), symmetric = FALSE) {
+.nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune), symmetric = FALSE, share = FALSE) {
   .f <- names(formals(rxode2::.rxSens))
   .a <- list(s, ...)
   if ("prune" %in% .f) {
@@ -2749,6 +2750,9 @@ rxUiGet.loadPruneSens <- function(x, ...) {
   }
   if (isTRUE(symmetric) && "symmetric" %in% .f) {
     .a$symmetric <- TRUE
+  }
+  if (isTRUE(share) && "share" %in% .f) {
+    .a$share <- TRUE
   }
   do.call(rxode2::.rxSens, .a)
 }
@@ -5441,7 +5445,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 24: the key carries propZero (zero-variance guard) and the mu-model gate.
   ## Version 25: a log-density with more than five arguments goes through the chain rule too.
   ## Version 26: an mtime() declared after its use is hoisted above it, so the switch moves with it (#2290).
-  .cacheFormat <- 26L
+  ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
+  .cacheFormat <- 27L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -5485,6 +5490,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .fast,
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
+    # the forward outer model text is written shared, and every model's pi as M_PI (different compiled models)
+    if (.foceiOuterShare(.ui)) "outerShare",
     # a fit that reads the analytic outer Hessian needs the full second-order grid, a
     # gradient-only fit the minimal one: the two must not share a cached model
     if (.foceiOuterWantsHessian(.ui)) "outerHessianFullGrid",
