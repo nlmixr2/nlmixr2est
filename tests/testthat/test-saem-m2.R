@@ -129,3 +129,12 @@ test_that("a combined2() endpoint refines thetas without an eta with its own SD 
   expect_lt(abs(fixef(.f)[["tv"]] - 3.171), 0.015)
   expect_lt(abs(fixef(.f)[["tka"]] - 0.475), 0.015)
 })
+
+test_that("a pow() endpoint refines thetas without an eta with its own SD (#2406)", {
+  skip_on_cran()
+  .f <- .m2Fit(.m2Mod("pow(prop.sd, pw)", "prop.sd <- 0.4; pw <- fix(0.5)"), .m2Data(prop = 0.4, m2 = FALSE))
+  # scored without the power, tcl and tv ended above 40
+  expect_lt(abs(fixef(.f)[["tka"]] - 0.441), 0.03)
+  expect_lt(abs(fixef(.f)[["tcl"]] - 1.069), 0.05)
+  expect_lt(abs(fixef(.f)[["tv"]] - 3.134), 0.03)
+})
