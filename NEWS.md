@@ -208,6 +208,16 @@
 
 ## Bug fixes
 
+- `linCmt()` models with a time-varying covariate and steady-state doses (`fast = TRUE`):
+  - Records coded with classic event ids (for example `EVID = 110`) had a silently wrong outer
+    gradient.  It now matches finite differences.
+  - Records coded with an `SS` column switched the sensitivity carry off, so the objective was
+    only approximate.  It now equals the ODE model's (for example 77.65 is corrected to 76.80),
+    so such fits give different results than before.
+  - The analytic outer gradient needs an rxode2lincmt whose direction carry follows steady-state
+    records (nlmixr2/rxode2lincmt#42); with an older one the fit says so and uses the
+    finite-difference gradient.
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong

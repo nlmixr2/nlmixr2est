@@ -1,5 +1,5 @@
 # Phase 3b.5/3b.6: the linCmt() sensitivity carry through real fits --
-# data-aware fallbacks (ss, evid=2, linear interpolation), the runtime
+# steady-state rows, data-aware fallbacks (evid=2, linear interpolation), the runtime
 # constant-theta fast path, CWRES inheritance and fast=TRUE.  The reference
 # comparison and the config sweep are in test-focei-lincmt-carry-fit.R;
 # shared fixtures in helper-lincmt-carry.R.
@@ -12,25 +12,89 @@
   paste(rxode2::rxNorm(fit$env$innerModel), collapse = "\n")
 }
 
-test_that("ss dose rows fall back to the standard gradient with a runInfo note", {
+test_that("steady-state rows keep the carry: ODE objective, gradient of the objective", {
   skip_on_cran()
   skip_if_not(.rxFoceiLinCmtCarryCapable())
-  d <- data.frame(
-    id = 1,
-    time = c(0, 3, 7, 15, 24, 30),
-    amt = c(100, 0, 100, 0, 100, 0),
-    evid = c(1, 0, 1, 0, 1, 0),
-    cmt = 1,
-    ss = c(1, 0, 0, 0, 0, 0),
-    ii = c(12, 0, 0, 0, 0, 0)
+  mod <- function(lin) {
+    fun <- eval(parse(
+      text = paste(
+        "function() {",
+        "  ini({ tcl <- -1; tv <- 1.5; wcl <- 0.75; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.3 })",
+        "  model({",
+        "    cl <- exp(tcl + eta.cl + wcl * log(wt / 70))",
+        "    v <- exp(tv + eta.v)",
+        if (lin) "    cp <- linCmt()" else "    d/dt(central) <- -cl / v * central\n    cp <- central / v",
+        "    cp ~ add(add.sd)",
+        "  })",
+        "}",
+        sep = "\n"
+      )
+    ))
+    rxode2::rxode2(fun)
+  }
+  tobs <- c(0.5, 2, 4.3, 8, 11.5, 15, 24)
+  d <- do.call(
+    rbind,
+    lapply(1:4, function(i) {
+      data.frame(
+        id = i,
+        time = c(0, tobs),
+        evid = c(1, 0 * tobs),
+        amt = c(100, 0 * tobs),
+        ii = c(12, 0 * tobs),
+        ss = c(1, 0 * tobs),
+        dv = c(0, 20 * exp(-0.08 * tobs) * (1 + 0.05 * i)),
+        wt = 60 + 6 * i + c(0, tobs)
+      )
+    })
   )
-  d$wt <- ifelse(d$time < 20, 70, 85)
-  d$dv <- c(0, 3.2, 0, 2.5, 0, 2.2)
-  fit <- suppressWarnings(suppressMessages(
-    nlmixr2est::nlmixr2(.carryModCov, d, est = "focei", control = .carryFitCtl("auto"))
-  ))
-  expect_identical(fit$foceiControl$linCmtSensCarry, "none")
-  expect_true(any(grepl("carry gradient off", unlist(fit$runInfo))))
+  # the same records with the classic event id instead of the ss column
+  cls <- d[, setdiff(names(d), "ss")]
+  cls$evid[cls$evid == 1] <- 110
+  tight <- rxode2::rxControl(atol = 1e-12, rtol = 1e-12, ssAtol = 1e-12, ssRtol = 1e-12)
+  fit <- function(m, data, theta = NULL) {
+    if (!is.null(theta)) {
+      m <- rxode2::ini(m, tcl = theta[1], tv = theta[2], wcl = theta[3])
+    }
+    suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
+      m,
+      data,
+      est = "focei",
+      control = nlmixr2est::foceiControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = TRUE,
+        outerOpt = "nlminb",
+        sigdig = 8,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 500L,
+        rxControl = tight
+      )
+    )))
+  }
+  p0 <- c(-1, 1.5, 0.75)
+  lin <- mod(TRUE)
+  ode <- mod(FALSE)
+  for (data in list(d, cls)) {
+    f <- fit(lin, data)
+    expect_identical(f$foceiControl$linCmtSensCarry, "auto")
+    expect_equal(f$objective, fit(ode, data)$objective, tolerance = 1e-6)
+    g <- .foceiGradDirect(f)
+    if (.rxFoceiLinCmtCarrySsCapable()) {
+      fd <- vapply(
+        1:3,
+        function(j) {
+          h <- replace(numeric(3), j, 1e-4)
+          (fit(lin, data, p0 + h)$objective - fit(lin, data, p0 - h)$objective) / 2e-4
+        },
+        numeric(1)
+      )
+      expect_equal(unname(g[1:3]), fd, tolerance = 1e-3)
+    } else {
+      expect_false(is.numeric(g) && all(is.finite(g[1:3])))
+    }
+  }
 })
 
 test_that("evid=2 rows fall back to the standard gradient with a runInfo note", {

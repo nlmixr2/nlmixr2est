@@ -42,11 +42,12 @@
 # its own previous invocation time (rxode2 side) because ind->tprior is
 # stale in the post-solve lhs pass.
 #
+# Steady-state dose rows (an ss column or classic EVIDs) keep the carry: the
+# objective equals the ODE model's.  The outer gradient through the direction
+# carry needs rxode2lincmt#42 (.rxFoceiLinCmtCarrySsCapable()); without it
+# that gradient is declined.
+#
 # Known limitations (documented, all bias to the status quo):
-# - Steady-state (ss) dose rows: the carry recurrence does not model the
-#   SS fixed-point reset, so a regimen with ss doses on a carry-eligible
-#   model can still be wrong -- same build-time-cannot-see-data class as
-#   rxode2#1236/#1237; foceiControl(linCmtSensCarry="none") is the opt-out.
 # - covsInterpolation="linear": cannot be represented by linCmt()'s
 #   one-sample-per-row evaluation; the build skips substitution, and the
 #   fit path (.foceiFamilyReturn) errors when the data confirms the

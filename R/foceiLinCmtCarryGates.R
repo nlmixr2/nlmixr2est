@@ -12,6 +12,15 @@
   exists("linCmtCarryLiveTest", envir = asNamespace("rxode2"), inherits = FALSE)
 }
 
+#' Does the loaded rxode2lincmt's direction carry (which1 = -30 .. -34) follow
+#' steady-state records (nlmixr2/rxode2lincmt#42)?  Detected by the
+#' steady-state argument its test driver gained with it.
+#' @noRd
+.rxFoceiLinCmtCarrySsCapable <- function() {
+  requireNamespace("rxode2lincmt", quietly = TRUE) &&
+    "ssIn" %in% names(formals(get0(".linCmtEtaCarrySim", envir = asNamespace("rxode2lincmt"), ifnotfound = identity)))
+}
+
 #' Does the loaded rxode2 have the fast-path pin (which1=-8) an event jump
 #' needs?  Detected via linCmtCarrySentinelMax(), added with it.
 #' @noRd

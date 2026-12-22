@@ -8068,11 +8068,14 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .foceiSensPruneDeclines(ui, env$data)
   }
   # linCmt() sensitivity carry (3b): the carry recurrence steps once per
-  # dose/observation row and does not model the steady-state fixed-point
-  # reset, and likInner0's lhs walk skips evid=2 rows (unlike the solve),
-  # so ss or evid=2 data would silently desync the carry.  Data-aware
+  # dose/observation row and likInner0's lhs walk skips evid=2 rows (unlike
+  # the solve), so evid=2 data would silently desync the carry.  Data-aware
   # fallback to the standard gradient, stashed before the model build.
   local({
+    # steady-state records: the carry is exact for the objective; the outer gradient
+    # also needs rxode2lincmt's direction carry to follow them
+    .ssNoGrad <- !.rxFoceiLinCmtCarrySsCapable() && rxode2:::.rxEventsHaveSs(env$data)
+    rxode2::rxAssignControlValue(ui, "foceiLinCmtSsNoGrad", .ssNoGrad)
     if (!identical(rxode2::rxGetControl(ui, "linCmtSensCarry", "auto"), "auto")) {
       return(invisible(NULL))
     }
@@ -8101,14 +8104,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     }
     .rdUp <- .rd
     names(.rdUp) <- toupper(names(.rdUp))
-    .bad <- ("SS" %in% names(.rdUp) && any(.rdUp[["SS"]] > 0, na.rm = TRUE)) ||
-      ("EVID" %in% names(.rdUp) && any(.rdUp[["EVID"]] == 2L, na.rm = TRUE))
+    .bad <- "EVID" %in% names(.rdUp) && any(.rdUp[["EVID"]] == 2L, na.rm = TRUE)
     # only warn when the model would actually have used the carry
     .pairs <- tryCatch(.foceiLinCmtCarryPairs(ui), error = function(e) NULL)
     if (is.null(.pairs) || nrow(.pairs) == 0L) {
       return(invisible(NULL))
     }
-    .why <- if (.bad) "ss/evid=2 rows" else NULL
+    .why <- if (.bad) "evid=2 rows" else NULL
     if (is.null(.why)) {
       # a jump (f()/alag()) channel needs every dose in the modified
       # compartment and, for alag()/covariate f(), a bolus-only regimen
