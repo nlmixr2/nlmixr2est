@@ -364,12 +364,12 @@ NULL
   }
   .adj <- .foceiAdjointBody(
     paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
+    mtime = as.character(.s$..mtime),
     .st,
     .eta,
     .dose,
     .pastLines,
     split,
-    as.character(.s$..mtime),
     outs = names(.outs)
   )
   if (is.character(.adj)) {
