@@ -984,9 +984,7 @@
   Objective and gradient are then evaluated at the same eta.
 - With `etaPolish != "none"`, `"newton"` ends the inner problem with exact
   Newton from the warm start (the inner optimizer's own search is skipped for a
-  subject that converges); the trust-region inner search carries the exact
-  curvature the polish formed at the previous evaluation
-  (`foceiControl(etaPolishCurvature = FALSE)` turns it off); and
+  subject that converges), and
   `nAGQ > 1` evaluates the quadrature nodes once, at the polished eta.  Fits
   with `etaPolish = "none"` are unchanged.
 - The analytic FOCEi outer gradient and covariance (`fast = TRUE`) now reuse the

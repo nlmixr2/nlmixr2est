@@ -4975,25 +4975,6 @@ static bool _nwArm = false, _nwStartOnly = false;
 static std::vector<char> _nwDone;
 // _nwE0Ok: the FOCE eta = 0 solve (_nwE0s) is filled for this evaluation
 static bool _nwE0Ok = false;
-// Inner curvature carry: the trust inner's model Hessian is the first-order one
-// calcEtaHessian forms from the trial's S_eta (Gauss-Newton weights, no second-order
-// sensitivity).  The eta polish forms the exact one at eta_qn, where the search's last model
-// Hessian Happ was taken.  Their difference D = H - Happ is kept per subject and added to the
-// next search's model Hessian: Happ(eta) + D.  The model Hessian steers the steps only; the
-// gradient is exact, so the search's stationary point is unchanged -- only how fast the search
-// gets there.  FOCEI / AGQ: etaModePolish's H; FOCE: foceEbeNewton's Hf.  Off with etaPolish
-// "none" (no polish, no D: the old inner bitwise) and with
-// foceiControl(etaPolishCurvature = FALSE).  _innerCurvN: (D set, model H corrected).
-struct InnerCurv { arma::mat D, Happ; std::vector<double> eta, theta; };
-// The carry must not make the objective depend on the order of evaluations: D is formed only by an
-// objective evaluation (calcGrad == 0), stamped with its theta, and used only by the finite-difference
-// legs of the gradient taken around that same theta (op_focei.theta), never by an objective
-// evaluation and never by the analytic gradient's own evaluation.  The objective at a theta is then
-// a function of theta (and the eta start) only; the legs start from the base point's curvature.
-static bool _innerCurvAnalytic = false;
-static std::vector<InnerCurv> _innerCurv;
-static bool _innerCurvOn = true;
-static std::atomic<long> _innerCurvN[2] = {{0}, {0}};
 // AGQ under the eta polish (foceiLik0): innerOpt1's final objective at eta_qn skips its nodes.
 // The polish re-evaluates every subject it moves (innerEval) and innerAgqRefresh every subject
 // it did not (agqDefer), so the nodes at eta_qn were always thrown away.  _agqNodesDefer: the
@@ -5536,31 +5517,6 @@ void innerCost(int *ind, int *n, double *x, double *f, double *g, int *ti, float
   }
 }
 
-// The curvature carry applies where the eta polish runs and the model Hessian is the
-// first-order one (not a finite-difference / quasi-Newton inner Hessian, not the conditional
-// model's exact one)
-static inline bool innerCurvActive() {
-  return _innerCurvOn && _etaPolish != 0 && !op_focei.needOptimHess &&
-    !(op_focei.conditionalHess2Offset >= 0 && op_focei.conditionalHessianRequested);
-}
-// The polish's exact H at subject i's eta: kept as D when the search's last model Hessian
-// was taken at the same eta
-static inline void innerCurvSet(int i, const arma::rowvec &eta, const arma::mat &H) {
-  if (i < 0 || (size_t)i >= _innerCurv.size() || !innerCurvActive() || op_focei.calcGrad) return;
-  InnerCurv &c = _innerCurv[(size_t)i];
-  if (c.eta.size() != eta.n_elem || c.Happ.n_rows != H.n_rows || c.Happ.n_cols != H.n_cols) return;
-  for (arma::uword j = 0; j < eta.n_elem; ++j) if (c.eta[j] != eta[j]) return;
-  c.D = H - 0.5 * (c.Happ + c.Happ.t());
-  c.theta.assign(op_focei.theta, op_focei.theta + op_focei.npars);
-  _innerCurvN[0].fetch_add(1, std::memory_order_relaxed);
-}
-
-// D was formed at the theta the gradient's legs are taken around
-static inline bool curvThetaIsBase(const InnerCurv &c) {
-  return c.theta.size() == (size_t)op_focei.npars &&
-    std::equal(c.theta.begin(), c.theta.end(), op_focei.theta);
-}
-
 // Inner trust consumes value, gradient and Hessian at every trial.
 extern "C" int trustInnerObjfun(int n, const double *par, double *value,
                                  double *gradient, double *hessian, void *userdata) {
@@ -5575,21 +5531,6 @@ extern "C" int trustInnerObjfun(int n, const double *par, double *value,
     fInd->badSolve = 1;
     *value = std::numeric_limits<double>::infinity();
     return 1;
-  }
-  if (id >= 0 && (size_t)id < _innerCurv.size() && innerCurvActive()) {
-    InnerCurv &c = _innerCurv[(size_t)id];
-    c.Happ = H;
-    c.eta.assign(fInd->x, fInd->x + n);
-    // only where the corrected model stays positive definite: an indefinite Happ + D says this
-    // eta is away from where D was taken, and the first-order model (made PD above) is kept
-    if (op_focei.calcGrad && !_innerCurvAnalytic && curvThetaIsBase(c) &&
-        c.D.n_rows == (arma::uword)n && c.D.n_cols == (arma::uword)n) {
-      arma::mat Hc = H + c.D, Lc;
-      if (arma::chol(Lc, Hc)) {
-        H = Hc;
-        _innerCurvN[1].fetch_add(1, std::memory_order_relaxed);
-      }
-    }
   }
   std::copy(H.begin(),H.end(),hessian);
   std::copy(result.gradient.begin(),result.gradient.end(),gradient);
@@ -10436,10 +10377,6 @@ static bool analyticOuterGradObjective(double *theta) {
 
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
-  struct AnalyticScope {
-    AnalyticScope() { _innerCurvAnalytic = true; }
-    ~AnalyticScope() { _innerCurvAnalytic = false; }
-  } analyticScope;
   op_focei.firstDeclineSite = 0;
   foceiBestEvalStart(theta);
   op_focei.calcGrad = 1;
@@ -11165,7 +11102,6 @@ static inline void foceiSetupEta_(NumericMatrix etaMat0){
 
   if (inds_focei != NULL) R_Free(inds_focei);
   inds_focei = R_Calloc(getRxNsubAndMix(rx), focei_ind);
-  _innerCurv.assign(getRxNsubAndMix(rx), InnerCurv());
   _hessLamMin.assign(getRxNsubAndMix(rx), NA_REAL); _hessLamMax = _hessLamMin;
   nIndsFocei = (int)getRxNsubAndMix(rx);
   // Size the FOCE eta=0 population-R cache alongside inds_focei (single-threaded
@@ -17736,7 +17672,6 @@ void foceiFinalizeTables(Environment e){
         if (_etaPolish != 0) {
           e["nNewtonIter"] = IntegerVector::create(op_focei.nNewtonIter);
           e["nNewtonWarm"] = IntegerVector::create(op_focei.nNewtonWarm[0], op_focei.nNewtonWarm[1], op_focei.nNewtonWarm[2]);
-          e["nEtaPolishCurv"] = NumericVector::create((double)_innerCurvN[0].load(), (double)_innerCurvN[1].load());
           e["nAgqNodesDeferred"] = NumericVector::create((double)_agqDeferN.load());
         }
         e["nNewtonTr"] = IntegerVector::create(op_focei.nNewtonTr);
@@ -19104,7 +19039,6 @@ Environment foceiFitCpp_(Environment e){
   _foceiProgInPlace = nmProgressInPlace();
   _etaPolish = 0;
   _etaPolishRevert = 0;
-  _innerCurvOn = true;
   _nwE0Ok = false;
   lagModeFromOption();
   if (e.exists("control")) {
@@ -19113,13 +19047,8 @@ Environment foceiFitCpp_(Environment e){
       const std::string m = as<std::string>(ctl["etaPolish"]);
       _etaPolish = m == "newton" ? 1 : m == "newton1" ? 2 : 0;
     }
-    _innerCurvOn = !ctl.containsElementNamed("etaPolishCurvature") ||
-      Rf_asLogical(ctl["etaPolishCurvature"]) != FALSE;
   }
-  {
-    _innerCurv.clear();
-    _innerCurvN[0] = 0; _innerCurvN[1] = 0; _agqDeferN = 0;
-  }
+  _agqDeferN = 0;
   // no analytic-gradient setup (and so no in-inner eta polish) carried over from another fit
   if (_etaPolish != 0) _gradPooled.clear();
   struct EtaPolishScope {
@@ -22947,8 +22876,6 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
                                       trZn[(size_t)i]);
         trOn[(size_t)i] = 0;
       }
-      // FOCE's exact Hf at eta_qn: the next search's model Hessian (innerCurvSet)
-      if (!backtracking) innerCurvSet(i, etaOut.row(i), 0.5 * (Hf + Hf.t()));
       arma::vec step;
       bool haveSolve = false;
       bool modified = false;   // a trust-region step (Hf not PD)
@@ -23172,7 +23099,6 @@ static EtaPolishStep etaPolishStep(int i, const arma::vec &S, const arma::mat &H
   arma::mat Hs = 0.5 * (H + H.t()), Lc;
   arma::vec step;
   if (!arma::chol(Lc, Hs) || !arma::solve(step, Hs, S) || !step.is_finite()) return etaStepDrop;
-  innerCurvSet(i, etaOut.row(i), Hs);   // eta_qn: the next search's model Hessian
   if (one) {   // newton1: one step of the PD H, capped at |step|_inf <= 1; no confirming solve
     const double sm = arma::abs(step).max();
     if (sm > polishStepRound) etaOut.row(i) -= (sm > 1.0 ? step / sm : step).t();

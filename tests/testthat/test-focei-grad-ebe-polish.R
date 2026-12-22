@@ -56,12 +56,6 @@ nmTest({
     expect_identical(foceiControl(etaPolish = "newton1")$etaPolish, "newton1")
     expect_identical(agqControl(etaPolish = "newton")$etaPolish, "newton")
     expect_identical(laplaceControl(etaPolish = "newton1")$etaPolish, "newton1")
-    withr::with_options(
-      list(nlmixr2est.etaPolishCurvature = NULL),
-      expect_true(foceiControl()$etaPolishCurvature)
-    )
-    expect_false(agqControl(etaPolishCurvature = FALSE)$etaPolishCurvature)
-    expect_error(foceiControl(etaPolishCurvature = NA))
     expect_error(foceiControl(etaPolish = "chord"))
     withr::with_options(list(nlmixr2est.etaPolish = "newton1"), expect_identical(foceiControl()$etaPolish, "newton1"))
     # an explicit value survives the deparse even when the option default differs
@@ -206,59 +200,29 @@ nmTest({
     })
   }
 
-  # The curvature carry only steers the trust search; AGQ evaluates its nodes once, at the
-  # polished eta.  Neither exists with etaPolish = "none".
-  test_that("etaPolish: the inner search carries the polish curvature; AGQ nodes once", {
+  # With nAGQ > 1 the inner skips the nodes at the search's eta.  Nothing is deferred with "none".
+  test_that("etaPolish: AGQ nodes once", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
-    one <- function(est, ctl, mode, curv, ...) {
-      c0 <- ctl(
+    one <- function(mode) {
+      c0 <- agqControl(
         print = 0L,
         calcTables = FALSE,
         covMethod = "",
         fast = TRUE,
-        sigdig = 4,
+        nAGQ = 3,
         maxOuterIterations = 3L,
-        maxInnerIterations = 300L,
-        etaPolish = mode,
-        etaPolishCurvature = curv,
-        ...
+        etaPolish = mode
       )
-      f <- suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, nlmixr2data::theo_sd, est, c0)))
-      list(f = f, cv = f$env$nEtaPolishCurv, dn = f$env$nAgqNodesDeferred)
+      suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, nlmixr2data::theo_sd, "agq", c0)))
     }
-    cases <- list(focei = list("focei", foceiControl), agq = list("agq", agqControl, nAGQ = 3))
-    for (nm in names(cases)) {
-      cs <- cases[[nm]]
-      for (mode in c("newton1", "newton")) {
-        a <- do.call(one, c(cs[1:2], list(mode = mode, curv = TRUE), cs[-(1:2)]))
-        b <- do.call(one, c(cs[1:2], list(mode = mode, curv = FALSE), cs[-(1:2)]))
-        lab <- paste(nm, mode)
-        # (D set, model Hessians corrected): on, and only with the option
-        # ("newton" replaces the search by exact Newton from the warm start: no model Hessian to correct)
-        if (mode == "newton1") {
-          # D is formed at the objective evaluations; only a finite-difference gradient leg applies
-          # it (the analytic gradient and the objective never do: no dependence on the history)
-          expect_gt(a$cv[1], 0, label = lab)
-        }
-        expect_equal(b$cv, c(0, 0), label = lab)
-        # the model Hessian steers the search, not where it stops: the same fit to the inner tolerance
-        expect_equal(a$f$objf, b$f$objf, tolerance = 1e-6, label = lab)
-        # AGQ: innerOpt1's objective at the search's eta skips the nodes (the polish evaluates them)
-        if (nm == "agq") {
-          expect_gt(a$dn, 0, label = lab)
-        } else {
-          expect_equal(a$dn, 0, label = lab)
-        }
-      }
+    for (mode in c("newton1", "newton")) {
+      expect_gt(one(mode)$env$nAgqNodesDeferred, 0, label = mode)
     }
-    # etaPolish = "none": no polish, no carry, no deferral (the old inner)
-    n <- one("agq", agqControl, "none", TRUE, nAGQ = 3)
-    expect_null(n$cv)
-    expect_null(n$dn)
+    expect_null(one("none")$env$nAgqNodesDeferred)
   })
 
-  # The polish, the carry and the deferred nodes do not depend on the thread count
+  # The polish and the deferred nodes do not depend on the thread count
   test_that("etaPolish newton: 1 and 4 threads give identical fits", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")

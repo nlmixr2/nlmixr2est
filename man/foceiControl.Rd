@@ -61,7 +61,6 @@ foceiControl(
   fdChartrand = TRUE,
   foceEbeTol = NULL,
   etaPolish = getOption("nlmixr2est.etaPolish", "newton"),
-  etaPolishCurvature = getOption("nlmixr2est.etaPolishCurvature", TRUE),
   hessEps = (.Machine$double.eps)^(1/3),
   hessEpsLlik = (.Machine$double.eps)^(1/3),
   optimHessType = c("central", "forward"),
@@ -668,20 +667,8 @@ forward-sensitivity route of \code{fast=TRUE}; other fits are not changed.
 With \code{"newton"} the inner optimizer's end game is exact Newton: from the
 warm start each subject runs exact-Hessian Newton steps and skips the inner
 optimizer's own search when they converge.
-With a polish, the trust-region inner search also steps on its first-order Hessian
-plus the exact-minus-first-order curvature the polish formed for that subject at
-the base point (fewer trial solves in the finite-difference gradient legs; the
-stationary point is the same; \code{etaPolishCurvature = FALSE} turns it off;
-an objective evaluation never uses it, so the objective at a theta does not depend
-on the order of evaluations), and
 \code{nAGQ > 1} evaluates the quadrature nodes once, at the polished eta.
 Passed on by \code{agqControl()} and \code{laplaceControl()}.}
-
-\item{etaPolishCurvature}{When \code{TRUE} (default
-\code{getOption("nlmixr2est.etaPolishCurvature", TRUE)}) and \code{etaPolish}
-is not \code{"none"}, the trust-region inner search of a finite-difference
-gradient leg adds the polish's exact curvature correction, formed at the base
-point, to its model Hessian.}
 
 \item{hessEps}{is a double value representing the epsilon for the
 Hessian calculation. This is used for the R matrix calculation.}
