@@ -523,7 +523,8 @@ the outer optimizer defaults to \code{"trust"} for FOCEi and FOCE and
 sensitivity models leave out structurally zero sensitivity states (zero
 initial value, no direct parameter term and depending only on other zero
 states), for example the depot's sensitivity to clearance.  The default is
-\code{getOption("nlmixr2est.sensPrune", fast)}, so the fast gradient prunes.  It needs an rxode2 whose
+\code{getOption("nlmixr2est.sensPrune", fast)}, so the fast gradient prunes; with \code{fast=FALSE} an
+\code{ll()} endpoint's exact inner Hessian prunes too when the option is unset.  It needs an rxode2 whose
 \code{.rxSens()} has \code{prune=}; otherwise it has no effect.
 \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
 data with replace/multiply events or a compartment turned off, and fits with a

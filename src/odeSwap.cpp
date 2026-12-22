@@ -5,6 +5,7 @@
 #include "inner.h"
 #include <set>
 #include "odeSwap.h"
+#include "nmParallel.h"
 #include <algorithm>
 #include <atomic>
 #include <R_ext/Rdynload.h>
@@ -514,7 +515,11 @@ int odeSwapEsModelForSlot(int slot) {
   }
 }
 
-int  odeSwapEsInstalledModel()          { return _odeEsSlot; }
+// the second-order model's shape for the threads of a subject loop (nmHess2EsFork())
+static std::vector<char> _odeEsThreadShape;
+static thread_local bool _odeEsThreadOn = false;
+
+int  odeSwapEsInstalledModel()          { return _odeEsThreadOn ? odeEsHess2 : _odeEsSlot; }
 
 // focei.R installs the inner model's shape from R before the fit; the library it
 // resolved can be reloaded when the fit loads its models (rxDynLoad), leaving that
@@ -645,6 +650,43 @@ OdeSwapEsBatch::~OdeSwapEsBatch() {
   _odeEsSlotIdx = prevSlotIdx_;
 }
 
+#ifdef RXODE2_ES_THREAD_SHAPE
+static rxode2EventSensThreadShape_t odeSwapThreadShapeFn() {
+  static rxode2EventSensThreadShape_t fn =
+    (rxode2EventSensThreadShape_t) R_GetCCallable("rxode2", "rxode2EventSensThreadShape");
+  return fn;
+}
+#endif
+
+bool nmHess2EsFork() {
+#ifdef RXODE2_ES_THREAD_SHAPE
+  // the outer loop took the snapshot before it forked; without one, stay serial
+  if (omp_in_parallel()) return !_odeEsThreadShape.empty();
+  if (odeSwapThreadShapeFn() == NULL) return false;
+  // install, copy and put back: the models' libraries may have been reloaded since the last loop
+  OdeSwapEsBatch batch(odeSlotHess2);
+  if (!odeSwapEsSlotLive(odeSlotHess2)) return false;
+  _odeEsThreadShape.resize((size_t)rxode2EventSensShapeSize());
+  return rxode2EventSensShapeSave(_odeEsThreadShape.data(), (int)_odeEsThreadShape.size()) != 0;
+#else
+  return false;
+#endif
+}
+
+OdeSwapEsThread::OdeSwapEsThread() {
+#ifdef RXODE2_ES_THREAD_SHAPE
+  _odeEsThreadOn = !_odeEsThreadShape.empty() &&
+    odeSwapThreadShapeFn()(_odeEsThreadShape.data(), (int)_odeEsThreadShape.size()) != 0;
+#endif
+}
+
+OdeSwapEsThread::~OdeSwapEsThread() {
+#ifdef RXODE2_ES_THREAD_SHAPE
+  if (_odeEsThreadOn) odeSwapThreadShapeFn()(NULL, 0);
+  _odeEsThreadOn = false;
+#endif
+}
+
 void odeSwapClear(int slot) {
   if (!odeSlotOk(slot)) return;
   OdeModelReg &m = _odeReg[slot];
@@ -679,6 +721,7 @@ void odeSwapClear(int slot) {
 }
 
 void odeSwapClearAll() {
+  _odeEsThreadShape.clear(); // no shape of an earlier fit
   for (int s = 0; s < odeSlotN; ++s) odeSwapClear(s);
   odeSwapSlotListFree(&_odeModels);
   odeSwapSlotListFree(&_odeTrans);

@@ -45,9 +45,13 @@ inline std::atomic<int> nmRxThreadIdChecked{0};
 inline std::atomic<int> nmRxThreadIdMiss{0};
 // written only outside parallel regions
 inline bool nmRxThreadIdOn = false;
-// Set (outside parallel regions) when a per-subject solve must install a
-// process-global event-sensitivity shape of its own; subject loops then run serially.
-inline bool nmForceSerial = false;
+// Set (outside parallel regions) when the second-order inner model carries event
+// ("jump") sensitivities: its solves need another shape than the inner model's.
+inline bool nmHess2Es = false;
+// Called on the main thread before a subject loop forks while nmHess2Es: takes the
+// snapshot the threads solve the second-order model under (odeSwap.cpp).  false when
+// the running rxode2 has no per-thread shape; the loop then stays serial.
+bool nmHess2EsFork();
 
 static inline void nmRxThreadIdCheck(bool par) {
 #ifdef _OPENMP
@@ -96,7 +100,7 @@ template <class F>
 static inline void nmForEachSubject(rx_solve *rxIn, int n, int cores, bool par,
                                     nmFlags flags, F&& body) {
   const bool mapIt = !(flags & nmNoMap);
-  par = par && !nmForceSerial;
+  if (par && nmHess2Es) par = nmHess2EsFork();
   nmForEach<nmRxThreadScope>(n, cores, par, flags, [&](int pos) {
     nmRxThreadIdCheck(par);
     body(mapIt ? nmOrdId(rxIn, pos, n) - 1 : pos);
@@ -113,7 +117,7 @@ template <class F, class E>
 static inline void nmForEachSubject(rx_solve *rxIn, int n, int cores, bool par,
                                     nmFlags flags, F&& body, E&& onError) {
   const bool mapIt = !(flags & nmNoMap);
-  par = par && !nmForceSerial;
+  if (par && nmHess2Es) par = nmHess2EsFork();
   nmForEach<nmRxThreadScope>(n, cores, par, flags,
                              [&](int pos) {
                                nmRxThreadIdCheck(par);

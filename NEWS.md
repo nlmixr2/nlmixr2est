@@ -2,6 +2,10 @@
 
 ## New features
 
+- `laplace` without `fast` solves the subjects in parallel again when the data contain doses and the exact
+  inner Hessian is used (before, such fits ran one subject at a time whatever `cores` was).  Each thread solves
+  the second-order model under its own dose-event sensitivities; results are identical for any number of threads.
+  Needs rxode2 with `rxode2EventSensThreadShape()`; with an older rxode2 the loop stays serial.
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
@@ -98,6 +102,7 @@
     - a `linCmt()` model with an ODE state beside it
     - a `linCmt()` model with a covariate that changes within a subject
     - models with `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures
+    - a fit with `hessianMethod` or `hessEtaStepMin` set (options of the finite-difference Hessian)
 
 - The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
   models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
@@ -161,6 +166,16 @@
   `prop()`/`pow()` both forms take FOCEi's zero residual-variance rule, and that subject's Hessian comes from finite
   differences.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures, and
   `prop()`/`pow()`-only endpoints under `propZero = "legacy"`, keep the log-density form.
+
+- Fits of `ll()` / generalized endpoints (`dpois()`, `t()`, `+ dnorm()`, ...) with `fast = FALSE` take the exact inner
+  Hessian of the objective from one solve of the second-order model, as `fast = TRUE` does, instead of two solves per
+  eta.  On one thread an objective evaluation is 1.5 to 3 times as fast, and the finite-difference error is gone from
+  the objective.  The set-up compiles one more model (2 to 6 seconds in the models tried).   Where the second-order model is not
+  available (censored data, `nAGQ > 1`, mixtures, `tte()`, `lag()` of a calculated variable, `ar()`, `delay()`,
+  `matExp()`) the fit says so and keeps the finite differences.  So does a fit that sets `hessianMethod` to a
+  quasi-Newton update, or `hessEtaStepMin` to another value than the default: only that route reads them.
+- The exact inner Hessian of an `ll()` endpoint now includes a subject likelihood penalty on the etas
+  (`nlmixr2LikPenaltySpec()`), which `fast = TRUE` left out.
 
 - Fewer solves per objective evaluation when the inner optimizer is `n1qn1` (the default Laplace route and FOCEi
   alike).  The inner optimization starts from the Hessian at the subject's last mode instead of one computed at the
