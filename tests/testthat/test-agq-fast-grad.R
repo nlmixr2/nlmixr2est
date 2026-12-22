@@ -112,7 +112,7 @@ nmTest({
     expect_null(.foceiGradDirect(.f0))
   })
 
-  test_that("cholSEOpt: the analytic AGQ gradient runs unless the factor was corrected", {
+  test_that("cholSEOpt: the analytic AGQ gradient differentiates the factor that places the nodes", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .fitAt <- function(...) {
@@ -130,10 +130,31 @@ nmTest({
     .g <- nlmixr2ObjGrad(.fs)
     expect_gt(attr(.g, "nAnalyticGradDirect"), 0)
     expect_equal(.g$gradient, nlmixr2ObjGrad(.f0)$gradient, tolerance = 1e-6)
-    # a tolerance that makes it correct Ht moves the nodes: chol(Ht) is then the wrong function
+    # a tolerance that makes it correct Ht moves the nodes, and the correction moves with the parameters
     .fc <- .fitAt(cholSEOpt = TRUE, cholSEtol = 0.9)
     expect_gt(abs(.fc$objf - .f0$objf), 1e-3)
-    expect_null(.foceiGradDirect(.fc))
+    .gc <- nlmixr2ObjGrad(.fc)
+    expect_gt(attr(.gc, "nAnalyticGradDirect"), 0)
+    expect_equal(.gc$objective, .fc$objf, tolerance = 1e-5)
+    .h <- 2e-3
+    .fd <- vapply(
+      names(.gc$gradient),
+      function(nm) {
+        .at <- function(d) {
+          .th <- .fc$theta
+          .om <- .fc$omega
+          if (nm %in% names(.th)) {
+            .th[[nm]] <- .th[[nm]] + d
+          } else {
+            .om[nm, nm] <- .om[nm, nm] + d
+          }
+          nlmixr2ObjGrad(.fc, theta = .th, omega = .om)$objective
+        }
+        (.at(.h) - .at(-.h)) / (2 * .h)
+      },
+      numeric(1)
+    )
+    expect_equal(.gc$gradient, .fd, tolerance = 0.01)
   })
 
   test_that("an active llikLow/llikHi clamp: the analytic AGQ gradient matches central differences", {

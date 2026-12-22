@@ -132,15 +132,23 @@ static CensLimMove censLimMove(const mat& dvSens, const mat& limSens, const ivec
 
 bool cholSE0Deriv(const mat &A, double tol, vec &E, cube &dE);   // cholse.cpp
 
-bool foceiLogDetWeight(const mat &Ht, double cholSEtol, mat &W) {
+bool foceiFactoredHess(const mat &Ht, double cholSEtol, mat &M, cube &dE) {
   vec E;
-  cube dE;
+  dE.reset();
+  M = Ht;
   if (cholSEtol >= 0 && !cholSE0Deriv(Ht, cholSEtol, E, dE)) return false;
-  if (dE.n_elem == 0) return arma::inv(W, Ht);
+  if (dE.n_elem == 0) return true;
+  M.diag() += E;
   // the objective repaired an Ht that is not positive definite before it was factored
-  if (!mat(symmatu(Ht)).is_sympd() || !arma::inv(W, mat(Ht + diagmat(E)))) return false;
+  return mat(symmatu(Ht)).is_sympd();
+}
+
+bool foceiLogDetWeight(const mat &Ht, double cholSEtol, mat &W) {
+  mat M;
+  cube dE;
+  if (!foceiFactoredHess(Ht, cholSEtol, M, dE) || !arma::inv(W, M)) return false;
   const vec d = W.diag();
-  for (uword j = 0; j < d.n_elem; j++) W += d[j] * dE.slice(j);
+  for (uword j = 0; j < dE.n_slices; j++) W += d[j] * dE.slice(j);
   return true;
 }
 // foceiLogDetWeight() for a kernel whose caller catches (a failed subject is poisoned)
@@ -1535,8 +1543,9 @@ static mat agqInvCholDiff(const mat &S, const mat &dM) {
   return -S * Pu;
 }
 
-// The adaptive grid: centered on the mode, scaled by chol(Ht)^-1.  A non-PD Ht means the C++
-// objective took the nmNearPD/cholSE branch, a different (non-smooth) function: false.
+// The adaptive grid: centered on the mode, scaled by chol(Ht)^-1, Ht the matrix the objective factored
+// (foceiFactoredHess).  A non-PD Ht means the C++ objective took the nmNearPD branch, a different
+// (non-smooth) function: false.
 static bool agqModePlacement(const vec &ehat, const mat &etaP, const mat &Ht, const mat &Hti,
                              const std::vector<mat> &dHtStar, AgqPlacement &P) {
   mat H0;
@@ -1601,7 +1610,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
                             const arma::ivec& censv, const arma::vec& limv, int censOpt,
                             double aqLow, double aqHi, const arma::mat& dvSens,
-                            const FoceiAgqFixedGrid *fixedGrid) {
+                            const FoceiAgqFixedGrid *fixedGrid, double cholSEtol) {
   ok_out = false;
   const int nobs = (int)a.n_rows;
   const int ndir = (int)a.n_cols;
@@ -1616,8 +1625,10 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
   foceiEtaBlockFill(B, a, A, aR, AR, Rsig, RsigDir, dvSens, mat(), censv, limv, censOpt, fv, yv, Rv, Oi, sigCol, nsg);
   const mat &Ht = B.Ht, &N = B.N, &Nsg = B.Nsg;
   const std::vector<mat> &dHtD = B.dHtD, &dHtSg = B.dHtSg;
-  mat HiM, Hti;
-  if (!inv(HiM, B.H) || !inv(Hti, Ht)) return;
+  mat HiM, Hti, M;
+  cube dE;   // a fixed grid does not use Ht
+  if (!foceiFactoredHess(Ht, fixedGrid != nullptr ? -1.0 : cholSEtol, M, dE) ||
+      !inv(HiM, B.H) || !inv(Hti, M)) return;
   auto Mcol = [&](int pp) {
     vec r(neta, fill::zeros);
     if (pp < nth) r = N.col(dirTh[pp] - 1);
@@ -1637,10 +1648,11 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
     else dS = dOiEst.slice(pp - nth - nsg);
     for (int l = 0; l < neta; l++) dS += etaP(l, pp) * dHtD[l];
     dHtStarL[pp] = dS;
+    for (uword j = 0; j < dE.n_slices; j++) dHtStarL[pp](j, j) += accu(dE.slice(j) % dS);
   }
   if (fixedGrid != nullptr) {
     agqFixedPlacement(*fixedGrid, dOiEst, tr28, neta, np, nom, P);
-  } else if (!agqModePlacement(ehat, etaP, Ht, Hti, dHtStarL, P)) {
+  } else if (!agqModePlacement(ehat, etaP, M, Hti, dHtStarL, P)) {
     return;
   }
   // ---- node loop ----
