@@ -1117,6 +1117,24 @@
   invisible(NULL)
 }
 
+#' The sweep serves an `adjointGrad = TRUE` fit and no adjoint is run: the polish the flag switched off is given back
+#'
+#' `etaPolish = "none"` is what the adjoint needs; an `etaPolish` the caller passed stays.
+#' @param ui model UI holding the fit's control
+#' @param env the fit environment, whose control is already built
+#' @return invisibly NULL
+#' @noRd
+.foceiAdjointSweepPolish <- function(ui, env) {
+  .pass <- rxode2::rxGetControl(ui, "adjointPassed", NULL)
+  if (is.null(.pass) || !is.null(.pass[["etaPolish"]])) {
+    return(invisible(NULL))
+  }
+  .polish <- suppressWarnings(suppressMessages(do.call(foceiControl, .pass)))$etaPolish
+  rxode2::rxAssignControlValue(ui, "etaPolish", .polish)
+  env$control$etaPolish <- .polish
+  invisible(NULL)
+}
+
 #' Set up an `adjointGrad = TRUE` fit: the data facts, and the forward gradient when the decline table
 #' rules the route out before anything is built
 #' @param ui model UI holding the fit's control

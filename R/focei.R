@@ -1062,7 +1062,8 @@ is.latex <- function() {
     tryCatch(control$hessian(x, relStep = relStep), error = function(e) {
       .state$fallback <- TRUE
       .state$method <- "bfgs"
-      if (!.quiet) {
+      # (an adjointGrad fit is told whatever "auto" chose: it loses the exact Hessian for the rest of the fit)
+      if (!.quiet || isTRUE(control$adjointGrad)) {
         warning(sprintf("%s; trust continues with BFGS for the rest of the fit", conditionMessage(e)), call. = FALSE)
       }
       NULL
@@ -8311,6 +8312,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     )
     .foceiAdjointUndo(ui)
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
+  }
+  if (isTRUE(.env$model$outerMeta$adjSweepServes)) {
+    .foceiAdjointSweepPolish(ui, .env)
   }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {

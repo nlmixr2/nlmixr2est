@@ -110,7 +110,7 @@ nmTest({
   test_that("trust with the sweep Hessian derives no adjoint model and is the fit of adjointGrad = FALSE", {
     .skipAdj()
     .msg <- character()
-    .run <- function(adj) {
+    .run <- function(adj, ...) {
       .d <- nlmixr2data::theo_sd
       .d$EVID[.d$EVID == 101] <- 1L
       withCallingHandlers(
@@ -127,7 +127,8 @@ nmTest({
             outerOpt = "trust",
             outerTrustHessian = "analytic",
             maxOuterIterations = 12L,
-            sigdig = 6
+            sigdig = 6,
+            ...
           )
         )),
         message = function(m) {
@@ -149,10 +150,34 @@ nmTest({
     expect_false(any(grepl("adjoint", .msg, ignore.case = TRUE)))
     expect_true(all(unlist(.on$env$nAdjSolve) == 0))
     .off <- .run(FALSE)
-    # (the flag defaults some controls, so not bit-identical here; with the same solver settings it is identical)
-    expect_equal(.on$objf, .off$objf, tolerance = 1e-8)
-    expect_equal(.on$theta, .off$theta, tolerance = 1e-5)
-    expect_equal(.on$cov, .off$cov, tolerance = 1e-3)
+    # no adjoint is run, so the flag keeps the default polish and the fit is the one without it
+    expect_identical(.on$env$control$etaPolish, .off$env$control$etaPolish)
+    expect_identical(.on$env$control$etaPolish, "newton")
+    expect_identical(.on$objf, .off$objf)
+    expect_identical(.on$theta, .off$theta)
+    expect_identical(.on$eta, .off$eta)
+    expect_identical(.on$cov, .off$cov)
+    # an etaPolish the caller passed stays
+    expect_identical(.run(TRUE, etaPolish = "none")$env$control$etaPolish, "none")
+  })
+  test_that("an adjointGrad fit is told once that the exact Hessian was refused, also with outerTrustHessian auto", {
+    .control <- function(adj) {
+      list(
+        fast = TRUE,
+        adjointGrad = adj,
+        outerTrustHessian = "auto",
+        hessian = function(x, relStep) stop("one subject refused")
+      )
+    }
+    .curve <- function(adj) {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+        .c <- .trustOuterCurvature(.control(adj), function(x) 0, function(x) c(0, 0), 1e-4, c(-1, -1), c(1, 1))
+        .c$hessian(c(0, 0), c(0, 0))
+        .c$hessian(c(0.1, 0.1), c(0.1, 0.1))
+      })
+    }
+    expect_length(testthat::capture_warnings(.curve(TRUE)), 1L)
+    expect_length(testthat::capture_warnings(.curve(FALSE)), 0L)
   })
   test_that("a model with more outputs than the adjoint model's aliases keeps two models", {
     .skipAdj()
