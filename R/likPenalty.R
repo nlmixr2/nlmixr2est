@@ -342,10 +342,65 @@ nlmixr2LikPenaltyUdf <- function(spec) {
     vapply(.specs, function(s) if (is.na(s$inObjf)) NA_integer_ else as.integer(s$inObjf), integer(1))
   )
   .Call(`_nlmixr2est_likPenaltyThetaTr`, .tr$type, .tr$lower, .tr$upper)
+  .om <- .likPenaltyOmegaMap(.ui, .thetaNames)
+  if (!is.null(.om)) {
+    .Call(`_nlmixr2est_likPenaltyOmegaMap`, .om$nEst, .om$slot, .om$theta, .om$xform, .om$fac)
+  }
   nlmixr2global$likPenaltyActive <- TRUE
   nlmixr2global$likPenaltySpecs <- .specs
   nlmixr2global$likPenaltyLevel <- .level
   TRUE
+}
+
+#' Map the user's ini() etas onto the shared IOV rewrite's omega
+#'
+#' The rewrite (`.uiApplyIov()`) estimates an occasion variance as a magnitude
+#' theta times unit-variance etas, or as a repeated omega block; a penalty
+#' still reads one variance per ini() eta.  saem's own rewrites are mapped by
+#' `.saemLikPenaltyOmegaMap()`.
+#' @param ui the estimated (possibly rewritten) ui
+#' @param thetaNames theta names in theta order
+#' @return `NULL` without the rewrite, or a list of `nEst` (estimated omega
+#'   dimension) and, per ini() eta, `slot` and `theta` (0-based, -1 for none),
+#'   `xform` (0 sd, 1 var, 2 logsd, 3 logvar) and `fac` (the variance
+#'   multiplier used without a theta)
+#' @noRd
+.likPenaltyOmegaMap <- function(ui, thetaNames) {
+  .scale <- .uiIovEnv$iovScale
+  .orig <- .uiIovEnv$ui
+  if (
+    length(.scale) == 0L ||
+      !inherits(.orig, "rxUi") ||
+      !is.null(.uiIovEnv$iovTwoLevel) ||
+      !is.null(.uiIovEnv$iovCollapsed)
+  ) {
+    return(NULL)
+  }
+  .est <- .likPenaltyEtaNames(ui$iniDf)
+  .eta <- vapply(.scale, function(s) s$eta, character(1))
+  # the IOV state is process-global; use it only for the ui it rewrote
+  if (!all(.uiIovEnv$iovDrop %in% .est)) {
+    return(NULL)
+  }
+  .nm <- .likPenaltyEtaNames(.orig$iniDf)
+  .occ <- .nm %in% names(.scale)
+  .slot <- match(ifelse(.occ, .eta[.nm], .nm), .est)
+  # a fixed magnitude may be a literal in the model, with no theta left
+  .theta <- ifelse(.occ, match(.nm, thetaNames), NA_integer_)
+  .xform <- .fac <- rep(0, length(.nm))
+  .fac[!.occ] <- 1
+  .fac[.occ] <- vapply(.scale[.nm[.occ]], function(s) as.double(s$fac), double(1))
+  .xform[.occ] <- vapply(
+    .scale[.nm[.occ]],
+    function(s) match(s$xform, c("sd", "var", "logsd", "logvar")) - 1,
+    double(1)
+  )
+  .zero <- function(x) {
+    x <- as.integer(x) - 1L
+    x[is.na(x)] <- -1L
+    x
+  }
+  list(nEst = length(.est), slot = .zero(.slot), theta = .zero(.theta), xform = as.integer(.xform), fac = .fac)
 }
 
 #' Bounded-transform map of the estimated thetas
