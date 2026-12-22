@@ -6,7 +6,6 @@
   inner Hessian is used (before, such fits ran one subject at a time whatever `cores` was).  Each thread solves
   the second-order model under its own dose-event sensitivities; results are identical for any number of threads.
   Needs rxode2 with `rxode2EventSensThreadShape()`; with an older rxode2 the loop stays serial.
-
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
@@ -161,8 +160,7 @@
 - Fits of `ll()` / generalized endpoints (`dpois()`, `t()`, `+ dnorm()`, ...) with `fast = FALSE` take the exact inner
   Hessian of the objective from one solve of the second-order model, as `fast = TRUE` does, instead of two solves per
   eta.  On one thread an objective evaluation is 1.5 to 3 times as fast, and the finite-difference error is gone from
-  the objective.  The set-up compiles one more model (2 to 6 seconds in the models tried).  The subjects of a model with
-  doses are solved one after another on this route, also with several threads.  Where the second-order model is not
+  the objective.  The set-up compiles one more model (2 to 6 seconds in the models tried).   Where the second-order model is not
   available (censored data, `nAGQ > 1`, mixtures, `tte()`, `lag()` of a calculated variable, `ar()`, `delay()`,
   `matExp()`) the fit says so and keeps the finite differences.
 - The exact inner Hessian of an `ll()` endpoint now includes a subject likelihood penalty on the etas

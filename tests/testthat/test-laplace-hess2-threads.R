@@ -40,6 +40,33 @@ nmTest({
     })
   }
 
+  # an ll() endpoint takes the same second-order route
+  .h2Pois <- function() {
+    ini({
+      tka <- 0.3
+      tcl <- 1
+      tv <- 3.4
+      tl <- -1.5
+      tr <- 4
+      eta.f ~ 0.05
+      eta.l ~ 0.05
+      eta.r ~ 0.05
+      eta.cl ~ 0.1
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      f(depot) <- exp(eta.f)
+      alag(depot) <- exp(tl + eta.l)
+      rate(center) <- exp(tr + eta.r)
+      lam <- 1 + center / v
+      y ~ dpois(lam)
+    })
+  }
+
   # subjects take turns: bolus, infusion by the data, modeled rate, steady state
   .h2Data <- function(n = 12L, modeled = -1, seed = 1L) {
     set.seed(seed)
@@ -105,13 +132,16 @@ nmTest({
   .h2Track <- function(on) .Call(`_nlmixr2est_nmRxThreadIdTrack`, on, PACKAGE = "nlmixr2est")
   .h2Parallel <- function() .Call(`_nlmixr2est_nmRxThreadIdMissTest`, TRUE, PACKAGE = "nlmixr2est")
 
-  for (.case in c("rate", "dur")) {
+  for (.case in c("rate", "dur", "pois")) {
     test_that(paste("laplace with dose events is the same on 1, 2 and 4 threads:", .case), {
       skip_if_not(.h2Parallel()[3] == 1L, "no OpenMP")
       .was <- .h2Track(TRUE)
       on.exit(.h2Track(.was))
-      .model <- if (.case == "rate") .h2Model else .h2Dur
-      .data <- .h2Data(modeled = if (.case == "rate") -1 else -2)
+      .model <- switch(.case, rate = .h2Model, dur = .h2Dur, pois = .h2Pois)
+      .data <- .h2Data(modeled = if (.case == "dur") -2 else -1)
+      if (.case == "pois") {
+        .data$DV <- round(.data$DV)
+      }
       # the same subjects in another order
       .ord <- c(5, 12, 2, 9, 7, 1, 11, 4, 6, 3, 10, 8)
       .shuffled <- do.call(
