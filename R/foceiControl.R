@@ -1507,6 +1507,17 @@
 #'   difference.  The tolerance a subject needed is where its later gradients
 #'   start.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
 #'   subjects declined.
+#'   With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
+#'   formed the same way: the log-density is the model output, the adjoint
+#'   model carries one contracted second-order state per state (weighted by the
+#'   inverse of the inner Hessian the objective computed), and one solve and one
+#'   sweep give the log-determinant derivative and the gradient of every
+#'   structural parameter.  The per-subject reversal check, the tolerance ladder
+#'   and the per-subject finite difference above are the same there.  Censored
+#'   observations of a Gaussian endpoint are covered.  Censored `t` / `cauchy`
+#'   or transformed endpoints, an eta in a modeled bioavailability, lag, rate
+#'   or duration, steady-state doses the engine does not cross and `linCmt()`
+#'   keep the forward gradient there.
 #'   The objective is evaluated with the first-order mode correction (the
 #'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 #'   first-order error in the inner mode is cancelled with the multiplier of the
