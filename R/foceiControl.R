@@ -497,9 +497,13 @@
 #'     one (no Gauss-Newton, no finite differences), so the modes apply to the
 #'     forward-sensitivity route of \code{fast=TRUE}; other fits are not changed.
 #'     With \code{"newton"} the inner optimizer's end game is exact Newton: from the
-#'     warm start each subject runs exact-Hessian Newton steps of at most one prior
-#'     standard deviation and skips the inner optimizer's own search when they converge
-#'     to an inner objective that is not above the start's.
+#'     warm start each subject runs exact-Hessian Newton steps and skips the inner
+#'     optimizer's own search when they converge to an inner objective that is not above
+#'     the start's.  A step is taken only with a positive definite Hessian and a Newton
+#'     decrement (twice the predicted decrease of the inner \eqn{-\log L}) of at most 1,
+#'     and within one prior standard deviation (which only matters where the data part of
+#'     the Hessian is not positive).  With two inner modes the result may be another mode
+#'     than the search would find from the same start.
 #'     \code{nAGQ > 1} evaluates the quadrature nodes once, at the polished eta.
 #'     Passed on by \code{agqControl()} and \code{laplaceControl()}.
 #'

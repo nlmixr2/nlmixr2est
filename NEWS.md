@@ -985,11 +985,12 @@
 - `etaPolish = "newton"`, the default, now also ends the inner problem with exact
   Newton from the warm start: a subject that converges skips the inner optimizer's
   own search.  A result whose inner objective is above the one at the start, or a
-  step of more than one prior standard deviation, runs the ordinary search instead.
+  step with a Newton decrement above 1 (or longer than one prior standard deviation,
+  where the data curvature is negative), runs the ordinary search instead.
   A polish also stops earlier, and with `nAGQ > 1` the quadrature nodes are
-  evaluated once, at the polished eta.  Default `fast = TRUE` fits therefore change,
-  within the inner tolerance (objective differences of 2e-5 or less on
-  theophylline and warfarin).  Fits with `etaPolish = "none"` are unchanged.
+  evaluated once, at the polished eta.  Default `fast = TRUE` fits therefore change:
+  by 2e-5 or less in the objective on theophylline and warfarin (a subject with two
+  inner modes can end at the other one).  Fits with `etaPolish = "none"` are unchanged.
 - The analytic FOCEi outer gradient and covariance (`fast = TRUE`) now reuse the
   eta sensitivities for structural thetas that act only through a parameter
   carrying an eta, whatever the covariate model (maturation, Emax,

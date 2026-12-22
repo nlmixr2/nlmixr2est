@@ -222,48 +222,69 @@ nmTest({
     expect_null(one("none")$env$nAgqNodesDeferred)
   })
 
-  # Two inner modes per subject (f = (eta + ts)^2): the warm Newton runs, the objective guard is counted,
-  # and the objective at a theta is the same after visits elsewhere
-  test_that("etaPolish newton: two inner modes, warm Newton and the objective at a theta", {
+  # An inner problem with two modes: at w ~ 0 the mode is eta = 0; at w ~ 1 the Newton from that
+  # carried eta lands at eta = 3.33, above the start, across the step from the lower mode near 2.
+  # The guard rejects it, so the objective is the one of the ordinary search ("none").
+  test_that("etaPolish newton: a carried eta that leads to a higher mode is rejected (ll)", {
     skip_on_cran()
     model <- function() {
       ini({
-        ts <- 0.5
-        add.sd <- 0.3
-        eta.a ~ 1
+        w <- -0.1
+        t2 <- 0.3 # a second theta: with one parameter outerOpt is not used
+        eta.a ~ fix(100)
       })
       model({
-        f <- (eta.a + ts)^2
-        f ~ add(add.sd)
+        s <- 1 / (1 + exp(-200 * w))
+        step <- 1 / (1 + exp(-(eta.a - 2.5) / 0.08))
+        ll(dv) ~ -(s * (0.01 * (eta.a - 5)^2 + step) + (1 - s) * 0.5 * eta.a^2) - t2^2
       })
     }
-    set.seed(1)
-    n <- 40
-    a <- rnorm(n)
-    d <- data.frame(ID = rep(seq_len(n), each = 4), TIME = rep(1:4, n))
-    d$DV <- rep((a + 0.5)^2, each = 4) + rnorm(4 * n, 0, 0.3)
-    res <- NULL
-    optimizer <- function(par, fn, gr, ...) {
-      res <<- vapply(c(0, 1, -1, 2, -2, 3, 0), function(k) fn(par + c(k * 0.7, 0, 0)), double(1))
-      list(x = par, convergence = 0L, message = "history")
+    d <- data.frame(ID = 1:3, TIME = 1, DV = 0)
+    run <- function(mode) {
+      res <- NULL
+      optimizer <- function(par, fn, gr, ...) {
+        res <<- vapply(c(0, 3, 0), function(k) fn(par + c(k * 0.7, 0)), double(1))
+        list(x = par, convergence = 0L, message = "history")
+      }
+      fit <- suppressWarnings(suppressMessages(nlmixr2(
+        model,
+        d,
+        "focei",
+        foceiControl(
+          fast = TRUE,
+          outerOpt = optimizer,
+          etaPolish = mode,
+          print = 0,
+          covMethod = "",
+          calcTables = FALSE
+        )
+      )))
+      list(res = res, warm = fit$env$nNewtonWarm)
     }
+    new <- run("newton")
+    non <- run("none")
+    expect_gte(new$warm[4], 1)
+    expect_equal(new$res, non$res, tolerance = 1e-4)
+  })
+
+  # mu-regression moves the thetas after the inner, with any number of cycles
+  test_that("etaPolish newton: no warm Newton in a mu-regression fit with one cycle", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
     fit <- suppressWarnings(suppressMessages(nlmixr2(
-      model,
-      d,
-      "focei",
+      .ebePolishModel,
+      nlmixr2data::theo_sd,
+      "mfoceif",
       foceiControl(
         fast = TRUE,
-        outerOpt = optimizer,
-        etaPolish = "newton",
-        mceta = 0,
+        muModelMaxCycles = 1,
+        maxOuterIterations = 3L,
         print = 0,
         covMethod = "",
         calcTables = FALSE
       )
     )))
-    expect_gt(fit$env$nNewtonWarm[2], 0)
-    expect_gte(fit$env$nNewtonWarm[4], 0)
-    expect_equal(res[7], res[1], tolerance = 1e-8)
+    expect_equal(fit$env$nNewtonWarm[1], 0L)
   })
 
   # The polish and the deferred nodes do not depend on the thread count
