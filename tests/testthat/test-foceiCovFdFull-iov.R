@@ -64,8 +64,10 @@ test_that("the full FD covariance ties the occasion copies of an IOV block (#131
   expect_identical(.ranParTable(.fit)$method, rep("cov", 5))
 
   # each tied direction moves every occasion's copy: its curvature is the
-  # objective's second difference when the whole occasion block moves, at the
-  # stage's own step (R = H / 2)
+  # objective's second difference when the whole occasion block moves (R = H / 2).
+  # The reference has its own step and tight tolerances: the exact route's R is not
+  # differenced from the objective, and its recorded steps are those of the gradient.
+  # Exact R 8747, 26586, 18833; this reference 8752, 26576, 18844 (within 0.2 %).
   .om <- .fit$omega$occ
   .x0 <- c(.om[1, 1], .om[1, 2], .om[2, 2])
   .ofv <- function(x) {
@@ -78,12 +80,15 @@ test_that("the full FD covariance ties the occasion copies of an IOV block (#131
         print = 0,
         calcTables = FALSE,
         maxOuterIterations = 0,
-        covMethod = ""
+        covMethod = "",
+        epsilon = 1e-12,
+        sigdig = 8,
+        rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12)
       )
     )))$objf
   }
   .f0 <- .ofv(.x0)
-  .h <- .fit$env$.fdFullH[7:9]
+  .h <- 0.02 * abs(.x0)
   .r <- vapply(
     1:3,
     function(k) {
@@ -92,5 +97,5 @@ test_that("the full FD covariance ties the occasion copies of an IOV block (#131
     },
     numeric(1)
   )
-  expect_equal(unname(diag(.fit$env$.fdFullR)[7:9]), .r, tolerance = 0.03)
+  expect_equal(unname(diag(.fit$env$.fdFullR)[7:9]), .r, tolerance = 0.01)
 })
