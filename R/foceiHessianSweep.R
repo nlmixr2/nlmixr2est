@@ -37,7 +37,7 @@
   if (length(.bad) == 0L) {
     return(NULL)
   }
-  paste0("the '", names(.t)[match(.bad[1], .t)], "' solver is not covered (error-controlled forward solvers only)")
+  paste0("the '", names(.t)[match(.bad[1], .t)], "' solver is not covered (error-controlled CPU solvers only)")
 }
 
 #' Why a trust fit asked for the sweep Hessian keeps main's exact Hessian (finite-differenced third-order

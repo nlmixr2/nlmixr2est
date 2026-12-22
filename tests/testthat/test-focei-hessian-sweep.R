@@ -590,7 +590,7 @@ nmTest({
     })
   }
   # est, the control function and its arguments; returns the Hessian at the start, the messages and which grids were built
-  .sweepProbe <- function(sweep, est, ctl, tol = 1e-11, sigdig = 8L, cores = 1L, method = "liblsoda", ...) {
+  .sweepProbe <- function(sweep, est, ctl, tol = 1e-11, sigdig = 8L, cores = 1L, method = "liblsoda", hmin = 0, ...) {
     .h <- NULL
     .m <- character(0)
     .grid <- logical(0)
@@ -622,6 +622,7 @@ nmTest({
             outerOpt = .probe,
             rxControl = rxode2::rxControl(
               method = method,
+              hmin = hmin,
               cores = cores,
               atol = tol,
               rtol = tol,
@@ -666,7 +667,9 @@ nmTest({
 
   test_that("which solvers the sweep serves: the error-controlled ones, both parts of a composite", {
     .why <- function(...) .foceiHessianSweepSolverWhy(rxode2::rxControl(...))
-    for (.m in c("liblsoda", "lsoda", "dop853", "ros4", "cvode", "vern65", "sdirk43", "f1412", "bdf", "ros54p")) {
+    # (ros54p: newer than the oldest rxode2 supported)
+    .new <- intersect("ros54p", names(rxode2::odeMethodToInt(NULL)))
+    for (.m in c("liblsoda", "lsoda", "dop853", "ros4", "cvode", "vern65", "sdirk43", "f1412", "bdf", .new)) {
       expect_null(.why(method = .m), info = .m)
     }
     expect_null(.why(method = "dop853+ros4"))
@@ -691,8 +694,11 @@ nmTest({
     for (.m in c("dop853", "lsoda", "ros4", "cvode", "dop853+ros4")) {
       .same(.m)
     }
+    # hmin is dop54's initial step; as liblsoda's smallest step it would stop the sweep's solve
+    .same("dop54", hmin = 0.05)
     .same("dop853", "foce", foceControl)
     .same("dop853", "agq", agqControl, nAGQ = 2L)
+    .same("dop54", "agq", agqControl, nAGQ = 2L, hmin = 0.05)
     expect_equal(
       .sweepProbe(TRUE, "focei", foceiControl, method = "dop853", cores = 4L)$h,
       .sweepProbe(TRUE, "focei", foceiControl, method = "dop853", cores = 1L)$h,
