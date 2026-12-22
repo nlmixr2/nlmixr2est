@@ -1479,15 +1479,10 @@
       # determinant partials through the general (f,R) path (AssembleRFR), matching the exact
       # censored analytic outer gradient.  Any censored/BLOQ observation (CENS != 0 or a finite
       # LIMIT) routes to that path (and uses the same batched FD3 solve as the uncensored (f,R) cov).
-      .hasCensD <- (!is.null(data$CENS) && any(data$CENS != 0, na.rm = TRUE)) ||
-        (!is.null(data$LIMIT) && any(is.finite(data$LIMIT)))
-      # only the laplace censored determinant stays on the FD cov; gauss (default) is analytic
-      if (.hasCensD && as.integer(rxode2::rxGetControl(ui, "censOption", 0L)) == 1L) {
-        return(.foceiAnalyticFallback("censoring with censOption='laplace'"))
-      }
-      # the analytic R matrix differentiates the Gauss-Newton determinant
-      if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
-        return(.foceiAnalyticFallback("detHessian='conditional'"))
+      .hasCensD <- .foceiAnalyticHasCens(data)
+      .why <- .foceiAnalyticDataDecline(ui, data, .hasCensD)
+      if (!is.null(.why)) {
+        return(.foceiAnalyticFallback(.why))
       }
 
       # AGQ scope.  The node terms live only in .foceiAnalyticSubjectR, so every route that
@@ -4880,6 +4875,51 @@
   as.integer(.i)
 }
 
+#' Does an estimated boxCox/yeoJohnson lambda meet a finite LIMIT (M2/M4)?
+#'
+#' The transformed LIMIT moves with lambda by its own derivative, which the
+#' covariance kernels do not carry (#2043), so such fits keep the FD covariance.
+#' @param ui the fit's ui
+#' @param data the fit's data
+#' @return `TRUE` when the analytic covariance has to decline
+#' @noRd
+.foceiAnalyticLambdaLimit <- function(ui, data) {
+  .ini <- ui$iniDf
+  .lam <- !is.na(.ini$err) & .ini$err %in% c("boxCox", "yeoJohnson") & !.iniIsFixed(.ini, .ini$name)
+  any(.lam) && !is.null(data$LIMIT) && any(is.finite(data$LIMIT))
+}
+
+#' Is any observation censored (CENS != 0) or given a finite LIMIT?
+#' @param data the fit's data
+#' @return logical
+#' @noRd
+.foceiAnalyticHasCens <- function(data) {
+  (!is.null(data$CENS) && any(data$CENS != 0, na.rm = TRUE)) ||
+    (!is.null(data$LIMIT) && any(is.finite(data$LIMIT)))
+}
+
+#' Why the data or the objective's control keeps the analytic covariance on FD
+#'
+#' Only the laplace censored determinant stays on FD (gauss is analytic), and the
+#' analytic R differentiates the Gauss-Newton determinant, not detHessian='conditional'.
+#' @param ui the fit's ui
+#' @param data the fit's data
+#' @param hasCens `.foceiAnalyticHasCens(data)`
+#' @return the decline reason, or `NULL` when in scope
+#' @noRd
+.foceiAnalyticDataDecline <- function(ui, data, hasCens) {
+  if (hasCens && as.integer(rxode2::rxGetControl(ui, "censOption", 0L)) == 1L) {
+    return("censoring with censOption='laplace'")
+  }
+  if (.foceiAnalyticLambdaLimit(ui, data)) {
+    return("an estimated lambda with LIMIT (M2/M4) data")
+  }
+  if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
+    return("detHessian='conditional'")
+  }
+  NULL
+}
+
 #' Compute the full analytic FOCEI covariance (theta + sigma + Omega) for a fitted
 #' object, or `NULL` when out of scope / the augmented solve fails.  The cached,
 #' env-installing entry point is [foceiCovAnalytic]; this is the raw compute.
@@ -4939,13 +4979,10 @@
   }
   # censored (M2/M3/M4): FOCEI and FOCE with censOption="gauss" are in scope (censored score
   # partials + Gauss-Newton determinant); only the laplace censored determinant uses FD.
-  .hasCens <- (!is.null(fit$dataSav$CENS) && any(fit$dataSav$CENS != 0, na.rm = TRUE)) ||
-    (!is.null(fit$dataSav$LIMIT) && any(is.finite(fit$dataSav$LIMIT)))
-  if (.hasCens && as.integer(rxode2::rxGetControl(ui, "censOption", 0L)) == 1L) {
-    return(.foceiAnalyticFallback("censoring with censOption='laplace'"))
-  }
-  if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
-    return(.foceiAnalyticFallback("detHessian='conditional'"))
+  .hasCens <- .foceiAnalyticHasCens(fit$dataSav)
+  .why <- .foceiAnalyticDataDecline(ui, fit$dataSav, .hasCens)
+  if (!is.null(.why)) {
+    return(.foceiAnalyticFallback(.why))
   }
   ef <- .foceiAnalyticErrFull(ui)
   if (is.null(ef)) {
