@@ -621,6 +621,19 @@ test_that("the newton score of a censored normal endpoint matches finite differe
   }
 })
 
+test_that("the newton score of M2 rows matches finite differences (#2406)", {
+  skip_on_cran()
+  .d <- nlmixr2data::theo_sd
+  .d <- .d[.d$EVID != 0 | .d$DV > 2, ]
+  .d$CENS <- 0
+  .d$LIMIT <- ifelse(.d$EVID == 0, 2, NA_real_)
+  for (.err in c("cp ~ add(add.sd)", "cp ~ prop(add.sd)", "cp ~ lnorm(add.sd)")) {
+    .r <- .newtonScoreCheck(.newtonCensMod(.err), .d)
+    expect_length(.r$grad, 2L)
+    expect_equal(.r$grad, .r$fd, tolerance = 1e-4, info = .err)
+  }
+})
+
 test_that("the newton score follows the endpoint's own residual SD (#2406)", {
   skip_on_cran()
   for (.err in c(
