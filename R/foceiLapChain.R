@@ -10,7 +10,7 @@
 #' @param pred symengine log-density
 #' @param act names of the states and of the direction symbols
 #' @param data names of the observation symbols
-#' @param maxA most arguments accepted
+#' @param maxA most arguments accepted (none by default: the C++ chain rule takes any number)
 #' @param preds optional list of symengine predictions, one per endpoint (second level, see
 #'   [.foceiLapSplitPreds()]); they become the arguments when every one of them applies
 #' @param states state names (needed with `preds`)
@@ -21,7 +21,7 @@
   pred,
   act,
   data = c("DV", "CENS", "LIMIT", "cens", "limit"),
-  maxA = 5L,
+  maxA = Inf,
   preds = NULL,
   states = character(0),
   cmts = NULL
@@ -359,6 +359,136 @@
   )
 }
 
+# The innermost ifelse() of a symengine expression (none of its arguments holds another), or NULL
+.foceiPwInner <- function(e) {
+  .s <- symengine::get_str(e)
+  if (!grepl("ifelse(", .s, fixed = TRUE)) {
+    return(NULL)
+  }
+  if (
+    symengine::get_type(e) == "FunctionSymbol" &&
+      startsWith(.s, "ifelse(") &&
+      length(gregexpr("ifelse(", .s, fixed = TRUE)[[1L]]) == 1L
+  ) {
+    return(e)
+  }
+  for (.a in as.list(symengine::get_args(e))) {
+    .r <- .foceiPwInner(.a)
+    if (!is.null(.r)) {
+      return(.r)
+    }
+  }
+  NULL
+}
+
+# The value of an ifelse() condition already taken on this branch, or of a constant one; NA otherwise
+.foceiPwCond <- function(cond, known) {
+  .k <- symengine::get_str(cond)
+  if (!is.null(known[[.k]])) {
+    return(known[[.k]])
+  }
+  if (!length(symengine::free_symbols(cond))) {
+    .v <- tryCatch(
+      suppressWarnings(as.numeric(eval(parse(text = rxode2::rxFromSE(cond)), baseenv()))),
+      error = function(e) NA_real_
+    )
+    if (length(.v) == 1L && !is.na(.v)) {
+      return(.v != 0)
+    }
+  }
+  NA
+}
+
+#' An expression with ifelse() as a tree of ifelse()-free pieces
+#'
+#' A condition is a step function (locally constant), so a derivative of `ifelse(c, a, b)` is
+#' `ifelse(c, a', b')`: the pieces are differentiated alone and the conditions put back in text
+#' ([.foceiPwText()]).  symengine instead keeps `Subs(Derivative(ifelse(...)))` tuples that
+#' rxode2 converts with a slow R walker.
+#' @param e symengine expression
+#' @param known conditions already taken on this branch, by text
+#' @return list(e) for a piece, or list(cond, t, f)
+#' @noRd
+.foceiPwTree <- function(e, known = list(), budget = new.env()) {
+  if (is.null(budget$n)) {
+    budget$n <- 0L
+  }
+  .f <- .foceiPwInner(e)
+  if (is.null(.f)) {
+    budget$n <- budget$n + 1L
+    if (budget$n > .foceiPwMaxPieces) {
+      stop("too many ifelse() pieces", call. = FALSE)
+    }
+    return(list(e = e))
+  }
+  .a <- symengine::get_args(.f)
+  .br <- function(.v) {
+    known[[symengine::get_str(.a[[1L]])]] <- .v
+    .foceiPwTree(symengine::subs(e, .f, .a[[if (.v) 2L else 3L]]), known, budget)
+  }
+  .c <- .foceiPwCond(.a[[1L]], known)
+  if (!is.na(.c)) {
+    return(.br(.c))
+  }
+  list(cond = .a[[1L]], t = .br(TRUE), f = .br(FALSE))
+}
+
+# independent ifelse() in one term multiply the pieces: past this many the term stays whole
+.foceiPwMaxPieces <- 64L
+
+#' A symengine expression as a sum of piece trees: one per term that holds an ifelse(), the rest as one
+#' @param e symengine expression
+#' @return list of trees (see [.foceiPwTree()])
+#' @noRd
+.foceiPw <- function(e) {
+  e <- symengine::S(e)
+  if (!grepl("ifelse(", symengine::get_str(e), fixed = TRUE)) {
+    return(list(list(e = e)))
+  }
+  .t <- if (symengine::get_type(e) == "Add") as.list(symengine::get_args(e)) else list(e)
+  .if <- vapply(.t, function(.x) grepl("ifelse(", symengine::get_str(.x), fixed = TRUE), logical(1))
+  .r <- lapply(.t[.if], function(.x) tryCatch(.foceiPwTree(.x), error = function(e) list(e = .x)))
+  if (any(!.if)) {
+    .r <- c(list(list(e = Reduce(`+`, .t[!.if]))), .r)
+  }
+  .r
+}
+
+# `fn` applied to every piece of a sum of piece trees
+.foceiPwMap <- function(pw, fn) {
+  .m <- function(.tr) {
+    if (is.null(.tr$cond)) list(e = fn(.tr$e)) else list(cond = .tr$cond, t = .m(.tr$t), f = .m(.tr$f))
+  }
+  lapply(pw, .m)
+}
+
+# rx text of a sum of piece trees
+.foceiPwText <- function(pw, toRx) {
+  .tx <- function(.tr) {
+    if (is.null(.tr$cond)) {
+      return(toRx(.tr$e))
+    }
+    .t <- .tx(.tr$t)
+    .f <- .tx(.tr$f)
+    if (identical(.t, .f)) .t else paste0("ifelse(", toRx(.tr$cond), ", ", .t, ", ", .f, ")")
+  }
+  .t <- vapply(pw, .tx, character(1))
+  .t <- .t[.t != "0"]
+  if (!length(.t)) {
+    return("0")
+  }
+  if (length(.t) == 1L) .t else paste0("(", .t, ")", collapse = "+")
+}
+
+#' rx text of `fn(e)`, differentiated piece by piece when `e` holds an ifelse()
+#' @param pw `e` as pieces, [.foceiPw()]
+#' @param fn function of a symengine expression (a derivative)
+#' @param toRx symengine to text
+#' @noRd
+.foceiPwApply <- function(pw, fn, toRx) {
+  .foceiPwText(.foceiPwMap(pw, fn), toRx)
+}
+
 #' Partials of `G` in its arguments to order `order`, as rx text
 #'
 #' The partials of a log-density with a guarded error model repeat the same large factors; each one written out
@@ -374,34 +504,53 @@
 #' @noRd
 .foceiLapPartials <- function(sp, order, toRx) {
   .n <- length(sp$syms)
-  .D <- function(.e, .i) symengine::D(.e, symengine::S(sp$syms[.i]))
-  .ex <- list()
+  # an ifelse() guard in G (a residual-error floor) is differentiated piece by piece
+  .D <- function(.e, .i) .foceiPwMap(.e, function(.x) symengine::D(.x, symengine::S(sp$syms[.i])))
+  .G <- .foceiPw(sp$G)
+  .pw <- list()
   for (.i in seq_len(.n)) {
-    .d1 <- .D(sp$G, .i)
-    .ex[[paste0("rx_Lp1_", .i, "_")]] <- .d1
+    .d1 <- .D(.G, .i)
+    .pw[[paste0("rx_Lp1_", .i, "_")]] <- .d1
     for (.j in .i:.n) {
       .d2 <- .D(.d1, .j)
-      .ex[[paste0("rx_Lp2_", .i, "_", .j, "_")]] <- .d2
+      .pw[[paste0("rx_Lp2_", .i, "_", .j, "_")]] <- .d2
       if (order >= 3L) {
         for (.k in .j:.n) {
-          .ex[[paste0("rx_Lp3_", .i, "_", .j, "_", .k, "_")]] <- .D(.d2, .k)
+          .pw[[paste0("rx_Lp3_", .i, "_", .j, "_", .k, "_")]] <- .D(.d2, .k)
         }
       }
     }
   }
   .out <- character(0)
   .defs <- character(0)
-  if (.rxHasSeShare() && length(.ex)) {
-    .nz <- !vapply(.ex, .rxSEisZeroLap, logical(1))
-    .ex <- .ex[.nz]
-    if (length(.ex)) {
-      .sh <- get(".rxSeShare", envir = asNamespace("rxode2"))(unname(.ex), "rx_expr_L")
-      .out <- stats::setNames(.sh$text, names(.ex))
-      .defs <- .sh$defs
+  if (.rxHasSeShare() && length(.pw)) {
+    # every piece and condition on one shared graph; the texts are then assembled per partial
+    .leaves <- function(.tr) {
+      if (is.null(.tr$cond)) {
+        return(list(.tr$e))
+      }
+      c(list(.tr$cond), .leaves(.tr$t), .leaves(.tr$f))
+    }
+    .lv <- list()
+    for (.p in .pw) {
+      for (.tr in .p) {
+        .lv <- c(.lv, .leaves(.tr))
+      }
+    }
+    .lv <- .lv[!duplicated(vapply(.lv, symengine::get_str, character(1)))]
+    .sh <- get(".rxSeShare", envir = asNamespace("rxode2"))(unname(.lv), "rx_expr_L")
+    .txt <- stats::setNames(.sh$text, vapply(.lv, symengine::get_str, character(1)))
+    .defs <- .sh$defs
+    .toShared <- function(.e) .txt[[symengine::get_str(.e)]]
+    for (.nm in names(.pw)) {
+      .t <- .foceiPwText(.pw[[.nm]], .toShared)
+      if (!identical(.t, "0")) {
+        .out[[.nm]] <- .t
+      }
     }
   } else {
-    for (.nm in names(.ex)) {
-      .t <- toRx(.ex[[.nm]])
+    for (.nm in names(.pw)) {
+      .t <- .foceiPwText(.pw[[.nm]], toRx)
       if (!identical(.t, "0")) {
         .out[[.nm]] <- .t
       }
@@ -409,12 +558,6 @@
   }
   attr(.out, "defs") <- .defs
   .out
-}
-
-#' Is a symengine expression the literal 0?
-#' @noRd
-.rxSEisZeroLap <- function(e) {
-  inherits(e, "Basic") && identical(symengine::get_type(e), "Integer") && identical(as.character(e), "0")
 }
 
 .foceiLapPerms3 <- list(c(1L, 2L, 3L), c(1L, 3L, 2L), c(2L, 1L, 3L), c(2L, 3L, 1L), c(3L, 1L, 2L), c(3L, 2L, 1L))
@@ -527,13 +670,18 @@
     attr(.lp, "defs"),
     paste0(sub("^rx_", "rxh_", names(.lp)), " ~ ", .lp)
   )
+  .pw <- lapply(.sp$nodes, .foceiPw)
   .d1 <- matrix("0", .na, .ne)
   .d2 <- array("0", c(.na, .ne, .ne))
   for (.k in seq_len(.na)) {
     for (.a in seq_len(.ne)) {
-      .d1[.k, .a] <- toRx(g1(.sp$nodes[[.k]], etaVars[.a]))
+      .d1[.k, .a] <- .foceiPwApply(.pw[[.k]], function(.e) g1(.e, etaVars[.a]), toRx)
       for (.b in .a:.ne) {
-        .d2[.k, .a, .b] <- .d2[.k, .b, .a] <- toRx(g2(.sp$nodes[[.k]], etaVars[.a], etaVars[.b]))
+        .d2[.k, .a, .b] <- .d2[.k, .b, .a] <- .foceiPwApply(
+          .pw[[.k]],
+          function(.e) g2(.e, etaVars[.a], etaVars[.b]),
+          toRx
+        )
       }
     }
   }
