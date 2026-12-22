@@ -28,7 +28,7 @@ struct LhSub {   // one subject: the rows' own columns
 };
 static bool linCmtHessOn(const FoceiGradPooledSetup &g) {
   return !g.lhSlot.empty() && nmLinCmtAdjSet != NULL && g.nAGQ <= 1 &&
-    g.lhAt.size() == 4 * g.lhD.size() && (int)g.lhR.size() == 3 + g.nsg * (2 + g.nsg);
+    g.lhAt.size() == 4 * g.lhD.size() && (int)g.lhR.size() == 3 + g.nsig * (2 + g.nsig);
 }
 static void lhReadRow(const FoceiGradPooledSetup &G, int ko, const double *l, LhSub &S) {
   if (ko == 0) {
@@ -119,12 +119,12 @@ static void lhVar(const FoceiGradPooledSetup &G, const VaeOuterE &E, const arma:
       T(s, t) += r(o, 1) * (ba * E.A(o, s, t) + E.a(o, s) * bA[t] + E.a(o, t) * bA[s]) +
         r(o, 2) * ba * E.a(o, s) * E.a(o, t);
     for (int k = 0; k < ns; ++k) {
-      const int at = 3 + k * (2 + ns);
+      const int at = 3 + (G.sigCol[(size_t)k] - 1) * (2 + G.nsig);   // the model's own order of the residual thetas
       for (int s = 0; s < nd; ++s) {
         const double v = r(o, at) * bA[s] + r(o, at + 1) * ba * E.a(o, s);
         T(s, nd + k) += v; T(nd + k, s) += v;
       }
-      for (int j = 0; j < ns; ++j) T(nd + k, nd + j) += r(o, at + 2 + j) * ba;
+      for (int j = 0; j < ns; ++j) T(nd + k, nd + j) += r(o, at + 1 + G.sigCol[(size_t)j]) * ba;
     }
   }
 }
