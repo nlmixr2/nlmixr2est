@@ -6,7 +6,7 @@
 #' @noRd
 .parEstScaleUi <- function(env) {
   .keep <- get0("iovTables", envir = env, inherits = FALSE)
-  .ui <- rxode2::rxUiDecompress(if (is.null(.keep)) get("ui", envir = env) else .keep$ui)
+  .ui <- rxode2::rxUiDecompress(if (is.null(.keep)) env$ui else .keep$ui)
   .df <- .ui$iniDf
   .theta <- setNames(.df$est, .df$name)[!is.na(.df$ntheta)]
   if (!is.null(.keep)) {
@@ -63,11 +63,12 @@
 #' @return data frame, see `.parEstScale()`
 #' @noRd
 .parEstScaleIov <- function(env) {
-  .final <- rxode2::rxUiDecompress(get("ui", envir = env))
+  .final <- rxode2::rxUiDecompress(env$ui)
   .df <- .final$iniDf
   .cov <- env$cov
   .cur <- .parEstScaleUi(env)
   .est <- .cur$ui$iniDf
+  .kept <- !is.null(get0("iovTables", envir = env, inherits = FALSE))
   .rows <- lapply(.uiIovNames(.final), function(v) {
     .w <- which(.df$name == v)
     if (isTRUE(.df$fix[.w])) {
@@ -83,7 +84,12 @@
       }
       return(.parEstScaleDf(v, "iov", .scale, .val, .parEstScaleSe(.cov, v)))
     }
-    .parEstScaleDf(v, "iov", "var", .df$est[.w], .parEstScaleSe(.cov, paste0("om.", v)))
+    .om <- paste0("om.", v)
+    if (!.kept && !(.om %in% rownames(.cov))) {
+      # the estimated model was not kept, so the scale is unknown
+      return(.parEstScaleDf(v, "iov", NA_character_, NA_real_, NA_real_))
+    }
+    .parEstScaleDf(v, "iov", "var", .df$est[.w], .parEstScaleSe(.cov, .om))
   })
   do.call(rbind, c(list(.parEstScaleDf()), .rows))
 }
@@ -134,6 +140,9 @@
 #'   and `se`; `NULL` when the model estimates neither
 #' @noRd
 .parEstScale <- function(env) {
+  if (is.null(env$ui)) {
+    return(NULL)
+  }
   .ret <- rbind(.parEstScaleIov(env), .parEstScaleMix(env))
   if (nrow(.ret) == 0L) {
     return(NULL)
@@ -144,12 +153,14 @@
 #' @rdname nmObjGet
 #' @details
 #' \code{$parEstScale} gives the estimate and standard error of each estimated
-#' inter-occasion variance and mixture probability on the scale it was
-#' estimated on, which is not the scale \code{$parFixedDf} and the final model
-#' report.  \code{scale} is \code{"sd"}, \code{"var"}, \code{"logsd"} or \code{"logvar"} for an
-#' inter-occasion variance and \code{"mlogit"} (see \code{\link[rxode2]{mlogit}}) or \code{"prob"}
-#' for a mixture probability.  \code{se} is \code{NA} when \code{$cov} does not have the
-#' parameter; \code{$parEstScale} is \code{NULL} when the model has neither kind.
+#' inter-occasion variance and mixture probability on the scale it was estimated on,
+#' which is not the scale \code{$parFixedDf} and the final model report.  \code{scale}
+#' is \code{"sd"}, \code{"var"}, \code{"logsd"} or \code{"logvar"} for an inter-occasion
+#' variance and \code{"mlogit"} (see \code{\link[rxode2]{mlogit}}) or \code{"prob"} for
+#' a mixture probability.  \code{se} is \code{NA} when \code{$cov} does not have the
+#' parameter, and \code{scale} and \code{est} are too for an inter-occasion variance of
+#' an older fit that did not keep the model it estimated; \code{$parEstScale} is
+#' \code{NULL} when the model has neither kind.
 #' @export
 nmObjGet.parEstScale <- function(x, ...) {
   .parEstScale(x[[1]]$env)

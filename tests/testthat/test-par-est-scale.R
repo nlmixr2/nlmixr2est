@@ -100,6 +100,17 @@ test_that("each iovXform names its scale, and a negative magnitude is reported p
     expect_equal(.r$est, .want[[.x]])
     expect_equal(.r$se, 0.2)
   }
+  # an older fit did not keep the estimated model: say so, do not guess "var"
+  .env$iovTables <- NULL
+  .r <- .parEstScale(.env)
+  expect_equal(.r$name, "iov.cl")
+  expect_true(is.na(.r$scale) && is.na(.r$est) && is.na(.r$se))
+  dimnames(.env$cov) <- list("om.iov.cl", "om.iov.cl")
+  .r <- .parEstScale(.env)
+  expect_equal(.r$scale, "var")
+  expect_equal(.r$est, 0.09)
+  expect_equal(.r$se, 0.2)
+  expect_null(.parEstScale(new.env()))
   # a fixed occasion variance is not estimated
   .fix <- suppressMessages(rxode2::ini(.user, iov.cl ~ fix(0.09)))
   .env <- new.env()
