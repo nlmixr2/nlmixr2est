@@ -178,23 +178,25 @@ static inline double handleF(int powt, double &ft, double &f, bool trunc, bool a
 // rmAddProp and their lambda siblings), so this reduces to the pre-#972
 // formula there; only rmPow/rmAddPow/rmPowLam/rmAddPowLam actually estimate
 // c != 1 (#972).
+static inline double saemFormG1(double a, double b, double ft, double c, int addProp) {
+  const double fa = std::fabs(ft);
+  // c==1 is every non-pow() endpoint (the overwhelming common case) -- skip
+  // pow() there so g is bit-identical to the pre-#972 formula instead of merely
+  // numerically equal (SAEM's MCMC acceptance is sensitive enough to a
+  // ULP-level g difference that it is not a no-op in practice).
+  const double fac = (c == 1.0) ? fa : std::pow(fa, c);
+  if (addProp == 1) return a + b*fac;
+  return std::sqrt(a*a + b*b*fac*fac);
+}
+
+// saemFormG1() per observation.
 // Fills g in place (a scalar loop, no temporaries) so it can run inside the
 // pre-allocated per-chain E-step scratch buffers (_scratch_g) without
 // defeating their point.
 static inline void saemFormG(vec &g, const vec &a, const vec &b, const vec &ft, const vec &c, const uvec &addPropVec) {
   const arma::uword n = ft.n_elem;
   for (arma::uword i = 0; i < n; ++i) {
-    double fa = std::fabs(ft[i]);
-    // c[i]==1 is every non-pow() endpoint (the overwhelming common case) --
-    // skip pow() there so g is bit-identical to the pre-#972 formula instead
-    // of merely numerically equal (SAEM's MCMC acceptance is sensitive
-    // enough to a ULP-level g difference that it is not a no-op in practice).
-    double fac = (c[i] == 1.0) ? fa : std::pow(fa, c[i]);
-    if (addPropVec[i] == 1) {
-      g[i] = a[i] + b[i]*fac;
-    } else {
-      g[i] = std::sqrt(a[i]*a[i] + b[i]*b[i]*fac*fac);
-    }
+    g[i] = saemFormG1(a[i], b[i], ft[i], c[i], addPropVec[i]);
   }
 }
 
@@ -1297,21 +1299,18 @@ public:
     return true;
   }
 
-  // Residual SD at one prediction, in the form the E-step scores (saemFormG()):
+  // Residual SD at one prediction, in the form the E-step scores (saemFormG1()):
   // the endpoint's combined1/combined2, power and prop()/propF() scale.  w is
   // resWAt(); dg, when given, gets d(SD)/d(ft), dft being d(ft)/d(f).
   double phi0Sd(int b, double ft, double f, double w, double dft = 1.0, double *dg = nullptr) const {
-    const double fa = handleF(propT(b), ft, f, false, true), afa = std::fabs(fa);
-    const double p = cres(b) == 1.0 ? afa : std::pow(afa, cres(b));
-    const double a = ares(b), bp = bres(b) * p;
-    const bool lin = addProp(b) == 1 || a == 0.0 || bp == 0.0;
-    const double g0 = (lin ? a + bp : std::sqrt(a * a + bp * bp)) * w;
+    const double fa = handleF(propT(b), ft, f, false, true);
+    const double g0 = saemFormG1(ares(b), bres(b), fa, cres(b), addProp(b)) * w;
     const double g = saemFoceiSd(g0);
     if (dg != nullptr) {
-      const double dfa = propT(b) ? 1.0 : 1.0 / dft;
-      const double dbp = (fa >= 0.0 ? 1.0 : -1.0) * bres(b) *
-        (cres(b) == 1.0 ? 1.0 : cres(b) * std::pow(afa, cres(b) - 1.0)) * dfa;
-      *dg = (lin ? dbp : bp * dbp * w / g0) * w;
+      // bp = bres*|fa|^cres
+      const double bp = saemFormG1(0.0, bres(b), fa, cres(b), 1);
+      const double dbp = cres(b) * bp / fa * (propT(b) ? 1.0 : 1.0 / dft);
+      *dg = (addProp(b) == 1 ? dbp : bp * dbp * w / g0) * w;
       // a floored SD, or propZero="legacy"'s stand-in for a zero prediction, is constant
       if (g != g0 || (propT(b) ? ft : f) == 0.0 || !std::isfinite(*dg)) *dg = 0.0;
     }
