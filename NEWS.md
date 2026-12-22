@@ -882,7 +882,7 @@
   the exact per-subject scores of the analytic gradient and `R` from central
   differences of the exact gradient (`2 * npar + 1` gradients instead of the
   objective's `npar^2` stencil).  The gradient at each perturbed point is taken
-  at the modes predicted to first order for FOCEI and FOCE, so no inner problem
+  at the modes predicted to first order, so no inner problem
   is re-solved there (`fit$env$covRGrad` marks it).  The covariance step of a
   FOCEI fit is one to two orders of magnitude faster; a Laplace fit gains about
   a factor of two, since its theta-only stage still uses the stencil.  The
