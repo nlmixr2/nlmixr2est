@@ -359,6 +359,16 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// foceiEtaPolishWhyGet
+int foceiEtaPolishWhyGet();
+RcppExport SEXP _nlmixr2est_foceiEtaPolishWhyGet() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(foceiEtaPolishWhyGet());
+    return rcpp_result_gen;
+END_RCPP
+}
 // foceiOuterDeclinedGet
 bool foceiOuterDeclinedGet();
 RcppExport SEXP _nlmixr2est_foceiOuterDeclinedGet() {

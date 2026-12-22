@@ -89,7 +89,7 @@
           is.environment(e) &&
           !isTRUE(am$adjSweepServes)
       ) {
-        .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy)
+        .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy, ui)
         .foceiAdjointUndo(ui)
       }
       .cols <- tryCatch(.vaeOuterCols(am), error = function(.) NULL)
@@ -177,8 +177,8 @@
       # adjointGrad: the engine's columns and companion
       .adjList <- if (!is.null(am[["adj"]])) {
         .a <- .foceiAdjointSetup(am, ui, sweepOnly = .foceiAdjointSweepOnly(ui))
-        if (!is.null(.a) && !is.null(am[["adj"]][["lap"]])) {
-          c(.a, list(lapKap = am[["adj"]][["lap"]]$kap, lapCens = am[["adj"]][["lap"]]$cens))
+        if (!is.null(.a) && !is.null(am[["adj"]]$lap)) {
+          c(.a, list(lapKap = am[["adj"]]$lap$kap, lapCens = am[["adj"]]$lap$cens))
         } else {
           .a
         }
@@ -1067,7 +1067,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
     } else {
       .foceiLapAugModel(.ui, .dir, .adj)
     }
-    if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am, sweepOnly = .swServes))) {
+    if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am, sweepOnly = is.null(.dirLL) && .foceiAdjointSweepOnly(.ui)))) {
       return(.am)
     }
     .why <- if (is.null(.am)) .foceiAnalyticWhy$detail else "the adjoint companion did not build"
