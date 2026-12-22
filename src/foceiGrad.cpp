@@ -403,7 +403,8 @@ static void adjMulV(const arma::mat& M, const double *v, double *out) {
 }
 // n doubles of this thread, valid until its next call
 static double *adjWork(size_t n) {
-  static thread_local std::vector<double> w;
+  static thread_local std::vector<double> work;
+  std::vector<double> &w = work;   // one look-up of the thread's own
   if (w.size() < n) w.resize(n);
   return w.data();
 }
