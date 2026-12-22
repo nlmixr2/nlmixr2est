@@ -997,28 +997,29 @@ public:
 
   ~SAEM() {}
 
-  // Mixture solves the general-likelihood phi0 objective sums over: one per
+  // Mixture solves the phi0 objective sums over: one per
   // component under soft EM, one under fixed membership (mixProbMethod=
   // "regress", each subject solved under its own component).
   int phi0NComp() const { return (nMix > 1 && !mixProbRegress) ? nMix : 1; }
 
-  // Weight of solve row r (chain-major, ntotal rows a chain) in component j.
+  // Weight of solve row r (chain-major, ntotal rows a chain) in component j
+  // (-1: not a mixture solve).
   double phi0RowW(uword r, int j) const {
-    if (nMix <= 1 || mixProbRegress) return 1.0;
+    if (j < 0 || nMix <= 1 || mixProbRegress) return 1.0;
     return mixWeights(obs_subject(r % (uword)ntotal), j);
   }
 
   // Mixture component j's chain state with its phi0 columns at p, solved;
-  // returns the per-observation log-likelihood column.  The parallel sampler
+  // returns user_fn's matrix (prediction or log-likelihood first).  The parallel sampler
   // moves phiM_mix; MSAEM keeps its single trajectory in phiM.
-  vec phi0Solve(const double *p, int j) {
+  mat phi0Solve(const double *p, int j) {
     mat phiCand = mixSampleMethod == 1 ? phiM : phiM_mix(mixProbRegress ? 0 : j);
     for (int c = 0; c < nphi0; c++) phiCand.col(i0(c)).fill(p[c]);
-    if (mixProbRegress) return user_fn(phiCand, mx.evtM, mx.optM).col(0);
+    if (mixProbRegress) return user_fn(phiCand, mx.evtM, mx.optM);
     current_saem_state->_saemMixest = j + 1;
-    vec f = user_fn(phiCand, evt, optM).col(0);
+    mat fMat = user_fn(phiCand, evt, optM);
     current_saem_state->_saemMixest = 0;
-    return f;
+    return fMat;
   }
 
   // Total observation -log-likelihood at candidate fixed-effect (phi0) values p,
@@ -1027,10 +1028,15 @@ public:
   // over all chains, which is the SAEM stochastic-approximation objective.
   double phi0Objective(double *p) {
     double v;
-    if (distribution == 4 && nMix > 1) {
+    if (nMix > 1) {
       v = 0.0;
       for (int j = 0; j < phi0NComp(); ++j) {
-        vec f = phi0Solve(p, j);
+        const mat fMat = phi0Solve(p, j);
+        if (distribution != 4) {
+          v += phi0NormalSSR(fMat, nullptr, j);
+          continue;
+        }
+        const vec f = fMat.col(0);
         // a row its subject does not belong to cannot veto the candidate
         for (uword r = 0; r < f.n_elem; ++r) {
           const double w = phi0RowW(r, j);
@@ -1263,7 +1269,8 @@ public:
     return true;
   }
 
-  double phi0NormalSSR(const mat &fMat, vec *subjectLoss = nullptr) {
+  // jMix: mixture component whose responsibilities weight the rows (-1: none)
+  double phi0NormalSSR(const mat &fMat, vec *subjectLoss = nullptr, int jMix = -1) {
     const double double_xmin = 1.0e-200, xmax = 1e300;
     double v = 0.0;
     for (int k = 0; k < nmc; k++) {
@@ -1271,6 +1278,8 @@ public:
         int nb = (int)(y_offset(b + 1) - y_offset(b));
         for (int i = 0; i < nb; i++) {
           const uword row = (uword)k * ntotal + ix_sorting(y_offset(b) + i);
+          const double mw = phi0RowW(row, jMix);
+          if (mw == 0.0) continue;
           double fi = fMat(row, 0);
           double ft = _powerD(fi, lambda(b), yj(b), low(b), hi(b));
           double yt = hasFixedObsTransform ? ysTrans(y_offset(b) + i)
@@ -1287,6 +1296,7 @@ public:
           if (std::fabs(fi) < 1e99 && phi0CensRow(fMat, row, b, cens, lim)) {
             loss = -doCensNormal1(cens, yt, lim, -loss, ft, g * g);
           }
+          loss *= mw;
           v += loss;
           if (subjectLoss) (*subjectLoss)(obs_subject(ix_sorting(y_offset(b) + i))) += loss;
         }
@@ -1592,7 +1602,8 @@ public:
   // Score `grad` (of the -loglik objective) and information `H` over the free
   // phi0 coordinates of a normal model, exactly differentiating phi0NormalSSR
   // through f; H is the expected (Gauss-Newton) information, so it is PSD.
-  void phi0NewtonNormal(const mat &fMat, const mat &S, vec &grad, mat &H) {
+  // jMix weights the rows as in phi0NormalSSR.
+  void phi0NewtonNormal(const mat &fMat, const mat &S, vec &grad, mat &H, int jMix = -1) {
     const double double_xmin = 1.0e-200, xmax = 1e300;
     const int nF = (int)gPhi0FreeIx.size();
     rowvec sv(nF);
@@ -1602,6 +1613,8 @@ public:
         for (int i = 0; i < nb; i++) {
           const uword oi = ix_sorting(y_offset(b) + i);
           const uword row = (uword)k * ntotal + oi;
+          const double mw = phi0RowW(row, jMix);
+          if (mw == 0.0) continue;
           double fi = fMat(row, 0);
           double ft = _powerD(fi, lambda(b), yj(b), low(b), hi(b));
           double dft = _powerDD(fi, lambda(b), yj(b), low(b), hi(b));
@@ -1628,8 +1641,8 @@ public:
           }
           for (int fi2 = 0; fi2 < nF; fi2++) sv(fi2) = S(row, gPhi0FreeIx[(size_t)fi2]);
           if (!std::isfinite(dLdft) || !std::isfinite(info) || !std::isfinite(dft) || !sv.is_finite()) continue;
-          grad += (dLdft * dft) * sv.t();
-          H += (info * dft * dft) * (sv.t() * sv);
+          grad += (mw * dLdft * dft) * sv.t();
+          H += (mw * info * dft * dft) * (sv.t() * sv);
         }
       }
     }
@@ -1664,25 +1677,32 @@ public:
     }
   }
 
-  // Score and BHHH information of a general-likelihood mixture: the
-  // responsibility-weighted score of each subject over the components.
+  // Score and information of a mixture: the responsibility-weighted sum over
+  // the components (general likelihood: BHHH from each subject's summed score).
   // Returns the objective (the -loglik), or NaN when a solve failed.
-  double phi0NewtonLikMix(const Rcpp::NumericVector &par0, vec &grad, mat &H) {
+  double phi0NewtonMix(const Rcpp::NumericVector &par0, vec &grad, mat &H) {
     const int nF = (int)gPhi0FreeIx.size();
     std::vector<double> p(par0.begin(), par0.end());
     mat rowScore(nF, (uword)N * nmc, fill::zeros);
     double f0 = 0.0;
     for (int j = 0; j < phi0NComp(); ++j) {
-      vec f = phi0Solve(p.data(), j);
+      const mat fMat = phi0Solve(p.data(), j);
+      const vec f = fMat.col(0);
       if (_saemPhi0SensG.n_rows != f.n_elem) return NA_REAL;
       for (uword r = 0; r < f.n_elem; ++r) {
         const double w = phi0RowW(r, j);
         if (w == 0.0) continue;
         if (!std::isfinite(f(r)) || f(r) >= 1e99) return NA_REAL;
-        f0 -= w * f(r);
+        if (distribution == 4) f0 -= w * f(r);
       }
-      phi0NewtonLikAdd(_saemPhi0SensG, j, rowScore);
+      if (distribution == 4) {
+        phi0NewtonLikAdd(_saemPhi0SensG, j, rowScore);
+      } else {
+        phi0NewtonNormal(fMat, _saemPhi0SensG, grad, H, j);
+        f0 += phi0NormalSSR(fMat, nullptr, j);
+      }
     }
+    if (distribution != 4) return f0;
     grad -= sum(rowScore, 1);
     H += rowScore * rowScore.t();
     return f0;
@@ -1724,8 +1744,8 @@ public:
   // false when the solve or the mixture likelihood fails.
   bool phi0NewtonModel(const Rcpp::NumericVector &par0, bool doFreeze,
                        vec &grad, mat &H, double &f0) {
-    if (distribution == 4 && nMix > 1) {
-      f0 = phi0NewtonLikMix(par0, grad, H);
+    if (nMix > 1) {
+      f0 = phi0NewtonMix(par0, grad, H);
       return !ISNA(f0);
     }
     mat phiCur = phiM;
@@ -1833,7 +1853,7 @@ public:
       if (_phi0NeedsLive < 0) _phi0NeedsLive = phi0NeedsLiveSolve() ? 1 : 0;
       // a mixture alternates component solves, so no single frozen state fits
       doFreeze = (_phi0NeedsLive == 0) && nMix <= 1;
-    } else if (nonMuThetaRegress) {
+    } else if (nonMuThetaRegress && nMix <= 1) {
       if (_phi0OdeSensitive < 0) _phi0OdeSensitive = phi0AffectsOde() ? 1 : 0;
       doFreeze = (_phi0OdeSensitive == 0);
     } else {
@@ -3903,16 +3923,11 @@ public:
       as<int>(x["residWarmStart"]) : 1;
     mixProbRegress = x.containsElementNamed("mixProbRegress") ?
       as<int>(x["mixProbRegress"]) : 0;
-    // Mixtures: the direct phi0 optimizer does not partition a per-component
-    // structural theta (tcl1/tcl2) by subject membership, so it would leave an
-    // under-populated component's theta unconstrained (runaway).  Fall back to
-    // the stochastic phi0 block, which respects membership via the per-chain
-    // mixest regressor.  (nMix is read earlier in inits.)  Likewise the residual
-    // warm-start (formed at the population eta=0 prediction) is especially
+    // The residual warm-start (formed at the population eta=0 prediction) is
     // unreliable for a mixture -- the poor initial fit inflates the residual and
-    // flattens the likelihood, preventing the components from separating.  Both
-    // gates must follow the reads above so they are not overwritten.
-    if (nMix > 1) { nonMuThetaRegress = 0; residWarmStart = 0; }
+    // flattens the likelihood, preventing the components from separating.  Must
+    // follow the read above.  (nMix is read earlier in inits.)
+    if (nMix > 1) residWarmStart = 0;
     // (mixProbMethod="regress" degeneracy fallback is decided in saem_fit AFTER
     // the initial hard classification -- see below.)
     DEBUG=as<int>(x["DEBUG"]);
@@ -5391,6 +5406,12 @@ public:
         (kiter >= (unsigned int)phi0RefineStart);
       if (!skipStochPhi0) {
         mprior_phi0=COV0*MCOV0;
+      } else {
+        // the refinement holds the shared-eta component thetas, so they still
+        // take their recentered value here
+        for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
+          mprior_phi0.col(mixOwn0(o)).fill(mixOwnTheta(o));
+        }
       }
       if (_saemPhi1PoolReady && kiter >= (unsigned int)niter_phi0 &&
           (kiter - (unsigned int)niter_phi0) % (unsigned int)phi1ThetaEvery == 0) {
