@@ -18,7 +18,7 @@
 #'   names (`slot`, `d`, `d2`, `g`: for the used slots k in `used`; `d` is slot-major then eta, `d2` slot-major
 #'   then the pair (i <= j) in column order), `used`, `nEta`
 #' @noRd
-.foceiLinCmtSlotLines <- function(ui, s, eta) {
+.foceiLinCmtSlotLines <- function(ui, s, eta, sigTh = integer(0)) {
   if (!.foceiUsesLinCmt(ui) || !.foceiLinCmtHasSecondOrder()) {
     return("the installed rxode2lincmt has no second-order linCmt() reads")
   }
@@ -66,9 +66,6 @@
   if (length(.used) == 0L || length(eta) == 0L) {
     return("no eta on a linCmt() parameter")
   }
-  if (length(.used) > .foceiEcDirMax()) {
-    return("more slots than the linCmt() carry takes lanes")
-  }
   .why <- .foceiLinCmtSlotMuRef(ui, .a, 8L + .used, eta)
   if (!is.null(.why)) {
     return(.why)
@@ -90,11 +87,10 @@
   }
   .rf <- symengine::D(.rF, .F)
   .rff <- symengine::D(.rf, .F)
-  .E <- .foceiEcStride(length(.used))
   .ncmt <- as.integer(.txt[4])
   .nm <- function(...) paste0(..., "_")
   .lines <- character(0)
-  .cols <- list(slot = character(0), d = character(0), d2 = character(0), g = character(0))
+  .cols <- list(slot = character(0), d = character(0), d2 = character(0), rfs = character(0))
   .pairs <- do.call(rbind, lapply(seq_along(eta), function(j) cbind(i = seq_len(j), j = j)))
   for (.k in .used) {
     .e <- .a[[8L + .k]]
@@ -116,32 +112,13 @@
       .cols$d2 <- c(.cols$d2, .nmDD)
     }
   }
-  # g: a unit lane per used slot through the direction carry (concentration level), then A = v1 C
-  .lines <- c(
-    .lines,
-    if (.foceiEcStrideCapable()) paste0("rx_ecStr_~", .foceiEcCall(.txt, "-39", .E)),
-    # the model reads only -33 and the unit lanes, never a second-order carry value: first-order carry
-    if (.foceiEcStrideCapable()) paste0("rx_ecOrd_~", .foceiEcCall(.txt, "-29", 1L)),
-    vapply(
-      seq_along(.used),
-      function(.l) {
-        .k <- .used[.l]
-        .kcol <- if (.k == 7L) 2L * .ncmt else .k - 1L
-        sprintf("rx_ecG%d_%d_~%s", .k, .l, .foceiEcCall(.txt, "-30", .kcol * .E + (.l - 1L), "1"))
-      },
-      character(1)
-    ),
-    paste0("rx_ecAdv_=", .foceiEcCall(.txt, "-32", 0L)),
-    paste0("rx_lcConc_~", .foceiEcCall(.txt, "-1", -1L))
-  )
-  .sub <- function(.e) .foceiEcSe(symengine::subs(.e, .F, symengine::S("rx_lcConc_")))
+  .conc <- .foceiEcCall(.txt, "-1", -1L)
+  .sub <- function(.x) gsub("rx_lcF_", .conc, .foceiEcSe(.x), fixed = TRUE)
   .lines <- c(.lines, paste0("rx_lcRf_=", .sub(.rf)), paste0("rx_lcRff_=", .sub(.rff)))
-  for (.l in seq_along(.used)) {
-    .k <- .used[.l]
-    .nmG <- .nm("rx_lcG", .k)
-    .gc <- .foceiEcCall(.txt, "-33", .l - 1L)
-    .lines <- c(.lines, paste0(.nmG, "=(", .txt[10L], ")*", .gc, if (.k == 2L) "+rx_lcConc_"))
-    .cols$g <- c(.cols$g, .nmG)
+  for (.k in seq_along(sigTh)) {
+    .nmR <- .nm("rx_lcRfs", .k)
+    .lines <- c(.lines, paste0(.nmR, "=", .sub(symengine::D(.rf, symengine::S(paste0("THETA_", sigTh[.k], "_"))))))
+    .cols$rfs <- c(.cols$rfs, .nmR)
   }
   .cols$rf <- "rx_lcRf_"
   .cols$rff <- "rx_lcRff_"
@@ -189,4 +166,15 @@
     }
   }
   NULL
+}
+
+#' The outer model lines of a model served by the costate sweep, without the `linCmt()` derivative reads
+#'
+#' `df/deta`, `dR/deta` and `d2R/dsigma deta` come from the sweep's own forward run over the tape, so their columns
+#' are written as 0 (the column layout stays) and the solve evaluates `linCmt()` for its value only.
+#' @param lines model lines `name=expression`
+#' @return the lines, with the first-order columns set to 0
+#' @noRd
+.foceiLinCmtZeroFirst <- function(lines) {
+  sub("^(rx_(f1|rvar1|rsig1)_[A-Za-z0-9_]+)=.*$", "\\1=0", lines)
 }

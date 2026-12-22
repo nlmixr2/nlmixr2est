@@ -78,7 +78,7 @@
       error = function(e) character(0)
     )
   }
-  if (all(c("etaOrder1", "sameTimeObs") %in% .caps)) {
+  if ("adjObs" %in% .caps) {
     return(TRUE)
   }
   structure(

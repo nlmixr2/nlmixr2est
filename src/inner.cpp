@@ -9618,7 +9618,7 @@ struct OuterCols {
   std::vector<int> cs;          // rx_cs_: per-subject covariate scales (closed-form rows)
   // linCmt() costate sweep (lcSlots build): the used kernel slots' value, d/deta (slot-major, then eta), d2/deta2
   // (slot-major, then the pairs i <= j in column order) and the A-level first-order lane value g
-  std::vector<int> lcSlot, lcD, lcD2, lcG, lcUsed, lcRf, lcRff;   // lcRf/lcRff: dR/df and d2R/df2 (R a function of f only)
+  std::vector<int> lcSlot, lcD, lcD2, lcUsed, lcRf, lcRff, lcRfs;   // dR/df, d2R/df2, d2R/df dsigma (R a function of f only)
   int lcNEta = 0, lcNcmt = 0, lcOral = 0;
 };
 
@@ -9749,7 +9749,7 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   int mx = C.predf;
   if (C.hasR && C.rvarf > mx) mx = C.rvarf;
   const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.f3, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr, &C.cs,
-                                  &C.lcSlot, &C.lcD, &C.lcD2, &C.lcG, &C.lcRf, &C.lcRff};
+                                  &C.lcSlot, &C.lcD, &C.lcD2, &C.lcRf, &C.lcRff, &C.lcRfs};
   for (size_t v = 0; v < sizeof(vs) / sizeof(vs[0]); ++v) {
     if (!outerColsScan(*vs[v], mx)) return false;
   }
@@ -9799,10 +9799,10 @@ static void colsFromList(List cols, OuterCols &C) {
   if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
   if (cols.containsElementNamed("lc")) {
     List l = as<List>(cols["lc"]);
-    C.lcSlot = _ivFrom(l["slot"]); C.lcD = _ivFrom(l["d"]); C.lcD2 = _ivFrom(l["d2"]); C.lcG = _ivFrom(l["g"]);
+    C.lcSlot = _ivFrom(l["slot"]); C.lcD = _ivFrom(l["d"]); C.lcD2 = _ivFrom(l["d2"]);
     C.lcUsed = _ivFrom(l["used"]); C.lcNEta = as<int>(l["nEta"]);
     if (l.containsElementNamed("rf")) {
-      C.lcRf = _ivFrom(l["rf"]); C.lcRff = _ivFrom(l["rff"]);
+      C.lcRf = _ivFrom(l["rf"]); C.lcRff = _ivFrom(l["rff"]); C.lcRfs = _ivFrom(l["rfs"]);
       C.lcNcmt = as<int>(l["ncmt"]); C.lcOral = as<int>(l["oral"]);
     }
   }
@@ -10076,7 +10076,7 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
 }
 // The linCmt() costate sweep's layout: no companion, every swept theta mu-referenced (cs = etas)
 static void loadGradPooledSetupLc(List st, FoceiGradPooledSetup &G) {
-  if (!st.containsElementNamed("adjLc") || nmLinCmtAdjSet == NULL || nmLinCmtAdjGrad == NULL || G.lcRf.empty() ||
+  if (!st.containsElementNamed("adjLc") || nmLinCmtAdjSet == NULL || G.lcRf.empty() ||
       G.lcUsed.empty()) return;
   G.adjType = _ivFrom(st["adjType"]); G.adjSrc = _ivFrom(st["adjSrc"]); G.adjScale = _ivFrom(st["adjScale"]);
   G.adjNbase = 0; G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
@@ -22513,7 +22513,7 @@ struct AdjSub {
   arma::uvec floored;
   // linCmt() slots (OuterCols::lc*): value [nSlot], d/deta [nSlot][nEta], d2 [nSlot][nEta(nEta+1)/2], all read at the
   // subject's first observation (constant slots), and g [nobs][nSlot]; sized once per read-back
-  std::vector<double> lcSlot, lcD, lcD2, lcG, lcRf, lcRff;
+  std::vector<double> lcSlot, lcD, lcD2, lcRf, lcRff, lcRfs;
   int lcRows = 0;   // the observation rows outerReadE read back (must agree with the record walk of adjCbLinRun)
   std::vector<double> out;   // the swept thetas' quadratures
   arma::vec lam;             // objective Lagrangian multiplier H^-1 u = mu - 2 H^-1 G (FOCEI)
@@ -24895,13 +24895,13 @@ static arma::ivec foceiHessianDirs(const FoceiGradPooledSetup &g) {
 // the linCmt() costate buffers of one subject, sized for nobs rows
 static void adjReadBackAllocLc(const FoceiGradPooledSetup &G, int nobs, AdjSub &S) {
   S.lcSlot.assign(G.lcSlot.size(), 0.0); S.lcD.assign(G.lcD.size(), 0.0); S.lcD2.assign(G.lcD2.size(), 0.0);
-  S.lcG.assign((size_t)nobs * G.lcUsed.size(), 0.0);
+  S.lcRfs.assign((size_t)nobs * G.lcRfs.size(), 0.0);
   S.lcRf.assign((size_t)nobs, 0.0); S.lcRff.assign((size_t)nobs, 0.0);
   S.lcRows = 0;
 }
 // one read-back row ko of the linCmt() costate buffers
 static void adjReadBackLcRow(const FoceiGradPooledSetup &G, int ko, int nobs, const double *l, AdjSub &S) {
-  const size_t nSl = G.lcUsed.size();
+  const size_t nSg = G.lcRfs.size();
   S.lcRows++;
   if (ko >= nobs) return;   // a row beyond the record walk: counted, caught below
   if (ko == 0) {
@@ -24909,7 +24909,7 @@ static void adjReadBackLcRow(const FoceiGradPooledSetup &G, int ko, int nobs, co
     for (size_t p = 0; p < G.lcD.size(); ++p) S.lcD[p] = l[G.lcD[p]];
     for (size_t p = 0; p < G.lcD2.size(); ++p) S.lcD2[p] = l[G.lcD2[p]];
   }
-  for (size_t p = 0; p < nSl; ++p) S.lcG[(size_t)ko * nSl + p] = l[G.lcG[p]];
+  for (size_t p = 0; p < nSg; ++p) S.lcRfs[(size_t)ko * nSg + p] = l[G.lcRfs[p]];
   if (!G.lcRf.empty()) { S.lcRf[(size_t)ko] = l[G.lcRf[0]]; S.lcRff[(size_t)ko] = l[G.lcRff[0]]; }
 }
 // A subject the engine refuses or fails keeps ok = 0.
@@ -24971,6 +24971,20 @@ static int adjCbSeedPop(int cSub, int nobs, int neta, int nOut, double *outSeed,
   }
   return 1 + neta;
 }
+// the seeds S.K of a subject whose solve is read back
+static bool adjCbLd(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
+  const AdjMode &M = X.mode;
+  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  // FOCE's R0: the eta = 0 solve's R, or this solve's own
+  const arma::vec &R0 = M.E0 != nullptr ? (*M.E0)[(size_t)cSub].R : E.R;
+  if (M.E0 != nullptr) {   // the floor mask of the solve R0 comes from, not eta-hat's
+    const arma::uvec &f0 = (*M.E0)[(size_t)cSub].rFloored;
+    if ((int)f0.n_elem != nobs) return false;
+    S.floored = arma::find(f0);
+  }
+  return (int)R0.n_elem == nobs &&
+    foceiAdjLd(S.K, E.a, E.aR, S.cens, S.lim, X.G->censOpt, E.f, S.y, R0, S.floored, *X.Oi, M.foce, M.live);
+}
 // pass 0 of adjCb0: read the forward solve back and hand the engine its seed sets
 static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, const AdjCtx &X, AdjSub &S,
                      int &ok) {
@@ -24979,20 +24993,11 @@ static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, con
   const int neta = G.neta, nAdj = G.adjNp - neta, nOut = G.adjNout;
   ok = 0;
   if (np != G.adjNp || nBase != G.adjNbase || !adjReadBack(cSub, nobs, X, S)) return -1;
-  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
   if (M.kind == adjPop) {
     if (nAdj == 0) { ok = 1; return 0; }
     return adjCbSeedPop(cSub, nobs, neta, nOut, outSeed, M, S);
   }
-  // FOCE's R0: the eta = 0 solve's R, or this solve's own
-  const arma::vec &R0 = M.E0 != nullptr ? (*M.E0)[(size_t)cSub].R : E.R;
-  if (M.E0 != nullptr) {   // the floor mask of the solve R0 comes from, not eta-hat's
-    const arma::uvec &f0 = (*M.E0)[(size_t)cSub].rFloored;
-    if ((int)f0.n_elem != nobs) return -1;
-    S.floored = arma::find(f0);
-  }
-  if ((int)R0.n_elem != nobs ||
-      !foceiAdjLd(S.K, E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, R0, S.floored, *X.Oi, M.foce, M.live)) return -1;
+  if (!adjCbLd(cSub, nobs, X, S)) return -1;
   for (int l = 0; l <= neta; ++l)   // the q Hessian-row sets, then A'
     adjSeeds(l < neta ? arma::mat(S.K.seedS.slice(l)) : S.K.seedA, nOut, outSeed + (size_t)l * nobs * nOut);
   return neta + 1;
@@ -25066,134 +25071,144 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
   });
 }
 
-// observation rows and dose records (fixed doses: zero parameter derivatives); an infusion is its start record
-static void adjCbLinRecs(rx_solving_options_ind *ind, std::vector<int> &obsRow, std::vector<int> &doseRec,
-                         std::vector<int> &doseInf) {
-  for (int i = 0; i < ind->n_all_times; ++i) {
-    const int raw = ind->ix[i], ev = raw >= 0 ? ind->evid[raw] : ind->extraDoseEvid[-1 - raw];
-    if (ev == 0) {
-      obsRow.push_back(i);
-    } else if (ev >= 10000) {
-      // an infusion has a start record (dose > 0) and a stop record (dose < 0); the sign says which, so overlapping
-      // or simultaneous infusions are not mistaken for one another
-      const double d = raw >= 0 ? ind->dose[raw] : ind->extraDoseDose[-1 - raw];
-      if (d > 0.0) { doseRec.push_back(i); doseInf.push_back(1); }
-    } else if (ev >= 100) { doseRec.push_back(i); doseInf.push_back(0); }
+// ---- linCmt() costate sweep (rxode2lincmt's linCmtAdjObs): the callback of a pure linCmt() subject ------------------
+// The forward outer model gives f = C = A/v, R(f), the slots s with D = ds/deta and D2, dR/df, d2R/df2 and d2R/dfdsigma;
+// the solve evaluates linCmt() for its value only.  rxode2lincmt runs the tape forward (g = dA/ds) and, with the
+// weights of adjLinSeed, once backward.  With b_l the seeds on a_l = dC/deta_l (R folded in by dR/df), every set needs
+//   sum_o wC a_m + sum_o,l b_l C_lm,   v C_lm = sum_s,r A_sr D_sl D_rm + sum_s g_s D2_slm - a_m D_vl - a_l D_vm - C D2_vlm:
+// row l of the Hessian has b = w on a_l alone, one weight w for all rows, so H_sr = sum_o w A_sr serves the q of them.
+typedef struct {   // rxode2lincmt's linCmtAdjObsArgs (linCmtAdjApi.h)
+  int ncmt, oral, trans;
+  const double *th;
+  int nLane;
+  const int *lane;
+  int nObs;
+  const int *obsRow;
+  int (*seed)(void *ctx, const double *g, double *wH, double *wA);
+  void *ctx;
+  double *H, *p;
+  int why;
+} lcAdjObsArgs;
+typedef int (*lcAdjObs_t)(rx_solving_options_ind *ind, lcAdjObsArgs *a);
+static lcAdjObs_t lcAdjObsFn = NULL;
+
+struct AdjLin {   // one subject's call
+  const AdjCtx &X;
+  AdjSub &S;
+  VaeOuterE &E;
+  int cSub, nobs, q, m, vp;   // observations, etas, slots, the central volume's place among them
+  double v;
+  std::vector<double> gb;      // [l][s]: sum_o b_l (g_s - C at s = v)
+  arma::mat Q;                 // the sets' values, (q + 1) x q
+  double D(int s, int l) const { return S.lcD[(size_t)s * q + l]; }
+  double D2(int s, int l, int k) const {
+    const int i = std::min(l, k), j = std::max(l, k);
+    return S.lcD2[(size_t)s * (q * (q + 1) / 2) + (size_t)j * (j + 1) / 2 + i];
   }
+};
+// a_l, dR/deta_l and d2R/dsigma deta_l of every observation from g (a floored R is constant)
+static void adjLinFirst(AdjLin &L, const double *g) {
+  VaeOuterE &E = L.E;
+  const size_t nSg = L.X.G->lcRfs.size();
+  for (int l = 0; l < L.q; ++l)
+    for (int o = 0; o < L.nobs; ++o) {
+      double a = -E.f[o] * L.D(L.vp, l);
+      for (int s = 0; s < L.m; ++s) a += g[(size_t)o * L.m + s] * L.D(s, l);
+      a /= L.v;
+      E.a(o, l) = a;
+      if (E.rFloored[o]) continue;
+      E.aR(o, l) = L.S.lcRf[(size_t)o] * a;
+      for (size_t k = 0; k < nSg; ++k) E.RsigDir(o, l, k) = L.S.lcRfs[(size_t)o * nSg + k] * a;
+    }
 }
-// a bolus at the last time of the subject, with an observation behind it: no tape row follows the bolus, so the
-// amount it adds (and its volume derivative) is not in the tape
-static bool adjCbLinTailBolus(rx_solving_options_ind *ind, const std::vector<int> &obsRow,
-                              const std::vector<int> &doseRec, const std::vector<int> &doseInf) {
-  const int nAll = ind->n_all_times;
-  const double tLast = nAll > 0 ? getTime(ind->ix[nAll - 1], ind) : 0.0;
-  for (size_t j = 0; j < doseRec.size(); ++j) {
-    // (the solver's test for one time: a tape row is only written between two times it tells apart)
-    if (doseInf[j] != 0 || !isSameTime(getTime(ind->ix[doseRec[j]], ind), tLast)) continue;
-    for (size_t o = 0; o < obsRow.size(); ++o) if (obsRow[o] > doseRec[j]) return true;
+// the parts of set k that need no sweep: its value seeds, then the terms of b_l in g, a and C
+// (l0 to l1: the lanes b seeds; bw(o, l): their seed)
+template <class B>
+static void adjLinDirect(AdjLin &L, int k, const arma::mat &sd, const double *g, int l0, int l1, B bw) {
+  const int q = L.q, m = L.m;
+  for (int o = 0; o < L.nobs; ++o) {
+    double wC = sd(o, 0) + sd(o, 1) * L.S.lcRf[(size_t)o], bd = 0.0, ba = 0.0;
+    for (int l = l0; l < l1; ++l) {
+      const double bl = bw(o, l);
+      wC += sd(o, 2 + q + l) * L.S.lcRff[(size_t)o] * L.E.a(o, l);
+      bd += bl * L.D(L.vp, l);
+      ba += bl * L.E.a(o, l);
+      for (int s = 0; s < m; ++s) L.gb[(size_t)l * m + s] += bl * (g[(size_t)o * m + s] - (s == L.vp ? L.E.f[o] : 0.0));
+    }
+    for (int j = 0; j < q; ++j) L.Q(k, j) += wC * L.E.a(o, j) - (bd * L.E.a(o, j) + ba * L.D(L.vp, j)) / L.v;
   }
-  return false;
+  for (int l = l0; l < l1; ++l)
+    for (int s = 0; s < m; ++s)
+      for (int j = 0; j < q; ++j) L.Q(k, j) += L.gb[(size_t)l * m + s] * L.D2(s, l, j) / L.v;
 }
-// the per-(set, observation) rows of the linCmt() costate sweep: the wPred, wLane and aSeed weights and the eta
-// correction corr (the formula is in the header comment of adjCbLinRun)
-static void adjCbLinSeedRows(const std::vector<double> &seeds, const VaeOuterE &E, const AdjSub &S, int vp, double v,
-                             int neta, int nOut, int nSl, int nobs, int nSet, std::vector<double> &wPred,
-                             std::vector<double> &wLane, std::vector<double> &aSeed, std::vector<double> &corr) {
-  const int nPair = neta * (neta + 1) / 2;
-  auto D = [&](int p, int l) { return S.lcD[(size_t)p * neta + l]; };
-  auto D2 = [&](int p, int l, int m) {
-    const int i = std::min(l, m), j = std::max(l, m);
-    return S.lcD2[(size_t)p * nPair + (size_t)j * (j + 1) / 2 + i];
+static int adjLinSeed(void *ctx, const double *g, double *wH, double *wA) {
+  AdjLin &L = *(AdjLin *)ctx;
+  const int q = L.q, m = L.m;
+  adjLinFirst(L, g);
+  if (L.X.mode.kind == adjPop || !adjCbLd(L.cSub, L.nobs, L.X, L.S)) return 0;
+  const FoceiAdj &K = L.S.K;
+  auto rowSeed = [&](int o, int l) {
+    return K.seedS(o, 2 + l, l) + K.seedS(o, 2 + q + l, l) * L.S.lcRf[(size_t)o];
   };
-  for (int k = 0; k < nSet; ++k) {
-    for (int o = 0; o < nobs; ++o) {
-      const double *sd = &seeds[((size_t)k * nobs + o) * nOut];
-      const double rf = S.lcRf[(size_t)o], rff = S.lcRff[(size_t)o];
-      double wC = sd[0] + sd[1] * rf, bDv = 0.0;
-      std::vector<double> b((size_t)neta);
-      for (int l = 0; l < neta; ++l) {
-        b[(size_t)l] = sd[2 + l] + sd[2 + neta + l] * rf;
-        wC += sd[2 + neta + l] * rff * E.a(o, l);
-        bDv += b[(size_t)l] * D(vp, l);
-        aSeed[((size_t)k * nobs + o) * neta + l] = b[(size_t)l] / v;
-      }
-      wPred[(size_t)k * nobs + o] = wC - bDv / v;
-      for (int p = 0; p < nSl; ++p) {
-        double w = 0.0;
-        for (int l = 0; l < neta; ++l) w += b[(size_t)l] * D(p, l);
-        wLane[((size_t)k * nobs + o) * nSl + p] = w / v;
-      }
-      for (int m = 0; m < neta; ++m) {
-        double c = 0.0;
-        for (int l = 0; l < neta; ++l) c += b[(size_t)l] * (E.a(o, l) * D(vp, m) + E.f[o] * D2(vp, l, m));
-        corr[(size_t)k * neta + m] -= c / v;
-      }
+  for (int l = 0; l < q; ++l) {
+    std::fill(L.gb.begin(), L.gb.end(), 0.0);
+    adjLinDirect(L, l, K.seedS.slice(l), g, l, l + 1, rowSeed);
+  }
+  auto gradSeed = [&](int o, int l) { return K.seedA(o, 2 + l) + K.seedA(o, 2 + q + l) * L.S.lcRf[(size_t)o]; };
+  std::fill(L.gb.begin(), L.gb.end(), 0.0);
+  adjLinDirect(L, q, K.seedA, g, 0, q, gradSeed);
+  for (int o = 0; o < L.nobs; ++o) {
+    wH[o] = rowSeed(o, 0);
+    for (int l = 0; l < q; ++l) {
+      const double bl = gradSeed(o, l);
+      for (int s = 0; s < m; ++s) wA[(size_t)o * m + s] += bl * L.D(s, l);
     }
   }
+  return 1;
 }
-// the linCmt() tape's slot values th, slot derivatives dslot and d2slot, and the observation columns g of a subject
-static void adjCbLinTape(const AdjSub &S, const FoceiGradPooledSetup &G, int nobs, int nSl, int neta, int nSlot,
-                         std::vector<double> &th, std::vector<double> &dslot, std::vector<double> &d2slot,
-                         std::vector<double> &g, std::vector<int> &lane) {
-  const int nPair = neta * (neta + 1) / 2;
-  auto D = [&](int p, int l) { return S.lcD[(size_t)p * neta + l]; };
-  auto D2 = [&](int p, int l, int m) {
-    const int i = std::min(l, m), j = std::max(l, m);
-    return S.lcD2[(size_t)p * nPair + (size_t)j * (j + 1) / 2 + i];
-  };
-  for (int p = 0; p < nSl; ++p) {
-    const int k = G.lcUsed[(size_t)p];
-    const int ix = k <= 2 * G.lcNcmt ? k - 1 : 2 * G.lcNcmt;
-    lane[(size_t)p] = ix; th[(size_t)ix] = S.lcSlot[(size_t)p];
-    for (int l = 0; l < neta; ++l) {
-      dslot[(size_t)ix * neta + l] = D(p, l);
-      for (int m = 0; m < neta; ++m) d2slot[((size_t)ix * neta + l) * neta + m] = D2(p, l, m);
+// the sweep's H and p into the sets' values
+static void adjLinSweepTerms(AdjLin &L, const std::vector<double> &H, const std::vector<double> &p) {
+  const int q = L.q, m = L.m;
+  for (int j = 0; j < q; ++j)
+    for (int r = 0; r < m; ++r) {
+      const double d = L.D(r, j) / L.v;
+      if (d == 0.0) continue;
+      L.Q(q, j) += p[(size_t)r] * d;
+      for (int l = 0; l < q; ++l)
+        for (int s = 0; s < m; ++s) L.Q(l, j) += L.D(s, l) * H[(size_t)s * m + r] * d;
     }
-    for (int o = 0; o < nobs; ++o) g[(size_t)o * nSlot + ix] = S.lcG[(size_t)o * nSl + p];
-  }
 }
-// ---- linCmt() costate sweep (rxode2LinCmtAdjGrad): the callback of a pure linCmt() subject --------------------------
-// The forward outer model (order 1, eta directions, lcSlots) gives f = C, R(f), a_l, aR_l = rf a_l and the slot columns.
-// The seeds of pass 0 (the q Hessian-row sets and A') are seeds on (f, R, a_l, aR_l); with R a function of f only
-//   S = sf f + sR R + sum sa_l a_l + sum saR_l aR_l
-// has (C = A/v, a_l = (sum_s g_s D_sl - C D_vl)/v, D = d slot/d eta, b_l = sa_l + saR_l Rf):
-//   wPred = sf + sR Rf + sum_l saR_l Rff a_l - sum_l b_l D_vl / v,  wLane_s = sum_l b_l D_sl / v,  aSeed_l = b_l / v
-// and the driver's frozen 1/v and C D_vl/v weights leave grad_m -= (1/v) sum_o,l b_l (a_l D_vm + C D2_v,l,m).
 static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   const FoceiGradPooledSetup &G = *X.G;
-  const int neta = G.neta, nOut = G.adjNout, nSl = (int)G.lcUsed.size();
-  const int nSlot = 2 * G.lcNcmt + G.lcOral, nSet = neta + 1;
   AdjSub &S = (*X.S)[(size_t)cSub];
   int &ok = (*X.ok)[(size_t)cSub];
   ok = 0;
-  std::vector<int> obsRow, doseRec, doseInf;
-  adjCbLinRecs(ind, obsRow, doseRec, doseInf);
-  const int nobs = (int)obsRow.size();
-  // refused: the forward gradient serves the subject
-  if (adjCbLinTailBolus(ind, obsRow, doseRec, doseInf)) return 0;
-  std::vector<double> seeds((size_t)nSet * nobs * nOut, 0.0);
-  if (nobs == 0 || nSl == 0 || adjCbSeed(cSub, nobs, G.adjNbase, G.adjNp, seeds.data(), X, S, ok) != nSet) return 0;
-  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  std::vector<int> obsRow, lane;
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    const int raw = ind->ix[i];
+    if ((raw >= 0 ? ind->evid[raw] : ind->extraDoseEvid[-1 - raw]) == 0) obsRow.push_back(i);
+  }
+  const int nobs = (int)obsRow.size(), q = G.neta, m = (int)G.lcUsed.size();
+  if (nobs == 0 || !adjReadBack(cSub, nobs, X, S)) return 0;
+  std::vector<double> th((size_t)(2 * G.lcNcmt + G.lcOral), 0.0), H((size_t)m * m), p((size_t)m);
   int vp = -1;
-  for (int p = 0; p < nSl; ++p) if (G.lcUsed[(size_t)p] == 2) vp = p;
-  if (vp < 0 || S.lcRows != nobs) return 0;
-  const double v = S.lcSlot[(size_t)vp];
-  std::vector<double> th((size_t)nSlot, 0.0), dslot((size_t)nSlot * neta, 0.0), d2slot((size_t)nSlot * neta * neta, 0.0),
-    g((size_t)nobs * nSlot, 0.0), wPred((size_t)nSet * nobs), wLane((size_t)nSet * nobs * nSl),
-    aSeed((size_t)nSet * nobs * neta), grad((size_t)nSet * neta, 0.0), corr((size_t)nSet * neta, 0.0);
-  std::vector<int> lane((size_t)nSl);
-  adjCbLinTape(S, G, nobs, nSl, neta, nSlot, th, dslot, d2slot, g, lane);
-  adjCbLinSeedRows(seeds, E, S, vp, v, neta, nOut, nSl, nobs, nSet, wPred, wLane, aSeed, corr);
-  nmLcAdjReq q = nmLcAdjReq();
-  q.ncmt = G.lcNcmt; q.oral = G.lcOral; q.trans = 1; q.th = th.data(); q.slotsTv = 0; q.nSet = nSet;
-  q.nObs = nobs; q.obsRow = obsRow.data(); q.wPred = wPred.data(); q.nLane = nSl; q.lane = lane.data();
-  q.wLane = wLane.data(); q.ncs = neta; q.dslot = dslot.data();
-  q.nDose = (int)doseRec.size(); q.doseRec = doseRec.data(); q.doseInf = doseInf.data();
-  q.nEta = neta; q.aSeed = aSeed.data(); q.g = g.data(); q.d2slot = d2slot.data(); q.grad = grad.data();
-  ok = 0;
-  if (nmLinCmtAdjGrad(ind, &q) == 0 || q.why != 0) return 0;
-  for (size_t i = 0; i < grad.size(); ++i) grad[i] += corr[i];
-  adjCbReadEta(cSub, nSet, neta, 0, neta, grad.data(), X, S, ok);
+  for (int s = 0; s < m; ++s) {
+    const int k = G.lcUsed[(size_t)s];
+    lane.push_back(k <= 2 * G.lcNcmt ? k - 1 : 2 * G.lcNcmt);
+    th[(size_t)lane.back()] = S.lcSlot[(size_t)s];
+    if (k == 2) vp = s;
+  }
+  if (vp < 0) return 0;
+  AdjLin L = {X, S, (*X.Es)[(size_t)cSub], cSub, nobs, q, m, vp, S.lcSlot[(size_t)vp],
+              std::vector<double>((size_t)q * m), arma::mat(q + 1, q, arma::fill::zeros)};
+  lcAdjObsArgs a = {G.lcNcmt, G.lcOral, 1, th.data(), m, lane.data(), nobs, obsRow.data(), adjLinSeed, &L,
+                    H.data(), p.data(), 0};
+  const int swept = lcAdjObsFn(ind, &a);
+  if (X.mode.kind == adjPop) { ok = a.why == 5; return 0; }   // the eta = 0 solve: its a and dR/deta are read, no sweep
+  if (!swept) return 0;
+  adjLinSweepTerms(L, H, p);
+  const arma::mat grad = L.Q.t();   // [set][eta]
+  adjCbReadEta(cSub, q + 1, q, 0, q, grad.memptr(), X, S, ok);
   return 0;
 }
 static int adjCbLin(rx_solving_options_ind *ind, int cSub, void *ctx) {
@@ -25221,6 +25236,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   } reg;
   if (G.lcOn) {   // pure linCmt(): the forward outer model is solved with the tape on, adjCbLin sweeps it
     struct LcReg { ~LcReg() { nmLinCmtAdjSet(NULL, NULL); } } lcReg;
+    lcAdjObsFn = (lcAdjObs_t)R_GetCCallable("rxode2lincmt", "linCmtAdjObs");   // here: the main thread
     nmLinCmtAdjSet((void *)adjCbLin, &X);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
     int nOk = 0;

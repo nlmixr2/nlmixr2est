@@ -2643,7 +2643,7 @@
       # Shared text (see .foceiOuterShare()): the heavy expressions (prediction / variance derivatives) are
       # collected as symengine expressions, each right-hand side stays a token until all are written at once
       # from one expression graph, every distinct sub-expression once.
-      .shr <- .foceiOuterShare(ui)
+      .shr <- !lcSlots && .foceiOuterShare(ui)
       .shBox <- new.env(parent = emptyenv())
       .shBox$expr <- list()
       .toRxS <- function(.l) {
@@ -3244,13 +3244,16 @@
       .lcs <- NULL
       if (isTRUE(lcSlots)) {
         .lcs <- if (is.null(.lcc)) {
-          .foceiLinCmtSlotLines(ui, .s, dirs[startsWith(dirs, "ETA_")])
+          .foceiLinCmtSlotLines(ui, .s, dirs[startsWith(dirs, "ETA_")], .sigTh)
         } else {
           "a time-varying linCmt() parameter"
         }
         if (is.character(.lcs)) {
           return(.foceiAnalyticNote(.lcs))
         }
+        .fL1 <- .foceiLinCmtZeroFirst(.fL1)
+        .rvarL <- .foceiLinCmtZeroFirst(.rvarL)
+        .sigL <- .foceiLinCmtZeroFirst(.sigL)
       }
       .predfL <- paste0("rx_predf_=", .toRxS(.pred))
       .fDefs <- character(0)
