@@ -6131,6 +6131,38 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
   stop("could not build the omega inverse for: ", paste(.nm, collapse = ", "), call. = FALSE)
 }
 
+#' The bounds of mixture proportions on the scale they are estimated on
+#'
+#' A proportion is estimated as `mlogit(p)` but its `ini()` bounds are on the
+#' probability.  With two components that is `logit(p)`, so the bounds carry
+#' over.  With more, a box on the proportions is not a box on the estimated
+#' scale: bounds inside (0, 1) are not applied, with a warning.
+#'
+#' @param ui rxode2 UI object
+#' @param name theta names
+#' @param lower,upper the `ini()` bounds of those thetas
+#' @return list(lower, upper) on the estimation scale
+#' @noRd
+.foceiMixBounds <- function(ui, name, lower, upper) {
+  .mix <- ui$mixProbs
+  .w <- which(name %in% .mix)
+  .lo <- pmax(lower[.w], 0)
+  .up <- pmin(upper[.w], 1)
+  if (length(.mix) > 1L) {
+    if (any(.lo > 0 | .up < 1)) {
+      warning(
+        "bounds on mixture proportions are only applied with two components; ignoring them",
+        call. = FALSE
+      )
+    }
+    .lo[] <- 0
+    .up[] <- 1
+  }
+  lower[.w] <- stats::qlogis(.lo)
+  upper[.w] <- stats::qlogis(.up)
+  list(lower = lower, upper = upper)
+}
+
 #'  This sets up the initial omega/eta estimates and the boundaries for the whole system
 #'
 #' @param ui rxode2 UI object
@@ -6190,6 +6222,9 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
       numeric(1),
       USE.NAMES = FALSE
     )
+    .b <- .foceiMixBounds(ui, .iniDf$name[.w], .lower, .upper)
+    .lower <- .b$lower
+    .upper <- .b$upper
     env$thetaIni <- ui$thetaIniMix
     env$mixIdx <- ui$thetaMixIndex
     env$thetaIni <- setNames(env$thetaIni, paste0("THETA[", seq_along(env$thetaIni), "]"))

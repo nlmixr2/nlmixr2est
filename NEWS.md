@@ -208,6 +208,10 @@
 
 ## Bug fixes
 
+- The bounds of a `mix()` proportion (`p1 <- c(0, 0.5, 1)`) were applied to `mlogit(p1)`, which held
+  `p1` inside [0.5, 0.731] without saying so; the fit ended "Boundary issue" with no covariance.  With
+  two components the bounds are now on the probability.  `saem` no longer errors on a bounded proportion.
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
