@@ -500,18 +500,18 @@ finite differences, and use the Eq-48 random-effect extrapolation for the
 next inner-problem starting values.  Requires an analytic-scope model.
 Conditionally Gaussian endpoints route through the general (f,R)
 assembler, which covers more than the plain add/prop case -- multiple
-endpoints, combined and power error, both-sides transforms and a single
-estimated boxCox/yeoJohnson lambda.  A single non-Gaussian
+endpoints, combined and power error, both-sides transforms and estimated
+boxCox/yeoJohnson lambdas.  A single non-Gaussian
 (\code{ll()}/generalized) endpoint instead differentiates the
 log-density directly, giving an exact inner Hessian and analytic outer
-gradient.  Out of scope are \code{linCmt()}, \code{fo}, more than
-one estimated lambda, a theta mu-referenced by several random effects,
+gradient.  Out of scope are \code{linCmt()}, \code{fo}, a theta
+mu-referenced by several random effects,
 and (for the non-Gaussian path) multiple endpoints, censoring or
 \code{nAGQ > 1}; those fall back to the finite-difference gradient with
 a message (linCmt() and out-of-scope log-likelihood models downgrade to
 \code{fast=FALSE} up front).  When unspecified,
-the outer optimizer defaults to \code{"trust"} for FOCEi and
-\code{"nlminb"} for the other methods (vs \code{"bobyqa"} for
+the outer optimizer defaults to \code{"trust"} for FOCEi and FOCE and
+\code{"nlminb"} for AGQ and \code{adjointGrad} (vs \code{"bobyqa"} for
 \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 \code{foceif}) default this to \code{TRUE}.  With the default
@@ -907,8 +907,8 @@ Fast \code{"nlminb"} fits use gradients only by default. Set
 for supported Gaussian FOCE/FOCE+/FOCEI/AGQ models, restarting with gradients only if
 curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 (\pkg{RcppTrust}) built on that same Hessian; see
-\code{outerTrustHessian}; it is the default for fast FOCEi (with the BFGS
-curvature unless \code{outerTrustHessian} says otherwise).  A parameter
+\code{outerTrustHessian}; it is the default for fast FOCEi and FOCE (with
+the BFGS curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 whose steps keep leaving the box is held on its bound.  Other optimizers
 can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
 an optimizer function itself.}
@@ -1691,7 +1691,8 @@ steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
 lag time with steady-state or `ADDL` doses, a modeled rate or duration with
 steady-state doses or an eta, replace/multiply records,
 `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
-parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, ...) says so
+parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, an
+estimated boxCox/yeoJohnson lambda with `LIMIT` (M2/M4) data, ...) says so
 once and keeps the forward gradient.  A fixed `mtime()` (from constants or
 subject-constant covariates) is covered; one that moves would need the
 time-jump term of the switch in the backward sweep, which rxode2's adjoint
