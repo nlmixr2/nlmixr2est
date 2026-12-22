@@ -1114,6 +1114,27 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   is.null(.ts)
 }
 
+#' Warn about a `linCmt()` lag the M-step cannot move
+#'
+#' The fused inner model has no derivative by a theta on the lag, so without
+#' an eta to follow such a theta keeps its initial estimate.
+#' @inheritParams .impmapResolveCombSens
+#' @param thetaSensIdx 0-based indices of the thetas the M-step moves by sensitivities
+#' @param combSens the resolved `combSens`
+#' @return invisibly NULL
+#' @noRd
+.impmapWarnLinCmtLag <- function(ui, thetaSensIdx, combSens) {
+  if (!isTRUE(combSens) || !.foceiLinCmtDoseModeled(ui, c("alag", "lag"))) {
+    return(invisible(NULL))
+  }
+  .ini <- ui$iniDf
+  .bad <- intersect(.ini$name[.ini$ntheta %in% (thetaSensIdx + 1L)], .foceiLinCmtDoseSyms(ui, c("alag", "lag")))
+  if (length(.bad) > 0L) {
+    warning("no sensitivity for the linCmt() lag: '", paste(.bad, collapse = "', '"), "' is not moved", call. = FALSE)
+  }
+  invisible(NULL)
+}
+
 #' Build the $runInfo note naming the efficiency statistic in force
 #'
 #' Both statistics are always computed and stashed on the fit -- NONMEM-style
@@ -1247,6 +1268,7 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
     .control$impThetaSensIdx,
     .control$impThetaSensDensity
   )
+  .impmapWarnLinCmtLag(ui, .control$impThetaSensIdx, .control$combSens)
   # foceiOptEnv below builds the models from the ui's control
   rxode2::rxAssignControlValue(ui, "combSens", .control$combSens)
   # 0-based index maps for the SIMPLE mu-referenced intercepts (theta = population

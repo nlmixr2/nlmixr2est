@@ -811,7 +811,11 @@ attr(rxUiGet.nlmThetaS, "rstudio") <- emptyenv()
 #' @return symengine environment from `.sensEtaOrTheta()`
 #' @noRd
 .nlmFamilyThetaS <- function(x, type) {
-  .s <- .loadSymengine(.nlmFamilyPrune(x, type), promoteLinSens = TRUE)
+  .s <- .loadSymengine(
+    .nlmFamilyPrune(x, type),
+    promoteLinSens = TRUE,
+    linCmtLag = .foceiLinCmtLagServed(x[[1]])
+  )
   .foceiLagIntoOde(.s)
   .matExpForcing <- .nlmFamilySpec(type)$matExpForcing
   .mv <- rxode2::rxModelVars(.s)
@@ -1095,7 +1099,11 @@ attr(rxUiGet.nlmEnv, "rstudio") <- emptyenv()
   ## eventTheta flags dosing-parameter (alag/F/rate/dur) THETAs, whose gradient
   ## is then taken by finite differences.  Under eventSens="jump" none are
   ## flagged: rxode2 injects the jump sensitivities analytically.
-  .s$.eventTheta <- .nlmFamilyEventTheta(.s, !identical(rxode2::rxGetControl(x[[1]], "eventSens", "jump"), "jump"))
+  ## A linCmt() lag without a derivative is finite-differenced in either mode.
+  .s$.eventTheta <- .nlmFamilyEventTheta(
+    .s,
+    !identical(rxode2::rxGetControl(x[[1]], "eventSens", "jump"), "jump") || !is.null(.foceiLinCmtLag(x[[1]])$why)
+  )
   ## A lagged calculated variable the analytic sensitivities cannot follow
   ## (.nlmFamilyLagFd()): finite-difference every theta
   if (length(.foceiLagDefs(.s)) > 0L && .nlmFamilyLagFd(.s)) {

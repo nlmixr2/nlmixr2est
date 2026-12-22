@@ -2489,7 +2489,11 @@
   .res <- tryCatch(
     {
       # dnorm/t/cauchy on the ll() route: rx_pred_ is the closed-form log-density
-      .s <- if (isTRUE(llik)) .foceiWithLlik(ui$loadPruneSens) else ui$loadPruneSens
+      .s <- if (isTRUE(llik)) {
+        .foceiWithLlik(.foceiLoadPruneSens(list(ui), linCmtLag = TRUE))
+      } else {
+        .foceiLoadPruneSens(list(ui), linCmtLag = TRUE)
+      }
       .st <- rxode2::rxStateOde(.s)
       .dl <- .foceiDelayLagParams(.s)
       if (any(c(paste0("THETA_", .dl$theta, "_"), paste0("ETA_", .dl$eta, "_")) %in% dirs)) {

@@ -613,9 +613,13 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
 .saemModelText <- function(x, ..., sensPars = character(0)) {
   .newton <- length(sensPars) > 0L
   .pruned <- NULL
+  # a linCmt() lag without a derivative would leave its phi0 where it starts
+  if (.newton && !is.null(.foceiLinCmtLag(x[[1]])$why)) {
+    return(NULL)
+  }
   .s <- if (.newton) {
     .pruned <- .saemPrune(x)
-    .loadSymengine(.pruned, promoteLinSens = TRUE)
+    .loadSymengine(.pruned, promoteLinSens = TRUE, linCmtLag = .foceiLinCmtLagServed(x[[1]]))
   } else {
     rxUiGet.loadPruneSaem(x, ...)
   }
