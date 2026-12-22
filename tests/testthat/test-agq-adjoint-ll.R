@@ -450,4 +450,79 @@ nmTest({
       expect_equal(.r$g, .r$fd, tolerance = 1e-4)
     }
   })
+
+  # DV * log(DV) at DV = 0 is protected whether or not the prediction is zero, so only the outer model tells that the
+  # observation became a constant (and stopped being one) when the lag passed its time
+  test_that("an observation that becomes a constant between two gradients loses its seeds (#1838)", {
+    .skipAdj()
+    .lagMod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tlag <- 0.3
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        prop.sd <- 0.2
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        alag(depot) <- tlag
+        cp <- center / v
+        llsd <- prop.sd * cp
+        ll(err) ~ -0.5 * log(2 * pi) - log(llsd) - 0.5 * ((DV - cp) / llsd)^2 + DV * log(DV)
+      })
+    }
+    .z <- nlmixr2data::theo_sd
+    .z <- .z[!(.z$EVID == 0 & .z$TIME == 0), ]
+    .z <- rbind(.z, transform(.z[.z$EVID != 0, ], TIME = 0.5, AMT = 0, EVID = 0, CMT = 2, DV = 0))
+    .z <- .z[!(.z$EVID == 0 & .z$TIME > 0 & .z$TIME < 1 & .z$DV != 0), ]
+    .z <- .z[order(.z$ID, .z$TIME), ]
+    .st <- new.env()
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      .g <- function(lag) {
+        .p <- par
+        .p[4] <- par[4] + lag
+        fn(.p)
+        as.numeric(gr(.p))
+      }
+      .st$g <- list(.g(0), .g(0.4), .g(0))
+      list(x = par, convergence = 0L, message = "hook")
+    }
+    .fit <- function(dat) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        .lagMod,
+        dat,
+        "agq",
+        agqControl(
+          nAGQ = 3L,
+          agqCenter = "prior",
+          adjointGrad = TRUE,
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          scaleType = "multAdd",
+          scaleTo = 0,
+          scaleC = rep(1, 6),
+          sigdig = 10,
+          rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-10, rtol = 1e-10, cores = 2L),
+          outerOpt = .hook
+        )
+      )))
+    }
+    .f <- .fit(.z)
+    expect_gte(.f$env$nAdjSeeded, 3L)
+    .with <- .st$g
+    .fit(.z[!(.z$EVID == 0 & .z$TIME == 0.5), ])
+    # past the lag the observation is a constant: the gradient is the one without it
+    expect_equal(.with[[2]], .st$g[[2]], tolerance = 1e-6)
+    # before it, it is not, and its seeds are back
+    expect_equal(.with[[1]], .with[[3]], tolerance = 1e-8)
+    expect_gt(max(abs(.with[[1]] - .st$g[[1]])), 1)
+  })
 })

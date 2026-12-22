@@ -4631,8 +4631,8 @@ static LapHStore _lapH;
 typedef std::vector<std::vector<char> > LapFlat;
 static LapFlat _lapFlat;
 // The same at the last quadrature node: `val` the observations whose log-density the protected arithmetic changes,
-// `flat` the constants among them
-struct LapNodeFlat { LapFlat val, flat; };
+// `flat` the constants among them, `f` the log-densities
+struct LapNodeFlat { LapFlat val, flat; std::vector<arma::vec> f; };
 static LapNodeFlat _lapNodeFlat;
 // Final-objective check of the exact inner Hessian: per subject, lambda_min and
 // lambda_max of -H_i before any repair (NaN = not checked).  Each subject is
@@ -24132,11 +24132,39 @@ static bool lapAgqFlatFollows(const LapAgqW &W, const AgqNodeSel &N, const arma:
   }
   return follows;
 }
+// Do the constants of _lapNodeFlat hold for these plain solves?  An observation the protected arithmetic changes must be
+// a recorded constant of the same value: any other may have become one, or stopped being one, since.
+static bool lapAgqFlatHolds(const LapFlat &val, const std::vector<VaeOuterE> &Ek) {
+  const LapNodeFlat &rec = _lapNodeFlat;
+  if (lapFlatMoved(val, rec.val)) return false;
+  for (size_t i = 0; i < val.size(); ++i)
+    for (size_t o = 0; o < val[i].size(); ++o) {
+      if (!val[i][o]) continue;
+      if (!lapIsFlat(rec.flat[i], (int)o) || o >= rec.f[i].n_elem) return false;
+      if (!(std::fabs(Ek[i].f[o] - rec.f[i][o]) <= 1e-10 * (1.0 + std::fabs(rec.f[i][o])))) return false;
+    }
+  return true;
+}
+// a subject with such an observation whose outer solve could not be read back: nothing says which are constants
+static bool lapAgqFlatUnknown(const LapNodeFlat &now) {
+  for (size_t i = 0; i < now.val.size(); ++i)
+    if (now.flat[i].empty() && std::find(now.val[i].begin(), now.val[i].end(), 1) != now.val[i].end()) return true;
+  return false;
+}
+// the subjects whose reversal the plain model could not verify take the outer model's pieces
+static void lapAgqNodeTake(const std::vector<int> &nodeChk, const std::vector<VaeOuterE> &Ez,
+                           const std::vector<AdjSub> &Sz, std::vector<VaeOuterE> &Ek, std::vector<AdjSub> &Sk) {
+  for (size_t i = 0; i < nodeChk.size(); ++i) if (nodeChk[i] >= 2) {
+    Ek[i] = Ez[i];
+    Sk[i] = Sz[i];
+    op_focei.nAgqZNode++;
+  }
+}
 // One solve of the nodes etaK, the constant observations of _lapNodeFlat not seeded: 0 or the decline site.  `moved`:
 // they are others here, _lapNodeFlat has them now and the nodes are to be solved again.
 // The plain model runs on the outer one as well when
-//   - the protected arithmetic changes other log-densities than recorded: only the outer model's eta derivatives tell
-//     which of them are constants;
+//   - the recorded constants do not hold (lapAgqFlatHolds): only the outer model's eta derivatives tell which of the
+//     log-densities the protected arithmetic changes are constants;
 //   - a subject's reversal needs rxode2's check (or failed / skipped it): the states-only model has no verified sweep,
 //     so that subject takes the outer model's.
 static int lapAgqNodeSolve(LapAgqW &W, AgqNodeSel &N, const arma::mat &etaK, std::vector<VaeOuterE> &Ek,
@@ -24155,7 +24183,7 @@ static int lapAgqNodeSolve(LapAgqW &W, AgqNodeSel &N, const arma::mat &etaK, std
   lapFlatObs(*N.Gn, W.cores, W.op, W.nsub, Ek, Sk, now.flat, &now.val, N.slot, N.fns);
   if (N.plain) {
     const bool check = std::any_of(nodeChk.begin(), nodeChk.end(), [](int st) { return st >= 2; });
-    if (!check && !lapFlatMoved(now.val, _lapNodeFlat.val)) return lapAgqSite(Ek);
+    if (!check && lapAgqFlatHolds(now.val, Ek)) return lapAgqSite(Ek);
     std::vector<VaeOuterE> Ez;
     std::vector<AdjSub> Sz;
     LapNodeFlat outer;
@@ -24163,17 +24191,15 @@ static int lapAgqNodeSolve(LapAgqW &W, AgqNodeSel &N, const arma::mat &etaK, std
     if (site != 0) return site;
     now.flat = outer.flat;
     if (check) now.val = outer.val;   // (a subject without a plain solve has no record of its own)
+    if (lapAgqFlatUnknown(now)) return adjAgqRefused(Ez);
     if (check && !lapFlatMoved(now.flat, _lapNodeFlat.flat)) {
       site = lapAgqSite(Ez);
       if (site != 0) return site;
-      for (size_t i = 0; i < nodeChk.size(); ++i) if (nodeChk[i] >= 2) {
-        Ek[i] = Ez[i];
-        Sk[i] = Sz[i];
-        op_focei.nAgqZNode++;
-      }
+      lapAgqNodeTake(nodeChk, Ez, Sz, Ek, Sk);
     }
   }
   moved = lapFlatMoved(now.flat, _lapNodeFlat.flat);
+  for (const VaeOuterE &E : Ek) now.f.push_back(E.f);
   _lapNodeFlat = now;
   return moved ? 0 : lapAgqSite(Ek);
 }
