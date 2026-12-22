@@ -1,17 +1,19 @@
 nmTest({
-  # 40 subjects, two overlapping clearances, closed-form oral 1-cmt (#2385)
+  # the design of #2385: 40 subjects, two overlapping clearances, closed-form
+  # oral 1-cmt
   .mixNonMuData <- function(cl = c(2, 3.5), v = c(24, 24)) {
     rxode2::rxWithSeed(42, {
       .tt <- c(1, 4, 12, 24)
-      .c2 <- rxode2::rxbinom(1, 0.5, n = 40) != 1
-      .v <- rep(v[.c2 + 1L], each = 4)
-      .k <- rep(cl[.c2 + 1L] * exp(rxode2::rxnorm(0, 0.2, 40)), each = 4) / .v
-      data.frame(
-        ID = rep(1:40, each = 4),
-        TIME = .tt,
-        AMT = 0,
-        EVID = 0,
-        DV = 100 * 1.5 / (.v * (1.5 - .k)) * (exp(-.k * .tt) - exp(-1.5 * .tt)) + rxode2::rxnorm(0, 0.3, 160)
+      .c2 <- 2L - (rxode2::rxbinom(1, 0.5, n = 40) == 1)
+      .cl <- cl[.c2] * exp(rxode2::rxnorm(0, 0.2, 40))
+      do.call(
+        rbind,
+        lapply(1:40, function(i) {
+          .v <- v[.c2[i]]
+          .k <- .cl[i] / .v
+          .cp <- 100 * 1.5 / (.v * (1.5 - .k)) * (exp(-.k * .tt) - exp(-1.5 * .tt))
+          data.frame(ID = i, TIME = .tt, AMT = 0, EVID = 0, DV = .cp + rxode2::rxnorm(0, 0.3, 4))
+        })
       )
     })
   }
