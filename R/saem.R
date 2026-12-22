@@ -1374,6 +1374,82 @@
   .fix <- .etaN %in% .om$name[.om$fix]
   .nth + .col[.fix]
 }
+# largest relative Monte Carlo error of a standard error that still counts as
+# resolved by the draws, and the fewest batches that can judge it
+.saemFimMaxRelMcse <- 0.1
+.saemFimMinBatch <- 4L
+
+#' Relative Monte Carlo error of the standard errors from a SAEM information
+#'
+#' With little information left after the missing part is taken out (an `omega`
+#' near 0, say), the draws' noise is as large as what is left, and a standard
+#' error can be far too small although its matrix is positive definite.  The
+#' spread of the batches' information gives each variance's error by the delta
+#' method, `d(C) = -C d(I) C` (#2360).
+#' @param .C the inverse of the kept rows of the information
+#' @param .batch the kernel's `HaBatch`/`HaSaBatch`: one information per batch
+#' @param .keep the kept rows
+#' @return relative error of each kept row's standard error; `Inf` with too few
+#'   batches to judge, `NULL` for a fit saved without them
+#' @noRd
+.saemFimRelMcse <- function(.C, .batch, .keep) {
+  if (is.null(.batch)) {
+    return(NULL)
+  }
+  .nB <- dim(.batch)[3]
+  if (.nB < .saemFimMinBatch) {
+    return(rep(Inf, length(.keep)))
+  }
+  .d <- vapply(
+    seq_len(.nB),
+    function(.b) {
+      .j <- matrix(.batch[.keep, .keep, .b], length(.keep))
+      diag(.C %*% .j %*% .C)
+    },
+    double(length(.keep))
+  )
+  .d <- matrix(.d, length(.keep))
+  apply(.d, 1L, stats::sd) / sqrt(.nB) / (2 * abs(diag(.C)))
+}
+#' Keep only what the draws resolve in a SAEM covariance
+#'
+#' @param .cov reported-scale covariance
+#' @param .rse relative Monte Carlo error of each row's standard error, or `NULL`
+#' @param .th names of the population parameters in `.cov`
+#' @return `.cov` without its unresolved variance rows, which are named in the
+#'   `unresolved` attribute, or a string when a population parameter is not
+#'   resolved
+#' @noRd
+.saemFimResolved <- function(.cov, .rse, .th) {
+  .bad <- rownames(.cov)[which(is.na(.rse) | .rse > .saemFimMaxRelMcse)]
+  if (length(.bad) == 0L) {
+    return(.cov)
+  }
+  .badTh <- .bad[.bad %in% .th]
+  if (length(.badTh) > 0L) {
+    return(paste("the draws do not resolve the SE of", paste(.badTh, collapse = ", ")))
+  }
+  .ok <- setdiff(rownames(.cov), .bad)
+  .cov <- .cov[.ok, .ok, drop = FALSE]
+  attr(.cov, "unresolved") <- .bad
+  .cov
+}
+#' Say where the variance SEs the draws did not resolve came from
+#' @param .bad unresolved variance parameters
+#' @param .cov covariance after the linearized-FIM splice
+#' @param m the covariance method
+#' @return nothing, called for the warnings
+#' @noRd
+.saemFimUnresolvedWarn <- function(.bad, .cov, m) {
+  .lin <- .bad %in% rownames(.cov)
+  if (any(.lin)) {
+    .covWarn(sprintf("\"%s\" draws too noisy; \"linFim\" SE for %s", m, paste(.bad[.lin], collapse = ", ")))
+  }
+  if (any(!.lin)) {
+    .covWarn(sprintf("\"%s\" draws too noisy; no SE for %s", m, paste(.bad[!.lin], collapse = ", ")))
+  }
+  invisible()
+}
 #' Invert a SAEM Fisher Information Matrix into a reported-scale covariance
 #'
 #' Shared by `covMethod="sa"` (converged FIM `saem$HaSa`) and `covMethod="fim"`
@@ -1393,17 +1469,19 @@
 #' SE in from the linearized FIM (`.saemSplicePhi0Theta`).
 #' @param .H Fisher information matrix (nb_param x nb_param)
 #' @param env saem fit environment
+#' @param .batch the information of each batch of draws (`HaBatch`/`HaSaBatch`);
+#'   `NULL` skips the check that the draws resolve the standard errors
 #' @return named full covariance matrix `c(theta, om.<eta>, residual)`, or `NULL`
 #' @noRd
-.saemFimToCov <- function(.H, env) {
-  .r <- .saemFimToCovReason(.H, env)
+.saemFimToCov <- function(.H, env, .batch = NULL) {
+  .r <- .saemFimToCovReason(.H, env, .batch)
   if (is.character(.r)) NULL else .r
 }
 #' `.saemFimToCov()`, saying why when there is no covariance
 #' @inheritParams .saemFimToCov
 #' @return the covariance, or a string saying why there is none
 #' @noRd
-.saemFimToCovReason <- function(.H, env) {
+.saemFimToCovReason <- function(.H, env, .batch = NULL) {
   .ui <- env$ui
   .saem <- env$saem
   if (is.null(.H) || !is.matrix(.H) || nrow(.H) == 0L || !all(is.finite(.H)) || all(.H == 0)) {
@@ -1544,7 +1622,7 @@
   if (!.g$ok) {
     return(paste("the covariance", .g$reason))
   }
-  .cov
+  .saemFimResolved(.cov, .saemFimRelMcse(.C, .batch, .keep)[.idx], c(.ini, .mixP$names))
 }
 #' Splice linFim structural-theta SEs for phi0 (non-mu-referenced) parameters
 #'
@@ -1810,11 +1888,13 @@
     }
     # Both invert a SAEM observed-information matrix (.saemFimToCov): "sa" uses the
     # converged fixed-theta FIM (saem$HaSa), "fim" the estimation-phase FIM (saem$Ha).
-    .H <- if (identical(m, "sa")) env$saem$HaSa else env$saem$Ha
-    .cov <- NULL
+    .src <- if (identical(m, "sa")) c("HaSa", "HaSaBatch") else c("Ha", "HaBatch")
+    .H <- env$saem[[.src[1]]]
+    .cov <- .unres <- NULL
     .why <- "could not be computed"
     nlmixrWithTiming("covariance", {
-      .cov <- .saemFimToCovReason(.H, env)
+      .cov <- .saemFimToCovReason(.H, env, env$saem[[.src[2]]])
+      .unres <- attr(.cov, "unresolved")
       if (is.character(.cov)) {
         .why <- sprintf("could not be computed (%s)", .cov)
         .cov <- NULL
@@ -1837,6 +1917,7 @@
       }
     })
     if (!is.null(.cov)) {
+      .saemFimUnresolvedWarn(.unres, .cov, m)
       # the kernel's Fisher information (and so .saemFimToCov's row order) is
       # [phi1 mu][phi0 mu], not iniDf/model order -- reorder the reported theta
       # block back to iniDf order so it does not depend on which parameters
@@ -2010,6 +2091,10 @@
     return(.g$reason)
   }
   .tn <- .lay$tn[.keep]
+  # a repaired block already warns through its label
+  if (!.rep$sqrtm && any(.saemFimRelMcse(.g$cov, env$saem$HaBatch, .keep) > .saemFimMaxRelMcse)) {
+    .covWarn(sprintf("\"%s\" draws too noisy; SEs may be too small", .saemHaThetaName))
+  }
   .cov <- .g$cov
   dimnames(.cov) <- list(.tn, .tn)
   list(

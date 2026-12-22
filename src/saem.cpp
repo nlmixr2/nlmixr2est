@@ -2806,6 +2806,10 @@ public:
     return i0(mixOwn0);
   }
 
+  // the batch-mean informations whose spread is the Monte Carlo error of Ha/HaSa
+  cube get_HaBatch() { return _fimEm.batchInfo(); }
+  cube get_HaSaBatch() { return _fimSa.batchInfo(); }
+
   mat get_HaSa() {
     return HaSa;
   }
@@ -9198,6 +9202,8 @@ SEXP saem_fit(SEXP xSEXP) {
     Named("plateauIter") = saem.get_plateauIter(),
     Named("stopIter") = saem.get_stopIter()
   );
+  out["HaBatch"] = saem.get_HaBatch();
+  out["HaSaBatch"] = saem.get_HaSaBatch();
   out["mixFimDrawsN"] = saem.get_mixFimDrawsN();
   current_saem_state = nullptr;
   int nModeFail = (int)accu(saem.get_etaModeConv() < 0);
