@@ -925,6 +925,32 @@ extern arma::uvec _saemPhi1I1;
 extern bool _saemPhi1PoolActive;
 extern t_calc_lhs saem_lhs;
 extern t_update_inis saem_inis;
+// Standardized M2 limit of a row with standardized residual z: dl is the
+// standardized (limit - observation), so the sign takes the observation's side
+// (m2Sign()) and P(observed side) = P(Z > a).
+static inline double saemM2A(double z, double dl) {
+  return (dl <= 0.0) ? z + dl : -(z + dl);
+}
+
+// log P(observed side) of that row
+static inline double saemM2LogP(double z, double dl) {
+  return R::pnorm5(saemM2A(z, dl), 0.0, 1.0, 0, 1);
+}
+
+// What truncation adds to z^2, so the truncated score of log(sigma^2) reads
+// (z^2 + add - 1)/2: add = -a*h(a), h the inverse Mills ratio.  `curv` is what
+// the exact second derivative adds to -(z^2 + add)/2.
+static inline double saemM2Add(double z, double dl, double &curv) {
+  curv = 0.0;
+  const double a = saemM2A(z, dl);
+  const double h = std::exp(R::dnorm4(a, 0.0, 1.0, 1) - R::pnorm5(a, 0.0, 1.0, 0, 1));
+  const double ah = a * h;
+  if (!std::isfinite(ah)) return 0.0;
+  const double c = 0.25 * ah * (a * (h - a) - 1.0);
+  if (std::isfinite(c)) curv = c;
+  return -ah;
+}
+
 extern arma::ivec _saemGenCensIx;
 
 // Log-likelihood of one general-likelihood observation, censoring included
@@ -2502,7 +2528,7 @@ public:
   void arResetMstep() {
     for (int b = 0; b < nendpnt; ++b) {
       arPairR[b].clear(); arPairP[b].clear();
-      arPairDt[b].clear(); arPairW[b].clear();
+      arPairDt[b].clear(); arPairW[b].clear(); arPairDl[b].clear();
       arFirstSSR[b] = 0.0; arNobs[b] = 0;
     }
   }
@@ -2517,6 +2543,11 @@ public:
     if (np == 0 || arNobs[b] == 0) return;
     double best = std::numeric_limits<double>::infinity();
     double corHat = arCor(b);
+    // sigma does not profile out of a truncated likelihood: hold it at its
+    // current value when a pair has an M2 limit
+    const double sig = residSig(b);
+    const bool m2 = std::any_of(arPairDl[b].begin(), arPairDl[b].end(),
+                                [](double d) { return !ISNAN(d); });
     for (int gi = 0; gi <= 99; ++gi) {
       double c = gi*0.0099;
       double wssr = arFirstSSR[b];
@@ -2527,14 +2558,72 @@ public:
         double eps = arPairR[b][j] - phi*arPairP[b][j];
         wssr += arPairW[b][j]*eps*eps/om;
         logdet += arPairW[b][j]*std::log(om);
+        if (!ISNAN(arPairDl[b][j])) {
+          const double sd = sig*std::sqrt(om);
+          logdet += 2.0*arPairW[b][j]*saemM2LogP(eps/sd, arPairDl[b][j]/sd);
+        }
       }
       if (wssr < double_xmin) wssr = double_xmin;
-      double g = arNobs[b]*std::log(wssr) + logdet;
+      double g = (m2 ? wssr/(sig*sig) : arNobs[b]*std::log(wssr)) + logdet;
       if (g < best) { best = g; corHat = c; }
     }
     arCor(b) = arCor(b) + gainSa*(corHat - arCor(b));
     if (arCor(b) < 0.0) arCor(b) = 0.0;
     if (arCor(b) > 0.999) arCor(b) = 0.999;
+  }
+
+  // Residual scale the closed-form M-step estimates (the SD of the
+  // standardized residuals): the add() or prop() SD of endpoint b
+  double residSig(int b) const {
+    double sig = std::fabs(res_mod(b) == rmProp ? bres(b) : ares(b));
+    return (sig > 0.0 && std::isfinite(sig)) ? sig : 1.0;
+  }
+
+  // CENS and LIMIT, sorted by endpoint like ys (the same for every chain)
+  void setResidCens(const vec &censA, const vec &limitA) {
+    censS = vec(censA.head(ntotal));
+    censS = vec(censS(ix_sorting));
+    limitS = vec(limitA.head(ntotal));
+    limitS = vec(limitS(ix_sorting));
+    hasM2.zeros(nendpnt);
+    for (int b = 0; b < nendpnt; ++b) {
+      for (uword i = y_offset(b); i < y_offset(b + 1); ++i) {
+        if (censS(i) == 0.0 && R_FINITE(limitS(i))) hasM2(b) = 1;
+      }
+    }
+  }
+
+  // Transformed (limit - observation) of sorted row i of endpoint b over the
+  // row's residual scale; NaN unless the row is M2 (CENS = 0 with a LIMIT)
+  double m2Dl(int b, uword i, double scale) const {
+    if (!hasM2(b) || censS(i) != 0.0 || !R_FINITE(limitS(i))) return NA_REAL;
+    const double limT = _powerD(limitS(i), lambda(b), yj(b), low(b), hi(b));
+    const double yt = hasFixedObsTransform ? ysTrans(i)
+      : _powerD(ys(i), lambda(b), yj(b), low(b), hi(b));
+    const double dl = (limT - yt) / scale;
+    return std::isfinite(dl) ? dl : NA_REAL;
+  }
+
+  // What conditioning on LIMIT adds to a row's squared standardized residual,
+  // so (squares + additions)/n has the truncated likelihood's sigma^2 as its
+  // fixed point.  sdr is the residual's SD, w the row's weight.
+  double m2Ssr(int b, double r, double dl, double sdr, double w) {
+    if (ISNAN(dl)) return 0.0;
+    double curv;
+    const double add = saemM2Add(r / sdr, dl / sdr, curv);
+    _m2Curv += w * curv;
+    const double sig = residSig(b);
+    return sig * sig * add;
+  }
+
+  // Endpoint b's SSR for chain k.  The M2 additions can outweigh the squares far
+  // from the solution, so one step shrinks the variance by at most 4.
+  double m2Resk(int b, int k, double resk) {
+    resyCurv(b, k) = _m2Curv;
+    _m2Curv = 0.0;
+    if (!hasM2(b)) return resk;
+    const double sig = residSig(b), nb = (double)(y_offset(b + 1) - y_offset(b));
+    return std::max(resk, 0.25 * nb * sig * sig);
   }
 
   // One endpoint's residual SSR contribution for one MCMC chain / mixture
@@ -2548,8 +2637,10 @@ public:
     const double double_xmin = 1.0e-200, xmax = 1e300;
     double resk = 0.0;
     if (arActive(b)) {
+      vec dl(y_cur.size());
       for (int i = 0; i < (int)y_cur.size(); i++) {
         int idx_orig = ix_sorting(y_offset(b) + i);
+        double scale = resWAt(idx_orig);
         double ft = _powerD(f_cur[i], lambda(b), yj(b), low(b), hi(b));
         double r_ji = y_cur[i] - ft;
         if (res_mod(b) == rmProp) {
@@ -2561,9 +2652,11 @@ public:
           double fa = handleF(propT(b), ft, fci, true, true);
           if (fa <= double_xmin) fa = 1.0;
           r_ji /= fa;
+          scale *= fa;
         }
         r_ji /= resWAt(idx_orig);
         _arRorig(idx_orig) = r_ji;
+        dl(i) = m2Dl(b, y_offset(b) + i, scale);
       }
       for (int i = 0; i < (int)y_cur.size(); i++) {
         int idx_orig = ix_sorting(y_offset(b) + i);
@@ -2575,7 +2668,7 @@ public:
           continue;
         }
         arma::sword p = arPrev(idx_orig);
-        double contrib;
+        double contrib, eps = r_ji, sdr = residSig(b);
         if (p < 0 || ISNAN(_arRorig((arma::uword)p))) {
           contrib = r_ji*r_ji;
           arFirstSSR[b] += w*contrib;
@@ -2583,14 +2676,17 @@ public:
           double phi = std::pow(arCor(b), arDt(idx_orig));
           double om = 1.0 - phi*phi; if (om < 1e-8) om = 1e-8;
           double rp = _arRorig((arma::uword)p);
-          double eps = r_ji - phi*rp;
+          eps = r_ji - phi*rp;
           contrib = eps*eps/om;
+          sdr *= std::sqrt(om);
           arPairR[b].push_back(r_ji); arPairP[b].push_back(rp);
           arPairDt[b].push_back(arDt(idx_orig)); arPairW[b].push_back(w);
+          arPairDl[b].push_back(dl(i));
         }
         arNobs[b] += 1;
         if (contrib > xmax) contrib = xmax;
         else if (contrib < double_xmin) contrib = double_xmin;
+        contrib += m2Ssr(b, eps, dl(i), sdr, w);
         resk += w * contrib;
       }
     } else {
@@ -2599,6 +2695,7 @@ public:
         int i_subj = obs_subject(idx_orig);
         double ft = _powerD(f_cur[i], lambda(b), yj(b), low(b), hi(b));
         double r_ji = y_cur[i] - ft;
+        double scale = resWAt(idx_orig);
         if (res_mod(b) == rmProp) {
           double fci = f_cur[i];
           if (saemPropZeroRow(propT(b), ft, fci)) {
@@ -2608,12 +2705,14 @@ public:
           double fa = handleF(propT(b), ft, fci, true, true);
           if (fa <= double_xmin) fa = 1.0;
           r_ji /= fa;
+          scale *= fa;
         }
         r_ji /= resWAt(idx_orig);
         double r_ji_sq = r_ji * r_ji;
         if (r_ji_sq > xmax) r_ji_sq = xmax;
         else if (r_ji_sq < double_xmin) r_ji_sq = double_xmin;
         double w = (weightCol < 0) ? 1.0 : mixWeights(i_subj, weightCol);
+        r_ji_sq += m2Ssr(b, r_ji, m2Dl(b, y_offset(b) + i, scale), residSig(b), w);
         resk += w * r_ji_sq;
       }
     }
@@ -2688,7 +2787,7 @@ public:
       if (res_mod(b) == rmAdd) {
         double nb = (double)(y_offset(b + 1) - y_offset(b));
         d1_logsigma2[idx] = 0.5 * resy(b, k) / sigma2[b] - 0.5 * nb;
-        d2logk(col, col) = -0.5 * resy(b, k) / sigma2[b];
+        d2logk(col, col) = -0.5 * resy(b, k) / sigma2[b] + resyCurv(b, k);
       } else {
         d1_logsigma2[idx] = 0.0;
         d2logk(col, col) = 0.0;
@@ -4269,11 +4368,13 @@ public:
         limit_mix(jMix) = initMat.col(2);
       }
       current_saem_state->_saemMixest = 0;
+      setResidCens(cens_mix(0), limit_mix(0));
     } else {
       fsaveMat = user_fn(phiM, evt, optM);
       limit = fsaveMat.col(2);
       cens = fsaveMat.col(1);
       fsave = fsaveMat.col(0);
+      setResidCens(cens, limit);
     }
     if (DEBUG>0){
       RSprintf("initial user_fn successful\n");
@@ -4453,6 +4554,7 @@ public:
       mat D2 = zeros<mat>(nb_param, nb_param);
       mat d2logk = zeros<mat>(nb_param, nb_param);
       mat resy(nendpnt, nmc);  // resy(b, k): endpoint b's residual SSR for chain k
+      resyCurv.zeros(nendpnt, nmc);
       vec fsM;
       fsM.set_size(0);
 
@@ -4631,6 +4733,7 @@ public:
                                     (int)kiter, k, mHyp);
               resk += arResk(b, f_cur, y_cur, mHyp, statz[b]);
             }
+            resk = m2Resk(b, k, resk);
             statr[b] += resk;
             resy(b, k) = resk;
           }
@@ -4968,6 +5071,7 @@ public:
                                     (int)kiter, k, jMix);
               resk += arResk(b, f_cur, y_cur, jMix, statz[b]);
             }
+            resk = m2Resk(b, k, resk);
             statr[b] += resk;
             resy(b, k) = resk;
           }
@@ -5152,7 +5256,10 @@ public:
                                   limitK(span(y_offset(b), y_offset(b+1)-1)),
                                   (int)kiter, k, -1);
             vec resid(y_cur.size());
+            double m2Add = 0.0;
+            const bool m2Row = hasM2(b) && !arActive(b) && res_mod(b) <= rmProp;
             for (int i = y_cur.size(); i--;){
+              double scale = resWAt(ix_sorting(y_offset(b) + i));
               resid(i) = y_cur[i];
               if (std::isnan(resid(i))) {
                 Rcpp::stop(_("NaN in data or transformed data; please check transformation/data"));
@@ -5171,8 +5278,12 @@ public:
                   fa = 1;
                 }
                 resid(i) = resid(i)/fa;
+                scale *= fa;
               }
               resid(i) /= resWAt(ix_sorting(y_offset(b) + i));
+              if (m2Row) {
+                m2Add += m2Ssr(b, resid(i), m2Dl(b, y_offset(b) + i, scale), residSig(b), 1.0);
+              }
             }
 
             if (arActive(b)) {
@@ -5185,10 +5296,12 @@ public:
               } else if (resk < double_xmin) {
                 resk = double_xmin;
               }
+              resk += m2Add;
             }
             else {
               resk = 1;                                              //FIXME
             }
+            if (res_mod(b) <= rmProp) resk = m2Resk(b, k, resk);
 
             statr[b]=statr[b]+resk;
             resy(b, k) = resk;
@@ -6802,6 +6915,12 @@ private:
   // used by the AR(1) correlation grid-search M-step (arUpdateCor).
   vec _arRorig;
   std::vector<double> arPairR[MAXENDPNT], arPairP[MAXENDPNT], arPairDt[MAXENDPNT], arPairW[MAXENDPNT];
+  std::vector<double> arPairDl[MAXENDPNT];  // the pair's M2 limit (m2Dl()), NaN without one
+  // M2 (CENS = 0 with a LIMIT) rows in the residual M-step
+  vec censS, limitS;    // CENS and raw LIMIT, sorted by endpoint
+  uvec hasM2;           // per endpoint
+  mat resyCurv;         // resyCurv(b, k): M2 part of the log-sigma2 curvature
+  double _m2Curv = 0.0; // its running sum for the current endpoint and chain
   double arFirstSSR[MAXENDPNT];
   int arNobs[MAXENDPNT];
 
