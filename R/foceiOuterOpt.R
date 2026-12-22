@@ -145,22 +145,55 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
   isFALSE(.e$bounded)
 }
 
+#' Why the analytic outer gradient refused (the sites of `declineHere()` in src/inner.cpp)
+#'
+#' Only the refusals of the exact `ll()` Laplace gradient (`gradPooledCoreLL`) are named;
+#' any other site is reported by its number.
+#' @param site refusal site, 0 when unknown
+#' @return one string
+#' @noRd
+.foceiDeclineReason <- function(site) {
+  .r <- c(
+    "121" = "an ll() endpoint with a variance model",
+    "122" = "an estimated DV-transform lambda",
+    "123" = "the outer model cannot be pooled",
+    "124" = "the outer model has no lhs columns",
+    "125" = "the parameter positions do not match the outer model",
+    "126" = "no solving setup",
+    "127" = "the outer model lhs is too narrow",
+    "128" = "the etas do not match the data",
+    "129" = "a subject's inner Hessian is not positive definite or its solve failed",
+    "130" = "a parameter direction is outside the outer model",
+    "131" = "a theta position is outside the parameter vector",
+    "132" = "the finite-difference solves of the inner Hessian failed",
+    "133" = "the 4-point finite-difference solves of the inner Hessian failed",
+    "135" = "dH/dtheta is not finite",
+    "136" = "the gradient is not finite",
+    "137" = "the second-order (innerHess2) model is missing",
+    "138" = "a subject's second-order Hessian solve failed"
+  )[as.character(site)]
+  if (is.na(.r)) "" else paste0(": ", .r)
+}
+
 #' The optimizer that replaces a gradient-based one whose first gradient declined
 #'
 #' Called from C++; the fit's control is left as given.
 #' @param name registered bounded derivative-free optimizer (`foceiControl(outerOptFallback=)`)
 #' @param announce say so (the first switch of a fit, not its restarts)
+#' @param site where the gradient refused (`declineHere()` in src/inner.cpp), 0 when unknown
 #' @return its function
 #' @noRd
-.foceiOuterOptFallback <- function(name, announce = TRUE) {
+.foceiOuterOptFallback <- function(name, announce = TRUE, site = 0L) {
   .e <- .foceiOuterOptGet(name)
   if (!isFALSE(.e$gradient) || isFALSE(.e$bounded) || !is.function(.e$fun)) {
     stop("outerOptFallback '", name, "' is not a bounded derivative-free optimizer", call. = FALSE)
   }
   if (announce) {
     .minfo(paste0(
-      "the first analytic outer gradient declined -- ",
-      "using the derivative-free outer optimizer (",
+      "the first analytic outer gradient declined (site ",
+      site,
+      .foceiDeclineReason(site),
+      ") -- using the derivative-free outer optimizer (",
       name,
       ")"
     ))

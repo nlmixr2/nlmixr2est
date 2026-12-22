@@ -8,6 +8,9 @@
   iteration matrix of the whole augmented model.  The values do not change.  An older rxode2 works as before;
   `options(nlmixr2est.adjointBlocks = FALSE)` switches the gradient's declaration off.
 
+- A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
+  Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
+  reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
 - The forward outer model of a `fast = TRUE` fit is now written from a shared expression
   graph, which cuts the set-up time of large models (warfarin PK/PD Laplace: 181 to 61.5 s).
   The gradient is unchanged to round-off, but a fit can take a slightly different optimizer
@@ -92,6 +95,21 @@
   logit/probit value Box-Cox is applied to is not positive (#2038).
 
 ## Performance
+
+- The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
+  models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
+  term `(dc/dtheta) df/deta` of the moving scale is added from the weights of the sweep.  The Hessian of a
+  one-compartment ODE example takes 255 ms instead of 725 ms (about the cost of one gradient) and its trust fit
+  3.2 to 1.1 s; models served before give identical results.
+
+- The zero guard of the Laplace, `nlm` and `nls` models (`propZero = "focei"`) is now written as a blend that is
+  linear in the residual value, `(1 - lt) * v + lt * c`, with two hard switches `lt` and `c`. The rule and its
+  values are unchanged; the symbolic derivatives no longer nest an `ifelse()`, so the Laplace set-up of `prop()`
+  models is much shorter (shorter still with nlmixr2/rxode2#2667, which treats the switches as constants).
+- The eta-mode polish (`etaPolish = "newton"`) solves only the subjects that are still polishing in
+  each iteration, instead of the whole population.  Converged subjects keep their etas, so
+  estimates and objective are unchanged; the cost per objective evaluation drops with the
+  number of converged subjects.
 
 - `est = "laplace"` / `ll()` with `fast = TRUE` and a floored residual model (`prop()`, `add()` +
   `prop()`) builds its outer and inner Hessian models much faster: a derivative of the floored
@@ -196,6 +214,19 @@
 
 ## Bug fixes
 
+- `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
+  ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
+  derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
+  objective is fixed in rxode2 (nlmixr2/rxode2#2637).  When the first analytic outer gradient declines, the
+  message now names the site and the reason.
+- `est = "saem"` with the default `nonMuTheta = "regress"` estimated a
+  covariate effect on a theta without an eta as 0: in
+  `f <- exp(tf + f.cov * COV)` with no eta on `tf`, `f.cov` went to about
+  `1e-15` once the non-mu theta refinement started and stayed there, and `tf`
+  absorbed the average effect.  Such a covariate now stays in the model, where
+  the refinement estimates its coefficient as a theta of its own (as it already
+  did for general-likelihood fits).  `nonMuTheta = "eta"` and mixture fits are
+  unchanged.
 - `est = "saem"` with `phi1Hessian = TRUE` and a general likelihood (`ll()`) crashed R while computing the
   Gaussian-quadrature objective after the fit: the post-fit prediction did not load the pooled `innerHess2` and
   `predNoLhs` models, whose compiled entry points were stale by then.  It now loads them first.
@@ -241,6 +272,9 @@
 - An `mtime()` declared after the line that reads its variable (`t >= t1` above `mtime(t1) <- exp(tf)`)
   is now moved above that line before the model is differentiated.  The switch was a second switch at a
   fixed time, so the `foceiControl(fast = TRUE)` gradient was wrong for every parameter (#2290).
+- The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
+  covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
+  terms.  dH/dX is now differenced there, which matches central differences (#1903).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)

@@ -2843,7 +2843,9 @@
       # through forward 3rd-order (eta, eta, dir) states.  Left out (dH/dX is then differenced)
       # when an eta or an alag() direction sits in a dosing modifier (the dose jumps of the
       # 3rd-order states are not available there) or when an initial condition depends on a
-      # direction.
+      # direction.  A linCmt() has no third derivatives: rxode2's derivative of its second-order
+      # read is a finite difference of a read that does not depend on the call's arguments, i.e.
+      # 0, so the block would silently miss the terms of the third derivative of the concentration.
       .s3 <- character(0)
       .P3 <- NULL
       .f3L <- character(0)
@@ -2852,6 +2854,7 @@
         isTRUE(third) &&
           order >= 2L &&
           length(.e3) &&
+          !.foceiUsesLinCmt(ui) &&
           is.null(.foceiLLFwdDoseWhy(.s, .mfDirs)) &&
           (!is.null(.lapU) || !.foceiIcDependsOn(.s, .st, .mfDirs))
       ) {
@@ -2950,7 +2953,8 @@
         .p2m <- !(.P2$i %in% .covDirs) & !(.P2$j %in% .covDirs)
         for (.i in seq_len(.nA)) {
           .nd <- .lapU$nodes[[.i]]
-          .lapL <- c(.lapL, paste0(.lapU$syms[.i], " ~ ", .toRx(.nd)))
+          # the censoring arguments are read as value columns (cols$lap$cens), so they stay output columns
+          .lapL <- c(.lapL, paste0(.lapU$syms[.i], if (.i %in% .lapU$cens) " = " else " ~ ", .toRx(.nd)))
           .p1 <- paste0("rx_u", .i, "f1_")
           if (.triv[.i]) {
             .lapL <- c(.lapL, paste0(.p1, symengine::get_str(.nd), "=1"))

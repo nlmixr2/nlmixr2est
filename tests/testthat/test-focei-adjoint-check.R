@@ -91,6 +91,31 @@ nmTest({
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-3)
   })
 
+  test_that("the objective at fixed etas is the same solve with the adjoint on and off", {
+    .skipAdj()
+    skip_if(
+      all(is.na(.odeSwapInfo()$models$peerNState)),
+      "this rxode2 takes no peer state names"
+    )
+    # the objective comes from the inner model, 7 states in both modes (the outer model has 7 states with the adjoint,
+    # 20 forward); without the objective Lagrangian (its multiplier comes from each route's own second-order terms) the
+    # numbers are identical, not just close
+    withr::local_options(nlmixr2est.objLagrangian = FALSE)
+    .f <- .fitMsg(.ctl(TRUE, iter = 3L))$fit
+    .ui <- .uiPinTheta(.f$ui, .f)
+    for (.tol in c(1e-5, 6e-6)) {
+      .rc <- rxode2::rxControl(method = "liblsoda", atol = .tol, rtol = .tol, cores = 1L)
+      .o <- function(adj) .foceiObjGradRefit(.f, .ui, update = list(adjointGrad = adj, rxControl = .rc))
+      .o1 <- .o(TRUE)
+      .o0 <- .o(FALSE)
+      # a refit that fails returns NULL in both modes
+      expect_true(is.finite(.o1$objective))
+      expect_true(is.finite(.o0$objective))
+      expect_identical(.o1$objective, .o0$objective)
+      expect_identical(.o1$etaObf$OBJI, .o0$etaObf$OBJI)
+    }
+  })
+
   test_that("at fixed EBEs (no inner step) the adjoint gradient is the forward gradient (#2093)", {
     .skipAdj()
     # where the 3-iteration adjoint fit above stopped on f7ebcdf14: there its post-fit
