@@ -8254,16 +8254,17 @@ static void foceiOmegaChainAdd(int npars, arma::vec &gp, const arma::mat &Abar, 
 // scatters each term's members into gradOmega positionally).  Verified
 // against central-difference gradients of the full Omega(theta) pipeline in
 // tests/testthat/test-focei-prior.R.
-static void foceiPriorOmegaGradAdd(int npars, arma::vec &gp, const arma::mat &Oi,
-                                   const arma::cube &dOiEst) {
-  if (op_focei.priorSpec == NULL || !op_focei.priorSpecOmegaTerm) return;
-  if (!foceiOmegaDimOk(Oi, dOiEst)) return;
+// Abar = -Omega Gsym Omega of the Omega prior at the live Omega^-1 `Oi`: d log p / d theta_k is
+// tr(Abar dOiEst[k]).  False when there is no Omega term or nothing to add.
+static bool foceiPriorOmegaAbar(const arma::mat &Oi, const arma::cube &dOiEst, arma::mat &Abar) {
+  if (op_focei.priorSpec == NULL || !op_focei.priorSpecOmegaTerm) return false;
+  if (!foceiOmegaDimOk(Oi, dOiEst)) return false;
   const int omegaDim = (int)Oi.n_rows;
   arma::mat Omega;
   try {
     Omega = arma::inv_sympd(Oi);
   } catch (...) {
-    return;  // non-PD live Omega: contribute nothing, matching
+    return false;  // non-PD live Omega: contribute nothing, matching
              // rxPriorLogDensityEval()'s own -Inf/0-gradient convention
              // for an indefinite covariance rather than throwing mid-fit.
   }
@@ -8275,7 +8276,13 @@ static void foceiPriorOmegaGradAdd(int npars, arma::vec &gp, const arma::mat &Oi
   // Gsym(M^T)), so this may read the flat buffer either way.
   arma::mat gradOmegaRaw(gradOmegaFlat.data(), (arma::uword)omegaDim, (arma::uword)omegaDim);
   arma::mat Gsym = 0.5 * (gradOmegaRaw + gradOmegaRaw.t());
-  foceiOmegaChainAdd(npars, gp, -(Omega * Gsym * Omega), -2.0, dOiEst);
+  Abar = -(Omega * Gsym * Omega);
+  return true;
+}
+static void foceiPriorOmegaGradAdd(int npars, arma::vec &gp, const arma::mat &Oi,
+                                   const arma::cube &dOiEst) {
+  arma::mat Abar;
+  if (foceiPriorOmegaAbar(Oi, dOiEst, Abar)) foceiOmegaChainAdd(npars, gp, Abar, -2.0, dOiEst);
 }
 
 // Population likelihood penalty (likPenalty.h) at the current fullTheta/Omega,
@@ -16424,6 +16431,18 @@ static bool foceiFdFullKerToX(const FdFullCtx &c, const std::vector<int> &row, i
   for (int q = 0; q < c.nom; ++q) out[c.nth + q] = k[G.nth + G.nsg + q];
   return out.is_finite();
 }
+// The priors' -2 log p gradient on x (theta slots thPos, then the free Omega slices): the
+// kernel's gradient is the data's alone, while the differenced objective carries the priors.
+static void foceiFdFullPriorAdd(const FdFullCtx &c, const arma::mat &Oi, const arma::cube &dOi,
+                                arma::vec &g) {
+  if (op_focei.priorSpec == NULL) return;
+  std::vector<double> gradTheta;
+  foceiPriorEval(gradTheta);
+  for (int i = 0; i < c.nth; ++i) g[i] += -2.0 * gradTheta[(size_t)c.thPos[i]];
+  arma::mat Abar;
+  if (!foceiPriorOmegaAbar(Oi, dOi, Abar)) return;
+  for (int q = 0; q < c.nom; ++q) g[c.nth + q] += -2.0 * arma::accu(Abar % dOi.slice((arma::uword)q));
+}
 // The kernel's gradient at the state's thetas and Omega, taken at the etas `ebes`; the
 // caller has not necessarily solved the inner problem there (see foceiFdFullGradPred).
 // g: gradient on x; sub: each subject's d(-2LL_i)/dx; etaP: d eta / d kernel parameter.
@@ -16456,6 +16475,7 @@ static bool foceiFdFullKernelAt(const FdFullCtx &c, const std::vector<int> &row,
   // a subject on the finite-difference fallback has no kernel column
   if (!ok || !op_focei.outerFdIds.empty()) return false;
   if (!foceiFdFullKerToX(c, row, nKer, gv, g)) return false;
+  foceiFdFullPriorAdd(c, Oi, dOi, g);
   if (etaPOut != NULL) *etaPOut = etaP;
   if (sub != NULL) {
     if ((int)gradIndKerRef().n_rows != nKer || (int)gradIndKerRef().n_cols != nsub) return false;
@@ -16515,7 +16535,7 @@ static bool foceiFdFullGradOk(const FdFullCtx &c) {
   // ETAs held fixed (a conditional covariance, CovEtaStart): the gradient assumes the modes;
   // an external likelihood contribution is invisible to the kernel
   if (op_focei.maxInnerIterations <= 0 || nlmixrContribBreaksAnalyticGrad()) return false;
-  return op_focei.priorSpec == NULL && nlmixrPenNSubject() == 0 && nlmixrPenNPop() == 0;
+  return nlmixrPenNSubject() == 0 && nlmixrPenNPop() == 0;
 }
 // Scale below which a parameter's relative step stops shrinking: 0.1 for a theta, the
 // variance itself for a diagonal Omega element, sqrt(Om_aa Om_bb) for an off-diagonal one
