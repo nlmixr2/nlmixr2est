@@ -55,7 +55,7 @@
 #' @param s FOCEi symengine env (post `.sensEtaOrTheta`/`rxUiGet.foceiEtaS`)
 #' @param lin Physical linCmt compartment names (`rxode2::.rxLinCmt()`,
 #'   sensitivity-compartment names already stripped)
-#' @param kind `"lag"`, `"f"` or `"ini"` (both `alag()` and `lag()` land on
+#' @param kind `"lag"`, `"f"`, `"rate"`, `"dur"` or `"ini"` (both `alag()` and `lag()` land on
 #'   `rx_lag_<cmt>_`, both `F()` and `f()` on `rx_f_<cmt>_`, `cmt(0)` on
 #'   `rx_<cmt>_ini_0__`)
 #' @param etaVars ETA_i_/THETA_j_ names in gradient-column order
@@ -88,6 +88,17 @@
 # rxode2's src/linCmt.cpp.
 .rxFoceiLinCmtOriginW2 <- 8L
 .rxFoceiLinCmtOriginConc <- 7L
+
+#' Do rxode2 and rxode2lincmt carry the sensitivities to every dose parameter?
+#'
+#' `linCmtB(which1 = -16)`, needed for `rate()`, `dur()` and `f()` of an
+#' infusion given by its rate.
+#' @return logical
+#' @noRd
+.rxFoceiLinCmtDoseLanes <- function() {
+  .f <- get0(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
+  is.function(.f) && "doseSens" %in% .f()
+}
 
 #' Build a per-origin `linCmtB()` call from the model's own structural
 #' `rx_pred_` call
@@ -166,10 +177,13 @@
   # existing analytic-vs-fd opt-out instead.  cmt(0) is not a dosing
   # expression, so the fd path does not cover it.
   .fd <- identical(rxode2::rxGetControl(.ui, "eventSens", "jump"), "fd")
-  .lagRows <- if (.fd) list() else .rxFoceiLinCmtEventRows(s, .lin, "lag", etaVars)
-  .fRows <- if (.fd) list() else .rxFoceiLinCmtEventRows(s, .lin, "f", etaVars)
+  # f(), alag(), rate() and dur() are read alike (which1 = -16); an rxode2 or rxode2lincmt without that read
+  # has -10 (times 1/F) and -9 for the first two
+  .lanes <- .rxFoceiLinCmtDoseLanes()
+  .kinds <- if (.fd) character(0) else c("f", "lag", if (.lanes) c("rate", "dur"))
+  .doseRows <- lapply(stats::setNames(nm = .kinds), function(k) .rxFoceiLinCmtEventRows(s, .lin, k, etaVars))
   .iniRows <- .rxFoceiLinCmtEventRows(s, .lin, "ini", etaVars)
-  if (length(.lagRows) == 0L && length(.fRows) == 0L && length(.iniRows) == 0L) {
+  if (sum(lengths(.doseRows)) + length(.iniRows) == 0L) {
     return(NULL)
   }
   # .lin is the linCmt() block order (depot first when oral), which is the
@@ -183,9 +197,9 @@
   # d(pred)/d(alag_q) = the dose-time sensitivity of compartment q's own
   # doses; d(pred)/dF_q = A^(q)/F_q, the part of pred that came through q.
   # Both are per compartment, so every lagged/F'd compartment contributes.
-  .addRows <- function(rows, which1, factor) {
+  .addRows <- function(rows, which1, factor, origin = function(q) q) {
     for (.cmt in names(rows)) {
-      .q <- .qOf[[.cmt]]
+      .q <- origin(.qOf[[.cmt]])
       .call <- .rxFoceiLinCmtOriginCall(.predArgs, which1, .q)
       .row <- rows[[.cmt]]
       for (.p in .row$drivers) {
@@ -197,8 +211,14 @@
       }
     }
   }
-  .addRows(.lagRows, -9, function(call, sym) call)
-  .addRows(.fRows, -10, function(call, sym) call / sym)
+  if (.lanes) {
+    for (.k in seq_along(.kinds)) {
+      .addRows(.doseRows[[.k]], -16, function(call, sym) call, function(q) 4L * q + .k - 1L)
+    }
+  } else if (!.fd) {
+    .addRows(.doseRows$lag, -9, function(call, sym) call)
+    .addRows(.doseRows$f, -10, function(call, sym) call / sym)
+  }
   # the amounts are linear in the initial amounts: d(pred)/d(A0_q) is -11
   .addRows(.iniRows, -11, function(call, sym) call)
   .extra <- .acc$extra[!vapply(.acc$extra, is.null, logical(1))]
