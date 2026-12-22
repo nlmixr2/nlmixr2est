@@ -3066,28 +3066,26 @@ static inline int innerOpt1(int id, int likId);   // defined below; used by shi2
 // rxode2 keeps each record's lhs row from its solve (rxLhsStoreSet/Get); likInner0()'s
 // walk reads those rows instead of running calc_lhs a second time on every record.
 static bool _lhsStoreFocei = false;
-// 0: not asked yet; 1: rxode2 keeps what the walk needs; -1: it does not
-static int _lhsStoreCapable = 0;
+// false once rxode2 turned out not to keep what the walk needs
+static bool _lhsStoreCapable = true;
 // the inner model's own row width (rxode2 stores a peer's rows at the peer's width)
 static inline int lhsStoreWidth(rx_solve *rx) {
   return odeSwapLoaded(odeSlotInner) ? odeSwapNlhs(odeSlotInner) : getRxNlhs(rx);
 }
 static std::atomic<long> _lhsStoreFoceiN(0);
 
-// Turn the store on for this solve (it is off after every rxSolve() set-up)
+// Turn the store on for this solve.  Asked anew each time: every rxSolve() set-up
+// turns it off, and only on == 2 keeps the peer rows and transform values read below
 static void lhsStoreFoceiEnsure(rx_solve *rx) {
   _lhsStoreFocei = false;
-  if (nmLhsStoreSet == NULL || nmLhsStoreGet == NULL || rx == NULL || _lhsStoreCapable < 0) return;
-  int w = 0;
-  nmLhsStoreGet(rx, 0, &w);
-  if (_lhsStoreCapable > 0 && w > 0) {
-    _lhsStoreFocei = true;
-    return;
-  }
+  _lhsStoreCapable = nmLhsStoreSet != NULL && nmLhsStoreGet != NULL;
+  if (!_lhsStoreCapable || rx == NULL) return;
   const int on = nmLhsStoreSet(rx, 2);
-  if (on != 0) _lhsStoreCapable = on < 0 ? 1 : -1;
   _lhsStoreFocei = on < 0;
-  if (on > 0) nmLhsStoreSet(rx, 0);
+  if (on > 0) {
+    _lhsStoreCapable = false;
+    nmLhsStoreSet(rx, 0);
+  }
 }
 
 // The rows of the subject's plain inner solve, or NULL when the walk must run calc_lhs.
@@ -3111,7 +3109,9 @@ static const double *lhsStoreRows(rx_solve *rx, rx_solving_options_ind *ind, int
   return s;
 }
 
-// likInner0(): the stored rows when the subject was just solved with the plain inner model
+// likInner0(): the stored rows when the subject was just solved with the plain inner
+// model.  predSolve: the walk reads the pred model, or its finite-difference legs
+// solved it since (they store their own rows)
 static const double *lhsStoreRowsLik(bool predSolve, bool densityOnly, const focei_ind *fInd,
                                      rx_solve *rx, rx_solving_options_ind *ind, int rxId,
                                      const OdeSwapScope *g) {
@@ -3135,7 +3135,8 @@ static inline void odeLhsUnlessStored(const double *rows, rx_solving_options_ind
 
 //[[Rcpp::export]]
 double foceiLhsStoreN_(bool reset) {
-  double ret = (double)_lhsStoreFoceiN.load();
+  // -1: the installed rxode2 cannot keep the rows FOCEi needs
+  double ret = _lhsStoreCapable ? (double)_lhsStoreFoceiN.load() : -1.0;
   if (reset) _lhsStoreFoceiN.store(0);
   return ret;
 }
@@ -3953,8 +3954,8 @@ double likInner0(double *eta, int id) {
       OdeSwapCmtScope _cmtScope(predSolve ? dSlot : odeSlotInner, op, ind);
       LhsWalk lhsWalk;
       // the plain inner solve ran calc_lhs on every record: read its rows
-      const double *lhsRows = lhsStoreRowsLik(predSolve, densityOnly, fInd, rx, ind, _rxId,
-                                              neqGuard.get());
+      const double *lhsRows = lhsStoreRowsLik(predSolve || finiteDiffNeeded, densityOnly,
+                                              fInd, rx, ind, _rxId, neqGuard.get());
       const int lhsW = lhsStoreWidth(rx);
       for (j = 0; j < getIndNallTimes(ind); ++j) {
         setIndIdx(ind, j);
