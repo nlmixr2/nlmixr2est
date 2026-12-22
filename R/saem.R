@@ -961,7 +961,9 @@
   # group the kernel keeps is not well defined -- `saemEtaNames` labels the
   # shared column with the LAST of them while `saemOmegaTrans` maps the FIRST
   # onto it -- so blaming one of the two would name an arbitrary half.
-  .shared <- .tr %in% .tr[duplicated(.tr)]
+  .pairs <- .saemMuRefUse(ui)$pairs
+  # duplicated(.tr) backstops a collision outside mu-referencing
+  .shared <- .etas %in% .pairs$eta[.pairs$nEtaOnTheta >= 2L] | .tr %in% .tr[duplicated(.tr)]
   .etas[is.na(.tr) | .shared]
 }
 
