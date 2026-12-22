@@ -1,0 +1,111 @@
+# Log-likelihood clamp shared by the estimation methods: llikLow / llikHi
+
+#' Give the deprecated `agqLow`/`agqHi` to `llikLow`/`llikHi`
+#'
+#' The old names arrive through `...`, from a call or from a control saved
+#' before the rename; one at its old default is dropped silently.
+#' @param dots the constructor's `list(...)`
+#' @param low,high the constructor's `llikLow` and `llikHi`
+#' @return list with `low` and `high`
+#' @noRd
+.llikClampArgs <- function(dots, low, high) {
+  .old <- function(name, new, value, default) {
+    .v <- dots[[name]]
+    if (is.null(.v) || identical(as.double(.v), default)) {
+      return(value)
+    }
+    if (!identical(as.double(value), default) && !identical(as.double(value), as.double(.v))) {
+      stop("'", name, "' is the deprecated name of '", new, "', use only '", new, "'", call. = FALSE)
+    }
+    warning("'", name, "' is deprecated, use '", new, "'", call. = FALSE)
+    .v
+  }
+  list(low = .old("agqLow", "llikLow", low, -Inf), high = .old("agqHi", "llikHi", high, Inf))
+}
+
+#' Log-likelihood clamp of a FOCEI-family control
+#'
+#' @param control a control, or a list; one saved before the rename holds
+#'   `agqLow`/`agqHi`
+#' @return `c(low, high)`, infinite where there is no bound
+#' @noRd
+.llikClamp <- function(control) {
+  .get <- function(new, old, default) {
+    .v <- control[[new]]
+    if (is.null(.v)) {
+      .v <- control[[old]]
+    }
+    if (is.null(.v)) default else as.double(.v)
+  }
+  c(.get("llikLow", "agqLow", -Inf), .get("llikHi", "agqHi", Inf))
+}
+
+#' Does the fit clamp its quadrature nodes?
+#'
+#' @param ui rxode2 ui with the fit's control
+#' @return `TRUE` when `llikLow` or `llikHi` is finite
+#' @noRd
+.llikClampOn <- function(ui) {
+  .names <- c("llikLow", "llikHi", "agqLow", "agqHi")
+  .ctl <- lapply(stats::setNames(.names, .names), function(.n) rxode2::rxGetControl(ui, .n, NULL))
+  any(is.finite(.llikClamp(.ctl)))
+}
+
+#' Does a Laplace fit (one node) clamp its log-likelihood?
+#'
+#' Only the AGQ kernels apply the clamp, so its derivatives are finite
+#' differences.
+#' @param ui rxode2 ui with the fit's control
+#' @return logical
+#' @noRd
+.llikClampLaplace <- function(ui) {
+  as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) <= 1L && .llikClampOn(ui)
+}
+
+#' Remove the clamp from a control that is rebuilt without quadrature nodes
+#' @param control a FOCEI-family control
+#' @return `control` with `llikLow`/`llikHi` at no bound
+#' @noRd
+.llikClampOff <- function(control) {
+  control$agqLow <- NULL
+  control$agqHi <- NULL
+  control$llikLow <- -Inf
+  control$llikHi <- Inf
+  control
+}
+
+#' Stop when a control asks for a clamp its method does not apply
+#' @param control a control
+#' @param method the method, as named in the message
+#' @return nothing, called for the error
+#' @noRd
+.llikClampRefuse <- function(control, method) {
+  if (any(is.finite(.llikClamp(control)))) {
+    stop("'llikLow'/'llikHi' are not supported by ", method, call. = FALSE)
+  }
+  invisible(NULL)
+}
+
+#' Requests that only simulate or tabulate, so a fit's clamp does not matter
+#' @noRd
+.llikClampNotEst <- c("rxSolve", "simulate", "simulation", "predict", "output", "tableControl")
+
+#' Stop when validating a control for `est` loses the clamp it asked for
+#'
+#' A control of another method can be replaced by the defaults of `est`.
+#' @param control the control passed to `est`
+#' @param valid the validated control
+#' @param est estimation method
+#' @return nothing, called for the error
+#' @noRd
+.llikClampCheckEst <- function(control, valid, est) {
+  if (!is.list(control) || est[1] %in% .llikClampNotEst) {
+    return(invisible(NULL))
+  }
+  .ask <- .llikClamp(control)
+  .got <- if (is.list(valid)) .llikClamp(valid) else c(-Inf, Inf)
+  if (any(is.finite(.ask) & .ask != .got)) {
+    .llikClampRefuse(control, paste0("est=\"", est[1], "\""))
+  }
+  invisible(NULL)
+}
