@@ -274,27 +274,27 @@ static inline CensTay censTayLogNarrow(const CensKern &K, const CensTay &m, cons
   if (K.nu > 0.0) {
     l = censTayAdd(l, censTayLog(censTayAdd(CensTay(1.0), m2, 1.0 / K.nu)), -0.5 * (K.nu + 1.0));
   } else {
-    const CensTay w2 = censTayMul(w, w);
+    const CensTay wm = censTayMul(w, m);
     l = censTayAdd(l, m2, -0.5);
-    l = censTayAdd(l, censTayAdd(censTayMul(m2, w2), w2, -1.0), 1.0 / 24.0);
+    l = censTayAdd(l, censTayAdd(censTayMul(wm, wm), censTayMul(w, w), -1.0), 1.0 / 24.0);
   }
   l.c[0][0] += K.lpdf(0.0);
   return l;
 }
 
 // The M4 term log|cdf(z1) - cdf(z2)| - log(1 - cdf(z2)), with doCensNormal1's/doCensT1's branches (censM4.h);
-// w = |z1 - z2| as a polynomial.  An interval of no width keeps the objective's floor, a constant.
-static inline CensTay censTayM4(const CensKern &K, const CensTay &z1, const CensTay &z2, const CensTay &w) {
+// w = |z1 - z2| as a polynomial, `up` when z1 > z2.  An interval of no width keeps the objective's floor, a constant.
+static inline CensTay censTayM4(const CensKern &K, const CensTay &z1, const CensTay &z2, const CensTay &w, bool up) {
   const CensTay tail = censTayLogCdf(K, censTayScale(z2, -1.0));
   const CensTay m = censTayScale(censTayAdd(z1, z2), 0.5);
   const double mid = m.c[0][0], w0 = w.c[0][0], size = fmax(1.0, fabs(mid));
   if (w0 == 0.0) return censTayAdd(CensTay(log(DBL_MIN)), tail, -1.0);
-  if (K.nu > 0.0 ? w0 < 1e-6 * size : w0 * size < CENS_M4_NARROW) {
+  if (K.nu > 0.0 ? w0 < 1e-6 * size && w0 * fabs(K.q(mid)) < 1e-6 : w0 * size < CENS_M4_NARROW) {
     return censTayAdd(censTayLogNarrow(K, m, w), tail, -1.0);
   }
   const double s = mid > 0.0 ? -1.0 : 1.0;   // the upper tail reflected into the lower one
   const CensTay a = censTayScale(z1, s), b = censTayScale(z2, s);
-  const bool first = a.c[0][0] > b.c[0][0];
+  const bool first = up == (mid <= 0.0);
   const CensTay &hi = first ? a : b, &lo = first ? b : a;
   const CensTay lHi = censTayLogCdf(K, hi), ratio = censTayLogRatio(K, lo, hi, w, lHi);
   if (mid > 0.0 && !first) return ratio;     // cdf(hi) is the conditioning tail
@@ -336,7 +336,7 @@ static inline bool censTaylorLl(double cens, double dv, double lim, const double
     ll = censTayAdd(ll, censTayLog(isd));
     ll = censTayAdd(ll, censTayLogCdf(K, zOf(lim, lim <= dv ? -1.0 : 1.0)), -1.0);
   } else if (finLim) {
-    ll = censTayM4(K, zOf(dv, cens), zOf(lim, cens), censTayScale(isd, fabs(dv - lim)));
+    ll = censTayM4(K, zOf(dv, cens), zOf(lim, cens), censTayScale(isd, fabs(dv - lim)), cens * (dv - lim) > 0.0);
   } else {
     ll = censTayLogCdf(K, zOf(dv, cens));
   }

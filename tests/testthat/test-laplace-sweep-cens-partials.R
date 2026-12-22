@@ -75,9 +75,15 @@ nmTest({
   })
   test_that("order-4 censored partials: an M4 interval far in either tail, narrow or reversed (#2338)", {
     skip_if_not_installed("numDeriv")
-    for (nu in c(0, 5)) {
-      yj <- if (nu > 0) 42 else 162
-      for (b in list(c(2, 0), c(0.1, 0), c(5e-4, 0), c(0, 2))) {
+    for (nu in c(0, 1, 5)) {
+      yj <- if (nu == 1) {
+        122
+      } else if (nu > 0) {
+        42
+      } else {
+        162
+      }
+      for (b in list(c(2, 0), c(0.1, 0), c(5e-4, 0), c(1e-7, 0), c(0, 2), c(0, 1e-7))) {
         for (f in c(-40, -12, -3, 0.5, 9, 40)) {
           a <- .case(yj, dv = b[1], lim = b[2], f = f, r = 0.8, nu = nu)
           .info <- paste0("nu=", nu, " dv=", b[1], " lim=", b[2], " f=", f)

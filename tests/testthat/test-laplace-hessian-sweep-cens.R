@@ -105,8 +105,10 @@ nmTest({
       .d$LIMIT[i] <<- lim
     }
     .far(1, 1, 0.5)
-    .far(2, 400, 300)
+    # (narrow enough that the interval, not only its near bound, has curvature)
+    .far(2, 310, 300)
     .ok(.lapSweepProbe(.m(quote(cp ~ lnorm(add.sd))), .d), 1e-4)
+    .far(2, 12.02, 12)
     .ok(.lapSweepProbe(.m(quote(cp ~ add(add.sd))), .d), 1e-4)
   })
 })
