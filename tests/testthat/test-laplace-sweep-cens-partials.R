@@ -74,31 +74,24 @@ nmTest({
     expect_equal(.o4(.case(162, dv = 9, lim = 7, f = 0, r = 1))[1:2], numDeriv::grad(.rhoUp, c(0, 1)), tolerance = 1e-3)
   })
   test_that("order-4 censored partials: an M4 interval far in either tail, narrow or reversed (#2338)", {
-    skip_if_not_installed("numDeriv")
-    for (nu in c(0, 1, 5)) {
-      yj <- if (nu == 1) {
-        122
-      } else if (nu > 0) {
-        42
-      } else {
-        162
+    g <- expand.grid(nu = c(0, 1, 5), cens = c(1, -1), b = 1:7, f = c(-40, -12, -3, 0.5, 9, 40))
+    bnd <- list(c(2, 0), c(0.1, 0), c(5e-4, 0), c(1e-7, 0), c(0, 2), c(0, 1e-7), c(0, 0))
+    for (i in seq_len(nrow(g))) {
+      nu <- g$nu[i]
+      b <- bnd[[g$b[i]]]
+      yj <- c("0" = 162, "1" = 122, "5" = 42)[[as.character(nu)]]
+      a <- .case(yj, cens = g$cens[i], dv = b[1], lim = b[2], f = g$f[i], r = 0.8, nu = nu)
+      .info <- paste0("nu=", nu, " cens=", a$cens, " dv=", b[1], " lim=", b[2], " f=", a$f)
+      .x <- .o4(a)
+      p <- censRowPartials_(a$cens, b[1], b[2], a$f, 0.8, nu)
+      .size <- pmax(abs(.x), 1)
+      expect_true(all(is.finite(.x)), info = .info)
+      # the objective's own score, from code that shares none of the polynomials
+      expect_lt(max(abs(.x[1:2] + p$dll) / .size[1:2]), 1e-7, label = .info)
+      if (nu == 0) {
+        expect_lt(max(abs(.x[1:9] - p$rho) / .size[1:9]), 1e-6, label = .info)
       }
-      for (b in list(c(2, 0), c(0.1, 0), c(5e-4, 0), c(1e-7, 0), c(0, 2), c(0, 1e-7))) {
-        for (f in c(-40, -12, -3, 0.5, 9, 40)) {
-          a <- .case(yj, dv = b[1], lim = b[2], f = f, r = 0.8, nu = nu)
-          .info <- paste0("nu=", nu, " dv=", b[1], " lim=", b[2], " f=", f)
-          .x <- .o4(a)
-          p <- censRowPartials_(1, b[1], b[2], f, 0.8, nu)
-          .size <- pmax(abs(.x), 1)
-          expect_true(all(is.finite(.x)), info = .info)
-          # the objective's own score, from code that shares none of the polynomials
-          expect_lt(max(abs(.x[1:2] + p$dll) / .size[1:2]), 1e-7, label = .info)
-          if (nu == 0) {
-            expect_lt(max(abs(.x[1:9] - p$rho) / .size[1:9]), 1e-6, label = .info)
-          }
-          expect_lt(max(abs(.x[10:14] - .num4(a)) / .size[10:14]), 1e-3, label = .info)
-        }
-      }
+      expect_lt(max(abs(.x[10:14] - .num4(a)) / .size[10:14]), 1e-3, label = .info)
     }
   })
   test_that("order-4 censored partials: a row with no censored form gives NA", {

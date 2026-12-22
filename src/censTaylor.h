@@ -241,6 +241,11 @@ static inline CensTay censTayLogPhiTail(const CensTay &z) {
 // log cdf(z) as a polynomial
 static inline CensTay censTayLogCdf(const CensKern &K, const CensTay &z) {
   const double z0 = z.c[0][0], lc = K.lcdf(z0);
+  if (ISNAN(lc)) {   // a failed solve: every coefficient NaN, so that a caller sees it
+    CensTay bad;
+    for (int i = 0; i < CENS_TAY_N; ++i) for (int j = 0; i + j < CENS_TAY_N; ++j) bad.c[i][j] = R_NaN;
+    return bad;
+  }
   if (!R_FINITE(lc)) return CensTay(log(DBL_MIN));   // finite_log_prob's clamp
   if (K.nu <= 0.0 && z0 < CENS_TAY_TAIL_Z) return censTayLogPhiTail(z);
   const double m = exp(K.lpdf(z0) - lc), qq = K.q(z0), q1 = K.dq(z0);
@@ -289,7 +294,8 @@ static inline CensTay censTayM4(const CensKern &K, const CensTay &z1, const Cens
   const CensTay m = censTayScale(censTayAdd(z1, z2), 0.5);
   const double mid = m.c[0][0], w0 = w.c[0][0], size = fmax(1.0, fabs(mid));
   if (w0 == 0.0) return censTayAdd(CensTay(log(DBL_MIN)), tail, -1.0);
-  if (K.nu > 0.0 ? w0 < 1e-6 * size && w0 * fabs(K.q(mid)) < 1e-6 : w0 * size < CENS_M4_NARROW) {
+  const bool narrow = K.nu > 0.0 ? w0 < 1e-6 * size && w0 * fabs(K.q(mid)) < 1e-6 : w0 * size < CENS_M4_NARROW;
+  if (narrow || z1.c[0][0] == z2.c[0][0]) {
     return censTayAdd(censTayLogNarrow(K, m, w), tail, -1.0);
   }
   const double s = mid > 0.0 ? -1.0 : 1.0;   // the upper tail reflected into the lower one
