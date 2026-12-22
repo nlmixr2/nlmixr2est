@@ -290,6 +290,11 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- An M4 observation (`CENS` with a finite `LIMIT`) whose two bounds are far from the prediction now has its
+  exact log-likelihood, gradient and Hessian.  With both cdfs near 1 (a prediction more than about 8 SD past
+  the `LIMIT`) the log-likelihood was a floor of about -700 instead of a value near 0; with both near 0 the
+  derivatives were 0, so the row did not move the etas or the parameters.  The same applies to `t()` and
+  `cauchy()` endpoints (#2338).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
