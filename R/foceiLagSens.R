@@ -24,17 +24,26 @@
 
 #' The definitions of the lagged calculated variables
 #'
-#' The AR(1) residual's own lagged variables (`rx_ar*`) are excluded; the
-#' AR(1) gradient correction handles those.
+#' The AR(1) residual's own lagged variables (`rx_ar*`) are excluded by
+#' default; the FOCEi AR(1) gradient correction handles those.
 #' @param s symengine environment
+#' @param ar which `rx_ar*` variables to keep: `"none"`, `"all"`, or
+#'   `"resid"`, the residual and its previous value (the others do not depend
+#'   on a parameter)
 #' @return the `var=expr` lines of `s$..lhs` that define them
 #' @noRd
-.foceiLagDefs <- function(s) {
+.foceiLagDefs <- function(s, ar = c("none", "resid", "all")) {
+  ar <- match.arg(ar)
   .v <- s$..laggedVars
   if (length(.v) == 0L || is.null(s$..lhs)) {
     return(character(0))
   }
-  .v <- .v[!grepl("^rx_ar", .v)]
+  .v <- switch(
+    ar,
+    none = .v[!grepl("^rx_ar", .v)],
+    resid = .v[!grepl("^rx_ar", .v) | grepl("^rx_arEp?_", .v)],
+    all = .v
+  )
   s$..lhs[.foceiIsLagDef(s$..lhs, .v)]
 }
 
@@ -111,13 +120,14 @@
 #' @param pars the parameter symbols, e.g. `ETA_1_`
 #' @param exprs names of the symengine expressions that will be differentiated
 #' @param statePars the parameters with state sensitivities
+#' @param ar the `rx_ar*` variables to chain through, see `.foceiLagDefs()`
 #' @return list with `lines` (the
 #'   sensitivity lhs, in model order), `dfe(e, p, lagOnly)`, the symengine
 #'   total derivative of `e` by `p` (only its terms through the lagged
 #'   variables when `lagOnly`), and `txt(d, p)`, its rxode2 text
 #' @noRd
-.foceiLagSens <- function(s, stateVars, pars, exprs = "rx_pred_", statePars = pars) {
-  .defs <- .foceiLagDefs(s)
+.foceiLagSens <- function(s, stateVars, pars, exprs = "rx_pred_", statePars = pars, ar = "none") {
+  .defs <- .foceiLagDefs(s, ar)
   .defVar <- sub("=.*$", "", .defs)
   .defRhs <- sub("^[^=]*=", "", .defs)
   .vars <- unique(.defVar)

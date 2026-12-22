@@ -208,6 +208,13 @@
 
 ## Bug fixes
 
+- The nlm-family methods (`nlm`, `nlminb`, `trust`, ...) now differentiate the previous residual of an
+  `ar()` endpoint, so the gradient of the structural thetas is correct.  The derivative-free ones
+  (`bobyqa`, `newuoa`, ...) no longer stop on these models with "parameter(s) are required for
+  solving" (#2450).
+- The nlm-family methods now finite-difference the thetas of a `linCmt()` model that uses a covariate
+  with `lag()` of a calculated variable; the analytic gradient was wrong when the covariate changed
+  over time (#2450).
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong

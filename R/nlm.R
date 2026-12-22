@@ -633,12 +633,21 @@ attr(rxUiGet.nlmParams, "rstudio") <- "params()"
 #' An ODE that still uses one after `.foceiLagIntoOde()` (a history call in
 #' it), or one defined more than once: symengine inlines an lhs that reads it
 #' with its final value, so the predictions do not follow the order of the
-#' definitions (nlmixr2/rxode2#1435).
+#' definitions (nlmixr2/rxode2#1435).  Also a linCmt() model that reads a
+#' covariate: the lagged variables have no sensitivity carry
+#' (foceiLinCmtCarryTheta.R).
 #' @param s symengine environment
+#' @param ui rxode2 UI
 #' @return `TRUE` when the thetas are finite-differenced
 #' @noRd
-.nlmFamilyLagFd <- function(s) {
-  .foceiLagInOde(s) || anyDuplicated(sub("=.*$", "", .foceiLagDefs(s))) > 0L
+.nlmFamilyLagFd <- function(s, ui) {
+  .defs <- .foceiLagDefs(s, "resid")
+  if (.foceiLagInOde(s) || anyDuplicated(sub("=.*$", "", .defs)) > 0L) {
+    return(TRUE)
+  }
+  .prd <- get("rx_pred_", envir = s)
+  .txt <- c(rxode2::rxFromSE(.prd), .defs)
+  any(grepl("linCmt", .txt, fixed = TRUE)) && .foceiLagRefs(.txt, ui$allCovs)
 }
 
 #' Theta sensitivities through the lagged calculated variables
@@ -651,9 +660,9 @@ attr(rxUiGet.nlmParams, "rstudio") <- "params()"
 #'   `THETA[k]` (`se`, and its rxode2 text `txt`)
 #' @noRd
 .nlmFamilyLagSens <- function(s, stateVars) {
-  .defs <- .foceiLagDefs(s)
+  .defs <- .foceiLagDefs(s, "resid")
   .pars <- paste0("THETA_", seq_len(s$..maxTheta), "_")
-  .lag <- .foceiLagSens(s, stateVars, .pars)
+  .lag <- .foceiLagSens(s, stateVars, .pars, ar = "resid")
   .pred <- get("rx_pred_", envir = s)
   list(
     defs = .defs,
@@ -746,7 +755,8 @@ rxUiGet.nlmRxModel <- function(x, ...) {
   # not part of rx_pred_ itself; include their definitions so the history
   # reference resolves in the compiled model.  They precede the ODEs, which
   # may read an rxode2 `rx_diffv<i>_` snapshot (#2284).
-  .lagDefs <- .foceiLagDefs(.s)
+  # A matExp() model has them in .lhs already.
+  .lagDefs <- if (.isMatExp) character(0) else .foceiLagDefs(.s, "all")
   # rx_pred_f_/rx_r_/rx_nu_ outputs for censoring support
   .fr <- if (.spec$censFR) .nlmGetFRLines(.s) else list()
   .ret <- paste(
@@ -861,8 +871,8 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
   .carry <- .rxCarryThetaPairsForBuild(x, .s, .thetaVars)
   .ret <- apply(.grd, 1, .nlmFamilyHdThetaLine, .s = .s, .carry = .carry, .predMinusDv = .predMinusDv, .zero = .zero)
   .s$..lagSens <- NULL
-  if (length(.foceiLagDefs(.s)) > 0L) {
-    if (.nlmFamilyLagFd(.s)) {
+  if (length(.foceiLagDefs(.s, "resid")) > 0L) {
+    if (.nlmFamilyLagFd(.s, x[[1]])) {
       # the thetas are finite-differenced (.nlmFamilyEnv()), so judge by the
       # thetas the model uses
       .used <- .nlmFamilyThetaUsed(.s)
@@ -1098,7 +1108,7 @@ attr(rxUiGet.nlmEnv, "rstudio") <- emptyenv()
   .s$.eventTheta <- .nlmFamilyEventTheta(.s, !identical(rxode2::rxGetControl(x[[1]], "eventSens", "jump"), "jump"))
   ## A lagged calculated variable the analytic sensitivities cannot follow
   ## (.nlmFamilyLagFd()): finite-difference every theta
-  if (length(.foceiLagDefs(.s)) > 0L && .nlmFamilyLagFd(.s)) {
+  if (length(.foceiLagDefs(.s, "resid")) > 0L && .nlmFamilyLagFd(.s, x[[1]])) {
     .s$.eventTheta[] <- 1L
   }
   .s
