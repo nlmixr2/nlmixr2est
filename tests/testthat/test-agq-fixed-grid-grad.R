@@ -82,7 +82,7 @@ nmTest({
     .f <- .fixGridFit(nAGQ = 5L, agqCenter = "prior")
     .fixGridExpectGrad(.f)
     # both bounds clamp some of the nodes, which keep the log|Omega| terms
-    .c <- .fixGridFit(nAGQ = 5L, agqCenter = "prior", agqLow = -60, agqHi = -20)
+    .c <- .fixGridFit(nAGQ = 5L, agqCenter = "prior", llikLow = -60, llikHi = -20)
     expect_gt(abs(.c$objf - .f$objf), 1)
     .fixGridExpectGrad(.c)
   })
@@ -92,7 +92,7 @@ nmTest({
     .f <- .fixGridFit(agqCenter = "start", maxOuterIterations = 4L)
     expect_gt(.f$env$nAnalyticGradDirect, 0)
     .fixGridExpectGrad(.f)
-    .fixGridExpectGrad(.fixGridFit(agqCenter = "start", agqRule = "legendre", agqLow = -19))
+    .fixGridExpectGrad(.fixGridFit(agqCenter = "start", agqRule = "legendre", llikLow = -19))
   })
 
   test_that("a Stieltjes fit's gradient is taken on the grid it froze", {
