@@ -1079,7 +1079,23 @@
   if (isTRUE(fit$env$covRGrad)) {
     return("")
   }
-  .foceiExactCovControlSkip(est, control)
+  .skip <- .foceiExactCovControlSkip(est, control)
+  if (is.null(.skip) && .foceiInvWishartPrior(fit$ui)) {
+    return("an invWishart() omega prior takes its scale from the initial values, which a recompute moves")
+  }
+  .skip
+}
+
+#' Whether an omega block has an `invWishart()` prior
+#'
+#' Its scale matrix is the block's own initial values, so a covariance recomputed with the
+#' estimates pinned on the model would be taken under a different prior.
+#' @param ui rxode2 ui
+#' @return single logical
+#' @noRd
+.foceiInvWishartPrior <- function(ui) {
+  .d <- ui$iniDf
+  !is.null(.d$prior) && any(!is.na(.d$neta1) & grepl("invWishart", .d$prior, fixed = TRUE))
 }
 
 #' Leave the in-fit finite-difference covariance out when the exact route will replace it

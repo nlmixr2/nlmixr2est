@@ -379,4 +379,13 @@ nmTest({
       expect_equal(sqrt(diag(.g$cov)), sqrt(diag(.s$cov)), tolerance = 0.05, info = .n)
     }
   })
+
+  test_that("an invWishart() omega prior keeps the fit's own covariance step", {
+    theo <- .covGradModels()$theo
+    theo$model <- rxode2::rxode2(theo$model) |> rxode2::ini(prior(eta.cl) ~ invWishart(4))
+    expect_message(.a <- .covGradFit(theo), "invWishart")
+    .b <- .covGradFit(theo, covExact = FALSE)
+    expect_false(isTRUE(.a$env$covRGrad))
+    expect_equal(.a$cov, .b$cov)
+  })
 })
