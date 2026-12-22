@@ -37,7 +37,6 @@
   .eta <- as.integer(cfg$mixShiftEta)
   if (
     .nMix > 1L &&
-      identical(as.integer(cfg$mixSampleMethod), 0L) &&
       length(.comp) == length(.pars) &&
       length(.eta) == length(.pars)
   ) {

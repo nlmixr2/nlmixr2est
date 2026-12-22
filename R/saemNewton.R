@@ -90,8 +90,7 @@
   if (!identical(rxode2::rxParam(.rx), rxode2::rxParam(attr(model$saem_mod, "rx")))) {
     return(NULL)
   }
-  # the data's CMT numbers follow the saem model's states
-  if (!identical(rxode2::rxModelVars(.rx)$state[seq_along(.st)], .st)) {
+  if (!.saemNewtonStatesMatch(ui, .st, rxode2::rxModelVars(.rx)$state)) {
     return(NULL)
   }
   .lhs <- rxode2::rxModelVars(.rx)$lhs
@@ -106,6 +105,23 @@
   # censored rows: offsets of d(mean)/d(phi0) then d(sd)/d(phi0)
   .censIx <- if (censOut > 0L) c(.off("rx_dcmu_"), .off("rx_dcsd_")) else NULL
   list(rx = .rx, ix = .off("rx_dpred_"), censIx = .censIx)
+}
+
+#' Do the Newton model's states keep the saem model's CMT numbers?
+#'
+#' The data's CMT numbers follow the saem model's states.  The mixed
+#' `linCmt()`/ODE translation renumbers every state, so all must match;
+#' otherwise only the dosable ODE states must lead, since sensitivity states
+#' may precede the observation-only `cmt()`/`output` states (`matExp()`).
+#'
+#' @param ui rxode2 ui
+#' @param state states of the saem model, in its order
+#' @param newState states of the Newton model, in its order
+#' @return `TRUE` when the numbering is kept
+#' @noRd
+.saemNewtonStatesMatch <- function(ui, state, newState) {
+  .st <- if (.uiIsMixedLinCmtOde(ui)) state else state[seq_along(.rxode2stateOdeNoOutput(ui))]
+  identical(newState[seq_along(.st)], .st)
 }
 
 #' ui for the Newton model: a mixed linCmt()/ODE model solved as ODEs
