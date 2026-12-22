@@ -114,11 +114,15 @@
 #' rxode2 5.1.8 keeps an EVID 0 record with a missing DV and a nonzero AMT as
 #' an observation, dropping its dose, and reads a missing MDV (standing in for
 #' the EVID) with a zero AMT as a dose.  Later rxode2 reads the first as a dose
-#' and the second as EVID 2, each with a warning.  The mirrors here follow
+#' and the second as EVID 2, each with a warning.  Its development versions also
+#' differ on `NaN`: some take a `NaN` DV as missing in that dose reading (later
+#' ones as a value), and later ones take a `NaN` AMT as missing, so a record
+#' with no DV and a `NaN` AMT is no observation.  The mirrors here follow
 #' whichever the installed rxode2 does, from one `etTrans()` probe of each.
 #' A probe that errors is taken as rxode2 5.1.8's reading.
-#' @return list of `obsAmtDose` (the first record is a dose) and `mdvNaNoDose`
-#'   (the second is EVID 2), each `TRUE` or `FALSE`
+#' @return list of `obsAmtDose` (the first record is a dose), `mdvNaNoDose` (the
+#'   second is EVID 2), `nanDvDose` (the first with a `NaN` DV is a dose too) and
+#'   `nanAmtNoObs` (no DV and a `NaN` AMT is EVID 2), each `TRUE` or `FALSE`
 #' @noRd
 .nmEtTransReadings <- function() {
   if (is.null(.nmEtTransEnv$readings)) {
@@ -129,13 +133,13 @@
 
 #' rxode2 5.1.8's readings, as `.nmEtTransReadings()` returns them
 #' @param e the probe's error, unused
-#' @return list with `obsAmtDose` and `mdvNaNoDose` both `FALSE`
+#' @return list with every reading `FALSE`
 #' @noRd
 .nmEtTransOldReading <- function(e) {
-  list(obsAmtDose = FALSE, mdvNaNoDose = FALSE)
+  list(obsAmtDose = FALSE, mdvNaNoDose = FALSE, nanDvDose = FALSE, nanAmtNoObs = FALSE)
 }
 
-#' `.nmEtTransReadings()`'s two `etTrans()` probes
+#' `.nmEtTransReadings()`'s `etTrans()` probes
 #' @return the list `.nmEtTransReadings()` returns
 #' @noRd
 .nmEtTransProbe <- function() {
@@ -148,9 +152,19 @@
     data.frame(ID = 1, TIME = c(0, 1), MDV = c(NA, 0), AMT = 0, DV = c(NA, 1)),
     .mv
   ))
+  .c <- suppressWarnings(rxode2::etTrans(
+    data.frame(ID = 1, TIME = c(0, 1), EVID = 0, AMT = c(1, 0), DV = c(NaN, 1)),
+    .mv
+  ))
+  .d <- suppressWarnings(rxode2::etTrans(
+    data.frame(ID = 1, TIME = c(0, 1), EVID = 0, AMT = c(NaN, 0), DV = c(NA, 1)),
+    .mv
+  ))
   list(
     obsAmtDose = any(.a$AMT[.a$TIME == 0] %in% 1),
-    mdvNaNoDose = any(.b$EVID %in% 2L)
+    mdvNaNoDose = any(.b$EVID %in% 2L),
+    nanDvDose = any(.c$AMT[.c$TIME == 0] %in% 1),
+    nanAmtNoObs = any(.d$EVID %in% 2L)
   )
 }
 
@@ -180,10 +194,11 @@
 #' test-utils.R compares: a TIME; an EVID of 0 or missing; an MDV other than 1;
 #' a CMT that does not turn a compartment off; and a DV or a nonzero AMT --
 #' except that an EVID 0 record with no DV and a nonzero, non-NaN AMT is a dose
-#' when the installed rxode2 reads it so ([.nmEtTransReadings()]).  DV, TIME
-#' and AMT are read with `as.double()`, so a DV of "." is missing, and EVID and
-#' MDV are truncated to integers, as `etTrans()` reads them; like its `ISNA()`,
-#' a `NaN` is not missing, except in that dose reading, which uses `ISNAN()`.
+#' when the installed rxode2 reads it so.  DV, TIME and AMT are read with
+#' `as.double()`, so a DV of "." is missing, and EVID and MDV are truncated to
+#' integers, as `etTrans()` reads them; like its `ISNA()`, a `NaN` is not
+#' missing.  Whether a `NaN` DV takes part in that dose reading, and whether a
+#' `NaN` AMT is missing, follow the installed rxode2 ([.nmEtTransReadings()]).
 #' @param d data frame with upper-case `TIME`, `EVID` and `DV`, and optionally
 #'   `MDV`, `CMT` and `AMT`; [.nmWithEvid()] gives data without an EVID column one
 #' @return logical, one per row
@@ -206,12 +221,15 @@
   .dv <- .nmAsDouble(d[["DV"]])
   .amt <- d[["AMT"]]
   .a <- if (is.null(.amt)) rep(0, nrow(d)) else .nmAsDouble(.amt)
-  # with no DV, a nonzero (or NaN) amount keeps the record an observation
-  .obs <- .obs & (!.nmIsNA(.dv) | (!.nmIsNA(.a) & !(.a %in% 0)))
-  if (.nmEtTransReadings()$obsAmtDose) {
-    # rxode2 reads an EVID 0 record with no DV (ISNAN(), so NaN too) and a
-    # nonzero, non-NaN amount as that dose
-    .obs <- .obs & !(.evid %in% 0L & is.na(.dv) & !is.na(.a) & .a != 0)
+  .readings <- .nmEtTransReadings()
+  # with no DV, a nonzero amount keeps the record an observation
+  .noAmt <- if (.readings$nanAmtNoObs) is.na(.a) else .nmIsNA(.a)
+  .obs <- .obs & (!.nmIsNA(.dv) | (!.noAmt & !(.a %in% 0)))
+  if (.readings$obsAmtDose) {
+    # rxode2 reads an EVID 0 record with no DV and a nonzero, non-NaN amount as
+    # that dose
+    .noDv <- if (.readings$nanDvDose) is.na(.dv) else .nmIsNA(.dv)
+    .obs <- .obs & !(.evid %in% 0L & .noDv & !is.na(.a) & .a != 0)
   }
   .obs
 }
