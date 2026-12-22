@@ -1114,7 +1114,7 @@ public:
   // phi0 direct optimization (nonMuTheta="regress").  This is the SAME
   // per-observation Gaussian -loglik the MCMC acceptance uses (arDYF /
   // independent branch): 0.5*((yt-ft)/g)^2 + log(g), with residual SD
-  // g = ares(b) + bres(b)*|ft| (saem.cpp:1457) and TBS transform ft via
+  // g = phi0Sd() and TBS transform ft via
   // _powerD.  Properly normalized across error models and endpoints (unlike a
   // raw SSR), summed over MCMC chains.  Does NOT touch the AR accumulators /
   // M-step state (unlike arResk), so it is safe to call inside the optimizer.
@@ -1297,6 +1297,27 @@ public:
     return true;
   }
 
+  // Residual SD at one prediction, in the form the E-step scores (saemFormG()):
+  // the endpoint's combined1/combined2, power and prop()/propF() scale.  w is
+  // resWAt(); dg, when given, gets d(SD)/d(ft), dft being d(ft)/d(f).
+  double phi0Sd(int b, double ft, double f, double w, double dft = 1.0, double *dg = nullptr) const {
+    const double fa = handleF(propT(b), ft, f, false, true), afa = std::fabs(fa);
+    const double p = cres(b) == 1.0 ? afa : std::pow(afa, cres(b));
+    const double a = ares(b), bp = bres(b) * p;
+    const bool lin = addProp(b) == 1 || a == 0.0 || bp == 0.0;
+    const double g0 = (lin ? a + bp : std::sqrt(a * a + bp * bp)) * w;
+    const double g = saemFoceiSd(g0);
+    if (dg != nullptr) {
+      const double dfa = propT(b) ? 1.0 : 1.0 / dft;
+      const double dbp = (fa >= 0.0 ? 1.0 : -1.0) * bres(b) *
+        (cres(b) == 1.0 ? 1.0 : cres(b) * std::pow(afa, cres(b) - 1.0)) * dfa;
+      *dg = (lin ? dbp : bp * dbp * w / g0) * w;
+      // a floored SD, or propZero="legacy"'s stand-in for a zero prediction, is constant
+      if (g != g0 || (propT(b) ? ft : f) == 0.0 || !std::isfinite(*dg)) *dg = 0.0;
+    }
+    return g;
+  }
+
   double phi0NormalSSR(const mat &fMat, vec *subjectLoss = nullptr) {
     const double double_xmin = 1.0e-200, xmax = 1e300;
     double v = 0.0;
@@ -1309,8 +1330,7 @@ public:
           double ft = _powerD(fi, lambda(b), yj(b), low(b), hi(b));
           double yt = hasFixedObsTransform ? ysTrans(y_offset(b) + i)
             : _powerD(ys(y_offset(b) + i), lambda(b), yj(b), low(b), hi(b));
-          double g = (ares(b) + bres(b) * std::fabs(ft)) * resWAt(ix_sorting(y_offset(b) + i));
-          g = saemFoceiSd(g);
+          double g = phi0Sd(b, ft, fi, resWAt(ix_sorting(y_offset(b) + i)));
           if (g == 0.0) g = 1.0;
           else if (g < double_xmin) g = double_xmin;
           else if (g > xmax) g = xmax;
@@ -1641,9 +1661,8 @@ public:
           double dft = _powerDD(fi, lambda(b), yj(b), low(b), hi(b));
           double yt = hasFixedObsTransform ? ysTrans(y_offset(b) + i)
             : _powerD(ys(y_offset(b) + i), lambda(b), yj(b), low(b), hi(b));
-          double w = resWAt(oi);
-          double g = (ares(b) + bres(b) * std::fabs(ft)) * w;
-          double dg = (ft >= 0.0 ? 1.0 : -1.0) * bres(b) * w;
+          double dg = 0.0;
+          double g = phi0Sd(b, ft, fi, resWAt(oi), dft, &dg);
           if (g == 0.0 || g < double_xmin || g > xmax) {
             g = (g == 0.0) ? 1.0 : std::min(std::max(g, double_xmin), xmax);
             dg = 0.0;
