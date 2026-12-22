@@ -23,6 +23,24 @@
     "liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL))
 }
 
+#' Does the installed rxode2lincmt register all these C entry points?
+#' @param names entry point names
+#' @return logical
+#' @noRd
+.foceiLinCmtEntry <- function(names) {
+  tryCatch(
+    {
+      loadNamespace("rxode2lincmt")
+      all(vapply(
+        names,
+        function(.n) isTRUE(.Call(`_nlmixr2est_lincmtEntry`, .n, PACKAGE = "nlmixr2est")),
+        logical(1)
+      ))
+    },
+    error = function(e) FALSE
+  )
+}
+
 #' Does the installed rxode2lincmt register the entry points of the linCmt() costate sweep?
 #'
 #' rxode2 resolves the tape's entries (and `linCmtAdjSweep`) from rxode2lincmt when the callback is armed, nlmixr2est
@@ -35,17 +53,13 @@
   if (is.logical(.o) && length(.o) == 1L && !is.na(.o)) {
     .ok <- .o
   } else {
-    .ok <- tryCatch(
-      {
-        loadNamespace("rxode2lincmt")
-        all(vapply(
-          c("linCmtAdjTape", "linCmtAdjTapeRows", "linCmtAdjSweep", "linCmtAdjObs", "linCmtAdjValueOnly"),
-          function(.n) isTRUE(.Call(`_nlmixr2est_lincmtEntry`, .n, PACKAGE = "nlmixr2est")),
-          logical(1)
-        ))
-      },
-      error = function(e) FALSE
-    )
+    .ok <- .foceiLinCmtEntry(c(
+      "linCmtAdjTape",
+      "linCmtAdjTapeRows",
+      "linCmtAdjSweep",
+      "linCmtAdjObs",
+      "linCmtAdjValueOnly"
+    ))
   }
   if (isTRUE(.ok)) {
     return(TRUE)
