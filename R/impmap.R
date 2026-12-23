@@ -1114,24 +1114,31 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   is.null(.ts)
 }
 
-#' Warn about a `linCmt()` lag the M-step cannot move
+#' Warn about a `linCmt()` lag, rate or duration the M-step cannot move
 #'
 #' The fused inner model has no derivative by a theta on the lag, and the
 #' theta-sensitivity model only where `.foceiLinCmtLagServed()` says so.
-#' Without an eta to follow such a theta keeps its initial estimate.
+#' `rate()` and `dur()` have no derivative in either.  Without an eta to follow
+#' such a theta keeps its initial estimate.
 #' @inheritParams .impmapResolveCombSens
 #' @param thetaSensIdx 0-based indices of the thetas the M-step moves by sensitivities
 #' @param combSens the resolved `combSens`
 #' @return invisibly NULL
 #' @noRd
 .impmapWarnLinCmtLag <- function(ui, thetaSensIdx, combSens) {
-  if (!.foceiLinCmtDoseModeled(ui, c("alag", "lag")) || (!isTRUE(combSens) && .foceiLinCmtLagServed(ui))) {
+  .fns <- c("rate", "dur", if (isTRUE(combSens) || !.foceiLinCmtLagServed(ui)) c("alag", "lag"))
+  if (!.foceiLinCmtDoseModeled(ui, .fns)) {
     return(invisible(NULL))
   }
   .ini <- ui$iniDf
-  .bad <- intersect(.ini$name[.ini$ntheta %in% (thetaSensIdx + 1L)], .foceiLinCmtDoseSyms(ui, c("alag", "lag")))
+  .bad <- intersect(.ini$name[.ini$ntheta %in% (thetaSensIdx + 1L)], .foceiLinCmtDoseSyms(ui, .fns))
   if (length(.bad) > 0L) {
-    warning("no sensitivity for the linCmt() lag: '", paste(.bad, collapse = "', '"), "' is not moved", call. = FALSE)
+    warning(
+      "no sensitivity for a linCmt() lag, rate or duration: '",
+      paste(.bad, collapse = "', '"),
+      "' is not moved",
+      call. = FALSE
+    )
   }
   invisible(NULL)
 }

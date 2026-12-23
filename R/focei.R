@@ -3979,6 +3979,17 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   c(names(.var), if (any(.all > .n)) paste0(names(.all)[.all > .n], "()"))
 }
 
+#' The parameters a fit moves: every eta, and the thetas that are not fixed
+#'
+#' An eta with a fixed variance still has its individual values estimated.
+#' @param ui rxode2 ui
+#' @return character
+#' @noRd
+.foceiMovingPars <- function(ui) {
+  .ini <- ui$iniDf
+  .ini$name[!is.na(.ini$neta1) | !(.ini$fix %in% TRUE)]
+}
+
 #' Can the lag of the `linCmt()` doses be differentiated?
 #'
 #' The lag argument of `linCmtB()` stands for one lag per subject: its chain
@@ -3994,8 +4005,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(list(est = FALSE))
   }
   .syms <- .foceiLinCmtDoseSyms(ui, .fns)
-  .ini <- ui$iniDf
-  if (!any(.ini$name[!(.ini$fix %in% TRUE)] %in% .syms)) {
+  if (!any(.foceiMovingPars(ui) %in% .syms)) {
     return(list(est = FALSE))
   }
   .const <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
@@ -4046,8 +4056,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 .foceiLinCmtTimingWhy <- function(ui) {
   .fns <- c("rate", "dur")
   if (.foceiLinCmtDoseModeled(ui, .fns)) {
-    .ini <- ui$iniDf
-    if (any(.ini$name[!(.ini$fix %in% TRUE)] %in% .foceiLinCmtDoseSyms(ui, .fns))) {
+    if (any(.foceiMovingPars(ui) %in% .foceiLinCmtDoseSyms(ui, .fns))) {
       return("an estimated rate or duration")
     }
   }
@@ -7865,6 +7874,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .optimHess <- FALSE
   }
   .control$needOptimHess <- .optimHess
+  # a linCmt() lag with a covariate stays analytic only when the data keeps it constant (.foceiLinCmtLag())
+  if (isTRUE(.control$fast) && .foceiUsesLinCmt(.ui)) {
+    .foceiNoteConstCovs(.ui, env$data)
+  }
   if (.control$needOptimHess) {
     .control$interaction <- 0L
     # innerOpt="auto" resolves to n1qn1 here, which cannot honor a quasi-Newton
@@ -7914,10 +7927,6 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # linCmt() has no symbolic state sensitivities, so the augmented `..outer` model
   # cannot be built -- downgrade fast once here (plain focei gradient) instead of
   # re-attempting the symengine build on every outer-gradient call.
-  # (a lag with a covariate stays only when the data keeps it constant)
-  if (isTRUE(.control$fast) && .foceiUsesLinCmt(.ui)) {
-    .foceiNoteConstCovs(.ui, env$data)
-  }
   if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
     .why <- .foceiLinCmtTimingWhy(.ui)
     .minfo(
