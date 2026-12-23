@@ -40,7 +40,7 @@
     }
     # rxToSE() is NSE: hand it a plain variable
     .txt <- .rhs[k]
-    .new <- symengine::S(rxode2::rxToSE(.txt))
+    .new <- .foceiSEparse(rxode2::rxToSE(.txt))
     for (v in names(.def)) {
       .new <- symengine::subs(.new, symengine::Symbol(v), .def[[v]])
     }

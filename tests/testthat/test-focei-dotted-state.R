@@ -57,4 +57,24 @@ nmTest({
     .ll <- "ll(e) ~ -log(sd) - 0.5 * ((DV - cp) / sd)^2"
     .same(.ll, "laplace", laplaceControl(print = 0, maxOuterIterations = 2, fast = TRUE, covMethod = ""))
   })
+
+  test_that("diff() and lag() models with a dot in a state name", {
+    # needs the rxode2 parser for names with a dot
+    skip_if_not(exists(".rxSEparse", envir = asNamespace("rxode2")))
+    for (.hist in c("diff(c0)", "lag(c0, 1)")) {
+      .endpoint <- paste0("c0 <- cp\n cp2 <- c0 + 0.5 * ", .hist, "\n cp2 ~ add(sd)")
+      .dat <- nlmixr2data::theo_sd
+      .dat$CMT <- NULL
+      .f <- lapply(c("cen.tral", "cen_tral"), function(state) {
+        suppressMessages(suppressWarnings(nlmixr2(
+          .pk(state, .endpoint),
+          .dat,
+          "focei",
+          foceiControl(print = 0, maxOuterIterations = 2, fast = TRUE, covMethod = "")
+        )))
+      })
+      expect_equal(.f[[1]]$objf, .f[[2]]$objf, tolerance = 1e-6)
+      expect_equal(.f[[1]]$theta, .f[[2]]$theta, tolerance = 1e-4)
+    }
+  })
 })

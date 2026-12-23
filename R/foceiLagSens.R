@@ -101,6 +101,21 @@
   .acc$found
 }
 
+#' Parse a model expression text for symengine, with dots in names
+#'
+#' `symengine::S()` stops at a dot (a state `cen.tral`); rxode2's
+#' `.rxSEparse()` takes it.  An rxode2 without it parses as before.
+#' @param x expression text, or a symengine object
+#' @return symengine object
+#' @noRd
+.foceiSEparse <- function(x) {
+  .parse <- get0(".rxSEparse", envir = asNamespace("rxode2"))
+  if (is.character(x) && !is.null(.parse)) {
+    return(.parse(x))
+  }
+  symengine::S(x)
+}
+
 #' Sensitivities through the lagged variables
 #'
 #' Each lagged variable `v` gets the lhs `rx_lsens_<i>_<p>` = d(v)/d(p) for
@@ -121,7 +136,7 @@
   .defVar <- sub("=.*$", "", .defs)
   .defRhs <- sub("^[^=]*=", "", .defs)
   .vars <- unique(.defVar)
-  .sym <- function(x) symengine::S(x)
+  .sym <- .foceiSEparse
   # a name, not a text to parse: `S()` stops at a dot (a state `cen.tral`)
   .nm <- function(x) symengine::Symbol(x)
   .exprs <- lapply(exprs[vapply(exprs, exists, logical(1), envir = s)], get, envir = s)
