@@ -32,7 +32,7 @@
   if (!.foceiLinCmtDoseModeled(ui, c("f", "alag", "lag", "rate", "dur"))) {
     return(NA_character_)
   }
-  if (!all(ui$predDf$distribution == "norm") || isTRUE(control$laplace) || !identical(as.integer(control$nAGQ), 1L)) {
+  if (!all(ui$predDf$distribution == "norm") || isTRUE(control$laplace) || isTRUE(as.integer(control$nAGQ) > 0L)) {
     return("only for the FOCEi and FOCE objective of a Gaussian endpoint")
   }
   .ok <- .foceiLinCmtAdjOk()
