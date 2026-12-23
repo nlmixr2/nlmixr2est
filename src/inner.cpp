@@ -16470,18 +16470,9 @@ static double foceiPriorDLogErfc2(double u) {
   double r = -2.0 / std::sqrt(M_PI) * std::exp(-u * u - lerfc);
   return -r * (2.0 * u + r);
 }
-// d^2 log p / dx^2 of one univariate prior term (rx_prior_term_t types 0, 1 and 5-21, p its
-// hyperparameters).  The normalizing and truncation constants do not depend on x.  False for a
-// type this build does not know.
-static bool foceiPriorUniD2(const rx_prior_term_t &term, double x, double &h) {
-  const double *p = term.mu;
-  switch (term.type) {
-  case 0: h = -1.0 / (term.scale[0] * term.scale[0]); return true;
-  case 1: {
-    double s2 = term.scale[0] * term.scale[0], d2 = (x - p[0]) * (x - p[0]);
-    h = -2.0 * (s2 - d2) / ((s2 + d2) * (s2 + d2));
-    return true;
-  }
+// types 5-12: the families on a bounded support
+static bool foceiPriorUniD2Support(int type, const double *p, double x, double &h) {
+  switch (type) {
   case 5: h = (1.0 - (1.0 - (std::log(x) - p[0])) / (p[1] * p[1])) / (x * x); return true;
   case 6: h = p[0] == 1.0 ? 0.0 : -(p[0] - 1.0) / (x * x); return true;
   case 7: h = (p[0] + 1.0) / (x * x) - 2.0 * p[1] / (x * x * x); return true;
@@ -16494,6 +16485,21 @@ static bool foceiPriorUniD2(const rx_prior_term_t &term, double x, double &h) {
   case 12: h = (p[0] == 1.0 ? 0.0 : -(p[0] - 1.0) / (x * x)) -
       (p[1] == 1.0 ? 0.0 : (p[1] - 1.0) / ((1.0 - x) * (1.0 - x)));
     return true;
+  default: return false;
+  }
+}
+// d^2 log p / dx^2 of one univariate prior term (rx_prior_term_t types 0, 1 and 5-21, p its
+// hyperparameters).  The normalizing and truncation constants do not depend on x.  False for a
+// type this build does not know.
+static bool foceiPriorUniD2(const rx_prior_term_t &term, double x, double &h) {
+  const double *p = term.mu;
+  switch (term.type) {
+  case 0: h = -1.0 / (term.scale[0] * term.scale[0]); return true;
+  case 1: {
+    double s2 = term.scale[0] * term.scale[0], d2 = (x - p[0]) * (x - p[0]);
+    h = -2.0 * (s2 - d2) / ((s2 + d2) * (s2 + d2));
+    return true;
+  }
   case 13: case 15: case 18: h = 0.0; return true; // flat or piecewise linear
   case 14: {
     double d2 = (x - p[1]) * (x - p[1]), ns2 = p[0] * p[2] * p[2];
@@ -16517,7 +16523,7 @@ static bool foceiPriorUniD2(const rx_prior_term_t &term, double x, double &h) {
     return true;
   }
   case 21: h = -p[1] * std::cos(x - p[0]); return true;
-  default: return false;
+  default: return foceiPriorUniD2Support(term.type, p, x, h);
   }
 }
 // The stage's Omega element patterns (same() copies included): cell (a, b) of D[q] is 1 where x_q moves it
@@ -16775,6 +16781,17 @@ static bool foceiCovExactOnly() {
   SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.covExactOnly"));
   return o != R_NilValue && TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 1;
 }
+// R = half the Hessian of -2LL - 2 log p, from the data's differenced H
+static bool foceiFdFullRFromH(const FdFullCtx &c, const std::vector<double> &x0, const arma::mat &H,
+                              arma::mat &R) {
+  // the differenced Hessian of a smooth objective is symmetric up to the differencing
+  // error: a large asymmetry means noise, so the objective stencil takes over
+  if (!H.is_finite() || arma::norm(H - H.t(), "fro") > 1e-2 * arma::norm(H, "fro")) return false;
+  arma::mat P;
+  if (!foceiFdFullPriorHess(c, x0, P)) return false;
+  R = 0.25 * (H + H.t()) - P;
+  return true;
+}
 static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
                               std::vector<double> &h, bool needS, arma::mat &R, arma::mat &S) {
   std::vector<int> row;
@@ -16798,14 +16815,7 @@ static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
     ok = foceiFdFullGradDiff(c, row, x0, false, 1e-3, ebes0, etaP0, h, H);
   }
   if (!ok) return false;
-  // the differenced Hessian of a smooth objective is symmetric up to the differencing
-  // error: a large asymmetry means noise, so the objective stencil takes over
-  if (!H.is_finite() || arma::norm(H - H.t(), "fro") > 1e-2 * arma::norm(H, "fro")) return false;
-  // R = half the Hessian of -2LL - 2 log p
-  arma::mat P;
-  if (!foceiFdFullPriorHess(c, x0, P)) return false;
-  R = 0.25 * (H + H.t()) - P;
-  return true;
+  return foceiFdFullRFromH(c, x0, H, R);
 }
 
 // Whether the analytic outer gradient is live, so the exact scores and gradient exist
