@@ -39,7 +39,7 @@ nmTest({
   test_that("analytic covariance of a one-subject fit", {
     .an <- .osFit(.osData)
     expect_identical(.an$covMethod, "r (analytic)")
-    expect_identical(.an$env$covTried$outcome, "used")
+    expect_identical(sub("^exact route: ", "", .an$env$covTried$outcome), "used")
     # the difference route gives the same type and about the same SEs
     .r <- .osFit(.osData, "r")
     expect_identical(.r$covMethod, "r")
@@ -71,10 +71,10 @@ nmTest({
         .why <- paste0("S not PD: ", .n, " subjects <= 4 parameters")
         .s <- .osS(.n, "s", .fast, FALSE)
         expect_identical(.s$covMethod, "failed")
-        expect_identical(.s$env$covTried$outcome, .why)
+        expect_identical(sub("^exact route: ", "", .s$env$covTried$outcome), .why)
         .rs <- .osS(.n, "r,s", .fast, TRUE)
         expect_identical(.rs$covMethod, "r")
-        expect_identical(.rs$env$covTried$outcome, c(.why, "used"))
+        expect_identical(sub("^exact route: ", "", .rs$env$covTried$outcome), c(.why, "used"))
         expect_false(any(grepl("(full)", .rs$runInfo, fixed = TRUE)))
       }
       .s <- .osS(5, "s", .fast, FALSE)
