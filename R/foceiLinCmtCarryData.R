@@ -194,11 +194,10 @@
   .dose
 }
 
-#' Is a lag pair's jump only approximate for the data's added steady states?
+#' Does an alag() pair meet the data's added steady states?
 #'
-#' An ss = 2 record moves the amounts, but not with the lag, and the two
-#' terms the jump adds for it only cancel when the linCmt() parameters do
-#' not change after it.
+#' Without the carry the lag has no derivative at an ss = 2 record and the fit
+#' stops, so a carry that is only approximate there is kept.
 #' @param constCovs covariates constant within every subject of the data
 #' @noRd
 .rxFoceiCarryLagSs2 <- function(pairs, data, constCovs = NULL) {

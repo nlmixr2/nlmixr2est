@@ -208,6 +208,12 @@
 
 ## Bug fixes
 
+- `linCmt()` fits with a lagged dose and a covariate that changes at that dose's record had
+  approximate etas and objective (for example 417.27 where the ODE model gives 417.37), without a
+  message.  The FOCEi, importance sampling and nlm record walks left out the hidden record rxode2
+  puts at the dose's own time, where the covariate changes.  `lag()` of a calculated variable
+  missed it too.
+
 - `linCmt()` models with a time-varying covariate and steady-state doses (`fast = TRUE`):
   - Records coded with classic event ids (for example `EVID = 110`) had a silently wrong outer
     gradient.  It now matches finite differences.
@@ -219,8 +225,6 @@
     included, and the fit says that its objective is approximate.
   - The nlm family and `nls` had the same wrong gradient after a steady-state dose.  It is now
     exact; with an older rxode2lincmt or rxode2 they use finite differences there and say so.
-  - An estimated `alag()` with `ss = 2` doses and a time-varying covariate stays approximate: the
-    fit says so and names the ODE form (`rxode2::linToOde()`).
 
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its

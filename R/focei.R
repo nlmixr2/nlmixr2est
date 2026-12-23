@@ -8075,9 +8075,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .foceiSensPruneDeclines(ui, env$data)
   }
   # linCmt() sensitivity carry (3b): the carry recurrence steps once per
-  # dose/observation row and likInner0's lhs walk skips evid=2 rows (unlike
-  # the solve), so evid=2 data would silently desync the carry.  Data-aware
-  # fallback to the standard gradient, stashed before the model build.
+  # record.  The lhs walks evaluate evid=2 rows as the solve does
+  # (lhsWalkOnly(), src/inner.h), but the carry is not tested on them yet, so
+  # such data keeps the fallback to the standard gradient, stashed before the
+  # model build.
   local({
     # steady-state records: the carry needs rxode2lincmt's read of the steady
     # state's own part, and the outer gradient its direction carry to follow them
@@ -8123,13 +8124,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .const <- rxode2::rxGetControl(ui, "foceiConstCovs", NULL)
     # exact without the carry when no covariate changes within a subject
     .ssBad <- .ssBad && !all(.rxFoceiLinCmtCarryConstPairs(.pairs, .const))
-    # approximate, but the fit can do nothing better with linCmt(): without
-    # the carry the lag has no derivative at all at that record
-    .lagSs2 <- .rxFoceiCarryLagSs2(.pairs, .rd, .const)
+    # an approximate carry is kept where the fit stops without one
+    .ssKeep <- .ssBad && .rxFoceiCarryLagSs2(.pairs, .rd, .const)
+    .ssWhy <- "steady-state rows need a newer rxode2 or rxode2lincmt, so the objective is approximate"
     .why <- if (.bad) {
       "evid=2 rows"
-    } else if (.ssBad && !.lagSs2) {
-      "steady-state rows need a newer rxode2 or rxode2lincmt, so the objective is approximate"
+    } else if (.ssBad && !.ssKeep) {
+      .ssWhy
     }
     if (is.null(.why)) {
       # a jump (f()/alag()) channel needs every dose in the modified
@@ -8145,12 +8146,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     if (!is.null(.why)) {
       rxode2::rxAssignControlValue(ui, "linCmtSensCarry", "none")
       warning(.why, ": linCmt() carry gradient off for this fit", call. = FALSE)
-    } else if (.lagSs2) {
-      warning(
-        "alag() with ss=2 doses and a time-varying covariate: the linCmt() objective is approximate; ",
-        "write the model as ODEs (rxode2::linToOde()) for an exact one",
-        call. = FALSE
-      )
+    } else if (.ssKeep) {
+      warning(.ssWhy, call. = FALSE)
     }
   })
   # Building the optimization environment (`ui$foceiOptEnv`) is where the
