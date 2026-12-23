@@ -24289,11 +24289,12 @@ struct DiffSideScan {
 };
 
 // Do the two points of a central rule disagree by more than a smooth curve can?  bend = |p - 2 at + m|,
-// slope = the larger of |p - at| and |at - m|, change = slope on the scale the curve is judged by.  Two
-// jumps of opposite sign cancel in bend, so a change above `most` counts as well.
+// slope = the larger of |p - at| and |at - m|, both
+// relative to the curve's size.  Two
+// jumps of opposite sign cancel in bend, so a slope above `most` counts as well.
 // `true` only costs the two points at the other step.
-static bool diffPairJump(double bend, double slope, double change, double most, double noise) {
-  return (bend > noise && bend > 0.1*slope) || change > std::max(noise,most);
+static bool diffPairJump(double bend, double slope, double most, double noise) {
+  return (bend > noise && bend > 0.1*slope) || slope > std::max(noise,most);
 }
 
 static void diffBetweenEvents(int id) {
@@ -24313,30 +24314,32 @@ static double diffSideRule(DiffSide side, double at, double p, double m, double 
   return (8*(p2-m2)-(p-m))/(6*h);
 }
 
+// The size a change of a subject's block is judged by: element (l, m) by the diagonals of l and m, and an
+// eta its data say little about by the prior's precision, which is added to the block (else the solver's
+// noise in an almost empty row looks like a jump).
+static arma::mat llHdiffScale(const arma::mat &at, const arma::mat &Oi) {
+  const arma::vec d = arma::sqrt(arma::max(arma::abs(arma::vec(at.diag())),arma::vec(Oi.diag())));
+  return d*d.t();
+}
+
 // dH/dX of one subject from its Hessian block at the centre, +-far and, half way, +-near; `h` = far.
 // The block is a sum over observations, so one side serves all of it.  false: both sides hold a jump.
 static bool llHdiffSide(const arma::mat &at, const arma::mat &p, const arma::mat &m, const arma::mat &p2,
-                        const arma::mat &m2, double h, double noise, arma::mat &dH) {
-  const double largest = arma::abs(at).max();
+                        const arma::mat &m2, const arma::mat &scale, double h, double noise, arma::mat &dH) {
   DiffSideScan scan;
-  if (largest > 0)
-    for (arma::uword k = 0; k < at.n_elem; ++k)
-      scan.add(at[k],p[k],m[k],p2[k],m2[k],std::max(std::fabs(at[k]),1e-4*largest));
+  for (arma::uword k = 0; k < at.n_elem; ++k) scan.add(at[k],p[k],m[k],p2[k],m2[k],scale[k]);
   const DiffSide side = scan.side(noise);
   dH.set_size(at.n_rows,at.n_cols);
   for (arma::uword k = 0; k < at.n_elem; ++k) dH[k] = diffSideRule(side,at[k],p[k],m[k],p2[k],m2[k],h);
   return side != DiffSide::both;
 }
 
-// diffPairJump() for a subject's block; an off-diagonal change is judged by its two diagonals.  One
-// observation's jump is a small part of the sum, so less change is allowed than for one observation.
-static bool llHdiffPairJump(const arma::mat &at, const arma::mat &p, const arma::mat &m, double h, double noise) {
-  const double largest = arma::abs(at).max();
-  if (!(largest > 0)) return false;
-  const arma::mat scale = arma::clamp(arma::abs(at),1e-4*largest,largest);
-  const arma::mat slope = arma::max(arma::abs(p-at),arma::abs(at-m));
-  const arma::vec d = arma::sqrt(arma::clamp(arma::abs(at.diag()),1e-4*largest,largest));
-  return diffPairJump(arma::abs((p-2*at+m)/scale).max(),(slope/scale).max(),(slope/(d*d.t())).max(),10*h,noise);
+// diffPairJump() for a subject's block.  One observation's jump is a small part of the sum, so less change
+// is allowed than for one observation.
+static bool llHdiffPairJump(const arma::mat &at, const arma::mat &p, const arma::mat &m, const arma::mat &scale,
+                            double h, double noise) {
+  const double slope = (arma::max(arma::abs(p-at),arma::abs(at-m))/scale).max();
+  return diffPairJump(arma::abs((p-2*at+m)/scale).max(),slope,10*h,noise);
 }
 
 // Per-subject dH/dX for one outer direction by central difference of the inner Hessian.
@@ -24361,7 +24364,7 @@ static bool llHdiffFill(bool useHess2, const LlGradCtx &c, const std::vector<dou
   for (size_t i = 0; !four && i < (size_t)c.nsub; ++i) {
     // the etas move by hFD times d eta / d parameter
     const double h = std::max(hFD, arma::abs(ebP.row(i) - c.ebes.row(i)).max());
-    four = llHdiffPairJump(Hc[i], Hp[i], Hm[i], h, noise);
+    four = llHdiffPairJump(Hc[i], Hp[i], Hm[i], llHdiffScale(Hc[i], c.Oi), h, noise);
   }
   dH.assign((size_t)c.nsub, arma::mat());
   if (!four) {
@@ -24375,7 +24378,7 @@ static bool llHdiffFill(bool useHess2, const LlGradCtx &c, const std::vector<dou
   }
   if (!fill(th2p, 2.0 * ebP - c.ebes, Hp2) || !fill(th2m, 2.0 * ebM - c.ebes, Hm2)) return declineHere(133);
   for (size_t i = 0; i < (size_t)c.nsub; ++i)
-    if (!llHdiffSide(Hc[i], Hp2[i], Hm2[i], Hp[i], Hm[i], 2.0 * hFD, noise, dH[i])) {
+    if (!llHdiffSide(Hc[i], Hp2[i], Hm2[i], Hp[i], Hm[i], llHdiffScale(Hc[i], c.Oi), 2.0 * hFD, noise, dH[i])) {
       diffBetweenEvents((int)i);
       return declineHere(133);
     }
@@ -24839,7 +24842,7 @@ static bool foceiHessianPairJump(const std::vector<std::vector<VaeOuterE>> &prob
     slope = arma::max(slope,arma::max(up,dn));
   }
   for (arma::uword o = 0; o < bend.n_elem; ++o)
-    if (diffPairJump(bend[o],slope[o],slope[o],50*h,noise)) return true;
+    if (diffPairJump(bend[o],slope[o],50*h,noise)) return true;
   return false;
 }
 
