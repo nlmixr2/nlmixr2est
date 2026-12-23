@@ -16531,8 +16531,8 @@ static bool foceiFdFullS(const FdFullCtx &c, const std::vector<int> &row,
 static bool foceiFdFullGradOk(const FdFullCtx &c) {
   const FoceiGradPooledSetup &G = _gradPooled;
   if (G.nom != c.nom || G.nLam > 0 || op_focei.mixIdxN != 0) return false;
-  // ETAs held fixed (a conditional covariance, CovEtaStart): the gradient assumes the modes;
-  // an external likelihood contribution is invisible to the kernel
+  // ETAs held fixed (a conditional covariance, CovEtaStart): left to the finite differences of
+  // the objective; an external likelihood contribution is invisible to the kernel
   if (op_focei.maxInnerIterations <= 0 || nlmixrContribBreaksAnalyticGrad()) return false;
   return op_focei.priorSpec == NULL && nlmixrPenNSubject() == 0 && nlmixrPenNPop() == 0;
 }
@@ -18966,6 +18966,8 @@ Environment foceiFitCpp_(Environment e){
   struct NmForceSerialReset {
     ~NmForceSerialReset() { nmForceSerial = false; }
   } _nmForceSerialReset;
+  // held ETAs are read by the covariance of this fit only
+  ScopedRestore<bool> _heldEtas(foceiEtasHeld);
   // Same reason: globalCensFlag accumulates which censoring methods a fit used
   // and is only cleared once foceiFinalizeTables() has READ it, so a fit that
   // never reaches there leaves it set and the NEXT fit reports the previous

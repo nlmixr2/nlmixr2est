@@ -8558,12 +8558,12 @@ attr(nlmixr2Est.focei, "iov") <- TRUE
     is.null(control$covMaxInnerIterations)
 }
 
-#' Warn that a fit's finite-difference covariance held its ETAs fixed
+#' Warn that a fit's covariance held its ETAs fixed
 #'
 #' With `maxInnerIterations = 0` a fit evaluates the ETAs it is given instead of
-#' optimizing them, and so do the legs of its finite-difference covariance:
-#' they differentiate the objective at those ETAs, a covariance conditional on
-#' them, where the covariance of the marginal likelihood re-optimizes the ETAs
+#' optimizing them, and so do the legs of its finite-difference covariance;
+#' the analytic one takes `d eta-hat / d p = 0`.  Both differentiate the
+#' objective at those ETAs, a covariance conditional on them, where the covariance of the marginal likelihood re-optimizes the ETAs
 #' at every leg.  The refits that hold the ETAs only to report them ask for
 #' marginal legs (`covMaxInnerIterations`, `.setCovRefit()`) and are not warned
 #' about.
@@ -8576,7 +8576,7 @@ attr(nlmixr2Est.focei, "iov") <- TRUE
     !.foceiEtasHeld(control) ||
       is.null(env$etaObf) ||
       !is.matrix(env$cov) ||
-      !nzchar(.covFdType(env$covMethod))
+      (!nzchar(.covFdType(env$covMethod)) && !any(grepl("analytic", env$covMethod, fixed = TRUE)))
   ) {
     return(invisible())
   }

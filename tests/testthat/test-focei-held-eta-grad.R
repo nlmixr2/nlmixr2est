@@ -199,4 +199,80 @@ nmTest({
     .tk <- .f$theta[["tk"]]
     expect_equal(.g$gradient[["tk"]], (.obj(.tk + .h) - .obj(.tk - .h)) / (2 * .h), tolerance = 1e-3)
   })
+
+  test_that("covMethod = 'analytic' with held etas is the covariance at those etas (#2510)", {
+    .one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .iov <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        iov.cl ~ 0.1 | occ
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl + iov.cl)
+        v <- exp(tv)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .d$occ <- ifelse(.d$TIME > 3, 2, 1)
+    .cov <- function(model, est, ctl, neta, covMethod, ...) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        model,
+        .d,
+        est,
+        ctl(
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = covMethod,
+          covFull = FALSE,
+          fast = FALSE,
+          maxInnerIterations = 0L,
+          maxOuterIterations = 0L,
+          etaMat = matrix(rep(c(0.2, -0.15, 0.1, -0.1, 0.12), length.out = 12L * neta), 12L, neta),
+          ...
+        )
+      )))
+    }
+    .cases <- list(
+      focei = list(.one, "focei", foceiControl, 2L),
+      agq = list(.one, "agq", agqControl, 2L, nAGQ = 3L),
+      iov = list(.iov, "focei", foceiControl, 4L)
+    )
+    for (.n in names(.cases)) {
+      .c <- .cases[[.n]]
+      .args <- list(.c[[1]], .c[[2]], .c[[3]], .c[[4]])
+      .a <- do.call(.cov, c(.args, list("analytic"), .c[-(1:4)]))
+      .r <- do.call(.cov, c(.args, list("r"), .c[-(1:4)]))
+      expect_match(.a$covMethod, "analytic", info = .n)
+      expect_equal(sqrt(diag(.a$cov)), sqrt(diag(.r$cov)), tolerance = 0.01, info = .n)
+      expect_true(any(grepl("conditional on the ETAs", .a$runInfo)), info = .n)
+    }
+  })
 })
