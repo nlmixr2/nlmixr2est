@@ -9,6 +9,11 @@
 
 ## New features
 
+- `foceiControl(fast = TRUE)`: FOCEi and FOCE fits of a `linCmt()` model with an estimated `f()`, `alag()`, `rate()` or
+  `dur()` have the analytic gradient and the exact outer Hessian (`fast` was turned off for them).  The derivatives come
+  from the solve itself (rxode2lincmt's `linCmtThird`).  Steady-state doses beside such a parameter, Laplace and
+  quadrature keep the earlier route.
+
 - A default `est = "laplace"` fit of a `linCmt()` model takes its exact inner Hessian from one solve and one backward
   sweep of rxode2lincmt, also with an estimated `f()`, `alag()`, `rate()` or `dur()`, for which the second-order model
   has no derivatives (those fits used finite differences).  Slots that change within a subject, initial amounts and

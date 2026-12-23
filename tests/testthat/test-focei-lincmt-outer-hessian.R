@@ -362,4 +362,67 @@ nmTest({
       expect_match(r$why, "^subject no. 2 was refused \\(two of its disposition rates nearly coincide\\)$")
     }
   })
+
+  # etas on cl, v and the dose parameter; no observation next to a start or a stop of a dose, where the likelihood has a
+  # kink in alag(), rate() and dur()
+  .dose <- function(lin, kind, oral) {
+    .c <- if (oral) "depot" else "central"
+    .th <- c(alag = -0.9, f = -0.35, rate = 3.7, dur = 0.5)[[kind]]
+    .txt <- c(
+      "function() {\nini({",
+      "tcl <- 0",
+      "tv <- 2.3",
+      if (oral) "tka <- 0.2",
+      paste("td <-", .th),
+      "add.sd <- 0.2",
+      "prop.sd <- 0.1",
+      "eta.cl ~ 0.09",
+      "eta.v ~ 0.09",
+      "eta.d ~ 0.04",
+      "})\nmodel({",
+      "cl <- exp(tcl + eta.cl)",
+      "v <- exp(tv + eta.v)",
+      if (oral) "ka <- exp(tka)",
+      if (lin) {
+        "cp <- linCmt()"
+      } else {
+        c(
+          if (oral) "d/dt(depot) <- -ka * depot",
+          paste0("d/dt(central) <- ", if (oral) "ka * depot" else "0", " - cl / v * central"),
+          "cp <- central / v"
+        )
+      },
+      sprintf("%s(%s) <- exp(td + eta.d)", kind, .c),
+      "cp ~ add(add.sd) + prop(prop.sd)",
+      "})\n}"
+    )
+    eval(str2lang(paste(.txt, collapse = "\n")))
+  }
+
+  test_that("an estimated f(), alag(), rate() or dur(): Hessian and gradient from the solve's tape", {
+    skip_on_cran()
+    skip_if_not(.lcThirdOk() && .foceiLinCmtInnerDoses())
+    skip_if_not(isTRUE(unname(.rxode2Optional()["linCmtAdjSetThread"])), "rxode2 without the tape of one thread")
+    .obs <- c(0.15, 1.1, 4.6, 6, 8, 12, 13.6, 17, 19, 24)
+    for (.x in list(list("alag", TRUE, 0), list("f", FALSE, 30), list("rate", FALSE, -1), list("dur", FALSE, -2))) {
+      .c <- if (.x[[2]]) "depot" else "central"
+      .d <- do.call(
+        rbind,
+        lapply(1:5, function(i) {
+          .cp <- 8 * exp(-(0.09 + 0.01 * i) * .obs) * (.obs > 0.3) + 6 * (.obs > 13)
+          .r <- rbind(
+            data.frame(ID = i, TIME = c(0, 12.5), DV = NA, AMT = 80, RATE = .x[[3]], EVID = 1, CMT = .c),
+            data.frame(ID = i, TIME = .obs, DV = .cp, AMT = 0, RATE = 0, EVID = 0, CMT = "central")
+          )
+          .r[order(.r$TIME, -.r$EVID), ]
+        })
+      )
+      .r <- .lcHess(.dose(TRUE, .x[[1]], .x[[2]]), .d)
+      .o <- .lcHess(.dose(FALSE, .x[[1]], .x[[2]]), .d)
+      expect_gt(.r$n, 0L)
+      expect_equal(.r$h, .o$h, tolerance = 1e-5, label = .x[[1]])
+      .expectHess(.r)
+      .expectHess(.lcHess(.dose(TRUE, .x[[1]], .x[[2]]), .d, "foce"))
+    }
+  })
 })
