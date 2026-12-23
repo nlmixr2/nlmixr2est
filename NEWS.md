@@ -215,6 +215,9 @@
   fit was called: the covariance recomputed after a fit (the mu-referenced FOCEi families,
   `nlme`, `imp`, `npag`), `nlme` with `tableControl(cwres = TRUE)` and the second fit of
   `agqRefine = TRUE`.  The parameter table silently showed `exp()` values instead.
+- The published FOCEi objective of `est = "imp"`, `"impmap"`, `"qrpem"` and `"its"` fits, and `setOfv(fit, "imp")`, are
+  evaluated with the fit's own `rxControl()`, `addProp` and `propZero`.  They used the defaults, so a fit with
+  `rxControl(covsInterpolation = "nocb")` reported the objective of a `locf` solve.  Estimates are unchanged.
 
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its

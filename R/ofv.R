@@ -99,12 +99,16 @@
     paste0(.type, "Lik"),
     {
       .sigdig <- fit$foceiControl$sigdig
+      .fc <- .condDistLikControl(fit)
       .ctl <- impmapControl(
         print = 0L,
         nIter = 0L,
         covMethod = "",
         calcTables = FALSE,
         compress = FALSE,
+        addProp = .fc$addProp,
+        propZero = .fc$propZero,
+        rxControl = .fc$rxControl,
         sigdig = if (is.null(.sigdig)) 3 else .sigdig
       )
       .ctl$etaMat <- fit$etaMat
