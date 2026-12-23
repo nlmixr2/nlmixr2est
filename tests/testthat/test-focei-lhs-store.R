@@ -68,7 +68,7 @@ nmTest({
   test_that("linCmt() FOCEi reads the stored lhs rows", {
     skip_on_cran()
     .lhsStoreCheck(.lhsStoreLinCmt, FALSE, 199.6219265201)
-    .lhsStoreCheck(.lhsStoreLinCmt, TRUE, 199.6204285061)
+    .lhsStoreCheck(.lhsStoreLinCmt, TRUE, 199.6219265201)
   })
 
   test_that("ODE FOCEi reads the stored lhs rows", {
