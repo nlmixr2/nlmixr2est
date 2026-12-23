@@ -47,8 +47,7 @@
 #'
 #' For a linear mu-ref covariate coefficient (in `muRefCovariateDataFrame`) the
 #' sane magnitude scales like `1/max|COV|`, so a fixed wide bound lets the 1-D
-#' search reach values far outside it (it covers the whole range when the start is on
-#' a plateau or the result at a bound).  Scale that coefficient's
+#' search reach values far outside it (it also covers the whole range).  Scale that coefficient's
 #' bound by the covariate's data magnitude; leave transformed/unrecognized
 #' coefficients (already O(1) regressors) at the flat `.vaeCovCoefBound`.
 #' @param ui rxode2 ui
@@ -1340,8 +1339,7 @@ vaeCovariates <- function(
       .regressUpper[.isLam] <- pmin(.regressUpper[.isLam], 2)
     }
     ## An UNBOUNDED covariate coefficient regressed alone routes through
-    ## boundedMin1D() (src/minqaC.h), which searches the whole interval when the start
-    ## is on a plateau or its result at a bound.  Give an
+    ## boundedMin1D() (src/minqaC.h), which also searches the whole interval.  Give an
     ## unbounded coefficient a finite, scale-aware fallback interval (user ini()
     ## bounds still win).
     .isCov <- .regressNames %in% .covCoefNames

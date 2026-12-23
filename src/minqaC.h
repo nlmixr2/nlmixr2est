@@ -300,40 +300,36 @@ static inline double min1D(const std::function<double(double)> &f, double x0,
 
 // Bounded 1-D minimization from a start
 //
-// Brent in the valley the start is in.  When that search only saw equal values (a
-// start on a plateau, for example at a caller's penalty) or ended at a bound, Brent
-// over the whole range as well.  The lowest point of all is returned, the start on a tie.
+// Candidates are the start, Brent in the valley the start is in, and (with `whole`)
+// Brent over the whole range.  The lowest point of all is returned, the start on a tie.
 // @param fn objective
 // @param x0 start, inside the bounds
 // @param lo lower bound (finite)
 // @param hi upper bound (finite)
+// @param tol x tolerance
+// @param whole also search the whole range
 // @return the minimizing x
 // @noRd
 static inline double boundedMin1D(const std::function<double(double)> &fn,
-                                  double x0, double lo, double hi) {
-  const double tol = std::pow(DBL_EPSILON, 0.25);
+                                  double x0, double lo, double hi,
+                                  double tol = std::pow(DBL_EPSILON, 0.25),
+                                  bool whole = true) {
   double best = x0, fbest = 0.0, f0 = 0.0;
-  bool haveStart = false, flat = true;
+  bool haveStart = false;
   auto f = [&](double v) {
     if (v < lo || v > hi) return DBL_MAX;
     if (haveStart && v == x0) return f0;
     double r = fn(v);
     if (!std::isfinite(r)) r = DBL_MAX;
-    if (haveStart) {
-      if (r != f0) flat = false;
-      if (r < fbest) { best = v; fbest = r; }
-    }
+    if (haveStart && r < fbest) { best = v; fbest = r; }
     return r;
   };
   f0 = fbest = f(x0);
   haveStart = true;
   double a, b;
   bracketMin1D(f, x0, std::max(0.1 * std::fabs(x0), 0.1), a, b);
-  if (!flat) brentFmin(std::max(a, lo), std::min(b, hi), f, tol);
-  // Brent stops within about tol of a bound it runs into
-  if (flat || std::min(best - lo, hi - best) <= 4.0 * tol * std::max(1.0, std::fabs(best))) {
-    brentFmin(lo, hi, f, tol);
-  }
+  brentFmin(std::max(a, lo), std::min(b, hi), f, tol);
+  if (whole) brentFmin(lo, hi, f, tol);
   return best;
 }
 
@@ -348,12 +344,13 @@ static inline double boundedMin1D(const std::function<double(double)> &fn,
 // @param fn objective
 // @param rhoend bobyqa final trust radius; <= 0 selects the default
 // @param maxfun bobyqa evaluation limit
+// @param whole1D for n == 1, also search the whole range
 // @return a minqaCRes
 // @noRd
 static inline minqaCRes boundedResidOptC(int n, const double *par,
                                          const double *lower, const double *upper,
                                          const minqaCFn &fn, double rhoend = 0.0,
-                                         int maxfun = 10000) {
+                                         int maxfun = 10000, bool whole1D = true) {
   std::vector<double> lo(n), hi(n), p(n);
   for (int i = 0; i < n; ++i) {
     double span = std::max(std::fabs(par[i]), 1.0) * 1e3;
@@ -364,7 +361,8 @@ static inline minqaCRes boundedResidOptC(int n, const double *par,
   }
   if (n == 1) {
     minqaCRes out;
-    out.x.assign(1, boundedMin1D([&](double v) { return fn(&v); }, p[0], lo[0], hi[0]));
+    out.x.assign(1, boundedMin1D([&](double v) { return fn(&v); }, p[0], lo[0], hi[0],
+                                 std::pow(DBL_EPSILON, 0.25), whole1D));
     // the caller's state is the one of the last evaluation
     out.value = fn(out.x.data());
     out.convergence = 0;

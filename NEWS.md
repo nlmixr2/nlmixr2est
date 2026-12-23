@@ -210,8 +210,10 @@
 
 - A bounded optimizer step with exactly one parameter searched its whole range without looking at the start, and
   could end far away at a worse value.  `est = "vae"` with one theta without an eta and the default
-  `nonMuTheta = "regress"` could give a wrong estimate of that theta.  The search now starts from the current value and
-  covers the whole range only when it sees no change there or ends at a bound.
+  `nonMuTheta = "regress"` could give a wrong estimate of that theta.  The search now also starts from the current value and
+  keeps the lowest of the current value, the local search and the whole-range search.  In `vae` the whole-range search
+  runs in the first regression step and every tenth one.  `saem`'s coordinate search
+  (`nonMuThetaOpt = "optimize"`) uses the same search.
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong

@@ -1918,6 +1918,20 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// boundedMin1DTest
+double boundedMin1DTest(Rcpp::Function fn, double x0, double lo, double hi);
+RcppExport SEXP _nlmixr2est_boundedMin1DTest(SEXP fnSEXP, SEXP x0SEXP, SEXP loSEXP, SEXP hiSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::Function >::type fn(fnSEXP);
+    Rcpp::traits::input_parameter< double >::type x0(x0SEXP);
+    Rcpp::traits::input_parameter< double >::type lo(loSEXP);
+    Rcpp::traits::input_parameter< double >::type hi(hiSEXP);
+    rcpp_result_gen = Rcpp::wrap(boundedMin1DTest(fn, x0, lo, hi));
+    return rcpp_result_gen;
+END_RCPP
+}
 // saemGainsTest
 SEXP saemGainsTest(SEXP inKiter, SEXP inNBurn, SEXP inNiter, SEXP inBurnShift, SEXP inMixExp, SEXP inEmExp);
 RcppExport SEXP _nlmixr2est_saemGainsTest(SEXP inKiterSEXP, SEXP inNBurnSEXP, SEXP inNiterSEXP, SEXP inBurnShiftSEXP, SEXP inMixExpSEXP, SEXP inEmExpSEXP) {

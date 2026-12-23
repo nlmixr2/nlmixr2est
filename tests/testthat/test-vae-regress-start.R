@@ -60,27 +60,34 @@ nmTest({
     expect_lt(.r$a[["add.sd"]], 0.6)
   })
 
-  test_that("vae: the regression step of a single theta leaves an infeasible start", {
-    skip_on_cran()
-    ## the rate exp(tl + eta.l) + s * X is negative at the start: the search from
-    ## there runs to the lower bound, -16
-    .mod <- function() {
-      ini({ tl <- 0.5; s <- -4; eta.l ~ 0.1 })
-      model({ lam <- exp(tl + eta.l) + s * X
-        ll(y) ~ DV * log(lam) - lam - lgamma(DV + 1) })
+  test_that("one-parameter bounded search: the whole range is searched too", {
+    .min1D <- function(f, x0, lo, hi) nlmixr2est:::boundedMin1DTest(f, x0, lo, hi)
+    ## flat to the right of the start, then a wall; the minimum is to the left
+    .f <- function(v) {
+      if (v < 0) {
+        (v + 3)^2
+      } else if (v <= 0.15) {
+        9
+      } else {
+        1e18
+      }
     }
-    .dat <- withr::with_seed(3, {
-      .d <- data.frame(ID = rep(1:40, each = 8), TIME = rep(1:8, 40), X = rep(0:1, 160))
-      .d$DV <- rpois(nrow(.d), exp(1 + rep(rnorm(40, 0, 0.3), each = 8)) + 3 * .d$X)
-      .d
-    })
-    .r <- suppressWarnings(suppressMessages(nlmixr2(
-      .mod,
-      .dat,
-      est = "vae",
-      control = vaeControl(nonMuTheta = "regress", print = 0L, calcTables = FALSE, returnVae = TRUE)
-    )))
-    ## simulated 3
-    expect_lt(abs(.r$regressTheta[["s"]] - 3), 0.5)
+    expect_equal(.min1D(.f, 0, -10, 10), -3, tolerance = 1e-3)
+    ## flat from the start down to the lower bound; the minimum is far above
+    .f <- function(v) {
+      if (v <= 0) {
+        100
+      } else if (v <= 0.5) {
+        100 + 500 * v^2
+      } else {
+        (v - 5)^2
+      }
+    }
+    expect_equal(.min1D(.f, 0, -0.15, 10), 5, tolerance = 1e-3)
+    ## a narrow valley at the start, which the search over the whole range misses
+    .f <- function(v) if (abs(v - 1) < 0.05) (v - 1.01)^2 - 1 else (v - 6)^2
+    expect_equal(.min1D(.f, 1, -10, 10), 1.01, tolerance = 1e-3)
+    ## nothing is lower than the start: the start is kept
+    expect_identical(.min1D(function(v) 2, 1.234, -10, 10), 1.234)
   })
 })

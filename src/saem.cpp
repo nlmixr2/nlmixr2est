@@ -1931,7 +1931,7 @@ public:
             if (phi0Fix[(size_t)c]) continue;
             if (!(hi[c] > lo[c])) continue;
             gPhi0Coord = c;
-            gPhi0Work[c] = brentFmin(lo[c], hi[c], gPhi0Obj1D, nonMuThetaTol);
+            gPhi0Work[c] = boundedMin1D(gPhi0Obj1D, gPhi0Work[c], lo[c], hi[c], nonMuThetaTol);
           }
         }
       }
@@ -9059,6 +9059,12 @@ SEXP saemNelderTest(SEXP inTol, SEXP inAbs) {
               &nfcall, &ynewlo, xmin, &iprint);
   }
   return NumericVector::create(_["f"] = ynewlo, _["nfcall"] = (double)nfcall);
+}
+
+// Test-only: boundedMin1D() (minqaC.h) on an R function.
+//[[Rcpp::export]]
+double boundedMin1DTest(Rcpp::Function fn, double x0, double lo, double hi) {
+  return boundedMin1D([&](double v) { return as<double>(fn(v)); }, x0, lo, hi);
 }
 
 // Test-only wrapper for the SA gains (saemGains.h): one row per kiter, columns
