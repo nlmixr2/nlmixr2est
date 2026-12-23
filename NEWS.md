@@ -6,6 +6,9 @@
   for infusions given by their rate, and one on `alag()` none with a steady-state infusion, so the individual estimates
   and the objective were wrong or the fit stopped.  They now equal those of the same model written as ODEs.  This needs an
   rxode2 and rxode2lincmt with the dose sensitivities (`linCmtB(which1 = -16)`).
+  With an rxode2lincmt that reports `"doseDirs"`, a covariate or an occasion on `alag()`, or an additive term in a
+  dose parameter, may differ between the doses.  The derivative is taken on the row where the dose acts, so such a
+  covariate must not change between a lagged dose's data time and the time it is given.
 
 ## New features
 
