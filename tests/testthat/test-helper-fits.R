@@ -51,3 +51,29 @@ test_that(".getCachedFit() leaves nothing behind when the cache cannot be writte
   expect_identical(list.files(.dir, all.files = TRUE, no.. = TRUE), "lm.rds")
   expect_true(dir.exists(file.path(.dir, "lm.rds")))
 })
+
+test_that("the fixture cache key is never empty and tracks the installed build", {
+  expect_true(nzchar(.fitCachePkgHash("nlmixr2est")))
+  expect_false(.fitCachePkgHash("nlmixr2est") %in% c("nofiles", "nopkg"))
+  expect_match(.fitCacheKey(), "-rxode2-")
+  # a changed build file changes the hash
+  .d <- withr::local_tempdir()
+  .f <- file.path(.d, "a.so")
+  writeLines("one", .f)
+  .h1 <- .fitCacheFilesHash(.f)
+  writeLines("two", .f)
+  expect_false(identical(.h1, .fitCacheFilesHash(.f)))
+  # a fixture written under another key is rejected and refit; the same key reuses it
+  .dir <- withr::local_tempdir()
+  .runs <- new.env(parent = emptyenv())
+  .runs$n <- 0L
+  .fit <- function() {
+    .runs$n <- .runs$n + 1L
+    stats::lm(dist ~ speed, datasets::cars)
+  }
+  suppressMessages(.fitCacheTest(.dir, "key-build-A")("lm", .fit, "lm.rds"))
+  suppressMessages(.fitCacheTest(.dir, "key-build-A")("lm", .fit, "lm.rds"))
+  expect_identical(.runs$n, 1L)
+  suppressMessages(.fitCacheTest(.dir, "key-build-B")("lm", .fit, "lm.rds"))
+  expect_identical(.runs$n, 2L)
+})
