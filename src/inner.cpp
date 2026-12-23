@@ -9830,15 +9830,6 @@ static void colsFromList(List cols, OuterCols &C) {
   if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
 }
 
-// The sweep Hessian's view of an adjointGrad fit's setup: the forward sweep model's columns in place of the adjoint's
-static void gradPooledHsViewBuild(const FoceiGradPooledSetup &G) {
-  if (!G.hsOwn) return;
-  _gradPooledHs = G;
-  static_cast<OuterCols &>(_gradPooledHs) = G.hsCols;
-  _gradPooledHs.sigCol = G.hsSigCol;
-  _gradPooledHs.adjOn = false;
-}
-
 // The chain rule of an ll() outer model for ONE observation (`lhs` = its output row): with L = G(u),
 //   A_ab   = G_i u_i,ab + G_ij u_i,a u_j,b
 //   A3_abc = G_i u_i,abc + G_ij (u_i,ab u_j,c + u_i,ac u_j,b + u_i,bc u_j,a) + G_ijk u_i,a u_j,b u_k,c
@@ -10028,6 +10019,15 @@ List foceiLapChain(const arma::mat &M, List lap, IntegerVector iiF, IntegerVecto
     lapChainRow(LapRow(row.data(), C), C, (int)k, A, &A3);
   }
   return List::create(_["A"] = A, _["A3"] = A3);
+}
+
+// The sweep Hessian's view of an adjointGrad fit's setup: the forward sweep model's columns in place of the adjoint's
+static void gradPooledHsViewBuild(const FoceiGradPooledSetup &G) {
+  if (!G.hsOwn) return;
+  _gradPooledHs = G;
+  static_cast<OuterCols &>(_gradPooledHs) = G.hsCols;
+  _gradPooledHs.sigCol = G.hsSigCol;
+  _gradPooledHs.adjOn = false;
 }
 
 // Read the per-fit setup from the list .foceiGradPooledSetup() builds.  Split out of the
@@ -19040,7 +19040,8 @@ static void lagModeFromOption() {
   _lagU.clear(); _lagHave.clear(); _lagCorr.clear();
   _lagPi.clear(); _lagPiLast.clear();
 }
-// the sweep Hessian's model of an ll() / est = "laplace" fit (only with outerHessianSweep)
+
+// the sweep Hessian's model of an adjointGrad FOCE/FOCEI fit (only with outerHessianSweep)
 static void outerSweepDeclare(const List &model) {
   if (model.containsElementNamed("outerSweep")) odeSwapDeclare(odeSlotOuterCov, "outerSweep", model["outerSweep"]);
 }

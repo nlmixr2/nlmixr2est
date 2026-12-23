@@ -182,7 +182,7 @@
       .sw <- tryCatch(
         if (.isLL) {
           .foceiLapSweepSetup(.fm)
-        } else if (!is.null(am$adj)) {
+        } else if (!is.null(am[["adj"]])) {
           .foceiAdjointSweepSetup(.fm, ui, .sgK)
         } else {
           .foceiHessianSweepSetup(am)
