@@ -522,10 +522,10 @@ nmTest({
     .dm <- .d
     .dm$RATE[2] <- -1
     expect_identical(.foceiAdjointDoseKind(.facts(.dm), "rate(center) <- exp(a + ETA[3])"), "infusion")
-    # a dose with no compartment counts for every compartment
+    # a dose with no compartment is the solve's default one (the first state)
     .du <- .dm
     .du$CMT[1] <- NA
-    expect_match(.foceiAdjointDoseKind(.facts(.du), "rate(center) <- exp(a + ETA[3])"), "not covered")
+    expect_identical(.foceiAdjointDoseKind(.facts(.du), "rate(center) <- exp(a + ETA[3])"), "infusion")
     # an infusion into the compartment of the eta next to a bolus there: declined
     .db <- rbind(.d, transform(.d[2, ], CMT = "depot"))
     expect_match(.foceiAdjointDoseKind(.facts(.db), .fD), "both bolus and infusion")
