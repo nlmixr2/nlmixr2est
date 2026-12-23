@@ -57,7 +57,7 @@
       }
       .foceiControl <- do.call(foceiControl, .foceiControl)
       .newFit <- .nlmixr2KeepTiming(.nlmixr2PriorGateBypass(
-        nlmixr2(.model, nlme::getData(fit), "focei", control = .foceiControl),
+        .nlmixr2Nested(.model, nlme::getData(fit), "focei", control = .foceiControl),
         fit
       ))
       .env <- fit$env
@@ -109,7 +109,7 @@
       )
       .ctl$etaMat <- fit$etaMat
       .newFit <- .nlmixr2PriorGateBypass(
-        nlmixr2(fit, nlme::getData(fit), .type, control = .ctl),
+        .nlmixr2Nested(fit, nlme::getData(fit), .type, control = .ctl),
         fit
       )
       # impObj omits the normal constant, like an adjusted objective

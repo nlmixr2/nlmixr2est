@@ -1396,7 +1396,7 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   .f2 <- try(
     suppressMessages(suppressWarnings(
       .nlmixr2PriorGateBypass(
-        nlmixr2(.ui, data = nlme::getData(fit), est = "focei", control = .ctl),
+        .nlmixr2Nested(.ui, data = nlme::getData(fit), est = "focei", control = .ctl),
         fit
       )
     )),

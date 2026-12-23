@@ -113,7 +113,7 @@
 #' @noRd
 .covNewtonFocei <- function(ui, fit, ctl) {
   suppressMessages(suppressWarnings(.nlmixr2PriorGateBypass(
-    nlmixr2(ui, nlme::getData(fit), "focei", control = ctl),
+    .nlmixr2Nested(ui, nlme::getData(fit), "focei", control = ctl),
     fit
   )))
 }

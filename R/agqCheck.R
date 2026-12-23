@@ -214,7 +214,7 @@
   .minfo(sprintf("agqRefine: re-fitting with nAGQ=%d", .next$nAGQ))
   .fit2 <- tryCatch(
     .nlmixr2PriorAsWritten(
-      nlmixr2(
+      .nlmixr2Nested(
         fit,
         nlme::getData(fit),
         "agq",
