@@ -86,7 +86,10 @@
     "the installed rxode2 does not provide the sweep (pair quadratures)"
   } else if (.ll) {
     .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
-    .foceiLapAdjDecline(list(ui = ui, dir = dirLL, facts = .facts), skip = c("trustHessian", "etaPolish"))
+    # (`dirLL = TRUE` is a caller's flag for "an ll() fit", as #2207's .foceiHessianSweepServes() passes it: the
+    # table reads the direction set itself)
+    .dir <- if (isTRUE(dirLL)) .foceiOuterDirsLL(ui) else dirLL
+    .foceiLapAdjDecline(list(ui = ui, dir = .dir, facts = .facts), skip = c("trustHessian", "etaPolish"))
   } else if (!.foceiHessianSweep()) {
     "the installed rxode2 does not provide the sweep (pair quadratures)"
   } else if (

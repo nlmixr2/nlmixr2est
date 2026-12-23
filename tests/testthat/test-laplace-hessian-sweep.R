@@ -583,4 +583,40 @@ nmTest({
       expect_match(.r$why, "not covered")
     }
   })
+
+  test_that("Laplace sweep plan: a flag as dirLL (#2207's serves check) reads #2201's decline table", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    ui <- rxode2::rxUiDecompress(rxode2::assertRxUi(one))
+    rxode2::rxAssignControlValue(ui, "fast", TRUE)
+    # the lambda check reads dir$lamNames: with the flag passed on it stopped the fit ("$ operator is invalid")
+    testthat::local_mocked_bindings(
+      .foceiHessianSweepOpt = function(...) TRUE,
+      .foceiOuterWantsHessian = function(...) TRUE,
+      .package = "nlmixr2est"
+    )
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      expect_identical(
+        .foceiHessianSweepPlan(ui, "focei", TRUE),
+        .foceiHessianSweepPlan(ui, "focei", .foceiOuterDirsLL(ui))
+      )
+    })
+  })
 })
