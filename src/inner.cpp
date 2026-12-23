@@ -775,7 +775,6 @@ struct focei_options {
   int nOuterFdFitTol = 0;
   int nHessLinCmt = 0;         // outer Hessians of a linCmt() model from one solve (linCmtHess.h)
   std::string lcHessWhy;       // the first subject that route refused, and why
-  bool lcHessOff = false;      // it would be refused in every call
   std::string lcEventWhy;      // the data hold a record the linCmt() sensitivities do not follow: no outer Hessian
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
   int etaPolishWhy = 0;        // first reason the in-inner eta polish declined (innerEtaPolishWhy), 0 none
@@ -14343,7 +14342,6 @@ Environment foceiOuter(Environment e){
   op_focei.nAdjSeeded=0;
   op_focei.nHessLinCmt=0;
   op_focei.lcHessWhy.clear();
-  op_focei.lcHessOff=false;
   _lapH.clear();
   _lapFlat.clear();
   lapHArm();
@@ -24926,11 +24924,13 @@ struct FoceiHessianModel {
   bool frozen;
   int cores;
 
-  bool solve(const arma::mat &eta, std::vector<VaeOuterE> &e) {
+  // only [subject] (NULL: all): the others keep their e
+  bool solve(const arma::mat &eta, std::vector<VaeOuterE> &e, const std::vector<char> *only = nullptr) {
     auto *op = getSolvingOptions(rx);
     probes.reset();
-    outerSolveFill(odeSlotOuter,&rxVaeOuter,theta,eta,g,cores,op,getRxNsub(rx),g.neta,e);
-    for (auto &one : e) if (!foceiHessianExpand(one,g,!frozen)) return false;
+    outerSolveFill(odeSlotOuter,&rxVaeOuter,theta,eta,g,cores,op,getRxNsub(rx),g.neta,e,-1,nullptr,only);
+    for (size_t id = 0; id < e.size(); ++id)
+      if ((only == nullptr || (*only)[id]) && !foceiHessianExpand(e[id],g,!frozen)) return false;
     return true;
   }
 
@@ -34634,27 +34634,33 @@ static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup
                                  std::vector<arma::mat> &corr, std::vector<arma::mat> &corr0,
                                  std::vector<arma::cube> &third, std::vector<arma::cube> &thirdR) {
   const bool frozen = model.frozen, sweep = sweepOn && !sweepAgq;
+  const bool lin = !sweepOn && linCmtHessOn(g);
+  // the subjects of the differences (empty: all).  The others keep the solve at eta-hat, so their differences are 0
+  std::vector<char> only;
   auto solve = [&](const arma::mat &eta, std::vector<VaeOuterE> &e) {
-    return model.solve(eta,e);
+    if (only.empty()) return model.solve(eta,e);
+    for (size_t id = 0; id < only.size(); ++id) if (!only[id] && &e != &base) e[id] = base[id];
+    return model.solve(eta,e,&only);
   };
   // FOCE (R0 frozen at eta = 0): the trajectory at eta = 0 first, its variance seeds the sweep at eta-hat
   if (frozen && sweep && !model.population(population)) return false;
   if (sweep) {
     d.probes->reset();
     if (!foceiHessianSweepSolve(g,theta,d.eta,model.cores,base,corr,frozen ? &population : nullptr,corr0)) return false;
-  } else if (linCmtHessOn(g)) {   // the third order from the solve's own tape; a refused subject: the differences below
+  } else if (lin) {   // the third order from the solve's own tape; a refused subject: the differences below
     if (frozen && !model.population(population)) return false;
     d.probes->reset();
-    if (linCmtHessSolve(g,theta,d.eta,model.cores,base,corr,frozen ? &population : nullptr)) {
+    linCmtHessSolve(g,theta,d.eta,model.cores,base,corr,frozen ? &population : nullptr,only);
+    const size_t n = std::count(only.begin(), only.end(), 1);
+    op_focei.nHessLinCmt += n < only.size();
+    if (n == 0) {
       foceiHessianZeroThird(g,base,third,thirdR);
-      op_focei.nHessLinCmt++;
       return true;
     }
-    corr.clear();
     if (!solve(d.eta,base)) return false;
   } else if (!solve(d.eta,base)) return false;
   if (sweepOn) foceiHessianZeroThird(g,base,third,thirdR);
-  if (frozen && !sweep && !model.population(population)) return false;
+  if (frozen && !sweep && !lin && !model.population(population)) return false;
   // (the covariance step gives no step: its one-solve routes use none)
   const double step = d.step > 0.0 ? d.step : foceiHessianRelStep;
   return sweepOn || foceiHessianThird(step,d.eta,g,base,foce,solve,third,thirdR);

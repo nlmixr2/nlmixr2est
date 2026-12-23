@@ -21,13 +21,14 @@
 #' Say once per fit that a `linCmt()` outer Hessian comes from differences of the second-order solves, and why
 #' @param where the model's ui, or the finished fit's environment
 #' @param why the reason
+#' @param of which subjects (text)
 #' @noRd
-.foceiLinCmtHessSay <- function(where, why) {
+.foceiLinCmtHessSay <- function(where, why, of = "") {
   .foceiDecline(
     where,
     "linCmtHessian",
     why,
-    sprintf("linCmt() outer Hessian: %s; its third-order terms are finite-differenced", why),
+    sprintf("linCmt() outer Hessian: %s; the third-order terms%s are finite-differenced", why, of),
     fun = .minfo
   )
 }

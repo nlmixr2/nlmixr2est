@@ -34,7 +34,7 @@ struct LhSub {   // one subject: the rows' own columns
   arma::mat r;   // [obs][lhR]
 };
 static bool linCmtHessOn(const FoceiGradPooledSetup &g) {
-  return !op_focei.lcHessOff && op_focei.lcEventWhy.empty() && !g.lhSlot.empty() && nmLinCmtAdjSet != NULL && g.nAGQ <= 1 &&
+  return op_focei.lcEventWhy.empty() && !g.lhSlot.empty() && nmLinCmtAdjSet != NULL && g.nAGQ <= 1 &&
     g.lhAt.size() == 4 * g.lhD.size() && (int)g.lhR.size() == 3 + g.nsig * (2 + g.nsig);
 }
 static void lhReadRow(const FoceiGradPooledSetup &G, int ko, const double *l, LhSub &S) {
@@ -181,7 +181,8 @@ static int lhCbRun(rx_solving_options_ind *ind, int cSub, const LhCtx &X) {
   std::vector<double> out((size_t)len * ne);
   lcThirdArgs a = {G.lhNcmt, G.lhOral, 1, th.data(), m, lane.data(), E.nobs, obsRow.data(), ne, w.memptr(),
                    out.data(), 0};
-  if (!lcThirdFn(ind, &a)) { X.why[(size_t)cSub] = a.why; return 0; }
+  // (3: no record changes the central amount before an observation: the sums are 0)
+  if (!lcThirdFn(ind, &a) && a.why != 3) { X.why[(size_t)cSub] = a.why; return 0; }
   arma::mat &T = X.corr[(size_t)cSub];
   T.zeros(G.nd + G.nsg, G.nd + G.nsg);
   lhConc(LhSlots(G, S), out.data(), len, ne, T);
@@ -193,22 +194,21 @@ static int lhCb(rx_solving_options_ind *ind, int cSub, void *ctx) {
   const LhCtx &X = *(const LhCtx *)ctx;
   return adjSeedGuard(cSub, 0, X.H.op->neq, &(*X.H.ok)[(size_t)cSub], [&]() { return lhCbRun(ind, cSub, X); });
 }
-// The first refusal of the fit, said once at its end.  One the data decide comes back in every call, so the later
-// calls go to the differences without the solve that would be thrown away.
-static void linCmtHessRefused(size_t id, int why) {
-  if (op_focei.lcHessWhy.empty()) {
-    const char *txt = why == 6 ? "two of its disposition rates nearly coincide" :
-      why == 3 ? "its solve has no linCmt() step" :
-      why == 4 ? "it has a steady-state record the third-order run does not follow" :
-      why == 0 ? "its solve or sensitivities were not usable" : "its records are not in the order of the solve";
-    op_focei.lcHessWhy = "subject " + std::to_string(id + 1) + " was refused (" + txt + ")";
-  }
-  op_focei.lcHessOff = why == 3 || why == 4;
+// the refusals of a call: the first one of the fit is said once at its end
+static void linCmtHessRefused(const std::vector<char> &refused, const std::vector<int> &why) {
+  const size_t id = std::find(refused.begin(), refused.end(), 1) - refused.begin();
+  if (id == refused.size() || !op_focei.lcHessWhy.empty()) return;
+  const int n = (int)std::count(refused.begin(), refused.end(), 1);
+  const char *txt = why[id] == 6 ? "two of its disposition rates nearly coincide" :
+    why[id] == 4 ? "it has a steady-state record the third-order run does not follow" :
+    why[id] == 0 ? "its solve or sensitivities were not usable" : "its records are not in the order of the solve";
+  op_focei.lcHessWhy = "subject no. " + std::to_string(id + 1) + " was refused (" + txt + ")";
+  if (n > 1) op_focei.lcHessWhy += ", and " + std::to_string(n - 1) + " more";
 }
-// The solve and T of every subject; false when a subject is refused
-static bool linCmtHessSolve(const FoceiGradPooledSetup &g, const std::vector<double> &theta, const arma::mat &eta,
+// The solve and T of every subject; refused [subject]: 1 for one that needs the differences (T = 0)
+static void linCmtHessSolve(const FoceiGradPooledSetup &g, const std::vector<double> &theta, const arma::mat &eta,
                             int cores, std::vector<VaeOuterE> &base, std::vector<arma::mat> &corr,
-                            const std::vector<VaeOuterE> *pop) {
+                            const std::vector<VaeOuterE> *pop, std::vector<char> &refused) {
   const size_t ns = base.size();
   rx_solving_options *op = getSolvingOptions(rx);
   std::vector<char> pre(ns, 0);
@@ -223,7 +223,10 @@ static bool linCmtHessSolve(const FoceiGradPooledSetup &g, const std::vector<dou
     nmLinCmtAdjSet((void *)lhCb, &X);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, theta, eta, g, cores, op, (int)ns, g.neta, base, -1, &pre);
   }
-  const size_t bad = std::find(ok.begin(), ok.end(), 0) - ok.begin();
-  if (bad < ns) linCmtHessRefused(bad, why[bad]);
-  return bad == ns;
+  refused.assign(ns, 0);
+  for (size_t id = 0; id < ns; ++id) if (!ok[id]) {
+    refused[id] = 1;
+    corr[id].zeros(g.nd + g.nsg, g.nd + g.nsg);
+  }
+  linCmtHessRefused(refused, why);
 }

@@ -34,7 +34,14 @@ nmTest({
         rxControl = rxode2::rxControl(cores = cores)
       )
     )))
-    c(.r, list(n = .f$env$nHessLinCmt, om = seq.int(to = nrow(.r$h), length.out = sum(!is.na(.f$iniDf$neta1)))))
+    c(
+      .r,
+      list(
+        why = .f$env$declines$linCmtHessian,
+        n = .f$env$nHessLinCmt,
+        om = seq.int(to = nrow(.r$h), length.out = sum(!is.na(.f$iniDf$neta1)))
+      )
+    )
   }
   .lcThirdOk <- function() {
     tryCatch(isTRUE(.Call(`_nlmixr2est_lincmtThirdOk`, PACKAGE = "nlmixr2est")), error = function(e) FALSE)
@@ -288,10 +295,10 @@ nmTest({
         tcl <- 1
         tv <- 3
         tq <- fix(-11)
-        tv2 <- fix(-8.99)
+        tv2 <- fix(-9)
         prop.sd <- 0.1
-        eta.cl ~ 0.00001
-        eta.v ~ 0.00001
+        eta.cl ~ 0.000001
+        eta.v ~ 0.000001
       })
       model({
         cl <- exp(tcl + eta.cl)
@@ -318,9 +325,41 @@ nmTest({
         }
       )
     )
-    expect_equal(sum(grepl("linCmt\\(\\) outer Hessian: subject [0-9]+ was refused", .m)), 1L)
+    expect_equal(sum(grepl("linCmt\\(\\) outer Hessian: subject no. [0-9]+ was refused", .m)), 1L)
     expect_match(f$env$declines$linCmtHessian, "nearly coincide")
     expect_true(isTRUE(f$env$covRSweep))
     expect_true(all(is.finite(f$cov)))
+  })
+
+  test_that("one refused subject leaves the others their exact third order", {
+    skip_on_cran()
+    skip_if_not(.lcThirdOk())
+    # the disposition rates of subject 2 nearly coincide, by its covariate
+    one <- function() {
+      ini({
+        tcl <- 1
+        tv <- 3
+        tq <- fix(-11)
+        tv2 <- fix(-9)
+        add.sd <- 5
+        eta.cl ~ 0.000001
+        eta.v ~ 0.000001
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        q <- exp(tq)
+        v2 <- exp(tv2 + Z)
+        cp <- linCmt()
+        cp ~ add(add.sd)
+      })
+    }
+    d <- .ivData(c(1, 6, 23, 30))
+    d$Z <- ifelse(d$ID == 2, 0, 3)
+    for (est in c("focei", "foce")) {
+      r <- .lcHess(one, d, est)
+      .expectHess(r)
+      expect_match(r$why, "^subject no. 2 was refused \\(two of its disposition rates nearly coincide\\)$")
+    }
   })
 })

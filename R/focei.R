@@ -8338,7 +8338,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .foceiCovSweepNote(.ret, .control)
     .lcWhy <- get0("linCmtHessWhy", envir = .ret, inherits = FALSE)
     if (!is.null(.lcWhy)) {
-      .foceiLinCmtHessSay(.ret, .lcWhy)
+      .foceiLinCmtHessSay(.ret, .lcWhy, " of a refused subject")
     }
     .fdFullInstalled <- .foceiInstallFdFullCov(.ret)
     .foceiWarnConditionalCov(.ret, .control)
