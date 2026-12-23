@@ -167,7 +167,8 @@
   the default: only that route reads them.  The reason is kept in `fit$env$declines$innerHessian`.
 - An `ll()` model that uses a function whose second derivative rxode2 does not know keeps the finite-difference inner
   Hessian, with a message, with and without `fast`.  Before, `fast = TRUE` put a difference with a fixed step in the
-  exact Hessian without saying so.
+  exact Hessian without saying so.  This covers `f()`, `alag()`, `rate()`, `dur()` and `mtime()`, and the default `laplace` route of a
+  Gaussian endpoint, whose objective had the same error.
 - A subject whose second-order solve fails takes the finite-difference inner Hessian for that evaluation only.  Before,
   it kept it for the rest of the fit, so the objective depended on the points evaluated earlier.
 - The exact inner Hessian of an `ll()` endpoint now includes a subject likelihood penalty on the etas

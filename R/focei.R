@@ -3482,10 +3482,37 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   any(grepl(.step, txt, fixed = TRUE))
 }
 
+#' Second eta derivatives of the dosing modifiers and modeled times, as rxode2 text
+#'
+#' rxode2 differentiates f(), alag(), rate(), dur() and mtime() itself and writes the result into the C code of the
+#' second-order model, not into the model text; this is the text [.foceiHasFixedStep()] reads for them.
+#' @param s symengine env
+#' @param eta eta symbol names
+#' @param g2 function(expression, p, q): the total second derivative
+#' @return character
+#' @noRd
+.foceiDoseHdEta2 <- function(s, eta, g2) {
+  .v <- c(.foceiAnalyticDoseVars(s), paste0("rx__mtimeRhs_", s$..mtimeOrd, "__"))
+  .ret <- character(0)
+  for (.n in .v[vapply(.v, exists, logical(1), envir = s, inherits = FALSE)]) {
+    for (.j in seq_along(eta)) {
+      for (.i in seq_len(.j)) {
+        .d <- g2(symengine::S(get(.n, envir = s)), eta[.i], eta[.j])
+        .ret <- c(.ret, rxode2::rxFromSE(.d))
+      }
+    }
+  }
+  .ret
+}
+
 #' Add `..HdEta2`/`..sens2` to a symengine env that already carries the first-order
 #' eta sensitivities (i.e. the output of [rxUiGet.foceiHdEta]/[rxUiGet.foceiEtaS]).
+#' @param .s symengine env
+#' @param conditional also the variance's second derivatives (the conditional Hessian of a Gaussian endpoint)
+#' @param pred expression to differentiate instead of `rx_pred_`
+#' @param fallback the caller can keep the finite-difference Hessian: stop at a derivative rxode2 does not know
 #' @noRd
-.foceiAddHdEta2 <- function(.s, conditional = FALSE, pred = NULL) {
+.foceiAddHdEta2 <- function(.s, conditional = FALSE, pred = NULL, fallback = !conditional) {
   .neta <- .s$..maxEta
   .etaVars <- paste0("ETA_", seq_len(.neta), "_")
   .st <- rxode2::rxStateOde(.s)
@@ -3493,10 +3520,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .pred <- if (is.null(pred)) get("rx_pred_", .s) else pred
   .Dn <- function(.e, .v) symengine::D(.e, symengine::S(.v))
   .sn1 <- function(.j, ...) .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
-  # a derivative rxode2 does not know stops an ll() endpoint here (the caller keeps the finite-difference
-  # Hessian) instead of turning into a difference with a fixed step inside the exact Hessian; the conditional
-  # Hessian of a Gaussian endpoint has no such fallback
-  .unknown <- if (conditional) "forward" else "error"
+  # a derivative rxode2 does not know stops here (the caller keeps the finite-difference Hessian) instead of
+  # turning into a difference with a fixed step inside the exact Hessian; a conditional Hessian the user asked
+  # for has no such fallback
+  .unknown <- if (fallback) "error" else "forward"
   .toRx <- function(.l) rxode2::rxFromSE(.l, unknownDerivatives = .unknown)
   # eta directions are always model directions, so the aug-model .g1/.g2 direction guards
   # are unconditionally true here.
@@ -3528,20 +3555,20 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       }
     }
   }
-  if (!conditional && .foceiHasFixedStep(c(.lines, .s2))) {
+  .rLines <- NULL
+  if (conditional) {
+    .variance <- get("rx_r_", .s)
+    for (.j in seq_len(.neta)) {
+      for (.i in seq_len(.j)) {
+        .rLines <- c(.rLines, paste0("rx__d2r_", .i, "_", .j, "__=", .toRx(.g2(.variance, .etaVars[.i], .etaVars[.j]))))
+      }
+    }
+  }
+  if (fallback && .foceiHasFixedStep(c(.lines, .rLines, .s2, .foceiDoseHdEta2(.s, .etaVars, .g2)))) {
     stop("a second derivative is a finite difference with a fixed step", call. = FALSE)
   }
   .s$..HdEta2 <- .lines
-  if (conditional) {
-    .variance <- get("rx_r_", .s)
-    .lines <- character()
-    for (.j in seq_len(.neta)) {
-      for (.i in seq_len(.j)) {
-        .lines <- c(.lines, paste0("rx__d2r_", .i, "_", .j, "__=", .toRx(.g2(.variance, .etaVars[.i], .etaVars[.j]))))
-      }
-    }
-    .s$..RdEta2 <- .lines
-  }
+  .s$..RdEta2 <- .rLines
   .s$..sens2 <- .s2
   .s
 }
@@ -4031,17 +4058,18 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .r
 }
 
-#' Say and record that an `ll()` endpoint keeps the finite-difference inner Hessian
+#' Say and record that a fit keeps the finite-difference inner Hessian
 #' @param ui rxode2 ui
 #' @param why the reason
+#' @param what what keeps it, for the message
 #' @return invisibly, see [.foceiDecline()]
 #' @noRd
-.foceiLlHess2Decline <- function(ui, why) {
+.foceiLlHess2Decline <- function(ui, why, what = "log-likelihood endpoint") {
   .foceiDecline(
     ui,
     "innerHessian",
     why,
-    paste0("log-likelihood endpoint: inner Hessian by finite differences (", why, ")"),
+    paste0(what, ": inner Hessian by finite differences (", why, ")"),
     fun = .minfo
   )
 }
@@ -4150,7 +4178,13 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   }
   if (isTRUE(rxode2::rxGetControl(x[[1]], "detHessFd", FALSE))) {
     # default Laplace: a model without the expansion keeps the finite-difference Hessian
-    return(tryCatch(.foceiAddHdEta2(.s, conditional = TRUE), error = function(e) .s))
+    return(tryCatch(
+      .foceiAddHdEta2(.s, conditional = TRUE, fallback = TRUE),
+      error = function(e) {
+        .foceiLlHess2Decline(x[[1]], "no second derivatives for this model", "Laplace")
+        .s
+      }
+    ))
   }
   if (.conditional) {
     if (.foceiLLGradInScope(x[[1]])) {
@@ -5605,7 +5639,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 26: an mtime() declared after its use is hoisted above it, so the switch moves with it (#2290).
   ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
-  .cacheFormat <- 28L
+  ## Version 29: a bundle without the second-order model says why, and its reason covers the dosing modifiers.
+  .cacheFormat <- 29L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -5628,6 +5663,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
     if (.conditional) "conditionalInner1",
+    # (the default Laplace route may leave the second-order model out, a requested conditional Hessian not)
+    if (isTRUE(rxode2::rxGetControl(.ui, "detHessFd", FALSE))) "detHessFd",
     .ui$predDfFocei$distribution,
     all(is.na(.iniDf$neta1)),
     .combSens,
@@ -5805,11 +5842,18 @@ rxUiGet.foceiModel <- function(x, ...) {
     for (.w in attr(.ret, "carryCapWarnings")) {
       warning(.w, call. = FALSE)
     }
+    # and why it has no second-order model
+    .why <- attr(.ret, "hess2Why")
+    if (!is.null(.why)) {
+      .foceiLlHess2Decline(x[[1]], .why, attr(.ret, "hess2What"))
+    }
     return(.ret)
   }
   nlmixr2global$carryCapWarnings <- NULL
   on.exit(nlmixr2global$carryCapWarnings <- NULL, add = TRUE)
   .ui <- x[[1]]
+  .why <- function() rxode2::rxGetControl(.ui, "declines", list())$innerHessian
+  .why0 <- .why()
   # the pred, inner and sensitivity models compile in the background
   # (rxode2.compile.async); all are joined before the bundle is cached
   .ret <- .nlmixr2estWithCompileAsync(
@@ -5817,6 +5861,15 @@ rxUiGet.foceiModel <- function(x, ...) {
     cores = .nlmixr2estCompileCores(.ui)
   )
   attr(.ret, "carryCapWarnings") <- nlmixr2global$carryCapWarnings
+  if (is.null(.why0)) {
+    # (a reason given before the build comes from the data or an option, not from the model)
+    attr(.ret, "hess2Why") <- .why()
+    attr(.ret, "hess2What") <- if (isTRUE(rxode2::rxGetControl(.ui, "detHessFd", FALSE))) {
+      "Laplace"
+    } else {
+      "log-likelihood endpoint"
+    }
+  }
   .store <- .ret
   attr(.store, "nlmixr2estLazy") <- NULL
   .store[] <- lapply(.store, .foceiModelCacheDeflate)

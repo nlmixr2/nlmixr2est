@@ -310,6 +310,121 @@ nmTest({
     }
   })
 
+  # x / (1e-5 + x) as a C function: its first derivative is registered, its second is not
+  .withSat <- function(code) {
+    rxode2::rxFun("satHess2", "x", "double satHess2(double x) { return x/(1e-5+x); }")
+    rxode2::rxFun("satHess2D", "x", "double satHess2D(double x) { return 1e-5/((1e-5+x)*(1e-5+x)); }")
+    suppressWarnings(rxode2::rxD("satHess2", list(function(x) paste0("satHess2D(", x, ")"))))
+    on.exit({
+      rxode2::rxRmFun("satHess2")
+      rxode2::rxRmFun("satHess2D")
+    })
+    force(code)
+  }
+  .satMod <- function(lines, end) {
+    .f <- function() {
+      ini({
+        tk <- -11.5
+        e ~ 0.5
+      })
+      model({
+        a <- exp(tk + e)
+        d / dt(A) <- -0.3 * A
+      })
+    }
+    body(.f)[[3]][[2]] <- as.call(c(as.list(body(.f)[[3]][[2]]), lines, end))
+    .f
+  }
+  .satData <- function(rate = 0) {
+    .one <- data.frame(
+      TIME = c(0, 1, 2, 4, 8),
+      DV = c(NA, 9, 7, 3, 1),
+      AMT = c(10, 0, 0, 0, 0),
+      EVID = c(1, 0, 0, 0, 0)
+    )
+    .one$RATE <- c(rate, 0, 0, 0, 0)
+    do.call(rbind, lapply(1:4, function(i) cbind(ID = i, .one)))
+  }
+
+  test_that("a second derivative rxode2 does not know in a dosing modifier declines", {
+    skip_on_cran()
+    .end <- quote(ll(ev) ~ llikPois(DV, A + 0.1))
+    .cases <- list(
+      list(quote(f(A) <- 2 * satHess2(a)), 0),
+      list(quote(alag(A) <- satHess2(a)), 0),
+      list(quote(rate(A) <- 5 * satHess2(a)), -1),
+      list(quote(dur(A) <- 3 * satHess2(a)), -2)
+    )
+    .withSat({
+      for (.c in .cases) {
+        # the same model with the function written out has every derivative
+        .out <- eval(substitute(substitute(e, list(satHess2 = quote(satOut))), list(e = .c[[1]])))
+        .out <- str2lang(gsub("satOut(a)", "(a / (1e-5 + a))", deparse1(.out), fixed = TRUE))
+        .fit <- .nlmixr(.satMod(.c[[1]], .end), .satData(.c[[2]]), "laplace", .tight())
+        .ref <- .nlmixr(.satMod(.out, .end), .satData(.c[[2]]), "laplace", .tight())
+        .info <- deparse1(.c[[1]])
+        .expectFd(.fit)
+        .expectHess2(.ref)
+        expect_match(.fit$env$declines$innerHessian, "no second derivatives", info = .info)
+        expect_null(.ref$env$declines$innerHessian, info = .info)
+        expect_equal(.fit$objf, .ref$objf, tolerance = 1e-5, info = .info)
+      }
+    })
+  })
+
+  test_that("the default Laplace route of a Gaussian endpoint declines too", {
+    skip_on_cran()
+    .mod <- function(line) {
+      .f <- function() {
+        ini({
+          tk <- -11.5
+          s <- 1
+          e ~ 0.5
+        })
+        model({
+          a <- exp(tk + e)
+          k <- 0.3
+          d / dt(A) <- -k * A
+          cp <- A
+          cp ~ add(s)
+        })
+      }
+      .m <- as.list(body(.f)[[3]][[2]])
+      body(.f)[[3]][[2]] <- as.call(append(.m, line, after = 3L))
+      .f
+    }
+    .cases <- list(
+      list(quote(f(A) <- 2 * satHess2(a)), quote(f(A) <- 2 * a / (1e-5 + a))),
+      list(
+        list(quote(mtime(mt) <- 1.3 + 3 * satHess2(a)), quote(if (t >= mt) k <- 0.6)),
+        list(quote(mtime(mt) <- 1.3 + 3 * a / (1e-5 + a)), quote(if (t >= mt) k <- 0.6))
+      )
+    )
+    .withSat({
+      for (.c in .cases) {
+        .fit <- .nlmixr(.mod(.c[[1]]), .satData(), "laplace", .tight())
+        .ref <- .nlmixr(.mod(.c[[2]]), .satData(), "laplace", .tight())
+        expect_match(.fit$env$declines$innerHessian, "no second derivatives")
+        expect_null(.ref$env$declines$innerHessian)
+        # the fixed step gave 13.4136 for 13.4556 in the first case, 11.3268 for 11.1882 in the second
+        expect_equal(.fit$objf, .ref$objf, tolerance = 1e-5)
+      }
+    })
+  })
+
+  test_that("a second fit from the cached models says again why it has no exact Hessian", {
+    skip_on_cran()
+    .f <- .expMod(quote(ll(ev) ~ llikExp(DV, lam * (1 + gammap(1 + lam, 0.5)))))
+    for (.i in 1:2) {
+      expect_message(
+        .fit <- suppressWarnings(nlmixr2(.f, .expData(), "laplace", .tight())),
+        "inner Hessian by finite differences (no second derivatives",
+        fixed = TRUE
+      )
+      expect_match(.fit$env$declines$innerHessian, "no second derivatives")
+    }
+  })
+
   test_that("the options of the difference Hessian keep it", {
     .fit <- .nlmixr(.linMod, .linData(), "laplace", .tight(optimHessType = "forward"))
     .expectFd(.fit)
