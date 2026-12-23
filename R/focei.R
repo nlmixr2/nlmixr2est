@@ -5012,6 +5012,14 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
       ifelse(.getRxPredLlikOption(), "compiling Llik EBE model...", "compiling EBE model...")
     )
   }
+  # The events FD model needs no outer-model result: it is handed to the background compile (rxode2.compile.async)
+  # before the outer model's long symbolic build, so its C compile overlaps that work instead of trailing it.
+  .predNoLhs <- .toRx(
+    pred.opt,
+    role = "rxPredNoLhs",
+    ui = ui,
+    ifelse(.getRxPredLlikOption(), "compiling events Llik FD model...", "compiling events FD model...")
+  )
   # Augmented outer-gradient model (fast=TRUE): built here, once, with the compiled
   # rxode2 model at top level (`outer`) so rxUiGet.foceiModel's rxLoad reloads
   # it; the direction metadata travels separately in `outerMeta`.
@@ -5108,12 +5116,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     # top level so the rxLoad reloads it, metadata separately.
     outerNode = if (is.null(.nodeAm)) NULL else .nodeAm$augMod,
     outerNodeMeta = if (is.null(.nodeAm)) NULL else .nodeAm[setdiff(names(.nodeAm), "augMod")],
-    predNoLhs = .toRx(
-      pred.opt,
-      role = "rxPredNoLhs",
-      ui = ui,
-      ifelse(.getRxPredLlikOption(), "compiling events Llik FD model...", "compiling events FD model...")
-    ),
+    predNoLhs = .predNoLhs,
     theta = NULL,
     ## warn=.zeroSens,
     pred.minus.dv = .predMinusDv,
