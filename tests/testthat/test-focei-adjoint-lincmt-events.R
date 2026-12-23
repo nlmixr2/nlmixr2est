@@ -116,6 +116,11 @@
     doseMultiply = list(ev = rbind(.dose(6, .c$central), .evRec(6, 6, 0.4, .c$central))),
     replaceDose = list(ev = rbind(.evRec(6, 5, 30, .c$central), .dose(6, .c$central))),
     multiplyTwice = list(ev = rbind(.evRec(6, 6, 0.4, .c$central), .evRec(6, 6, 1.5, .c$central))),
+    # an event at the time of an added steady state
+    resetSs2 = list(ev = rbind(.evRec(6, 3), .evRec(6, 1, 40, 1, ss = 2, ii = 12))),
+    evid4Ss2 = list(ev = rbind(.evRec(6, 4, 60, 1), .evRec(6, 1, 40, 1, ss = 2, ii = 12))),
+    replaceSs2 = list(ev = rbind(.evRec(6, 5, 30, .c$central), .evRec(6, 1, 40, 1, ss = 2, ii = 12))),
+    multiplySs2 = list(ev = rbind(.evRec(6, 6, 0.4, .c$central), .evRec(6, 1, 40, 1, ss = 2, ii = 12))),
     ssThenDose = list(first = rbind(.evRec(0, 1, 100, 1, ss = 1, ii = 12), .dose(0, .c$central)))
   )
   if (oral) {
