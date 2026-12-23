@@ -95,4 +95,115 @@ nmTest({
     .r <- .ruleRef(0, skipZero = TRUE)
     expect_equal(.g$grad[, match("tint", .g$names)], .r$tint, tolerance = 1e-6)
   })
+
+  # a prop() error with a prediction of exactly 0 at TIME = 0 (pre-dose) and one
+  # whose variance is under the floor at TIME = 60
+  .tabMod <- function() {
+    ini({
+      tk <- 0
+      prop.sd <- 0.1
+      eta.k ~ 0.01
+    })
+    model({
+      k <- exp(tk + eta.k)
+      cp <- 10 * exp(-k * time)
+      if (time <= 0) {
+        cp <- 0
+      }
+      cp ~ prop(prop.sd)
+    })
+  }
+  .tabDat <- function(cens0 = 0, n = 4) {
+    .t <- c(0, 0.5, 1, 2, 60)
+    data.frame(
+      ID = rep(seq_len(n), each = length(.t)),
+      TIME = rep(.t, n),
+      DV = rep(c(0.3, 6.3, 3.5, 1.4, 1e-19), n) * rep(seq(0.9, 1.1, length.out = n), each = length(.t)),
+      CENS = rep(c(cens0, 0, 0, 0, 0), n),
+      EVID = 0
+    )
+  }
+  .tabFit <- function(d, mod = .tabMod, est = "focei", ...) {
+    suppressWarnings(suppressMessages(nlmixr2(
+      mod,
+      d,
+      est,
+      foceiControl(print = 0, maxOuterIterations = 0, covMethod = "", calcTables = FALSE, ...)
+    )))
+  }
+  .tab <- function(fit, cwres) {
+    as.data.frame(suppressWarnings(suppressMessages(addTable(fit, table = tableControl(cwres = cwres)))))
+  }
+
+  test_that("IWRES, WRES and CWRES follow the residual-variance rule (#1794)", {
+    .f <- .tabFit(.tabDat())
+    .l <- .tabFit(.tabDat(), propZero = "legacy")
+    for (.cwres in c(TRUE, FALSE)) {
+      .t <- .tab(.f, .cwres)
+      .v <- (0.1 * .t$IPRED)^2
+      .r <- ifelse(.v <= 0, 1, pmax(.v, .foceiRFloor))
+      expect_true(any(.v == 0) && any(.v > 0 & .v < .foceiRFloor))
+      expect_equal(.t$IWRES, (.t$DV - .t$IPRED) / sqrt(.r), tolerance = 1e-6)
+      .t0 <- .tab(.l, .cwres)
+      .low <- .v < .foceiRFloor
+      # an exact zero was always taken as 1 here; only the tiny variance differs
+      expect_equal(.t0$IWRES[.v == 0], .t$IWRES[.v == 0])
+      expect_true(all(abs(.t0$IWRES[.v > 0 & .low]) > 1e3 * abs(.t$IWRES[.v > 0 & .low])))
+      expect_equal(.t0$IWRES[!.low], .t$IWRES[!.low])
+      if (.cwres) {
+        # d(f)/d(eta) is 0, or far under the floor, on those rows
+        expect_equal(.t$WRES[.low], ((.t$DV - .t$PRED) / sqrt(.r))[.low], tolerance = 1e-6)
+        expect_equal(.t$CWRES[.low], (.t$CRES / sqrt(.r))[.low], tolerance = 1e-6)
+        expect_equal(.t0$CWRES[!.low], .t$CWRES[!.low])
+      }
+    }
+    # the individual-only table
+    .i <- suppressWarnings(suppressMessages(.calcIres(.f)))
+    .v <- (0.1 * .i$IPRED)^2
+    expect_true(any(.v == 0) && any(.v > 0 & .v < .foceiRFloor))
+    expect_equal(.i$IWRES, (.i$DV - .i$IPRED) / sqrt(ifelse(.v <= 0, 1, pmax(.v, .foceiRFloor))), tolerance = 1e-6)
+  })
+
+  test_that("a censored row with zero variance is imputed with an SD of 1 (#1794)", {
+    # a pre-dose BLQ row: the likelihood scores it as Phi((LOQ - 0) / 1)
+    .d <- .tabDat(1, n = 400)
+    .w <- .d$CENS == 1
+    .d$DV[.w] <- 0.3
+    .fit <- .tabFit(.d)
+    .t <- .tab(.fit, TRUE)
+    .y <- .t$DV[.t$CENS == 1]
+    expect_length(.y, 400)
+    expect_true(all(.y <= 0.3))
+    # mean and SD of a N(0, 1) truncated above at 0.3
+    .h <- dnorm(0.3) / pnorm(0.3)
+    expect_equal(mean(.y), -.h, tolerance = 0.15)
+    expect_equal(sd(.y), sqrt(1 - 0.3 * .h - .h^2), tolerance = 0.15)
+    expect_equal(.t$IWRES[.t$CENS == 1], .y)
+    # the legacy rule keeps the prediction
+    .t0 <- .tab(.tabFit(.d, propZero = "legacy"), TRUE)
+    expect_equal(.t0$DV[.t0$CENS == 1], rep(0, 400))
+  })
+
+  test_that("every censored likelihood takes a zero variance as 1 (#1794)", {
+    # M3 pre-dose rows: norm() goes through likInner0's own variance, dnorm()
+    # through the guarded rx_r_ of the generated log-density
+    .dn <- eval(str2lang(sub("prop(prop.sd)", "prop(prop.sd) + dnorm()", deparse1(.tabMod, "\n"), fixed = TRUE)))
+    .d <- .tabDat(1)
+    .d <- .d[.d$TIME < 60, ]
+    .tk <- 0.05
+    .ll <- function(mod) {
+      .h <- suppressWarnings(suppressMessages(foceiLikLoad(mod, .d, "focei", scale = "natural")))
+      on.exit(foceiLikUnload(), add = TRUE)
+      .p <- .h$initPar
+      .p[match("tk", .h$thetaNames)] <- .tk
+      unname(foceiLikRun(.p, matrix(0, 4, 1), type = "cond", cores = 1L))
+    }
+    .f <- ifelse(.d$TIME > 0, 10 * exp(-exp(.tk) * .d$TIME), 0)
+    .sd <- ifelse(.f > 0, 0.1 * .f, 1)
+    .ref <- ifelse(.d$CENS == 1, pnorm(.d$DV, log.p = TRUE), dnorm(.d$DV, .f, .sd, log = TRUE))
+    .const <- 0.5 * log(2 * pi) * tapply(.d$CENS == 0, .d$ID, sum)
+    .ref <- as.numeric(tapply(.ref, .d$ID, sum))
+    expect_equal(.ll(.tabMod), .ref + as.numeric(.const), tolerance = 1e-6)
+    expect_equal(.ll(.dn), .ref, tolerance = 1e-6)
+  })
 })
