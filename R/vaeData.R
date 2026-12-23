@@ -25,7 +25,7 @@
 )
 
 # Finite fallback bound (+/-) for an unbounded model-declared covariate coefficient
-# regressed by the VAE M-step; keeps the 1-D optimize() step from running away.
+# regressed by the VAE M-step; keeps the one-parameter search from running away.
 # Generous on a transformed/log scale (an effect past this is implausible); a user
 # ini() bound overrides it.
 .vaeCovCoefBound <- 10
@@ -46,8 +46,9 @@
 #' Scale-aware finite fallback bounds for unbounded covariate coefficients.
 #'
 #' For a linear mu-ref covariate coefficient (in `muRefCovariateDataFrame`) the
-#' sane magnitude scales like `1/max|COV|`, so a fixed wide bound makes the 1-D
-#' optimize() overshoot a shallow interior optimum.  Scale that coefficient's
+#' sane magnitude scales like `1/max|COV|`, so a fixed wide bound lets the 1-D
+#' search reach values far outside it (it covers the whole range when the start is on
+#' a plateau or the result at a bound).  Scale that coefficient's
 #' bound by the covariate's data magnitude; leave transformed/unrecognized
 #' coefficients (already O(1) regressors) at the flat `.vaeCovCoefBound`.
 #' @param ui rxode2 ui
@@ -1338,9 +1339,9 @@ vaeCovariates <- function(
       .regressLower[.isLam] <- pmax(.regressLower[.isLam], -2)
       .regressUpper[.isLam] <- pmin(.regressUpper[.isLam], 2)
     }
-    ## An UNBOUNDED covariate coefficient regressed alone routes through the 1-D
-    ## optimize() branch of .boundedResidOpt, which searches the whole interval and
-    ## overshoots a shallow interior optimum on a too-wide interval.  Give an
+    ## An UNBOUNDED covariate coefficient regressed alone routes through
+    ## boundedMin1D() (src/minqaC.h), which searches the whole interval when the start
+    ## is on a plateau or its result at a bound.  Give an
     ## unbounded coefficient a finite, scale-aware fallback interval (user ini()
     ## bounds still win).
     .isCov <- .regressNames %in% .covCoefNames

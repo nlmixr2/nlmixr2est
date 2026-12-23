@@ -59,4 +59,28 @@ nmTest({
     expect_lt(abs(.r$regressTheta[["tka"]]), 0.3)
     expect_lt(.r$a[["add.sd"]], 0.6)
   })
+
+  test_that("vae: the regression step of a single theta leaves an infeasible start", {
+    skip_on_cran()
+    ## the rate exp(tl + eta.l) + s * X is negative at the start: the search from
+    ## there runs to the lower bound, -16
+    .mod <- function() {
+      ini({ tl <- 0.5; s <- -4; eta.l ~ 0.1 })
+      model({ lam <- exp(tl + eta.l) + s * X
+        ll(y) ~ DV * log(lam) - lam - lgamma(DV + 1) })
+    }
+    .dat <- withr::with_seed(3, {
+      .d <- data.frame(ID = rep(1:40, each = 8), TIME = rep(1:8, 40), X = rep(0:1, 160))
+      .d$DV <- rpois(nrow(.d), exp(1 + rep(rnorm(40, 0, 0.3), each = 8)) + 3 * .d$X)
+      .d
+    })
+    .r <- suppressWarnings(suppressMessages(nlmixr2(
+      .mod,
+      .dat,
+      est = "vae",
+      control = vaeControl(nonMuTheta = "regress", print = 0L, calcTables = FALSE, returnVae = TRUE)
+    )))
+    ## simulated 3
+    expect_lt(abs(.r$regressTheta[["s"]] - 3), 0.5)
+  })
 })
