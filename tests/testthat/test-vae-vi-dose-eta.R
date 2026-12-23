@@ -1,35 +1,32 @@
-## An eta in f() or alag() reaches the prediction only through the doses.  The
+## An eta in f(), alag(), rate() or dur() reaches the prediction only through the doses.  The
 ## inner problem of vae, emvi and fbvi has to solve with the inner model's event
 ## ("jump") sensitivities, or the eta gradient lacks that part.
 
 nmTest({
   .doseEtaMod <- function(prop) {
-    .m <- if (prop == "f") {
-      function() {
-        ini({ tcl <- 0.5; tv <- 2; tka <- 0; tp <- -0.3; add.sd <- 0.3
+    .tp <- c(f = -0.3, alag = -1, rate = 3.5, dur = 0.7)[[prop]]
+    .m <- eval(str2lang(paste0(
+      "function() {
+        ini({ tcl <- 0.5; tv <- 2; tka <- 0; tp <- ",
+      .tp,
+      "; add.sd <- 0.3
           eta.cl ~ 0.06; eta.p ~ 0.09 })
         model({ cl <- exp(tcl + eta.cl); v <- exp(tv); ka <- exp(tka)
           d/dt(depot) <- -ka * depot
           d/dt(central) <- ka * depot - cl / v * central
-          f(depot) <- exp(tp + eta.p)
+          ",
+      prop,
+      "(depot) <- exp(tp + eta.p)
           cp <- central / v; cp ~ add(add.sd) })
-      }
-    } else {
-      function() {
-        ini({ tcl <- 0.5; tv <- 2; tka <- 0; tp <- -1; add.sd <- 0.3
-          eta.cl ~ 0.06; eta.p ~ 0.09 })
-        model({ cl <- exp(tcl + eta.cl); v <- exp(tv); ka <- exp(tka)
-          d/dt(depot) <- -ka * depot
-          d/dt(central) <- ka * depot - cl / v * central
-          alag(depot) <- exp(tp + eta.p)
-          cp <- central / v; cp ~ add(add.sd) })
-      }
-    }
+      }"
+    )))
     rxode2::assertRxUi(.m)
   }
 
-  .doseEtaDat <- function() {
+  .doseEtaDat <- function(prop) {
     .t <- c(0.9, 1.9, 4.3, 7.7, 12.9, 14.6, 19.7)
+    ## -1 and -2: the model gives the rate or the duration
+    .rate <- c(f = 0, alag = 0, rate = -1, dur = -2)[[prop]]
     .dv <- c(3.6, 6.1, 6.3, 3.9, 4.6, 7.1, 4.2)
     do.call(
       rbind,
@@ -39,6 +36,7 @@ nmTest({
           TIME = c(0, 12, .t),
           DV = c(NA, NA, .dv * (0.8 + 0.1 * i)),
           AMT = c(100, 80, 0 * .t),
+          RATE = c(.rate, .rate, 0 * .t),
           EVID = c(1, 1, 0 * .t),
           CMT = c(1, 1, 2 + 0 * .t)
         )
@@ -62,10 +60,10 @@ nmTest({
   .eta <- matrix(c(-0.1, 0.05, 0.1, 0.2, -0.15, 0.1), 3, 2)
   .rx <- rxode2::rxControl(atol = 1e-10, rtol = 1e-10, cores = 1L)
 
-  for (.prop in c("f", "alag")) {
+  for (.prop in c("f", "alag", "rate", "dur")) {
     test_that(paste0("vae: the inner eta gradient carries an eta on ", .prop, "()"), {
       .ctl <- vaeControl(rxControl = .rx)
-      .vaeInnerSetup(.doseEtaMod(.prop), .doseEtaDat(), .eta, .ctl)
+      .vaeInnerSetup(.doseEtaMod(.prop), .doseEtaDat(.prop), .eta, .ctl)
       on.exit(.vaeInnerFree(), add = TRUE)
       .an <- .vaeInnerEval(.eta, .ctl, grad = TRUE)$lp
       .fd <- .fdMat(function(x) sum(.vaeInnerEval(x, .ctl)$obj), .eta)
@@ -74,7 +72,7 @@ nmTest({
 
     test_that(paste0("emvi/fbvi: the ELBO gradient carries an eta on ", .prop, "()"), {
       .ui <- .doseEtaMod(.prop)
-      .dat <- .doseEtaDat()
+      .dat <- .doseEtaDat(.prop)
       .prep <- .adviDataPrep(.ui, .dat)
       .adviInnerSetup(.ui, .dat, .eta, emviControl(rxControl = .rx))
       on.exit(.adviInnerFree(), add = TRUE)
