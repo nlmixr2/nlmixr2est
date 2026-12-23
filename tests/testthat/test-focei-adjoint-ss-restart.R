@@ -10,6 +10,19 @@ nmTest({
   })
 
   test_that("the adjoint gradient restarts the tangents with their states at a later steady-state dose", {
+    # needs an rxode2 that keeps an assigned zero an expression (nlmixr2/rxode2#2977) and whose adjoint knows a steady
+    # state that depends on where its search starts (nlmixr2/rxode2#2969)
+    .opt <- suppressMessages(rxode2::rxOptExpr("d/dt(b)=0\nb(0)=0*k\nd/dt(a)=-k*a*b"))
+    skip_if_not(grepl("b(0)=0*k", gsub(" ", "", .opt), fixed = TRUE), "rxode2 folds an assigned initial value")
+    .a <- suppressWarnings(rxode2::rxSolveAdjointRk4(
+      "d/dt(a)=-k*a\nd/dt(b)=0\nb(0)=exp(tb)",
+      rxode2::et(amt = 1, cmt = "a", ii = 12, ss = 1) |> rxode2::et(1),
+      params = c(k = 0.3, tb = 0),
+      calcSens = c("k", "tb"),
+      method = "liblsodaadj",
+      maxSS = 100L
+    ))
+    skip_if_not(isTRUE(all.equal(.a$rx__sens_b_BY_tb__, 1)), "rxode2's adjoint loses the start of a steady state")
     # r + rc / v is conserved: the steady state depends on where its search starts
     .f <- function() {
       ini({
