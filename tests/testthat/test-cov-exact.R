@@ -783,3 +783,12 @@ test_that("covExact: a mixture agrees with covExact = FALSE", {
   # the stencil is computed again after the fit: its own noise is about 15 %
   expect_equal(sqrt(diag(.p$fe$cov))[["tka"]], sqrt(diag(.p$ff$cov))[["tka"]], tolerance = 0.2)
 })
+
+test_that("covExact: an agqCenter = \"start\" grid keeps the in-fit covariance step under est = \"focei\"", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  .p <- .covExactPair(.covExactOne, nlmixr2data::theo_sd, nAGQ = 3, agqCenter = "start")
+  expect_false(isTRUE(.p$fe$env$covExactDeferred))
+  expect_match(.p$fe$env$covExactNote, "agqCenter")
+  expect_equal(.p$fe$cov, .p$ff$cov)
+})

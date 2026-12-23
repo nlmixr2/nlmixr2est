@@ -1120,6 +1120,11 @@
   if (isTRUE(as.logical(control$fo))) {
     return("fo = TRUE has no exact route")
   }
+  if (identical(control$agqCenter, "start") && isTRUE(control$nAGQ > 1)) {
+    # that grid stays where the run's first evaluation put it: a second run would place it at
+    # the estimates and take the covariance of another objective
+    return("agqCenter = \"start\" has no exact route")
+  }
   if (isTRUE(.Call(`_nlmixr2est_hasNnOuterFn`))) {
     # the recompute is another fit: it would step the network weights again, on another model
     return("a neural network outer step is registered")
