@@ -871,8 +871,9 @@
       covWarn = unique(.log$w)
     ))
   }
-  # the C++ step's own warning is not a .covWarn(); the nested fit kept it
-  .log$w <- c(.log$w, grep("gradient problems with covariance", .fit2$runInfo, fixed = TRUE, value = TRUE))
+  # the C++ step's own warnings (gradient problems, loosened tolerances, repaired or
+  # approximated derivatives) are not .covWarn()s; the nested fit kept them
+  .log$w <- c(.log$w, grep("covariance|eta Hessian|eta finite differences", .fit2$runInfo, value = TRUE))
   .env2 <- .fit2$env
   # The base-model re-fit rendered a correct parameter table (SEs computed from its
   # cov) for the SAME parameters at the SAME estimates, so carry its cov + already-
@@ -927,6 +928,8 @@
     extras = .extras,
     what = .what,
     covTried = if (is.data.frame(.env2$covTried)) .env2$covTried,
+    # its message was suppressed with the rest of the nested fit's output
+    sweepDecline = .env2$declines$covSweep,
     covWarn = unique(.log$w)
   )
 }
@@ -1075,6 +1078,26 @@
   invisible(.ok)
 }
 
+#' Whether the quadrature grid stays put when the ETA modes move (`agqCenter` "start" / "prior")
+#'
+#' The analytic derivatives are of a grid centred on each mode, so none of them applies; that
+#' includes the one-node grid (`nAGQ = 1`).
+#' @param nAGQ,agqCenter as in `foceiControl()`
+#' @return single logical
+#' @noRd
+.foceiAgqFixedGrid <- function(nAGQ, agqCenter) {
+  isTRUE(nAGQ >= 1) && isTRUE(agqCenter %in% c("start", "prior"))
+}
+
+#' A one-node grid that does not follow the ETA modes (`nAGQ > 1` has its own declines)
+#' @param ui rxode2 ui
+#' @return single logical
+#' @noRd
+.foceiOneNodeFixedGrid <- function(ui) {
+  .n <- rxode2::rxGetControl(ui, "nAGQ", 1L)
+  isTRUE(.n == 1) && .foceiAgqFixedGrid(.n, rxode2::rxGetControl(ui, "agqCenter", "mode"))
+}
+
 #' Why the exact covariance route does not apply to a control, or `NULL` when it does
 #' @param est estimation method string
 #' @param control the fit's `foceiControl()`
@@ -1116,10 +1139,10 @@
   if (isTRUE(as.logical(control$fo))) {
     return("fo = TRUE has no exact route")
   }
-  if (identical(control$agqCenter, "start") && isTRUE(control$nAGQ > 1)) {
-    # that grid stays where the run's first evaluation put it: a second run would place it at
-    # the estimates and take the covariance of another objective
-    return("agqCenter = \"start\" has no exact route")
+  if (.foceiAgqFixedGrid(control$nAGQ, control$agqCenter)) {
+    # the exact gradient moves the grid with the ETA modes, the objective does not; and a
+    # second run would place a "start" grid at the estimates (another objective)
+    return(paste0("agqCenter = \"", control$agqCenter, "\" has no exact route"))
   }
   if (isTRUE(.Call(`_nlmixr2est_hasNnOuterFn`))) {
     # the recompute is another fit: it would step the network weights again, on another model
@@ -1329,6 +1352,9 @@
   }
   for (.i in unique(.w)) {
     .covWarn(.i)
+  }
+  if (!is.null(r$sweepDecline)) {
+    .foceiCovSweepDecline(env, r$sweepDecline, r$extras$covRSource)
   }
   invisible()
 }

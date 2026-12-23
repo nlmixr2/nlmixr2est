@@ -20,8 +20,11 @@
   model it does not cover (`covFull = FALSE`, an explicit `covGrad = FALSE`, an `invWishart()` omega prior,
   `fo = TRUE`, a model the gradient model declines such as a mixture or, in some cases, fixed parameters,
   Laplace until its sweep Hessian serves it) gets the stencil afterwards and says why in one message
-  (`fit$env$covExactNote`).  AGQ fits (`est = "agq"`) take the same route; an `agqCenter = "start"` grid keeps
-  the fit's own step.  `foceiControl(covExact
+  (`fit$env$covExactNote`).  AGQ fits (`est = "agq"`) take the same route; an `agqCenter = "start"` or
+  `"prior"` grid (also with `nAGQ = 1`) keeps the fit's own step, and the analytic gradient no longer serves such a
+  grid with `nAGQ = 1`: it differentiated a grid that moves with the ETA modes (standard error 0.61 instead of
+  0.35 on a random-intercept model).  The priors' curvature is added in closed form (a narrow prior's was
+  differenced on the parameter's scale), and a singular full R says that the Omega standard errors are missing.  `foceiControl(covExact
   = FALSE)` restores the previous behaviour.  The gradient model is compiled once per model, which adds a few seconds
   to a small model and saves the stencil time (warfarin fit 26 to 22 s).  The mu-referenced FOCEi families
   (`mfocei`, `ifocei`, ...), whose covariance is recomputed after the fit, take the same route.

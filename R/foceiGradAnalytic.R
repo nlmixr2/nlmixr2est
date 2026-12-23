@@ -591,7 +591,7 @@
     return(NULL)
   }
   # the node terms are differentiated around the EBE; a fixed grid is not placed there
-  if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
+  if (.foceiAgqFixedGrid(nAGQ, rxode2::rxGetControl(ui, "agqCenter", "mode"))) {
     return(NULL)
   }
   # The grid is placed by Ht's Cholesky FACTOR (etaCur = etahat + chol(Ht)^-1 x), so we
@@ -1082,7 +1082,11 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
   # ("auto" keeps the minimal model without the sweep: the optimizer falls back to the BFGS update)
-  .kept <- "keeping the exact Hessian from finite-differenced third-order sensitivities"
+  .kept <- if (.foceiOuterAutoTrust(.ui)) {
+    "keeping the BFGS update"
+  } else {
+    "keeping the exact Hessian from finite-differenced third-order sensitivities"
+  }
   # (a decline the plan already named keeps its reason)
   if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs) && (is.null(.plan$why) || !.foceiOuterAutoTrust(.ui))) {
     .plan$why <- if (!is.null(.am$hsWhy)) {
@@ -1094,9 +1098,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
         "or the model's tangent states are not closed)"
       )
     }
-    if (.foceiOuterAutoTrust(.ui)) {
-      .kept <- "keeping the BFGS update"
-    } else {
+    if (!.foceiOuterAutoTrust(.ui)) {
       .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
     }
   }

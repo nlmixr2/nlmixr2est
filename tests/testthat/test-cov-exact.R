@@ -925,3 +925,188 @@ test_that("covExact: an agqCenter = \"start\" grid keeps the in-fit covariance s
   expect_match(.p$fe$env$covExactNote, "agqCenter")
   expect_equal(.p$fe$cov, .p$ff$cov)
 })
+
+# linear random-intercept data, two records per subject
+.covExactRi <- function(dv) {
+  data.frame(ID = rep(seq_along(dv), each = 2), TIME = rep(1:2, length(dv)), DV = rep(dv, each = 2))
+}
+.covExactRiFit <- function(model, data, ...) {
+  suppressWarnings(suppressMessages(nlmixr2(
+    model,
+    data,
+    "focei",
+    foceiControl(maxOuterIterations = 0L, covMethod = "r", print = 0L, ...)
+  )))
+}
+
+test_that("covExact: a one-node grid that does not follow the modes keeps the fit's own step", {
+  skip_on_cran()
+  .m <- function() {
+    ini({
+      a <- 10
+      eta.a ~ 1
+      add.sd <- fix(1)
+    })
+    model({
+      cp <- a + eta.a
+      cp ~ add(add.sd)
+    })
+  }
+  .d <- .covExactRi(c(8.5, 8.5, 11.5, 11.5))
+  for (.cen in c("start", "prior")) {
+    for (.fast in c(FALSE, TRUE)) {
+      .f <- suppressWarnings(suppressMessages(nlmixr2(
+        .m,
+        .d,
+        "agq",
+        agqControl(nAGQ = 1, agqCenter = .cen, maxOuterIterations = 0L, covMethod = "r", print = 0L, fast = .fast)
+      )))
+      expect_false(isTRUE(.f$env$covRGrad))
+      # the grid is frozen: 8 records of unit variance are all that inform `a`
+      expect_equal(sqrt(diag(.f$cov))[["a"]], sqrt(1 / 8), tolerance = 1e-3)
+    }
+    expect_true(is.finite(.f$objf))
+  }
+  expect_match(.foceiExactCovControlSkip("agq", agqControl(nAGQ = 1, agqCenter = "prior")), "agqCenter")
+})
+
+test_that("covExact: the curvature of a prior is added exactly, however narrow it is", {
+  skip_on_cran()
+  .m <- function() {
+    ini({
+      a <- 100
+      prior(a) ~ dcauchy(100, 0.01)
+      eta.a ~ 1
+      add.sd <- fix(1)
+    })
+    model({
+      cp <- a + eta.a
+      cp ~ add(add.sd)
+    })
+  }
+  .d <- .covExactRi(c(98.5, 101.5))
+  for (.fast in c(FALSE, TRUE)) {
+    .f <- .covExactRiFit(.m, .d, fast = .fast)
+    expect_true(isTRUE(.f$env$covRGrad))
+    # data 2 / 1.5 (two subjects, variance 1 + 1 / 2), prior 2 / 0.01^2
+    expect_equal(sqrt(diag(.f$cov))[["a"]], 1 / sqrt(2 / 1.5 + 2e4), tolerance = 1e-6)
+    expect_equal(sqrt(diag(.f$cov))[["om.eta.a"]], 1 / sqrt(8 / 9), tolerance = 1e-4)
+  }
+})
+
+test_that("covExact: the prior curvature matches the second derivative of each family's log density", {
+  skip_on_cran()
+  .mk <- function(prior) {
+    eval(parse(
+      text = sprintf(
+        "function() {
+         ini({
+           a <- 0.5
+           %s
+           eta.a ~ 1
+           add.sd <- fix(1)
+         })
+         model({
+           cp <- a + eta.a
+           cp ~ add(add.sd)
+         })
+       }",
+        prior
+      )
+    ))
+  }
+  .d <- .covExactRi(0.5 + c(-1.5, 1.5, -0.5, 0.5))
+  .info <- function(prior) solve(.covExactRiFit(.mk(prior), .d, fast = TRUE)$cov)
+  .none <- .info("")
+  for (.p in c(
+    "lognormal(0, 1)",
+    "gamma(3, 2)",
+    "inv_gamma(3, 2)",
+    "weibull(3, 1)",
+    "frechet(2, 1)",
+    "beta(3, 2)",
+    "student_t(3, 0.3, 0.2)",
+    "logistic(0.2, 0.3)",
+    "gumbel(0.2, 0.3)",
+    "exp_mod_normal(0, 0.3, 2)",
+    "skew_normal(0, 0.3, 3)",
+    "von_mises(0, 2)"
+  )) {
+    .f <- .covExactRiFit(.mk(paste0("prior(a) ~ ", .p)), .d, fast = TRUE)
+    expect_true(isTRUE(.f$env$covRGrad))
+    .u <- rxode2::assertRxUi(.mk(paste0("prior(a) ~ ", .p)))
+    .g <- function(a) {
+      rxode2::rxPriorLogDensity(.u, c(a = a, add.sd = 1), matrix(1, dimnames = list("eta.a", "eta.a")))$gradTheta[[1]]
+    }
+    .h <- 1e-5
+    .d2 <- (8 * (.g(0.5 + .h) - .g(0.5 - .h)) - (.g(0.5 + 2 * .h) - .g(0.5 - 2 * .h))) / (12 * .h)
+    expect_equal(solve(.f$cov)[1, 1] - .none[1, 1], -.d2, tolerance = 1e-5, info = .p)
+  }
+})
+
+test_that("covExact: a singular full R says that the omega standard errors are missing", {
+  skip_on_cran()
+  .m <- function() {
+    ini({
+      a <- 10
+      eta.slope ~ 1
+      add.sd <- fix(1)
+    })
+    model({
+      cp <- a + eta.slope * t
+      cp ~ add(add.sd)
+    })
+  }
+  # every record at time 0: the data hold nothing about the slope variance
+  .d <- data.frame(ID = 1:4, TIME = 0, DV = c(8, 12, 9, 11))
+  .w <- character(0)
+  .f <- withCallingHandlers(
+    suppressMessages(nlmixr2(
+      .m,
+      .d,
+      "focei",
+      foceiControl(maxOuterIterations = 0L, covMethod = "r", print = 0L)
+    )),
+    warning = function(w) {
+      .w <<- c(.w, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_true(any(grepl("no omega SEs", c(.w, .f$runInfo))))
+  expect_identical(rownames(.f$cov), "a")
+  expect_equal(sqrt(diag(.f$cov))[["a"]], 0.5, tolerance = 1e-4)
+})
+
+test_that("covExact: a deferred fit keeps the sweep's decline and the recompute's warnings", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  skip_if_not(.foceiSweepEngine())
+  withr::local_options(list(nlmixr2est.outerHessianSweep = TRUE))
+  .m <- character(0)
+  .f <- withCallingHandlers(
+    suppressWarnings(nlmixr2(
+      .covExactOne,
+      nlmixr2data::theo_sd,
+      "focei",
+      foceiControl(print = 0L, covMethod = "r", rxControl = rxode2::rxControl(method = "dop853"))
+    )),
+    message = function(m) {
+      .m <<- c(.m, conditionMessage(m))
+      invokeRestart("muffleMessage")
+    }
+  )
+  expect_true(isTRUE(.f$env$covExactDeferred))
+  expect_true(is.character(.f$env$declines$covSweep))
+  expect_true(any(grepl("covariance R from the sweep: not used", .m)))
+  # the C++ step's reliability warnings of the nested fit reach the caller
+  local_mocked_bindings(nlmixr2 = function(...) {
+    list(
+      cov = diag(1),
+      covMethod = "r",
+      env = new.env(),
+      runInfo = c("covariance step: atol/rtol increased for some difficult ODE solves", "unrelated")
+    )
+  })
+  .r <- .foceiRecomputeCov(.f, "focei", foceiControl(covMethod = "r"))
+  expect_identical(.r$covWarn, "covariance step: atol/rtol increased for some difficult ODE solves")
+})

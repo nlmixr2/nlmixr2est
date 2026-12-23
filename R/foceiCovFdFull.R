@@ -213,6 +213,9 @@
 #' @noRd
 .foceiInstallFdFullCov <- function(.ret) {
   if (!exists(".fdFullCov", envir = .ret, inherits = FALSE)) {
+    if (isTRUE(get0(".fdFullSingular", envir = .ret, inherits = FALSE))) {
+      .covWarn("singular full R: no omega SEs; theta SEs are conditional on omega")
+    }
     return(invisible(FALSE))
   }
   # The fit env's covMethod records what the NATIVE theta-only step produced, not what was
@@ -332,11 +335,31 @@
     "this fit has no analytic gradient (fast = FALSE, or dropped for this model)"
   } else if (!isTRUE(.control$covFull)) {
     "it needs the full covariance (covFull = TRUE)"
+  } else if (.foceiAgqFixedGrid(.control$nAGQ, .control$agqCenter)) {
+    paste0("agqCenter = \"", .control$agqCenter, "\" has no exact gradient")
   } else {
     "this fit is outside the exact gradient's scope"
   }
   .msg <- paste0("covGrad: not used, ", .why, "; using the finite-difference covariance")
   invisible(.foceiDecline(.ret, "covGrad", .why, .msg, say = .say))
+}
+
+#' Record that the sweep's R was not used, and say it when the sweep was asked for
+#' @param env focei fit environment
+#' @param why the reason
+#' @param src the source of R that was used (`covRSource`)
+#' @return invisibly `NULL`
+#' @noRd
+.foceiCovSweepDecline <- function(env, why, src) {
+  .foceiDecline(
+    env,
+    "covSweep",
+    why,
+    paste0("covariance R from the sweep: not used, ", why, "; using the ", src, " covariance"),
+    # (the sweep is the default: said only when it was asked for)
+    say = .foceiSweepExplicit()
+  )
+  invisible()
 }
 
 #' Say once when the covariance's R from the sweep was asked for and did not serve
@@ -371,20 +394,14 @@
       !(identical(.control$covType, "analytic") && !.foceiSweepExplicit())
   ) {
     .why <- get0("covSweepWhy", envir = .ret, inherits = FALSE)
-    if (is.null(.why)) {
-      .why <- tryCatch(.foceiHessianSweepPlan(.ret$ui)$why, error = function(e) NULL)
+    # "no sweep model" is what a plan decline leaves: the plan names the reason
+    if (is.null(.why) || identical(.why, "the fit has no sweep model")) {
+      .why <- c(tryCatch(.foceiHessianSweepPlan(.ret$ui)$why, error = function(e) NULL), .why)[1L]
     }
     if (is.null(.why)) {
       .why <- "the fit is outside its scope"
     }
-    .foceiDecline(
-      .ret,
-      "covSweep",
-      .why,
-      paste0("covariance R from the sweep: not used, ", .why, "; using the ", .src, " covariance"),
-      # (the sweep is the default: said only when it was asked for)
-      say = .foceiSweepExplicit()
-    )
+    .foceiCovSweepDecline(.ret, .why, .src)
   }
   assign("covRSource", .src, envir = .ret)
   invisible(.src)

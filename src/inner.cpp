@@ -16456,17 +16456,155 @@ static bool foceiFdFullKerToX(const FdFullCtx &c, const std::vector<int> &row, i
   for (int q = 0; q < c.nom; ++q) out[c.nth + q] = k[G.nth + G.nsg + q];
   return out.is_finite();
 }
-// The priors' -2 log p gradient on x (theta slots thPos, then the free Omega slices): the
-// kernel's gradient is the data's alone, while the differenced objective carries the priors.
-static void foceiFdFullPriorAdd(const FdFullCtx &c, const arma::mat &Oi, const arma::cube &dOi,
-                                arma::vec &g) {
-  if (op_focei.priorSpec == NULL) return;
-  std::vector<double> gradTheta;
-  foceiPriorEval(gradTheta);
-  for (int i = 0; i < c.nth; ++i) g[i] += -2.0 * gradTheta[(size_t)c.thPos[i]];
-  arma::mat Abar;
-  if (!foceiPriorOmegaAbar(Oi, dOi, Abar)) return;
-  for (int q = 0; q < c.nom; ++q) g[c.nth + q] += -2.0 * arma::accu(Abar % dOi.slice((arma::uword)q));
+// d/du of r(u) = d/du log(erfc(u)) = -2/sqrt(pi) exp(-u^2) / erfc(u) is -r (2 u + r); log(erfc(u))
+// by its asymptotic series once erfc() underflows (rxode2's priorDensity.cpp)
+static double foceiPriorDLogErfc2(double u) {
+  double lerfc;
+  if (u < 26.0) {
+    lerfc = std::log(std::erfc(u));
+  } else {
+    double iu2 = 1.0 / (2.0 * u * u);
+    double series = 1.0 - iu2 * (1.0 - 3.0 * iu2 * (1.0 - 5.0 * iu2 * (1.0 - 7.0 * iu2)));
+    lerfc = -u * u - std::log(u) - 0.5 * std::log(M_PI) + std::log(series);
+  }
+  double r = -2.0 / std::sqrt(M_PI) * std::exp(-u * u - lerfc);
+  return -r * (2.0 * u + r);
+}
+// d^2 log p / dx^2 of one univariate prior term (rx_prior_term_t types 0, 1 and 5-21, p its
+// hyperparameters).  The normalizing and truncation constants do not depend on x.  False for a
+// type this build does not know.
+static bool foceiPriorUniD2(const rx_prior_term_t &term, double x, double &h) {
+  const double *p = term.mu;
+  switch (term.type) {
+  case 0: h = -1.0 / (term.scale[0] * term.scale[0]); return true;
+  case 1: {
+    double s2 = term.scale[0] * term.scale[0], d2 = (x - p[0]) * (x - p[0]);
+    h = -2.0 * (s2 - d2) / ((s2 + d2) * (s2 + d2));
+    return true;
+  }
+  case 5: h = (1.0 - (1.0 - (std::log(x) - p[0])) / (p[1] * p[1])) / (x * x); return true;
+  case 6: h = p[0] == 1.0 ? 0.0 : -(p[0] - 1.0) / (x * x); return true;
+  case 7: h = (p[0] + 1.0) / (x * x) - 2.0 * p[1] / (x * x * x); return true;
+  case 8: h = p[0] == 1.0 ? 0.0 :
+      -(p[0] - 1.0) / (x * x) - p[0] * (p[0] - 1.0) / (p[1] * p[1]) * std::pow(x / p[1], p[0] - 2.0);
+    return true;
+  case 9: h = (1.0 + p[0]) * (1.0 - p[0] * std::pow(x / p[1], -p[0])) / (x * x); return true;
+  case 10: h = (p[1] + 1.0) / (x * x); return true;
+  case 11: h = (p[2] + 1.0) / ((p[1] + x - p[0]) * (p[1] + x - p[0])); return true;
+  case 12: h = (p[0] == 1.0 ? 0.0 : -(p[0] - 1.0) / (x * x)) -
+      (p[1] == 1.0 ? 0.0 : (p[1] - 1.0) / ((1.0 - x) * (1.0 - x)));
+    return true;
+  case 13: case 15: case 18: h = 0.0; return true; // flat or piecewise linear
+  case 14: {
+    double d2 = (x - p[1]) * (x - p[1]), ns2 = p[0] * p[2] * p[2];
+    h = -(p[0] + 1.0) * (ns2 - d2) / ((ns2 + d2) * (ns2 + d2));
+    return true;
+  }
+  case 16: {
+    double t = std::tanh(0.5 * (x - p[0]) / p[1]);
+    h = -(1.0 - t * t) / (2.0 * p[1] * p[1]);
+    return true;
+  }
+  case 17: h = -std::exp(-(x - p[0]) / p[1]) / (p[1] * p[1]); return true;
+  case 19: {
+    double u = (p[0] + p[2] * p[1] * p[1] - x) / (p[1] * M_SQRT2);
+    h = foceiPriorDLogErfc2(u) / (2.0 * p[1] * p[1]);
+    return true;
+  }
+  case 20: {
+    double u = -p[2] * (x - p[0]) / p[1] * M_SQRT1_2;
+    h = (-1.0 + foceiPriorDLogErfc2(u) * 0.5 * p[2] * p[2]) / (p[1] * p[1]);
+    return true;
+  }
+  case 21: h = -p[1] * std::cos(x - p[0]); return true;
+  default: return false;
+  }
+}
+// The stage's Omega element patterns (same() copies included): cell (a, b) of D[q] is 1 where x_q moves it
+static std::vector<arma::mat> foceiFdFullOmegaPat(const FdFullCtx &c, int neta) {
+  std::vector<arma::mat> D((size_t)c.nom, arma::mat(neta, neta, arma::fill::zeros));
+  for (int q = 0; q < c.nom; ++q) {
+    D[q](c.omA[q] - 1, c.omB[q] - 1) = D[q](c.omB[q] - 1, c.omA[q] - 1) = 1.0;
+  }
+  for (int k = 0; k < c.cpA.size(); ++k) {
+    D[c.cpOf[k]](c.cpA[k] - 1, c.cpB[k] - 1) = D[c.cpOf[k]](c.cpB[k] - 1, c.cpA[k] - 1) = 1.0;
+  }
+  return D;
+}
+// The x index a prior member reads (-1: fixed), and its value at x
+static int foceiFdFullPriorMember(const FdFullCtx &c, const std::vector<arma::mat> &D,
+                                  const std::vector<double> &x0, const rx_prior_term_t &term, int k,
+                                  double &val) {
+  if (term.thetaIdx[k] > 0) {
+    const int j = term.thetaIdx[k] - 1;
+    val = op_focei.fullTheta[j];
+    for (int i = 0; i < c.nth; ++i) {
+      if (c.thPos[i] == j) { val = x0[i]; return i; }
+    }
+    return -1;
+  }
+  const int a = term.etaIdx[k] - 1;
+  const int b = (term.etaIdx2 != NULL && term.etaIdx2[k] > 0) ? term.etaIdx2[k] - 1 : a;
+  val = c.Om0(a, b);
+  for (int q = 0; q < c.nom; ++q) {
+    if (D[q](a, b) != 0.0) return c.nth + q;
+  }
+  return -1;
+}
+// multiNormal: -Sigma^-1 between the free members
+static bool foceiFdFullPriorMvn(const FdFullCtx &c, const std::vector<arma::mat> &D,
+                                const std::vector<double> &x0, const rx_prior_term_t &term, arma::mat &P) {
+  arma::mat Si;
+  if (!arma::inv_sympd(Si, arma::mat(term.scale, term.n, term.n))) return false;
+  std::vector<int> at((size_t)term.n);
+  double val;
+  for (int k = 0; k < term.n; ++k) at[k] = foceiFdFullPriorMember(c, D, x0, term, k, val);
+  for (int k = 0; k < term.n; ++k) {
+    for (int l = 0; l < term.n; ++l) {
+      if (at[k] >= 0 && at[l] >= 0) P(at[k], at[l]) -= Si(k, l);
+    }
+  }
+  return true;
+}
+// invWishart (3 "general", 4 "nwpri"): d log p = tr(G dOm), G = -c1 Oi + c2 Oi Psi Oi
+static bool foceiFdFullPriorWishart(const FdFullCtx &c, const std::vector<arma::mat> &D,
+                                    const rx_prior_term_t &term, arma::mat &P) {
+  const int p = term.n;
+  arma::uvec at((arma::uword)p);
+  for (int k = 0; k < p; ++k) at[k] = (arma::uword)(term.etaIdx[k] - 1);
+  arma::mat Oi, Psi(term.scale, p, p);
+  if (!arma::inv_sympd(Oi, arma::mat(c.Om0.submat(at, at)))) return false;
+  const double c1 = term.type == 3 ? 0.5 * (term.nu + p + 1) : 0.5 * term.nu;
+  const double c2 = term.type == 3 ? 0.5 : 0.5 * term.nu;
+  const arma::mat B = Oi * Psi * Oi;
+  for (int r = 0; r < c.nom; ++r) {
+    const arma::mat V = D[r].submat(at, at);
+    const arma::mat dG = c1 * Oi * V * Oi - c2 * (Oi * V * B + B * V * Oi);
+    for (int q = 0; q < c.nom; ++q) P(c.nth + q, c.nth + r) += arma::accu(dG % D[q].submat(at, at));
+  }
+  return true;
+}
+// The second derivative of the priors' log density over x, in closed form: the differenced
+// gradient is the data's alone, so a narrow prior does not depend on the differencing step.
+static bool foceiFdFullPriorHess(const FdFullCtx &c, const std::vector<double> &x0, arma::mat &P) {
+  P.zeros(c.nth + c.nom, c.nth + c.nom);
+  if (op_focei.priorSpec == NULL) return true;
+  const std::vector<arma::mat> D = foceiFdFullOmegaPat(c, op_focei.neta);
+  for (int t = 0; t < op_focei.priorSpec->nTerms; ++t) {
+    const rx_prior_term_t &term = op_focei.priorSpec->terms[t];
+    if (term.type == 2) {
+      if (!foceiFdFullPriorMvn(c, D, x0, term, P)) return false;
+    } else if (term.type == 3 || term.type == 4) {
+      if (!foceiFdFullPriorWishart(c, D, term, P)) return false;
+    } else {
+      double val, h;
+      const int at = foceiFdFullPriorMember(c, D, x0, term, 0, val);
+      if (at < 0) continue;
+      if (!foceiPriorUniD2(term, val, h)) return false;
+      P(at, at) += h;
+    }
+  }
+  return P.is_finite();
 }
 // The kernel's gradient at the state's thetas and Omega, taken at the etas `ebes`; the
 // caller has not necessarily solved the inner problem there (see foceiFdFullGradPred).
@@ -16500,7 +16638,6 @@ static bool foceiFdFullKernelAt(const FdFullCtx &c, const std::vector<int> &row,
   // a subject on the finite-difference fallback has no kernel column
   if (!ok || !op_focei.outerFdIds.empty()) return false;
   if (!foceiFdFullKerToX(c, row, nKer, gv, g)) return false;
-  foceiFdFullPriorAdd(c, Oi, dOi, g);
   if (etaPOut != NULL) *etaPOut = etaP;
   if (sub != NULL) {
     if ((int)gradIndKerRef().n_rows != nKer || (int)gradIndKerRef().n_cols != nsub) return false;
@@ -16664,7 +16801,10 @@ static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
   // the differenced Hessian of a smooth objective is symmetric up to the differencing
   // error: a large asymmetry means noise, so the objective stencil takes over
   if (!H.is_finite() || arma::norm(H - H.t(), "fro") > 1e-2 * arma::norm(H, "fro")) return false;
-  R = 0.25 * (H + H.t());
+  // R = half the Hessian of -2LL - 2 log p
+  arma::mat P;
+  if (!foceiFdFullPriorHess(c, x0, P)) return false;
+  R = 0.25 * (H + H.t()) - P;
   return true;
 }
 
@@ -16876,7 +17016,10 @@ static bool foceiFdFullFromStore(Environment e, bool needS, FdFullResult &res) {
 // e[".fdFullCov"], its repair as e[".fdFullRepair"] and S as e[".fdFullS"].
 static bool foceiFdFullStash(Environment e, const FdFullResult &res) {
   arma::mat cov;
-  if (!foceiFdFullCovOf(res, cov)) return false;   // cov = Rinv
+  if (!foceiFdFullCovOf(res, cov)) {   // cov = Rinv
+    e[".fdFullSingular"] = true;       // said by .foceiInstallFdFullCov
+    return false;
+  }
   NumericMatrix covR = wrap(cov);
   covR.attr("dimnames") = List::create(res.nm, res.nm);
   e[".fdFullCov"] = covR;                       // Rinv_full (feeds "r" and the sandwich)
@@ -16981,7 +17124,9 @@ static bool foceiFdFullMerge(Environment e) {
   }
   arma::uvec idx;
   arma::mat cov;
-  if (!foceiFdFullThetaIdx(res, idx) || !foceiFdFullCovOf(res, cov)) return false;
+  // a singular full R: the stencil's theta stage takes over; an exact R keeps its theta block
+  // (no second, differenced one on the recompute's model)
+  if (!foceiFdFullThetaIdx(res, idx) || (!e.exists("covRGrad") && !foceiFdFullCovOf(res, cov))) return false;
   foceiFdFullInstallTheta(e, res, idx);
   foceiFdFullStash(e, res);
   _fdFullDone = true;

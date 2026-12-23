@@ -1165,6 +1165,52 @@ nmTest({
     expect_false(isTRUE(.served$env$optReturn$hessianFallback))
   })
 
+  test_that("a trust 'auto' fit whose sweep plan declines says it keeps the BFGS update", {
+    skip_if_not(.foceiSweepEngine())
+    withr::local_options(list(nlmixr2est.outerHessianSweep = TRUE))
+    .one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .m <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(
+        .one,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(
+          print = 0L,
+          fast = TRUE,
+          outerOpt = "trust",
+          maxOuterIterations = 2L,
+          covMethod = "",
+          rxControl = rxode2::rxControl(method = "dop853")
+        )
+      )),
+      message = function(m) {
+        .m <<- c(.m, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    .said <- grep("outer Hessian sweep", .m, value = TRUE)
+    expect_true(length(.said) > 0L && all(grepl("keeping the BFGS update", .said)))
+    expect_identical(.f$env$optReturn$hessianEvaluations, 0L)
+  })
+
   test_that("the model key separates trust 'auto' from 'analytic' when the sweep is asked for", {
     .ui <- function(h) {
       .u <- rxode2::rxUiDecompress(rxode2::rxode2(function() {
@@ -1180,8 +1226,16 @@ nmTest({
       }))
       rxode2::rxAssignControlValue(.u, "outerOptTxt", "trust")
       rxode2::rxAssignControlValue(.u, "outerTrustHessian", h)
+      rxode2::rxAssignControlValue(.u, "fast", TRUE)
       .u
     }
+    # the cache keys themselves: the plan and the grid agree here, so only the "auto" flag differs
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      .a <- .ui("auto")
+      .b <- .ui("analytic")
+      expect_true(.foceiHessianSweepPlan(.a)$ask && .foceiHessianSweepPlan(.b)$ask)
+      expect_false(identical(rxUiGet.foceiModelDigest(list(.a)), rxUiGet.foceiModelDigest(list(.b))))
+    })
     expect_true(.foceiOuterAutoTrust(.ui("auto")))
     expect_true(.foceiOuterAutoTrust(.ui(NULL)))
     expect_false(.foceiOuterAutoTrust(.ui("analytic")))
