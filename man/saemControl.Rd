@@ -147,8 +147,10 @@ burn-in (\code{perSa}, \code{perNoCor}, \code{perFixOmega},
 
 \item{autoStop}{Boolean (default `FALSE`); stop the EM phase early once the
 parameter trajectory is stationary.  The window only sees EM iterations
-(after `nBurn`, and after the non-mu variance annealing starts at half of
-`nBurn + nEm`), so `nEm` becomes a maximum.  A `covMethod="sa"` covariance
+(after `nBurn`; when the non-mu thetas are sampled, as with
+`nonMuTheta = "eta"` or `nonMuThetaStart = "half"`, also after their
+variance annealing starts at half of `nBurn + nEm`), so `nEm` becomes a
+maximum.  A `covMethod="sa"` covariance
 phase still runs at the stopped estimate.  The stop is recorded in
 `fit$saemAutoStop`.}
 
@@ -578,8 +580,9 @@ other variance.  \code{"collapsed"} additionally uses that paper's own
 sampler: one parameter per occasion carrying \code{mu + b_i + c_ik}
 together, with a compound-symmetric prior, instead of sampling \code{b_i}
 and \code{c_ik} separately.  It targets the same estimates and differs only
-in how well the chain mixes.  A model the newer handling does not cover
-falls back to \code{"theta"} on its own.}
+in how well the chain mixes; with only one observed occasion level it
+falls back to \code{"twoLevel"}.  A model the newer handling does not
+cover falls back to \code{"theta"} on its own.}
 
 \item{boundedTransform}{When `TRUE` (default), bounded parameters are
 transformed for unbounded optimization methods and back-transformed
@@ -615,7 +618,8 @@ doses an *unlagged/unscaled* compartment alongside the lagged/scaled one
     loop / collapse by construction and is lower-bias; on heavily
     overlapping components it is higher-variance (an early
     misclassification is not revisited), so prefer `"regularized"` when
-    membership is genuinely uncertain.
+    membership is genuinely uncertain.  When the classification leaves a
+    component empty, the fit falls back to `"regularized"` with a warning.
 
   * `"regularized"`: blend `mixProbPriorN` pseudo-subjects,
     distributed per the initial mixing probability, into the
@@ -675,7 +679,8 @@ the estimate more and need more `nBurn`/`nEm`. Default 20.}
     `theta` regressor.  Each iteration `phi0` is estimated by a bounded
     direct optimization of the observation likelihood (robust coordinate
     descent within a local trust region, honoring the `ini` bounds), held
-    fixed rather than drawn stochastically with a shrinking variance.  This
+    fixed rather than drawn stochastically with a shrinking variance (it is
+    not MCMC-sampled while the refinement owns it).  This
     recovers population parameters that have no associated random effect
     more accurately, at some extra runtime (the objective re-solves the
     ODE).
@@ -714,7 +719,8 @@ refinement (default `1e-4`): the absolute objective tolerance of
 \item{nonMuThetaStart}{When the `nonMuTheta="regress"` refinement starts:
 `"all"` (default) refines from the first iteration, in every phase;
 `"half"` starts at half of `nBurn + nEm`, as before, with `phi0` updated
-stochastically until then.}
+stochastically until then; a general likelihood (`ll()`, `tte()`) starts
+by half of `nBurn` at the latest.}
 
 \item{nonMuThetaEvery}{Run the `nonMuTheta="regress"` refinement every
 `nonMuThetaEvery` iterations instead of every iteration (default 1).  In
