@@ -61,7 +61,6 @@ nmTest({
   })
 
   test_that("one-parameter bounded search: the whole range is searched too", {
-    .min1D <- function(f, x0, lo, hi) nlmixr2est:::boundedMin1DTest(f, x0, lo, hi)
     ## flat to the right of the start, then a wall; the minimum is to the left
     .f <- function(v) {
       if (v < 0) {
@@ -72,7 +71,7 @@ nmTest({
         1e18
       }
     }
-    expect_equal(.min1D(.f, 0, -10, 10), -3, tolerance = 1e-3)
+    expect_equal(boundedMin1DTest(.f, 0, -10, 10), -3, tolerance = 1e-3)
     ## flat from the start down to the lower bound; the minimum is far above
     .f <- function(v) {
       if (v <= 0) {
@@ -83,11 +82,36 @@ nmTest({
         (v - 5)^2
       }
     }
-    expect_equal(.min1D(.f, 0, -0.15, 10), 5, tolerance = 1e-3)
+    expect_equal(boundedMin1DTest(.f, 0, -0.15, 10), 5, tolerance = 1e-3)
     ## a narrow valley at the start, which the search over the whole range misses
     .f <- function(v) if (abs(v - 1) < 0.05) (v - 1.01)^2 - 1 else (v - 6)^2
-    expect_equal(.min1D(.f, 1, -10, 10), 1.01, tolerance = 1e-3)
+    expect_equal(boundedMin1DTest(.f, 1, -10, 10), 1.01, tolerance = 1e-3)
     ## nothing is lower than the start: the start is kept
-    expect_identical(.min1D(function(v) 2, 1.234, -10, 10), 1.234)
+    expect_identical(boundedMin1DTest(function(v) 2, 1.234, -10, 10), 1.234)
+  })
+
+  test_that("one-parameter bounded search: no point is evaluated twice", {
+    .x <- numeric(0)
+    .f <- function(v) {
+      .x <<- c(.x, v)
+      (v - 9.5)^2
+    }
+    ## the bracket around the start covers the whole box
+    expect_equal(boundedMin1DTest(.f, 10, 9.25, 10.75), 9.5, tolerance = 1e-3)
+    expect_false(anyDuplicated(.x) > 0)
+  })
+
+  test_that("one-parameter bounded search: an infeasible start searches the whole range", {
+    .f <- function(v) if (v >= 9.4) NaN else (v - 1)^2
+    for (.x0 in c(9.5, 10)) {
+      expect_equal(boundedMin1DTest(.f, .x0, 0, 10, whole = FALSE), 1, tolerance = 1e-3)
+    }
+  })
+
+  test_that("one-parameter bounded search: the start is evaluated as given", {
+    ## on a bound: not moved inward before the search
+    expect_identical(boundedMin1DTest(function(v) 2, 0, 0, 10, resid = TRUE), 0)
+    ## outside the bounds: clamped
+    expect_identical(boundedMin1DTest(function(v) 2, -1, 0, 10), 0)
   })
 })

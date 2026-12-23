@@ -300,10 +300,11 @@ static inline double min1D(const std::function<double(double)> &f, double x0,
 
 // Bounded 1-D minimization from a start
 //
-// Candidates are the start, Brent in the valley the start is in, and (with `whole`)
-// Brent over the whole range.  The lowest point of all is returned, the start on a tie.
+// Candidates are the start, Brent in the valley the start is in, and (with `whole`, or
+// an infeasible start) Brent over the whole range.  The lowest point of all is returned,
+// the start on a tie.
 // @param fn objective
-// @param x0 start, inside the bounds
+// @param x0 start, clamped to the bounds
 // @param lo lower bound (finite)
 // @param hi upper bound (finite)
 // @param tol x tolerance
@@ -314,6 +315,7 @@ static inline double boundedMin1D(const std::function<double(double)> &fn,
                                   double x0, double lo, double hi,
                                   double tol = std::pow(DBL_EPSILON, 0.25),
                                   bool whole = true) {
+  x0 = std::min(std::max(x0, lo), hi);
   double best = x0, fbest = 0.0, f0 = 0.0;
   bool haveStart = false;
   auto f = [&](double v) {
@@ -326,17 +328,21 @@ static inline double boundedMin1D(const std::function<double(double)> &fn,
   };
   f0 = fbest = f(x0);
   haveStart = true;
+  // no valley to stay in
+  if (f0 == DBL_MAX) whole = true;
   double a, b;
   bracketMin1D(f, x0, std::max(0.1 * std::fabs(x0), 0.1), a, b);
-  brentFmin(std::max(a, lo), std::min(b, hi), f, tol);
-  if (whole) brentFmin(lo, hi, f, tol);
+  a = std::max(a, lo);
+  b = std::min(b, hi);
+  brentFmin(a, b, f, tol);
+  if (whole && (a > lo || b < hi)) brentFmin(lo, hi, f, tol);
   return best;
 }
 
 // C++ port of .boundedResidOpt()
 //
-// Infinite bounds are widened to a finite box around the start and the
-// start is nudged inside it; bobyqa for n >= 2, boundedMin1D() for n == 1.
+// Infinite bounds are widened to a finite box around the start.  bobyqa for
+// n >= 2, from a start nudged inside the box; boundedMin1D() for n == 1.
 // @param n dimension
 // @param par start
 // @param lower lower bounds (may be infinite)
@@ -361,7 +367,7 @@ static inline minqaCRes boundedResidOptC(int n, const double *par,
   }
   if (n == 1) {
     minqaCRes out;
-    out.x.assign(1, boundedMin1D([&](double v) { return fn(&v); }, p[0], lo[0], hi[0],
+    out.x.assign(1, boundedMin1D([&](double v) { return fn(&v); }, par[0], lo[0], hi[0],
                                  std::pow(DBL_EPSILON, 0.25), whole1D));
     // the caller's state is the one of the last evaluation
     out.value = fn(out.x.data());

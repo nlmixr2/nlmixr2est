@@ -212,7 +212,7 @@
   could end far away at a worse value.  `est = "vae"` with one theta without an eta and the default
   `nonMuTheta = "regress"` could give a wrong estimate of that theta.  The search now also starts from the current value and
   keeps the lowest of the current value, the local search and the whole-range search.  In `vae` the whole-range search
-  runs in the first regression step and every tenth one.  `saem`'s coordinate search
+  runs in the first regression step and every tenth one, and always when the current value is infeasible.  `saem`'s coordinate search
   (`nonMuThetaOpt = "optimize"`) uses the same search.
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its

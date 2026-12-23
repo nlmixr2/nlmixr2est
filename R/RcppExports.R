@@ -823,8 +823,8 @@ saemNelderTest <- function(inTol, inAbs) {
     .Call(`_nlmixr2est_saemNelderTest`, inTol, inAbs)
 }
 
-boundedMin1DTest <- function(fn, x0, lo, hi) {
-    .Call(`_nlmixr2est_boundedMin1DTest`, fn, x0, lo, hi)
+boundedMin1DTest <- function(fn, x0, lo, hi, whole = TRUE, resid = FALSE) {
+    .Call(`_nlmixr2est_boundedMin1DTest`, fn, x0, lo, hi, whole, resid)
 }
 
 saemGainsTest <- function(inKiter, inNBurn, inNiter, inBurnShift, inMixExp, inEmExp) {

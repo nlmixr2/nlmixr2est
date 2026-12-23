@@ -9061,10 +9061,17 @@ SEXP saemNelderTest(SEXP inTol, SEXP inAbs) {
   return NumericVector::create(_["f"] = ynewlo, _["nfcall"] = (double)nfcall);
 }
 
-// Test-only: boundedMin1D() (minqaC.h) on an R function.
+// Test-only: boundedMin1D() (minqaC.h) on an R function, or (resid)
+// boundedResidOptC() with one parameter.
 //[[Rcpp::export]]
-double boundedMin1DTest(Rcpp::Function fn, double x0, double lo, double hi) {
-  return boundedMin1D([&](double v) { return as<double>(fn(v)); }, x0, lo, hi);
+double boundedMin1DTest(Rcpp::Function fn, double x0, double lo, double hi,
+                        bool whole = true, bool resid = false) {
+  auto f = [&](double v) { return as<double>(fn(v)); };
+  if (resid) {
+    return boundedResidOptC(1, &x0, &lo, &hi, [&](const double *v) { return f(*v); }, 0.0,
+                            10000, whole).x[0];
+  }
+  return boundedMin1D(f, x0, lo, hi, std::pow(DBL_EPSILON, 0.25), whole);
 }
 
 // Test-only wrapper for the SA gains (saemGains.h): one row per kiter, columns

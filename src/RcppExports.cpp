@@ -1919,8 +1919,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // boundedMin1DTest
-double boundedMin1DTest(Rcpp::Function fn, double x0, double lo, double hi);
-RcppExport SEXP _nlmixr2est_boundedMin1DTest(SEXP fnSEXP, SEXP x0SEXP, SEXP loSEXP, SEXP hiSEXP) {
+double boundedMin1DTest(Rcpp::Function fn, double x0, double lo, double hi, bool whole, bool resid);
+RcppExport SEXP _nlmixr2est_boundedMin1DTest(SEXP fnSEXP, SEXP x0SEXP, SEXP loSEXP, SEXP hiSEXP, SEXP wholeSEXP, SEXP residSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -1928,7 +1928,9 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type x0(x0SEXP);
     Rcpp::traits::input_parameter< double >::type lo(loSEXP);
     Rcpp::traits::input_parameter< double >::type hi(hiSEXP);
-    rcpp_result_gen = Rcpp::wrap(boundedMin1DTest(fn, x0, lo, hi));
+    Rcpp::traits::input_parameter< bool >::type whole(wholeSEXP);
+    Rcpp::traits::input_parameter< bool >::type resid(residSEXP);
+    rcpp_result_gen = Rcpp::wrap(boundedMin1DTest(fn, x0, lo, hi, whole, resid));
     return rcpp_result_gen;
 END_RCPP
 }
