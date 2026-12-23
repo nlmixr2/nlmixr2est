@@ -208,6 +208,13 @@
 
 ## Bug fixes
 
+- The warning that a mixed `linCmt()` + ODE model is solved as ODEs no longer says this is slower: in timed
+  FOCEi and Laplace fits the ODE form was the faster one.  Estimates and objective are unchanged.
+
+- `est = "vae"`, `"emvi"` and `"fbvi"` fits of an ODE model with an eta in `f()`, `alag()`, `rate()` or
+  `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
+  the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
+
 - The bounds of a `mix()` proportion (`p1 <- c(0, 0.5, 1)`) were applied to `mlogit(p1)`, which held
   `p1` inside [0.5, 0.731] without saying so; the fit ended "Boundary issue" with no covariance.  With
   two components the bounds are now on the probability.  `saem` no longer errors on a bounded proportion.
@@ -220,6 +227,19 @@
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
   objective is fixed in rxode2 (nlmixr2/rxode2#2637).  When the first analytic outer gradient declines, the
   message now names the site and the reason.
+- `est = "saem"` with default settings did not estimate a parameter without an eta that enters only `alag()`,
+  `f()`, `rate()` or `dur()` of a `linCmt()` model: it stayed at its initial value and the other estimates were
+  wrong.  Fits of such models should be repeated.  The Newton step now solves such a model as ODEs; the fit keeps
+  `linCmt()`.  The same held for `est = "impmap"`, `"imp"`, `"its"`, `"qrpem"`, `"npag"`, `"npb"`, `"emvi"`,
+  `"fbvi"` and the gradient-based `nlm` family (#1334), and in the FOCEi family an eta on `rate()` or `dur()`, on `f()` with
+  infusions, or on an `alag()` that changes between doses gave wrong etas, objectives and estimates.  These models
+  are now solved as ODEs (`rxode2::linToOde()`), with a warning that gives the reason.
+- `addCwres()` of a `saem` fit gave wrong `CPRED` and `CWRES` for a `linCmt()` model with an eta on `rate()` or
+  `dur()`, or on `f()` with infusions.
+- A parameter that enters only `f()`, `alag()`, `rate()` or `dur()` of a `linCmt()` compartment is no longer
+  reported as "does not affect the objective function".
+- `est = "bfgs"`, `"cg"`, `"lbfgsb"`, `"neldermead"`, `"sann"` and `"brent"` translate a combined
+  `linCmt()`/ODE model as `est = "optim"` does.
 - `est = "saem"` with the default `nonMuTheta = "regress"` estimated a
   covariate effect on a theta without an eta as 0: in
   `f <- exp(tf + f.cov * COV)` with no eta on `tf`, `f.cov` went to about
