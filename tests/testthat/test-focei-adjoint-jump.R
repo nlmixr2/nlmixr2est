@@ -227,7 +227,7 @@ nmTest({
     .r <- .fit(.m, .sim(.m, .dt), TRUE)
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
     .lhs <- rxode2::rxModelVars(rxUiGet.foceiOuter(list(.r$fit$ui))$augMod)$lhs
-    expect_length(grep("^rx__adjTm_", .lhs), 0L)
+    expect_length(grep("^rx__adjTime_", .lhs), 0L)
   })
 
   # the sweep of another solver does not transpose the jumps, so its model keeps the dosed copies
