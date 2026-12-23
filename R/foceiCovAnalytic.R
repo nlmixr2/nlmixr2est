@@ -2437,7 +2437,7 @@
   adj = NULL,
   lcSlots = FALSE
 ) {
-  # the forward second derivatives of a modeled f() read 0; only the costate sweep (lcSlots) has them
+  # the forward second derivatives of a modeled f() read 0; the costate sweep (lcSlots) and the tape have them
   .tape <- !isTRUE(lcSlots) && .foceiLinCmtTapeDoses(ui)
   if (!isTRUE(lcSlots) && !.tape && .foceiUsesLinCmt(ui) && .foceiLinCmtDoseModeled(ui, "f")) {
     .foceiAnalyticWhy$detail <- "a linCmt() model with a modeled f() has no forward second-order sensitivities"
@@ -2446,7 +2446,11 @@
   order <- as.integer(order)
   # the ll() route (third) has its own symmetric layout (.symL below): the minimal grid is for FOCEI / FOCE
   # (a model read from the tape writes no second-order expression at all)
-  minimal <- isTRUE(minimal) && !.tape && !isTRUE(third) && order >= 2L && "symmetric" %in% names(formals(rxode2::.rxSens))
+  minimal <- isTRUE(minimal) &&
+    !.tape &&
+    !isTRUE(third) &&
+    order >= 2L &&
+    "symmetric" %in% names(formals(rxode2::.rxSens))
   .minAsked <- minimal
   .lcHess <- !isTRUE(llik) && (.tape || .foceiLinCmtHessAsk(ui))
   .key <- tryCatch(

@@ -4417,8 +4417,11 @@ static inline bool hess2ObsAdd(rx_solving_options_ind *ind, int kk2, int ne, dou
 // The calling thread's linCmt() solves record their tape and hand it to `fn`, for the life of this object.  The main
 // thread arms once before a parallel loop: that looks up what the threads arm.
 struct LcThreadArm {
-  LcThreadArm(int (*fn)(rx_solving_options_ind *, int, void *), void *ctx) { nmLinCmtAdjSetThread((void *)fn, ctx); }
-  ~LcThreadArm() { nmLinCmtAdjSetThread(NULL, NULL); }
+  const bool on;
+  LcThreadArm(int (*fn)(rx_solving_options_ind *, int, void *), void *ctx, bool on_ = true) : on(on_) {
+    if (on) nmLinCmtAdjSetThread((void *)fn, ctx);
+  }
+  ~LcThreadArm() { if (on) nmLinCmtAdjSetThread(NULL, NULL); }
 };
 
 // The inner Hessian of a linCmt() model from rxode2lincmt's sweep of one solve (defined with the sweep below)
@@ -22254,8 +22257,11 @@ struct LhFirst {   // a solve of outerSolveFillOne that reads its subject back f
   rx_solving_options *op;
   int neta;
   VaeOuterE &E;
+  bool on;                 // the model has dose parameters, and no other callback reads this solve
   int ok = 0;
   bool ran = false;
+  // the subject is read already: here, or by the caller's callback
+  bool done(const std::vector<char> *pre, int id) const { return on ? ran : pre != nullptr && (*pre)[(size_t)id]; }
 };
 template <class F>
 static int adjSeedGuard(int cSub, int pass, int neq, int *ok, F body);
@@ -22268,6 +22274,12 @@ static int lhFirstCb(rx_solving_options_ind *ind, int cSub, void *ctx) {
     L.ok = lhReadBack(ind, cSub, L.op, L.C, L.neta, obsRow, L.E, S);
     return 0;
   });
+}
+// what the threads arm and call, looked up on the main thread
+static void lhThreadsLookUp(const OuterCols &C) {
+  if (!C.lhDose) return;
+  lcThirdLookUp();
+  LcThreadArm look(lhFirstCb, NULL);
 }
 static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double> &thVals,
                               const arma::mat &ebes, const OuterCols &C, rx_solving_options *op,
@@ -22312,10 +22324,7 @@ static void outerSolveFill(int slot, rxSolveF *fns,
   // the pair of them (this and NLMIXR2EST_OUTER_FD_SKIP).  Both can go once the path has been
   // exercised another way -- the test file goes with them.
   const std::vector<int> _failIds = outerFailIds();
-  if (C.lhDose) {   // what the threads arm and call, looked up here
-    lcThirdLookUp();
-    LcThreadArm look(lhFirstCb, NULL);
-  }
+  lhThreadsLookUp(C);
   if (doParallel) { sortIds(rx, 2); _innerParallel.store(1, std::memory_order_release); }
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(cores) schedule(dynamic) if(doParallel)
@@ -22371,8 +22380,7 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     setIndSolve(ind, -1);
     iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
     OuterTolScope _outerTol(ind, id);
-    const bool tape = C.lhDose && pre == nullptr;
-    LhFirst first = {C, op, neta, E};
+    LhFirst first = {C, op, neta, E, C.lhDose && pre == nullptr};
     // Loosen THIS subject's tolerance and retry rather than failing it straight
     // to the caller's finite-difference fallback: a solve that succeeds at a
     // looser tolerance still yields an analytic gradient, which is expected to
@@ -22386,7 +22394,7 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
         // rxode2 runs this model's own output function on every record of the solve: the endpoint (CMT)
         // column of the pooled table in this model's basis, as outerReadE() reads it
         OdeSwapCmtScope cmtGuard(slot, op, ind);
-        std::unique_ptr<LcThreadArm> arm(tape ? new LcThreadArm(lhFirstCb, &first) : nullptr);
+        LcThreadArm arm(lhFirstCb, &first, first.on);
         odeSwapSolveInd(slot, _rxId);
       }, foceiOuterRetryOpts(), _ohk);
     }
@@ -22409,8 +22417,8 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     // (nobs, nd, nd) of zeros.  Skipping the allocation only becomes safe once no R
     // caller reads these (8F.6); the AGQ node solve is the one that would benefit.
     // the adjoint seed callback already read this subject's solve back
-    const bool prefilled = tape || (pre != nullptr && (*pre)[(size_t)id]);
-    if (!prefilled || (tape && !first.ran)) outerAllocE(E, C, nobs, neta);
+    const bool prefilled = first.done(pre, id);
+    if (!prefilled) outerAllocE(E, C, nobs, neta);
     // OUR lhs buffer, this model's width -- never rxode2's inner-sized slice
     double *lhs = NULL;   // from neqGuard.lhs(), after each iniSubjectE() below
     // Read the solve table back into E and judge what was read.  A lambda because the
@@ -22420,7 +22428,7 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     auto fillFromSolve = [&]() -> bool {
     return outerReadE(slot, rx, op, ind, _rxId, fns, C, neta, nobs, lhs, E, NULL, &neqGuard);
     };
-    bool fin = prefilled || fillFromSolve();
+    bool fin = prefilled || first.on || fillFromSolve();
     // ---- rung 2b: a NON-FINITE read earns the same relaxation a failed solve gets -------
     //
     // rxode2's bad-solve test asks whether the INTEGRATION failed.  A solve can pass it and
@@ -22437,7 +22445,7 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     // subject that already reads finite.
     // a record with likelihood 0 is the data, not the solve: re-solving cannot help
     if (!fin && !E.fNegInf) fin = outerRescueNonFinite(slot, fns, op, ind, id, _rxId, fillFromSolve);
-    E.ok = tape ? first.ran && first.ok : fin;
+    E.ok = fin && (!first.on || first.ok);
     // Test hook: force this subject's augmented solve to count as failed, so the
     // per-subject fallback can be exercised deterministically.  It needs a hook because
     // NO model-level knob reaches this state: the augmented solve and the inner solve
