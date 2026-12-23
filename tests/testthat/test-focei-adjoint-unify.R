@@ -1,6 +1,6 @@
 nmTest({
   # An adjointGrad FOCE/FOCEi fit compiles ONE model for the inner solves and the gradient's recorded solve: the
-  # adjoint model carries the inner model's outputs as aliases.  The fit equals the fit with two models.
+  # adjoint model carries the inner model's statements.  The fit equals the fit with two models.
   .skipAdj <- function() {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
@@ -252,7 +252,7 @@ nmTest({
     .skipAdj()
     # (a censored endpoint's inner model has outputs the adjoint model does not carry)
     .inner <- rxode2::rxModelVars("rx_pred_=1;rx_pred_f_=1;rx_r_=1")
-    expect_null(.foceiUnifyAliases(.inner, "param(a);rx_predf_=1;rx_rvarf_=1", character(0)))
+    expect_null(.foceiUnifyBody(.inner, "rx_predf_=1", "param(a);rx_predf_=1;rx_rvarf_=1"))
   })
   test_that("the unified model serves the inner solves only with the inner outputs in one run, in order", {
     .inner <- rxode2::rxModelVars("param(a);rx_pred_=a;rx_r_=a")

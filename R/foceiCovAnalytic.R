@@ -3353,12 +3353,12 @@
       .cmtPre <- .addPreModelLines(.cmtPre, ui$interpLinesStr, .mtime)
       .epi <- .foceiToCmtLinesAndDvid(ui)
       .head <- c(.param, .cmtPre, .modTxt)
-      # the inner model's outputs as aliases of the adjoint model's: one compiled model serves both
+      # the inner model's own statements in the adjoint model: one compiled model serves both
       .unified <- FALSE
       if (!is.null(adj) && !is.null(unify)) {
-        .al <- .foceiUnifyAliases(unify, paste(c(.head, .epi), collapse = "\n"), .mfDirs)
-        if (!is.null(.al)) {
-          .head <- c(.head, .al)
+        .body <- .foceiUnifyBody(unify, .modTxt, paste(c(.head, .epi), collapse = "\n"))
+        if (!is.null(.body)) {
+          .head <- c(.param, .cmtPre, .body)
           .unified <- TRUE
         }
       }

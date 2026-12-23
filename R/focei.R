@@ -4628,8 +4628,8 @@ attr(rxUiGet.getEBEEnv, "rstudio") <- emptyenv()
 #'
 #' An `adjointGrad` FOCE/FOCEi fit solves the same first-order system (the states and their eta tangents) twice: the
 #' inner model for the objective, and the adjoint model for the gradient's recorded forward solve.  With this on the
-#' inner model is not compiled alone: the adjoint model carries the inner model's outputs as aliases
-#' (`.foceiUnifyAliases()`) and is registered in both slots.
+#' inner model is not compiled alone: the adjoint model carries the inner model's statements
+#' (`.foceiUnifyBody()`) and is registered in both slots.
 #' @param ui model UI
 #' @param eventSens event-sensitivity mode the inner model is built with
 #' @return `TRUE` when the inner model is built after the adjoint model
@@ -4984,7 +4984,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     .toRx(s$..inner, "compiling inner model...", eventSens = .compileEventSens, role = "rxInner", ui = ui)
   }
   # an adjoint fit compiles ONE model for the objective's inner solves and the gradient's recorded forward solve: the
-  # inner model stays text until the adjoint model is built (it then carries the inner outputs as aliases)
+  # inner model stays text until the adjoint model is built (it then carries the inner model's statements)
   .unifyInner <- is.null(plainOuter) &&
     !("outer" %in% skip) &&
     !is.null(s$..inner) &&
