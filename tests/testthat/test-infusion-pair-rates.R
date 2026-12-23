@@ -224,4 +224,48 @@ nmTest({
     # numbered within the subject: the same rates for each
     expect_identical(.amt[.et$ID == 1], .amt[.et$ID == 3])
   })
+
+  # relative to the peak, data prepared for a fit against the original
+  .err <- function(dat, tf, lagt = 0) {
+    .et <- suppressWarnings(rxode2::etTrans(dat, .sim, addCmt = TRUE, dropUnits = TRUE, allTimeVar = TRUE))
+    .d <- as.data.frame(.et)
+    .d$AMT <- .infPairRates(.et)
+    # rates that differ stay different, and hardly change
+    .r <- which(.d$EVID > 100)
+    .pair <- unique(data.frame(old = abs(.et$AMT[.r]), new = abs(.d$AMT[.r]), id = .d$ID[.r]))
+    expect_false(anyDuplicated(.pair[, c("new", "id")]) > 0)
+    expect_equal(.d$AMT, .et$AMT, tolerance = 1e-11)
+    .p <- c(tcl = log(2), tv = log(20), tf = tf, eta.cl = 0, lagt = lagt)
+    .s <- lapply(list(.d, dat), function(x) {
+      suppressWarnings(rxode2::rxSolve(.sim, .p, x, returnType = "data.frame"))$cp
+    })
+    max(abs(.s[[1]] - .s[[2]])) / max(abs(.s[[2]]))
+  }
+
+  test_that("rates that differ only in the last bits stay different", {
+    .d <- .dat(.inf(0, 60), .inf(1, 15), .inf(1, 15))
+    .d$RATE[.d$EVID == 1] <- rep(c(3, 0.3 / 0.1, 0.3 / 0.1), 3)
+    expect_false(3 == 0.3 / 0.1)
+    expect_lt(.err(.d, log(0.5)), 1e-5)
+    # around a power of 2, one rate without a recorded pair
+    .b <- c(4 - 2^-51, 4, 4 + 2^-50)
+    .d <- .dat(.inf(0, 60), .inf(1, 15), .inf(1, 40), .inf(2, 9))
+    .d$RATE[.d$EVID == 1] <- rep(.b[c(1, 1, 2, 3)], 3)
+    expect_lt(.err(.d, log(0.5)), 1e-5)
+  })
+
+  test_that("random regimens with RATE = AMT / DUR", {
+    withr::with_seed(2482, {
+      for (.i in 1:25) {
+        .n <- sample(3:6, 1)
+        .dur <- sample(c(0.1, 0.3, 0.7, 1.1, 2.3, 6), .n, replace = TRUE)
+        .k <- sample(c(3, 7, 10), .n, replace = TRUE, prob = c(3, 1, 1))
+        .d <- do.call(.dat, lapply(seq_len(.n), function(i) .inf(sample(0:4, 1) / 2, .k[i] * .dur[i])))
+        .w <- which(.d$EVID == 1)
+        # the duration, from the amount and one of the three rates, with its round-off
+        .d$RATE[.w] <- .d$AMT[.w] / (.d$AMT[.w] / sample(c(3, 7, 10), length(.w), replace = TRUE))
+        expect_lt(.err(.d, log(0.5), lagt = sample(c(0, 0.5), 1)), 1e-5)
+      }
+    })
+  })
 })

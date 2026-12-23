@@ -6957,7 +6957,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' in 08, 09, 12 or 19) are found by the same rate, so they change with it.  They are
 #' linked by the attribute `rxDoseRow`, or, for the copies of `splitInfusion()` and
 #' `addl` repeats that stay at steady state, by the time and rate of the start.
-#' Infusions of one rate where that leaves a record in doubt are not changed.
+#' Infusions of one rate where that leaves a record in doubt keep one rate.
 #'
 #' @param et the data translated by `etTrans()`, with its attributes
 #' @return its `AMT`, with the rates of the recorded pairs made distinct
@@ -6997,13 +6997,23 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .ss <- .lead[et$EVID[.lead] %% 100 != 8]
   .skip <- c(.skip, .group[.ss][duplicated(.key[.ss])])
   .which[.group %in% .skip] <- NA_integer_
-  # numbered within the group, on a grid that lets the rates add up to exactly 0
-  # again after the last stop
-  .nr <- stats::ave(seq_along(.start), .group[.start], FUN = seq_along) - 1
-  .rows <- which(!is.na(.which))
-  .old <- abs(.amt[.rows])
-  .unit <- 2^(floor(log2(.old)) - 44)
-  .amt[.rows] <- sign(.amt[.rows]) * (round(.old / .unit) + .nr[.which[.rows]]) * .unit
+  # one new rate for each recorded pair and for the other records of each rate,
+  # strictly increasing within a subject, compartment and kind: rates that differ
+  # on input stay different, also in the last bit (3 and 0.3 / 0.1)
+  .kind <- paste(et$ID, et$EVID %/% 100)
+  .rows <- which(.kind %in% .kind[.start] & abs(.amt) > 0)
+  .label <- ifelse(is.na(.which), paste("rate", .group), .which)[.rows]
+  .rows1 <- .rows[!duplicated(.label)]
+  .rows1 <- .rows1[order(.kind[.rows1], abs(.amt[.rows1]))]
+  .old <- abs(.amt[.rows1])
+  # position on a grid of 2^44 steps per factor 2, which lets the rates add up to
+  # exactly 0 again after the last stop
+  .exp <- floor(log2(.old))
+  .pos <- round((.exp + (.old / 2^.exp - 1)) * 2^44)
+  .pos <- stats::ave(.pos, .kind[.rows1], FUN = function(x) cummax(x - seq_along(x)) + seq_along(x))
+  .exp <- floor(.pos / 2^44)
+  .new <- 2^.exp * (1 + (.pos / 2^44 - .exp))
+  .amt[.rows] <- sign(.amt[.rows]) * .new[match(.label, .label[match(.rows1, .rows)])]
   .amt
 }
 
