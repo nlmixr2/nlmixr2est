@@ -1099,10 +1099,10 @@ attr(rxUiGet.nlmEnv, "rstudio") <- emptyenv()
   ## eventTheta flags dosing-parameter (alag/F/rate/dur) THETAs, whose gradient
   ## is then taken by finite differences.  Under eventSens="jump" none are
   ## flagged: rxode2 injects the jump sensitivities analytically.
-  ## A linCmt() lag without a derivative is finite-differenced in either mode.
+  ## A linCmt() lag, rate or duration without a derivative is finite-differenced in either mode.
   .s$.eventTheta <- .nlmFamilyEventTheta(
     .s,
-    !identical(rxode2::rxGetControl(x[[1]], "eventSens", "jump"), "jump") || !is.null(.foceiLinCmtLag(x[[1]])$why)
+    !identical(rxode2::rxGetControl(x[[1]], "eventSens", "jump"), "jump") || !is.null(.foceiLinCmtTimingWhy(x[[1]]))
   )
   ## A lagged calculated variable the analytic sensitivities cannot follow
   ## (.nlmFamilyLagFd()): finite-difference every theta

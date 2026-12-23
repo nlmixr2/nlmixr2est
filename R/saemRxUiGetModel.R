@@ -613,8 +613,8 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
 .saemModelText <- function(x, ..., sensPars = character(0)) {
   .newton <- length(sensPars) > 0L
   .pruned <- NULL
-  # a linCmt() lag without a derivative would leave its phi0 where it starts
-  if (.newton && !is.null(.foceiLinCmtLag(x[[1]])$why)) {
+  # a linCmt() lag, rate or duration without a derivative would leave its phi0 where it starts
+  if (.newton && !is.null(.foceiLinCmtTimingWhy(x[[1]]))) {
     return(NULL)
   }
   .s <- if (.newton) {

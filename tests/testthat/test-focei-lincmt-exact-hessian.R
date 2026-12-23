@@ -223,4 +223,53 @@ nmTest({
     expect_false(fL$control$fast)
     expect_lt(abs(fL$objf - fO$objf), 0.01)
   })
+
+  test_that("laplace, fast = TRUE: an eta on the lag of a linCmt() dose gives the objective of the ODE model", {
+    skip_on_cran()
+    .mod <- function(solved) {
+      eval(str2lang(paste0(
+        "function() {
+          ini({
+            tka <- log(1.2); tcl <- log(2); tv <- log(20); tlag <- log(0.4); add.sd <- 0.5
+            eta.cl ~ 0.09; eta.v ~ 0.04; eta.lag ~ 0.05
+          })
+          model({
+            ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)",
+        if (solved) {
+          "
+            cp <- linCmt()"
+        } else {
+          "
+            d/dt(depot) <- -ka * depot
+            d/dt(central) <- ka * depot - cl / v * central
+            cp <- central / v"
+        },
+        "
+            alag(depot) <- exp(tlag + eta.lag)
+            cp ~ add(add.sd)
+          })
+        }"
+      )))
+    }
+    .ode <- .mod(FALSE)
+    .lin <- rxode2::rxode2(.mod(TRUE))
+    expect_equal(.foceiLinCmtNoSecondOrder(.lin), !.foceiLinCmtHasLagChain())
+    d <- .exactHessData()
+    .obj <- function(m) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        m,
+        d,
+        "laplace",
+        laplaceControl(
+          fast = TRUE,
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          maxOuterIterations = 0L,
+          rxControl = rxode2::rxControl(cores = 1L, atol = 1e-10, rtol = 1e-10)
+        )
+      )))$objf
+    }
+    expect_equal(.obj(.lin), .obj(.ode), tolerance = 1e-3)
+  })
 })

@@ -758,6 +758,7 @@
   .ui <- env$ui
   .control <- .ui$control
   .data <- env$data
+  .foceiNoteConstCovs(.ui, .data)
   .ret <- new.env(parent = emptyenv())
   .ret$table <- env$table
   nlmixrWithTiming("setup", {

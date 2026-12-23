@@ -387,6 +387,18 @@ nmTest({
     expect_match(.lag("cl <- cl * exp(tlag); alag(depot) <- exp(eta.lag) * WT", eta = "; eta.lag ~ 0.1")$why, "'WT'")
     expect_match(.lag("alag(depot) <- exp(tlag); alag(central) <- 0.1")$why, "both")
     expect_null(.lag("alag(central) <- exp(tlag)")$why)
+    expect_match(.lag("alag(depot) <- exp(tlag) * (1 + (dosenum() > 1))")$why, "dosenum")
+    # a variable that has the name of a function
+    expect_null(.lag("lag <- exp(tlag); alag(depot) <- lag")$why)
+  })
+
+  test_that("a lag beside an estimated duration is not served", {
+    skip_if_not(.foceiLinCmtHasLagChain(), "rxode2 without the linCmt() lag derivative")
+    .served <- function(lag) .foceiLinCmtLagServed(rxode2::rxode2(.covMod(lag, "; td <- 0.5; eta.d ~ 0.1")))
+    expect_true(.served("cl <- cl * exp(td + eta.d); alag(depot) <- exp(tlag)"))
+    expect_false(.served("alag(depot) <- exp(tlag); dur(depot) <- exp(td + eta.d)"))
+    expect_false(.served("cl <- cl * exp(td); alag(depot) <- exp(tlag); dur(depot) <- exp(eta.d)"))
+    expect_true(.served("cl <- cl * exp(td + eta.d); alag(depot) <- exp(tlag); dur(depot) <- 2"))
   })
 
   test_that("an estimated linCmt() lag that changes within a subject declines the analytic gradient", {
@@ -432,10 +444,42 @@ nmTest({
     expect_true(.lagReads(.saemModelText(list(.ui), sensPars = c("tka", "tlag"))))
     expect_null(.saemModelText(list(.tv), sensPars = c("tka", "tlag")))
     expect_true(.lagReads(rxUiGet.impmapThetaSens(list(.ui))$thetaSens))
-    expect_null(rxUiGet.impmapThetaSens(list(.tv)))
+    # a lag without a derivative does not cost the other thetas theirs
+    .tvSens <- rxUiGet.impmapThetaSens(list(.tv))$thetaSens
+    expect_false(.lagReads(.tvSens))
+    expect_match(.tvSens, "rx__sens_rx_pred__BY_THETA_3___", fixed = TRUE)
+    expect_warning(.impmapWarnLinCmtLag(.tv, 0:4, combSens = FALSE), "'tlag' is not moved")
+    expect_silent(.impmapWarnLinCmtLag(.ui, 0:4, combSens = FALSE))
     .s <- suppressMessages(.nlmFamilyThetaS(list(.ui), "nlm"))
     expect_true(grepl("tlag|THETA_4_", paste(.s$rx_pred_)))
   })
+
+  for (.est in c("impmap", "emvi", "optim")) {
+    test_that(paste0(.est, ": a covariate that is constant within a subject on the lag, against the ODE model"), {
+      skip_on_cran()
+      skip_if_not(.foceiLinCmtHasLagChain(), "rxode2 without the linCmt() lag derivative")
+      .d <- .covData(FALSE)
+      .ctl <- switch(
+        .est,
+        impmap = impmapControl(print = 0L, calcTables = FALSE, covMethod = "", nIter = 30L),
+        emvi = emviControl(print = 0L, calcTables = FALSE, covMethod = "", iters = 60L),
+        optim = optimControl(method = "BFGS", print = 0L, calcTables = FALSE, covMethod = "")
+      )
+      .fit <- function(ode) {
+        .m <- rxode2::ini(.covMod(.lagTv), tlag = -0.4, tka = 0.3)
+        if (.est == "optim") {
+          .m <- rxode2::zeroRe(.m, "omega")
+        }
+        if (ode) {
+          .m <- rxode2::linToOde(.m)
+        }
+        suppressWarnings(suppressMessages(nlmixr2(.m, .d, .est, .ctl)))$theta
+      }
+      .lin <- .fit(FALSE)
+      expect_gt(abs(.lin[["tlag"]] + 0.4), 0.05)
+      expect_equal(.lin, .fit(TRUE), tolerance = 0.02)
+    })
+  }
 
   test_that("the loaded model with the lag argument is not the one without it", {
     skip_if_not(.foceiLinCmtHasLagChain(), "rxode2 without the linCmt() lag derivative")

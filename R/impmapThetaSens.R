@@ -118,8 +118,8 @@
 rxUiGet.impmapThetaSens <- function(x, ...) {
   .ui <- x[[1]]
   .idx <- .impmapEstTheta(.ui)
-  # a linCmt() lag without a derivative would leave its theta where it starts
-  if (length(.idx$all) == 0L || !is.null(.foceiLinCmtLag(.ui)$why)) {
+  # (a linCmt() lag without a derivative has a column of zeros: .impmapWarnLinCmtLag())
+  if (length(.idx$all) == 0L) {
     return(NULL)
   }
   # The M-step scores a dnorm()/t()/cauchy() endpoint from rx_pred_ as its
