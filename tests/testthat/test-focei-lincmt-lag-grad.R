@@ -397,6 +397,15 @@ nmTest({
     expect_true(!isTRUE(.f$control$fast) || !.foceiUsesLinCmt(.f$ui))
   })
 
+  test_that("a clearance that changes within a subject beside an estimated lag: no analytic gradient, but a fit", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
+    # the second-order lag reads are NA there
+    .f <- .covFit("cl <- cl * WT / 70; alag(depot) <- exp(tlag)", .covData(TRUE))
+    expect_true(is.finite(.f$objf))
+    expect_error(nlmixr2ObjGrad(.f, theta = .f$theta, omega = .f$omega), "no analytic gradient")
+  })
+
   for (.cmt in c("depot", "central")) {
     test_that(paste0("a constant covariate on the lag of the ", .cmt, ": gradient matches central differences"), {
       skip_on_cran()
