@@ -567,7 +567,7 @@ nlmixr2Est0 <- function(env, ...) {
   try(.covFallbackAfterFit(ret), silent = TRUE)
   # a prior taken as a likelihood penalty (saem) adds its curvature
   tryCatch(.likPenaltyCovPrior(ret, env), error = function(e) {
-    warning("prior curvature not added to the covariance", call. = FALSE)
+    .covWarn("prior curvature not added to the covariance")
   })
   # snapshot the options the estimation-time covariances used, so setCov()
   # still sees them if the fit's settings change later

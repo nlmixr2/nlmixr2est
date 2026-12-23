@@ -46,14 +46,32 @@ rxUiGet.saemMuRefCovariateDataFrame <- function(x, ...) {
   if (any(.fixed)) {
     .cov <- .cov[!.fixed, ]
   }
-  if (.saemGeneralLik(.ui) && length(.cov$theta) > 0L) {
-    # refinePhi0Lik only refines an intercept-only phi0, so a covariate on a
-    # theta without an eta (a <- add.sd + WT*cov.sd) stays in the model instead
+  if (length(.cov$theta) > 0L && .saemRefinesPhi0(.ui)) {
+    # refinePhi0Lik() back-solves a phi0 column's covariate coefficients to 0,
+    # so keep such a covariate in the model as a phi0 of its own
     .cov <- .cov[.cov$theta %in% .ui$muRefDataFrame$theta, , drop = FALSE]
   }
   .cov
 }
 attr(rxUiGet.saemMuRefCovariateDataFrame, "rstudio") <- NA
+
+#' Does saem refine its phi0 (eta-less) thetas by direct optimization?
+#'
+#' Mirrors the C++ gate (general likelihood, or `nonMuThetaRegress` without a
+#' mixture); another estimator's control (e.g. nlme's) never counts.
+#'
+#' @param ui rxode2 ui
+#' @return logical(1)
+#' @noRd
+.saemRefinesPhi0 <- function(ui) {
+  if (.saemGeneralLik(ui)) {
+    return(TRUE)
+  }
+  .ctl <- get0("control", envir = rxode2::rxUiDecompress(ui), inherits = FALSE)
+  (is.null(oldClass(.ctl)) || inherits(.ctl, "saemControl")) &&
+    identical(rxode2::rxGetControl(ui, "nonMuTheta", "regress"), "regress") &&
+    length(ui$mixProbs) == 0L
+}
 
 
 #' @export
@@ -148,6 +166,11 @@ rxUiGet.saemFunctionModPredQuote <- function(x, ...) {
     rxode2::rxLock(.m)
     .locked <- new.env(parent = emptyenv())
     rxode2::rxAllowUnload(FALSE)
+    # the phi1 pool's peers were unloaded after the fit; their registered C
+    # entry points are then stale, and the pool setup calls them
+    for (.p in list(c$saemPhi1Hess2, c$saemPhi1Pred)) {
+      if (!is.null(.p)) rxode2::rxLoad(.p)
+    }
     on.exit({
       .saemPhi1PeersUnlock(.locked)
       rxode2::rxUnlock(.m)
