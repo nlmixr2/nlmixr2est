@@ -680,7 +680,8 @@ nmTest({
     )
     expect_false(any(.on$grid))
     expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
-    expect_identical(.on$h, .off$h)
+    # both take main's route, but the sweep option turns outerShare off: same model written differently, so round-off
+    expect_equal(.on$h, .off$h, tolerance = 1e-10)
   })
 
   test_that("innerHessian = 'conditional' with the FOCEI determinant: the sweep Hessian equals main's", {
