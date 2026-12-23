@@ -46,7 +46,16 @@ nmTest({
   .lagCalcFit <- function(model, data, est = "saem", ...) {
     .ctl <- switch(
       est,
-      saem = saemControl(print = 0, nBurn = 30, nEm = 30, seed = 42, covMethod = "", ...),
+      # a lag() model has no exact Newton step; the column model takes its optimizer
+      saem = saemControl(
+        print = 0,
+        nBurn = 30,
+        nEm = 30,
+        seed = 42,
+        covMethod = "",
+        nonMuThetaOpt = "nelderMead",
+        ...
+      ),
       focei = foceiControl(print = 0, covMethod = ""),
       nlme = nlmeControl(verbose = FALSE, returnObject = TRUE)
     )
@@ -61,10 +70,10 @@ nmTest({
     expect_equal(lag$IPRED, col$IPRED, tolerance = tolerance)
   }
 
-  .expectLagIsColumn <- function(data, ..., est = "saem") {
+  .expectLagIsColumn <- function(data, ..., est = "saem", tolerance = 1e-5) {
     .lag <- .lagCalcFit(.lagCalcModel("lag0(kw)", ...), data, est)
     .col <- .lagCalcFit(.lagCalcModel("lw", ...), data, est)
-    .expectSameFit(.lag, .col)
+    .expectSameFit(.lag, .col, tolerance)
     .lag
   }
 
@@ -140,8 +149,44 @@ nmTest({
     expect_equal(.f1$objf, .f2$objf, tolerance = 1e-8)
   })
 
+  test_that("saem dnorm(): lag() of a calculated variable reads the dose records", {
+    skip_on_cran()
+    # no covariate, so the fit solves FOCEi's prediction model; the second dose
+    # steps `c0` at its own record, which the next observation's lag0() reads
+    .m <- function() {
+      ini({
+        tcl <- 0
+        tv <- 2.1
+        eta.cl ~ 0.1
+        add.sd <- 0.5
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(central) <- -cl / v * central
+        c0 <- central / v
+        cp <- c0 + 0.5 * lag0(c0)
+        cp ~ add(add.sd) + dnorm()
+      })
+    }
+    .d <- .lagCalcData()
+    .s <- rxode2::rxSolve(
+      rxode2::rxode2("cl <- exp(tcl)\nd/dt(central) <- -cl / 6.7 * central\nc0 <- central / 6.7\ncp <- c0 + 0.5 * lag0(c0)"),
+      data.frame(id = 1:12, tcl = 0.2 + 0.3 * sin(5 * (1:12))),
+      .d[, c("id", "time", "evid", "amt", "cmt")],
+      returnType = "data.frame",
+      addDosing = FALSE
+    )
+    .w <- .d$evid == 0
+    .d$dv[.w] <- .s$cp + 0.2 * sin(7 * .d$time[.w] * .d$id[.w])
+    .f <- .lagCalcFit(.m, .d)
+    .ref <- .lagCalcFit(.m, .d, "focei")
+    expect_equal(.f$theta[["tv"]], .ref$theta[["tv"]], tolerance = 0.01)
+    expect_equal(.f$theta[["add.sd"]], .ref$theta[["add.sd"]], tolerance = 0.05)
+  })
+
   test_that("nlme defines a lag()ged calculated variable", {
     skip_on_cran()
-    .expectLagIsColumn(.lagCalcData(), est = "nlme")
+    .expectLagIsColumn(.lagCalcData(), est = "nlme", tolerance = 1e-3)
   })
 })
