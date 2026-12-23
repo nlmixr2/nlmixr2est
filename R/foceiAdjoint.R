@@ -1000,12 +1000,13 @@
 
 #' Say once that an `adjointGrad = TRUE` fit runs the forward gradient
 #' @param why the reason
+#' @param ui the fit's ui, which keeps the reason in its `declines`
 #' @return invisibly the message
 #' @noRd
-.foceiAdjointSay <- function(why) {
+.foceiAdjointSay <- function(why, ui = NULL) {
   # (the fit of the same call without the flag: the forward analytic gradient only where that call has fast = TRUE)
   .m <- sprintf("adjointGrad: %s; fitting as with adjointGrad = FALSE", why)
-  .minfo(.m)
+  .foceiDecline(ui, "adjointGrad", why, .m, fun = .minfo)
   invisible(.m)
 }
 
@@ -1053,7 +1054,7 @@
   rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, data))
   .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) NULL)
   if (is.null(.foceiAdjointSplit(ui, .dir))) {
-    .foceiAdjointSay(.foceiAdjointWhy$split)
+    .foceiAdjointSay(.foceiAdjointWhy$split, ui)
     .foceiAdjointUndo(ui)
   }
   invisible(NULL)
