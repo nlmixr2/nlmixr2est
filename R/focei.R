@@ -3865,6 +3865,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' A modeled bioavailability or initial amount counts too: neither `f()` nor
 #' `cmt(0)` is a `linCmtB()` argument, so their second derivatives would read a
 #' finite 0 instead of falling back.
+#' The same holds for a modeled lag, rate or duration of a dose: rxode2lincmt
+#' answers the second-order reads of such a model with `NA`, or, once it follows
+#' those doses, without the derivatives by the lag, rate or duration itself.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
@@ -3872,7 +3875,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .foceiUsesLinCmt(ui) &&
     (!.foceiLinCmtHasSecondOrder() ||
       .foceiLinCmtDoseModeled(ui, "f") ||
-      .foceiLinCmtIniModeled(ui))
+      .foceiLinCmtIniModeled(ui) ||
+      .foceiLinCmtModeledDoseTiming(ui))
 }
 
 #' Does a `linCmt()` model set an initial amount, `cmt(0)`, on a `linCmt()`
