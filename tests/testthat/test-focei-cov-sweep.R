@@ -151,7 +151,7 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.covSweepOk())
-    .ctl <- rxode2::rxControl(method = "dop853")
+    .ctl <- rxode2::rxControl(method = "dop853", atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
     .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, rxControl = .ctl)
     .sw <- .covSweepAt(.gr, rxControl = .ctl)
     expect_true(isTRUE(.sw$env$covRSweep))
