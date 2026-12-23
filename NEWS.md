@@ -208,6 +208,11 @@
 
 ## Bug fixes
 
+- `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
+  missing `DV` (or `EVID = 2`) together with their covariates.  A covariate that changes at such a record kept its old
+  value until the next observation, without a message.  They now read the covariates FOCEi and `rxSolve()` read.
+- `augPred()` of a model with `mtime()` no longer stops with "'amt' value NA for dose event".
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong

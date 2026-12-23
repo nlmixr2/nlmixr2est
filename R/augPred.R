@@ -82,8 +82,11 @@
     CMT = .allCmt
   )
   .covsi <- match.arg(covsInterpolation)
+  # the solve adds the mtime() records (EVID 10-99) again and refuses them as data
+  .given <- as.data.frame(.origData)
+  .given <- .given[!(.given$EVID >= 10 & .given$EVID <= 99), , drop = FALSE]
   .ret0 <- c(
-    list(as.data.frame(.origData)),
+    list(.given),
     lapply(seq_along(.idLvl), function(id) {
       .cur <- .origData[.origData$ID == id, ]
       if (length(.covs) > 0) {
