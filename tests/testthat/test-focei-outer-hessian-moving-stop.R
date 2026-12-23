@@ -126,7 +126,16 @@ movingStopGradient <- function(model, near, dv, ..., data = NULL, analytic = TRU
     rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12)
   )
   args <- list(fast = TRUE, outerOpt = probe, print = 0, covMethod = "", calcTables = FALSE, ...)
-  fit <- .nlmixr(model, data, "focei", control = do.call(foceiControl, c(args, if (!looser) tight)))
+  warned <- character(0)
+  fit <- withCallingHandlers(
+    suppressMessages(nlmixr(model, data, "focei", control = do.call(foceiControl, c(args, if (!looser) tight)))),
+    warning = function(w) {
+      warned <<- c(warned, conditionMessage(w))
+      tryInvokeRestart("muffleWarning")
+    }
+  )
+  # a fit keeps some of its warnings in runInfo
+  out$warned <- c(warned, fit$runInfo)
   if (analytic) {
     expect_gt(fit$env$nAnalyticGradDirect, 0)
   }
@@ -217,11 +226,9 @@ test_that("an ll() gradient between two moving stops is by differences and names
   skip_on_cran()
   # two of many observations: each jump is small in the subject's summed block
   t <- sort(c(seq(0.2, 1.9, 0.1), seq(2.1, 11.9, 0.1), seq(12.2, 13.9, 0.1), seq(14.1, 23, 0.1), 2 - 3e-5, 14 + 3e-5))
-  g <- NULL
-  expect_warning(
-    g <- movingStopGradient(movingStopLl, data = movingStopTwo(t, c(0, 12), 100), analytic = FALSE, looser = TRUE),
-    "observation of subject 1 lies between"
-  )
+  data <- movingStopTwo(t, c(0, 12), 100)
+  g <- movingStopGradient(movingStopLl, data = data, analytic = FALSE, looser = TRUE)
+  expect_match(g$warned, "observation of subject 1 lies between", all = FALSE)
   expect_equal(g$analytic[2], g$difference[2], tolerance = 0.02)
 })
 
@@ -241,7 +248,7 @@ test_that("the analytic covariance sees an observation between two moving stops"
         )
       })
     )
-    .nlmixr(
+    .nlmixrMsg(
       movingStopModel,
       data,
       "focei",
@@ -258,11 +265,12 @@ test_that("the analytic covariance sees an observation between two moving stops"
     )
   }
   se <- function(f) sqrt(diag(as.matrix(f$cov)))[1:4]
-  near <- fit(6e-4, c(50, 50))
+  near <- fit(6e-4, c(50, 50))$fit
   expect_match(near$covMethod, "analytic")
   # (the second standard error was 0.030 with the jumps in the difference)
-  expect_equal(se(near)[2], se(fit(0.02, c(50, 50)))[2], tolerance = 0.05)
+  expect_equal(se(near)[2], se(fit(0.02, c(50, 50))$fit)[2], tolerance = 0.05)
   # too close for any step: declined, with the subject
-  expect_message(close <- fit(2e-6, c(80, 20)), "subject 1: an observation lies between two event times")
-  expect_no_match(close$covMethod, "analytic")
+  close <- fit(2e-6, c(80, 20))
+  expect_match(close$msg, "subject 1: an observation lies between two event times", all = FALSE)
+  expect_no_match(close$fit$covMethod, "analytic")
 })
