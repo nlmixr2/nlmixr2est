@@ -1,5 +1,12 @@
 # nlmixr2est (development version)
 
+## Bug fixes
+
+- FOCEi family with `linCmt()`: a random effect on `rate()` or `dur()` had a sensitivity of 0, one on `f()` a wrong one
+  for infusions given by their rate, and one on `alag()` none with a steady-state infusion, so the individual estimates
+  and the objective were wrong or the fit stopped.  They now equal those of the same model written as ODEs.  This needs an
+  rxode2 and rxode2lincmt with the dose sensitivities (`linCmtB(which1 = -16)`).
+
 ## New features
 
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
