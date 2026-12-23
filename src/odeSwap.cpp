@@ -944,6 +944,11 @@ SEXP odeSwapModelSEXP(int slot) {
   return VECTOR_ELT(_odeModels, slot);
 }
 
+SEXP odeSwapModelVarsSEXP(int slot) {
+  if (!odeSwapLoaded(slot) || _odeMv == R_NilValue) return R_NilValue;
+  return VECTOR_ELT(_odeMv, slot);
+}
+
 rxSolveF *odeSwapFns(int slot) {
   return odeSwapLoaded(slot) ? _odeReg[slot].fns : NULL;
 }

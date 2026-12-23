@@ -22230,6 +22230,16 @@ static List outerTransList(const VaeOuterE &E) {
                       _["low"] = tm(_, 2), _["hi"] = tm(_, 3), _["lamD"] = lamD);
 }
 
+// Whether the column map `cols` was made for the model registered in `slot`: the
+// covariance builds its own augmented model, whose columns are elsewhere, so
+// solving the registered one with its map would read other columns.
+static bool outerColsOfRegistered(int slot, const List &cols) {
+  SEXP mv = odeSwapModelVarsSEXP(slot);
+  if (Rf_isNull(mv) || !cols.containsElementNamed("md5")) return false;
+  CharacterVector reg = as<List>(mv)["md5"], own = cols["md5"];
+  return own.size() > 0 && reg.size() > 0 && own[0] == reg[0];
+}
+
 //[[Rcpp::export]]
 RObject vaeOuterSolve_(NumericVector thVals, NumericMatrix ebes, List cols, int cores,
                        double tol = NA_REAL) {
@@ -22240,6 +22250,7 @@ RObject vaeOuterSolve_(NumericVector thVals, NumericMatrix ebes, List cols, int 
   // (a focei fast fit after a vae grad fit, running against a pool sized for its
   // own inner model).  Refusing here means R can just call and fall through.
   if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return R_NilValue;
+  if (!outerColsOfRegistered(odeSlotOuter, cols)) return R_NilValue;
   // ---- outer ES batch ------------------------------------------------------
   // The augmented model's event ("jump") sensitivities have a different shape
   // than the inner model's, and the shape is a rxode2 process global (loaded
