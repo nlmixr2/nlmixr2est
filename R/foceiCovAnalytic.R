@@ -3554,6 +3554,37 @@
   .out
 }
 
+#' Every subject's derivatives of the values across a difference that may straddle a
+#' moving event: central, or one side per observation (`.foceiAnalyticSideDiff()`)
+#' where the two points jump, at a smaller step when both sides do
+#' @param at list of each subject's values at the centre, observations in rows
+#' @param pair function of the step that returns `list(p, m)` in the shape of `at`, or `NULL`
+#' @inheritParams .foceiAnalyticPairJump
+#' @return `NULL` when a solve fails; a subject's element is `NULL` when an observation
+#'   has a jump on both sides
+#' @noRd
+.foceiAnalyticJumpDiff <- function(at, pair, h, noise) {
+  .one <- function(h) {
+    .s1 <- pair(h)
+    if (is.null(.s1)) {
+      return(NULL)
+    }
+    if (!any(mapply(.foceiAnalyticPairJump, at, .s1$p, .s1$m, MoreArgs = list(h = h, noise = noise)))) {
+      return(Map(function(p, m) (p - m) / (2 * h), .s1$p, .s1$m))
+    }
+    .s2 <- pair(h / 2)
+    if (is.null(.s2)) {
+      return(NULL)
+    }
+    Map(.foceiAnalyticSideDiff, at, .s1$p, .s1$m, .s2$p, .s2$m, MoreArgs = list(h = h, noise = noise))
+  }
+  .d <- .one(h)
+  if (!is.null(.d) && any(vapply(.d, is.null, logical(1)))) {
+    .d <- .one(h / 16)
+  }
+  .d
+}
+
 #' Solve the direction-set 2nd-order model for one subject and recover the
 #' 3rd-order tensor `Ath` by Shi (2021) central differences of the analytic
 #' 2nd-order sensitivities `A` (C++ `shi21CentralWrap`, perturbing one full-param
@@ -3626,6 +3657,7 @@
     .v
   }
   .T3 <- .foceiAnalyticFD3Alloc(nobs, neta, nd, nsig, .hasR, .dRsig)
+  .noise <- max(1e-7, 1e3 * max(tol, na.rm = TRUE))
   for (li in seq_len(neta)) {
     idx <- match(dirs[.etaDir[li]], names(params)) # this eta's coordinate in params
     if (is.na(idx)) {
@@ -3659,7 +3691,34 @@
       }
       return(NULL)
     }
-    .T3 <- .foceiAnalyticFD3Store(.T3, li, .foceiAnalyticFD3Unflat(sc$gr, nobs, nd, nsig, .hasR, .dRsig))
+    .gr <- sc$gr
+    # Shi's two points may straddle a moving event: then the rule of the batched route
+    .at <- matrix(f0, nobs)
+    .pair <- function(h) {
+      .p <- Aflat(replace(params, idx, params[idx] + h))
+      .m <- if (is.null(.p)) NULL else Aflat(replace(params, idx, params[idx] - h))
+      if (is.null(.m)) NULL else list(p = list(matrix(.p, nobs)), m = list(matrix(.m, nobs)))
+    }
+    .h0 <- 1e-3 * max(abs(params[idx]), 1)
+    .far <- max(sc$h, .h0)
+    .s <- .pair(.far)
+    if (is.null(.s)) {
+      return(NULL)
+    }
+    if (.foceiAnalyticPairJump(.at, .s$p[[1L]], .s$m[[1L]], .far, .noise)) {
+      .d <- .foceiAnalyticJumpDiff(list(.at), .pair, .h0, .noise)
+      if (is.null(.d)) {
+        return(NULL)
+      }
+      if (is.null(.d[[1L]])) {
+        .foceiAnalyticWhy$between <- TRUE
+        return(.foceiAnalyticNote(
+          "an observation lies between two event times that move with an eta, too close to difference on either side"
+        ))
+      }
+      .gr <- as.vector(.d[[1L]])
+    }
+    .T3 <- .foceiAnalyticFD3Store(.T3, li, .foceiAnalyticFD3Unflat(.gr, nobs, nd, nsig, .hasR, .dRsig))
   }
   # the residual-variance slots whenever the solve has them, as the batched route
   # carries them; AthR only when differenced
@@ -3823,39 +3882,18 @@
   .flat <- function(E) matrix(.foceiAnalyticFD3Flat(E, withR, .dRsig), nrow(E$a))
   .f0 <- lapply(E0, .flat)
   .noise <- max(1e-7, 1e3 * max(tol, na.rm = TRUE))
-  # every subject's derivatives along eta li: NULL when a solve fails, and a list with a
-  # NULL element when an observation has a jump on both sides
-  .diff <- function(li, h) {
-    s1 <- .cdiff(li, h)
-    if (is.null(s1)) {
-      return(NULL)
-    }
-    .p <- lapply(s1$Ep, .flat)
-    .m <- lapply(s1$Em, .flat)
-    if (!any(mapply(.foceiAnalyticPairJump, .f0, .p, .m, MoreArgs = list(h = h, noise = .noise)))) {
-      return(Map(function(p, m) (p - m) / (2 * h), .p, .m))
-    }
-    s2 <- .cdiff(li, h / 2)
-    if (is.null(s2)) {
-      return(NULL)
-    }
-    Map(
-      .foceiAnalyticSideDiff,
-      .f0,
-      .p,
-      .m,
-      lapply(s2$Ep, .flat),
-      lapply(s2$Em, .flat),
-      MoreArgs = list(h = h, noise = .noise)
-    )
-  }
   for (li in seq_len(neta)) {
     # ETA_li coordinate == ebes column li
     h <- fdEps * max(abs(ebes[, li]), 1)
-    .d <- .diff(li, h)
-    if (!is.null(.d) && any(vapply(.d, is.null, logical(1)))) {
-      .d <- .diff(li, h / 16)
-    }
+    .d <- .foceiAnalyticJumpDiff(
+      .f0,
+      function(h) {
+        .s <- .cdiff(li, h)
+        if (is.null(.s)) NULL else list(p = lapply(.s$Ep, .flat), m = lapply(.s$Em, .flat))
+      },
+      h,
+      .noise
+    )
     if (is.null(.d)) {
       return(NULL)
     }
