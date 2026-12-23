@@ -806,6 +806,7 @@ mat FoceiAgqHessianWork::modeCorrection(const std::vector<double> &logWeights, c
     vec c = b;
     for (int l = 0; l < neta; ++l) c[l] += accu(W%dHtD[l]);
     vec lam = (*HiMode)*c;
+    foceiHoldEtaP(lam);
     const int no = nobs;
     mat ae = aMode->cols(0,neta-1), aRe = aRMode->cols(0,neta-1);
     FoceiRhoCoefs rc = foceiRhoCoefs(censv,limv,*fMode,yv,*RMode,no);
@@ -1100,8 +1101,10 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
     return 0.0; };
   std::vector<vec> Mcols(np); for (int p = 0; p < np; p++) Mcols[p] = Mcol(p);
   mat etaP(neta, np); for (int p = 0; p < np; p++) etaP.col(p) = -HiM * Mcols[p];
+  foceiHoldEtaP(etaP);
   if (etaPOut != nullptr) *etaPOut = etaP;
-  auto eta2 = [&](int aa, int bb) {
+  auto eta2 = [&](int aa, int bb) -> vec {
+    if (foceiEtasHeld) return vec(neta, fill::zeros);
     mat SmA = Smat(aa).cols(0, neta - 1), SmB = Smat(bb).cols(0, neta - 1);
     vec b = Svec(aa, bb) + SmA * etaP.col(bb) + SmB * etaP.col(aa);
     for (int l = 0; l < neta; l++) { double acc = 0.0;
@@ -1120,7 +1123,8 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
   }
   mat R(np, np, fill::zeros);
   for (int aa = 0; aa < np; aa++) for (int bb = aa; bb < np; bb++) {
-    double dat = d2Phi(aa, bb) - as_scalar(Mcols[aa].t() * HiM * Mcols[bb]);
+    // the mode's profile; held ETAs: the partial derivative alone
+    double dat = d2Phi(aa, bb) - (foceiEtasHeld ? 0.0 : as_scalar(Mcols[aa].t() * HiM * Mcols[bb]));
     vec e2 = eta2(aa, bb);
     double ld = Cpp(aa, bb) + dot(CpeRow[aa], etaP.col(bb)) + dot(CpeRow[bb], etaP.col(aa)) +
       as_scalar(etaP.col(aa).t() * Cee * etaP.col(bb)) + dot(Cen, e2);
@@ -1157,6 +1161,7 @@ void foceiHessianSweepSeeds(const arma::mat& a, const arma::cube& A, const arma:
   vec Cen(neta);
   for (int l = 0; l < neta; l++) Cen[l] = 0.5 * trace(Hti * dHtD[l]);
   vec lam = solve(H.t(), Cen);
+  foceiHoldEtaP(lam);
   mat ae = a.cols(0, neta - 1), aRe = aR.cols(0, neta - 1);
   mat Ha = ae * Hti, HaR = aRe * Hti;            // rows (Hti a_o)', Hti symmetric
   vec la = ae * lam, lR = aRe * lam, iR = 1.0 / Rv;
@@ -1367,8 +1372,10 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
   auto Cpp = [&](int aa, int bb) { return 0.5 * (trace(Hti * d2Ht_pp(aa, bb)) - trace(Hti * dHtP(aa) * Hti * dHtP(bb))); };
   std::vector<vec> McolV(np); for (int p = 0; p < np; p++) McolV[p] = McolData(p);
   mat etaP(neta, np); for (int p = 0; p < np; p++) etaP.col(p) = -HfInv * McolEBE(p);
+  foceiHoldEtaP(etaP);
   if (etaPOut != nullptr) *etaPOut = etaP;
   auto eta2 = [&](int aa, int bb) -> vec {
+    if (foceiEtasHeld) return vec(neta, fill::zeros);
     mat SmA = SmatEBE(aa).cols(0, neta - 1), SmB = SmatEBE(bb).cols(0, neta - 1);
     vec b = SvecEBE(aa, bb) + SmA * etaP.col(bb) + SmB * etaP.col(aa);
     for (int l = 0; l < neta; l++) { double acc = 0.0;
@@ -1428,6 +1435,7 @@ static void foceiSeedsImpl(const arma::mat& a, const arma::cube& A, const arma::
   }
   if (aRe) Cen += aRe->cols(0, neta - 1).t() * rR;
   vec lam = solve(Hf.t(), Cen);
+  foceiHoldEtaP(lam);
   mat Ha = ae * Hti;
   vec la = ae * lam;
   gam = rf - la % rff;

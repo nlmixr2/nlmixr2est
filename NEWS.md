@@ -212,6 +212,9 @@
   gradient (and `nlmixr2ObjGrad()`) is now the derivative of the objective at those etas.  Before, it added
   `d eta-hat / d theta` as if they were the conditional modes and could be far off, for the omega entries too.
 
+- The exact outer Hessian (and the exact covariance built from it) of a fit with held etas is now that of the
+  objective at those etas too; before, it was the Hessian of the mode-based objective (#2510).
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
