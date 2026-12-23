@@ -920,7 +920,7 @@ curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 \code{outerTrustHessian}; it is the default for fast FOCEi and FOCE (with
 the BFGS curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 whose steps keep leaving the box is held on its bound.  Other optimizers
-can be added with \code{\link{foceiOuterOptRegister}}; \code{outerOpt} may also be
+can be added with [foceiOuterOptRegister()]; \code{outerOpt} may also be
 an optimizer function itself.}
 
 \item{outerOptFallback}{Bounded derivative-free outer optimizer (a registered name)
