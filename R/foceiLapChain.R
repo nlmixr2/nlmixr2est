@@ -207,6 +207,7 @@
 # evaluating a log-density at numbers
 .foceiLapEvalEnv <- list(
   pi = pi,
+  M_PI = pi,
   rxEq = function(a, b) as.numeric(a == b),
   rxNeq = function(a, b) as.numeric(a != b),
   rxLt = function(a, b) as.numeric(a < b),
