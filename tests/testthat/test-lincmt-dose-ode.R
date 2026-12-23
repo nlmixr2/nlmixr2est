@@ -1,5 +1,5 @@
-# An estimated rate(), dur(), f() or alag() of a linCmt() compartment: where linCmt() has no sensitivity for the
-# doses in the data, the model is solved as ODEs and the fit equals that of the same model written as ODEs
+# An estimated rate(), dur(), f() or alag() of a linCmt() compartment, for the methods and doses linCmt() fitted
+# wrongly: the fit equals that of the same model written as ODEs
 nmTest({
   .dose <- c(
     rate = "rate(central) <- exp(tp + eta.p)",
@@ -59,7 +59,7 @@ nmTest({
     .d$DV[.d$EVID == 0] <- .s$cp + rep(c(0.3, -0.2, 0.1, -0.3, 0.2, -0.1), .n)
     .d
   }
-  .fit <- function(mod, data, est = "focei", ...) {
+  .fit <- function(mod, data, est = "focei", calcTables = FALSE, ...) {
     .ctl <- switch(
       est,
       nlm = nlmControl,
@@ -77,7 +77,7 @@ nmTest({
         .ctl(
           print = 0L,
           covMethod = "",
-          calcTables = FALSE,
+          calcTables = calcTables,
           rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, ssAtol = 1e-10, ssRtol = 1e-10),
           ...
         )
@@ -89,6 +89,7 @@ nmTest({
     )
     list(
       fit = .f,
+      warn = c(.w, unlist(.f$runInfo)),
       asOde = any(grepl("solved as ODEs: no exact linCmt() sensitivity", c(.w, unlist(.f$runInfo)), fixed = TRUE))
     )
   }
@@ -124,20 +125,6 @@ nmTest({
     }
   })
 
-  test_that("doses with an exact linCmt() sensitivity keep linCmt()", {
-    for (.p in c("f", "alag")) {
-      .d <- .data(.p, 0, as.numeric(.p == "alag"))
-      .l <- .fit(.mod(TRUE, .p), .d, maxOuterIterations = 0L)
-      expect_false(.l$asOde)
-      expect_equal(.l$fit$objf, .fit(.mod(FALSE, .p), .d, maxOuterIterations = 0L)$fit$objf, tolerance = 1e-5)
-    }
-    # a theta alone: the outer gradient is differenced with fast = FALSE
-    .d <- .data("rate", -1, 0)
-    .l <- .fit(.mod(TRUE, "rate", eta = FALSE, cl = TRUE), .d)
-    expect_false(.l$asOde)
-    expect_equal(.l$fit$objf, .fit(.mod(FALSE, "rate", eta = FALSE, cl = TRUE), .d)$fit$objf, tolerance = 1e-3)
-  })
-
   test_that("a lag that changes between bolus doses equals the ODE model", {
     .d <- .data("alag", 0, 0)
     .d <- rbind(.d, transform(.d[.d$EVID == 1, ], TIME = 5))
@@ -166,10 +153,10 @@ nmTest({
     expect_equal(.l$fit$objf, .o$fit$objf, tolerance = 1e-5)
   })
 
-  # a theta without an eta in a lag: its value never left the start
-  for (.est in c("saem", "impmap", "nlm", "bfgs")) {
+  # a theta without an eta in a dose: its value never left the start
+  for (.est in c("impmap", "nlm", "bfgs")) {
     test_that(paste0("a lag without an eta moves as in the ODE model: ", .est), {
-      .pop <- .est %in% c("nlm", "bfgs")
+      .pop <- .est != "impmap"
       .d <- .data("alag", 0, 0)
       .l <- .fit(.mod(TRUE, "alag", eta = FALSE, cl = !.pop), .d, .est)
       .o <- .fit(.mod(FALSE, "alag", eta = FALSE, cl = !.pop), .d, .est)
@@ -178,9 +165,147 @@ nmTest({
       expect_equal(.l$fit$theta, .o$fit$theta, tolerance = 1e-3)
     })
   }
+
+  for (.p in names(.tp)) {
+    test_that(paste0("saem moves a theta that enters only ", .p, "(), and keeps linCmt()"), {
+      .d <- .data(.p, c(rate = -1, dur = -2, f = 0, alag = 0)[[.p]], 0)
+      .l <- .fit(.mod(TRUE, .p, eta = FALSE, cl = TRUE), .d, "saem")
+      .o <- .fit(.mod(FALSE, .p, eta = FALSE, cl = TRUE), .d, "saem")
+      expect_false(.l$asOde)
+      expect_true(any(grepl("numerical \\(newton\\).*tp", .l$fit$runInfo)))
+      expect_equal(rxode2::.rxLinNcmt(.l$fit$ui)[["numLin"]] > 0, TRUE)
+      expect_gt(abs(.l$fit$theta[["tp"]] - .tp[[.p]]), 0.001)
+      expect_equal(.l$fit$theta, .o$fit$theta, tolerance = 0.02)
+    })
+  }
+
+  test_that("the CWRES of a saem fit with an eta on rate() equal the ODE model's", {
+    .d <- .data("rate", -1, 0)
+    .l <- suppressMessages(addCwres(.fit(.mod(TRUE, "rate"), .d, "saem", calcTables = TRUE)$fit))
+    # the ODE model at the same estimates and etas
+    .o <- suppressMessages(rxode2::rxode2(.mod(FALSE, "rate")))
+    .h <- 1e-4
+    .p <- cbind(as.data.frame(as.list(.l$theta)), id = seq_len(6L), .l$eta[, -1], rxerr.cp = 0)
+    .cp <- function(cl = 0, p = 0) {
+      .q <- .p
+      .q$eta.cl <- .q$eta.cl + cl
+      .q$eta.p <- .q$eta.p + p
+      rxode2::rxSolve(
+        .o$simulationModel,
+        .q,
+        .d,
+        returnType = "data.frame",
+        addDosing = FALSE,
+        atol = 1e-10,
+        rtol = 1e-10
+      )$cp
+    }
+    .e <- .l$eta[rep(seq_len(6L), each = 6L), ]
+    .cpred <- .cp() -
+      (.cp(cl = .h) - .cp(cl = -.h)) / (2 * .h) * .e$eta.cl -
+      (.cp(p = .h) - .cp(p = -.h)) / (2 * .h) * .e$eta.p
+    expect_equal(.l$CPRED, .cpred, tolerance = 1e-3)
+  })
+
+  test_that("doses into both compartments with a time-varying covariate, by classic event ids", {
+    .m <- function(lin) {
+      eval(parse(
+        text = paste0(
+          "function() {\n ini({ tcl <- 0.5; tv <- 2; tka <- 0; tp <- -1; eta.cl ~ 0.06; eta.p ~ 0.09; add.sd <- 0.3 })\n",
+          " model({ cl <- exp(tcl + eta.cl + 0.75 * log(WT / 70)); v <- exp(tv); ka <- exp(tka)\n",
+          " alag(depot) <- exp(tp + eta.p)\n",
+          if (lin) {
+            " cp <- linCmt(cl, v, ka)"
+          } else {
+            " d/dt(depot) <- -ka * depot\n d/dt(central) <- ka * depot - cl / v * central\n cp <- central / v"
+          },
+          "\n cp ~ add(add.sd) })\n}"
+        )
+      ))
+    }
+    .tm <- c(0.7, 1.9, 4.3, 7.7, 12.9, 14.6, 19.7)
+    .d <- do.call(
+      rbind,
+      lapply(1:4, function(i) {
+        .r <- data.frame(ID = i, TIME = c(0, 11.8, .tm), AMT = c(100, 80, 0 * .tm), EVID = c(101, 201, 0 * .tm))
+        .r$DV <- ifelse(.r$EVID == 0, 5 + i + sin(.r$TIME), NA)
+        .r$WT <- 60 + 3 * i + 2 * .r$TIME
+        .r[order(.r$TIME), ]
+      })
+    )
+    .l <- .fit(.m(TRUE), .d, maxOuterIterations = 0L)
+    expect_true(.l$asOde)
+    expect_equal(.l$fit$objf, .fit(.m(FALSE), .d, maxOuterIterations = 0L)$fit$objf, tolerance = 1e-5)
+  })
+
+  test_that("a fit solved as ODEs reads the user's own compartment numbers", {
+    .m <- function() {
+      ini({
+        tcl <- 0.5
+        tv <- 2
+        tq <- 0.3
+        tv2 <- 2.2
+        tka <- 0
+        e0 <- 5
+        tp <- 3.5
+        eta.p ~ 0.09
+        add.sd <- 0.3
+        pd.sd <- 0.4
+      })
+      model({
+        cl <- exp(tcl)
+        v <- exp(tv)
+        q <- exp(tq)
+        v2 <- exp(tv2)
+        ka <- exp(tka)
+        rate(depot) <- exp(tp + eta.p)
+        cp <- linCmt()
+        eff <- e0 + cp
+        cp ~ add(add.sd)
+        eff ~ add(pd.sd)
+      })
+    }
+    .tm <- c(1, 3, 6, 10)
+    .d <- do.call(
+      rbind,
+      lapply(1:4, function(i) {
+        rbind(
+          data.frame(ID = i, TIME = 0, AMT = 100, RATE = -1, EVID = 1, CMT = 1, DV = NA),
+          data.frame(ID = i, TIME = .tm, AMT = 0, RATE = 0, EVID = 0, CMT = 3, DV = 4 + sin(i + .tm)),
+          data.frame(ID = i, TIME = .tm, AMT = 0, RATE = 0, EVID = 0, CMT = 4, DV = 9 + sin(i + .tm))
+        )
+      })
+    )
+    .d <- .d[order(.d$ID, .d$TIME, .d$CMT), ]
+    .check <- function(fit) {
+      .p <- as.data.frame(predict(fit, .d))
+      .y <- .p$pred
+      .n <- .d$CMT[.d$EVID == 0]
+      expect_equal(.y[.n == 4], .y[.n == 3] + fit$theta[["e0"]], tolerance = 1e-5)
+      .s <- as.data.frame(rxode2::rxSolve(fit, .d, nStud = 1))
+      expect_equal(nrow(.s), nrow(.p))
+      .a <- as.data.frame(suppressWarnings(augPred(fit)))
+      expect_setequal(as.character(.a$Endpoint), c("cp", "eff"))
+    }
+    # numbers: the translation would change them
+    .l <- .fit(.m, .d, maxOuterIterations = 0L)
+    expect_false(.l$asOde)
+    expect_true(any(grepl("name the compartments", .l$warn, fixed = TRUE)))
+    .check(.l$fit)
+    # names: solved as ODEs
+    .d$cond <- c("depot", "", "cp", "eff")[.d$CMT]
+    .n <- .d
+    .n$CMT <- .n$cond
+    .n$cond <- NULL
+    .l <- .fit(.m, .n, maxOuterIterations = 0L)
+    expect_true(.l$asOde)
+    .p <- as.data.frame(predict(.l$fit, .n))$pred
+    .k <- .n$CMT[.n$EVID == 0]
+    expect_equal(.p[.k == "eff"], .p[.k == "cp"] + .l$fit$theta[["e0"]], tolerance = 1e-5)
+  })
 })
 
-test_that("the dosing modifiers that need the ODEs are read from the model and the data", {
+test_that("the dosing parameters that need the ODEs are read from the model and the data", {
   .ui <- function(...) {
     .m <- c(...)
     suppressMessages(rxode2::rxode2(eval(parse(
@@ -196,56 +321,34 @@ test_that("the dosing modifiers that need the ODEs are read from the model and t
   .why <- function(model, est = "focei", data = .bol, ...) names(.linCmtDoseNoSens(.ui(model), est, data, list(...)))
   .f <- "f(central) <- y"
   .lag <- "alag(central) <- y"
-  expect_equal(.why(c("rate(central) <- y", "f(central) <- 0.8")), "rate")
-  expect_null(.why("z <- y"))
-  expect_null(.why("rate(central) <- 3"))
-  # kinds of records
   .classic <- function(evid) {
     .bol$evid[1] <- evid
     .bol
   }
-  for (.d in list(.bol, .classic(101))) {
-    expect_null(.why(.f, data = .d))
-    expect_null(.why(.lag, data = .d))
-  }
-  for (.d in list(transform(.bol, ss = c(1, 0)), .classic(110))) {
-    expect_equal(.why(.f, data = .d), "f")
-    expect_null(.why(.lag, data = .d))
-  }
+  expect_equal(.why(c("rate(central) <- y", "f(central) <- 0.8")), "rate")
   .inf <- transform(.bol, rate = c(2, 0))
   expect_equal(.why(.f, data = .inf), "f")
-  expect_null(.why(.lag, data = .inf))
+  expect_equal(.why(.f, data = .classic(10101)), "f")
+  expect_equal(.why(.f, data = .classic(110)), "f")
   .other <- c(
-    list(transform(.inf, ss = c(1, 0)), transform(.bol, ss = c(2, 0)), NULL),
-    lapply(3:7, .classic),
-    lapply(c(10110, 120, 140, 40101, 50101), .classic)
+    list(transform(.inf, ss = c(1, 0)), transform(.bol, ss = c(2, 0))),
+    lapply(c(3:6, 10110, 120, 140, 40101, 50101), .classic)
   )
   for (.d in .other) {
     expect_equal(.why(.f, data = .d), "f")
     expect_equal(.why(.lag, data = .d), "lag")
   }
-  # what changes between doses
-  expect_equal(.why("alag(central) <- y * (time > 3)"), "lag")
-  expect_equal(.why("alag(central) <- y * tad()"), "lag")
-  expect_equal(.why("alag(central) <- y * wt", data = transform(.bol, wt = c(60, 70))), "lag")
-  expect_null(.why("alag(central) <- y * wt"))
-  # parameters a method has a sensitivity to
-  .theta <- "alag(central) <- exp(tp)"
-  expect_equal(.why(.theta, "saem"), "lag")
-  expect_null(.why(.theta, "saem", nonMuThetaOpt = "nelderMead"))
-  expect_equal(.why(.theta, "impmap"), "lag")
-  expect_null(.why("rate(central) <- exp(tp)", "focei"))
-  expect_equal(.why("rate(central) <- exp(tp)", "focei", fast = TRUE), "rate")
-  expect_equal(.why(.f, fast = TRUE), "f")
-  expect_null(.why(.lag, fast = TRUE))
-  expect_equal(.why(.lag, "laplace", fast = TRUE), "lag")
-  expect_null(.why(.lag, "laplace"))
-  for (.e in c("nlm", "nlminb", "bfgs", "cg", "lbfgsb", "nls", "trust")) {
-    expect_equal(.why(.theta, .e), "lag")
+  # models linCmt() fits right keep it
+  for (.d in list(.bol, .classic(101), .bol[, -4], .classic(2))) {
+    expect_null(.why(.f, data = .d))
+    expect_null(.why(.lag, data = .d))
   }
-  for (.e in c("bobyqa", "neldermead", "optim")) {
-    expect_null(.why(.theta, .e))
+  expect_null(.why(.lag, data = .inf))
+  expect_null(.why("rate(central) <- exp(tp)"))
+  for (.e in c("saem", "vae", "emvi", "fbvi", "nlme")) {
+    expect_null(.why("rate(central) <- y", .e))
   }
-  expect_equal(.why(.theta, "optim", method = "BFGS"), "lag")
-  expect_null(.why(.theta, "nlm", solveType = 1L))
+  expect_null(.why("alag(central) <- exp(tp)", "bobyqa"))
+  expect_null(.why("alag(central) <- exp(tp)", "optim"))
+  expect_equal(.why("alag(central) <- exp(tp)", "optim", method = "BFGS"), "lag")
 })

@@ -178,16 +178,27 @@
   .inf
 }
 
-#' Dose rows (EVID 1/4/101) of an event data.frame with upper-case names,
+#' Dose rows (EVID 1, 4 or classic; without EVID a nonzero AMT) of an event data.frame with upper-case names,
 #' or NULL when there is nothing to check
 #' @noRd
 .rxFoceiCarryDoseRows <- function(data) {
   .d <- data
   names(.d) <- toupper(names(.d))
   if (!("EVID" %in% names(.d))) {
-    return(NULL)
+    if (!("AMT" %in% names(.d))) {
+      return(NULL)
+    }
+    .d[["EVID"]] <- as.integer(!is.na(.d[["AMT"]]) & .d[["AMT"]] != 0)
   }
-  .dose <- .d[.d[["EVID"]] %in% c(1L, 4L, 101L), , drop = FALSE]
+  # a classic event id carries the compartment in its hundreds
+  .cl <- which(.d[["EVID"]] >= 100)
+  if (length(.cl) > 0L) {
+    if (!("CMT" %in% names(.d))) {
+      .d[["CMT"]] <- 1L
+    }
+    .d[["CMT"]][.cl] <- (.d[["EVID"]][.cl] %/% 100) %% 100
+  }
+  .dose <- .d[.d[["EVID"]] %in% c(1L, 4L) | .d[["EVID"]] >= 100, , drop = FALSE]
   if (nrow(.dose) == 0L) {
     return(NULL)
   }

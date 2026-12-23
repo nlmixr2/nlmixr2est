@@ -176,7 +176,7 @@ nmTest({
     expect_equal(fL$objf, fO$objf, tolerance = 1e-6)
   })
 
-  test_that("linCmt() with a modeled f(): the exact Hessian of the ODE form (#1498)", {
+  test_that("linCmt() with a modeled f(): no exact Hessian or fast gradient (#1498)", {
     skip_on_cran()
     skip_if_not(.foceiLinCmtHasSecondOrder())
     # f() is not a linCmtB() argument: its second derivatives would read a
@@ -220,8 +220,7 @@ nmTest({
     )
     fL <- suppressMessages(suppressWarnings(nlmixr2(.fLin, d, "focei", .ctl)))
     fO <- suppressMessages(suppressWarnings(nlmixr2(.fOde, d, "focei", .ctl)))
-    # solved as ODEs (.uiApplyOdeLinCmtDose()), which have both
-    expect_true(any(grepl("linCmt() solved as ODEs", unlist(fL$runInfo), fixed = TRUE)))
+    expect_false(fL$control$fast)
     expect_lt(abs(fL$objf - fO$objf), 0.01)
   })
 })
