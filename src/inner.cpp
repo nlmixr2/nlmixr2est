@@ -20034,6 +20034,9 @@ static void vaeInnerLikCore(const arma::mat& etaMat, int cores, bool grad, bool 
   int nMix = (nsub > 0 && nid % nsub == 0) ? nid / nsub : 0;
   if (nMix == 0) { nsub = nid; nMix = 1; cores = 1; } // unexpected shape: serial
   const bool doParallel = (cores > 1) && solveMethodThreadSafe(op);
+  // The inner model's event ("jump") sensitivities, installed outside the parallel
+  // region: without them an eta on f()/alag()/rate()/dur() has no gradient from the doses.
+  OdeSwapEsBatch innerEvents(odeSlotInner);
   if (doParallel) {
     sortIds(rx, 2);
     _innerParallel.store(1, std::memory_order_release);
@@ -27716,6 +27719,7 @@ static double adviElboGradCore(NumericMatrix mu, NumericMatrix omega, NumericVec
   if (nsub != N) { nsub = N; cores = 1; }        // unexpected shape: serial
   const bool doParallel = (cores > 1) && solveMethodThreadSafe(op);
   {
+  OdeSwapEsBatch innerEvents(odeSlotInner);      // dose-handling etas, see vaeInnerLikCore
   NpInnerParallelScope npScope(rx, doParallel);
   nmForEachSubject(rx, nsub, cores, doParallel, [&](int i) {
     // reparameterized draw eta_i = mu_i + exp(omega_i) .* eps_i
@@ -28241,6 +28245,7 @@ static double adviElboGradCoreFR(NumericMatrix mu, NumericMatrix Lpack, NumericV
   if (nsub != N) { nsub = N; cores = 1; }        // unexpected shape: serial
   const bool doParallel = (cores > 1) && solveMethodThreadSafe(op);
   {
+  OdeSwapEsBatch innerEvents(odeSlotInner);      // dose-handling etas, see vaeInnerLikCore
   NpInnerParallelScope npScope(rx, doParallel);
   nmForEachSubject(rx, nsub, cores, doParallel, [&](int s) {
     // eta_i = mu_i + L_i eps_i (L_i lower-tri, packed)
