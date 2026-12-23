@@ -60,6 +60,47 @@ nmTest({
     expect_equal(.f$theta[["tv"]], .ref$theta[["tv"]], tolerance = 1e-3)
   })
 
+  test_that("nlm and nlme with mtime() and a subject without observations", {
+    .pop <- function() {
+      ini({
+        tv <- log(3)
+        sd <- 0.3
+      })
+      model({
+        mtime(m1) <- 2.5
+        v <- exp(tv)
+        d/dt(central) <- -0.05 * wt * central
+        cp <- central / v
+        cp ~ add(sd)
+      })
+    }
+    .mix <- function() {
+      ini({
+        tv <- log(3)
+        eta.v ~ 0.04
+        sd <- 0.3
+      })
+      model({
+        mtime(m1) <- 2.5
+        v <- exp(tv + eta.v)
+        d/dt(central) <- -0.05 * wt * central
+        cp <- central / v
+        cp ~ add(sd)
+      })
+    }
+    .d2 <- .d
+    .d2$dv[.d2$id == 2 & .d2$evid == 0] <- NA
+    .fit <- function(mod, est, ctl) suppressWarnings(suppressMessages(nlmixr2(mod, .d2, est, control = ctl)))
+    .ref <- .fit(.pop, "focei", foceiControl(print = 0, covMethod = ""))
+    .nlm <- .fit(.pop, "nlm", nlmControl(print = 0))
+    .nlme <- .fit(.mix, "nlme", nlmeControl(verbose = FALSE, returnObject = TRUE))
+    expect_equal(nrow(.nlm), 18L)
+    expect_equal(nrow(.nlme), 18L)
+    expect_equal(.nlm$objf, .ref$objf, tolerance = 1e-3)
+    expect_equal(.nlm$theta[["tv"]], .ref$theta[["tv"]], tolerance = 1e-3)
+    expect_equal(.nlme$theta[["tv"]], .ref$theta[["tv"]], tolerance = 1e-3)
+  })
+
   test_that("augPred() of a model with mtime()", {
     .mod <- function() {
       ini({
@@ -82,6 +123,9 @@ nmTest({
       control = foceiControl(print = 0, maxOuterIterations = 0, covMethod = "")
     )))
     .a <- as.data.frame(augPred(.f))
+    # the mtime() records of the solve are not predictions of an endpoint
+    expect_equal(levels(.a$Endpoint), "central")
+    expect_false(2.5 %in% .a$time)
     .a <- .a[.a$ind == "Individual" & .a$id == 1, ]
     .t <- as.data.frame(.f)
     .t <- .t[.t$ID == 1 & .t$TIME %in% c(1, 4, 6), ]

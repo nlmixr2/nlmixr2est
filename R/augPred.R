@@ -584,7 +584,8 @@ nlmixr2AugPredSolve <- function(
   }
   levels(.stk$cmt) <- .lvl
   class(.stk$cmt) <- "factor"
-  .stk <- .stk[!is.na(.stk$values), ]
+  # the mtime() records the solve adds have no compartment, so no endpoint
+  .stk <- .stk[!is.na(.stk$values) & !is.na(.stk$cmt), ]
   class(.stk) <- c("nlmixr2AugPred", "data.frame")
   if (is.null(.omega)) {
     levels(.stk$ind) <- sub("pred", "Population", sub("DV", "Observed", levels(.stk$ind)))
