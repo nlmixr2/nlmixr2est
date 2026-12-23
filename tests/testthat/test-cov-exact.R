@@ -639,3 +639,147 @@ test_that("covExact: an unused exact recompute gives its own reason", {
   expect_identical(f$env$covExactNote, "R is not positive definite")
   expect_true("exact route: R is not positive definite" %in% f$env$covTried$outcome)
 })
+
+# a default fit against the same fit with covExact = FALSE (the stencil in the fit, as on main)
+.covExactPair <- function(model, data, est = "focei", ...) {
+  .one <- function(.exact) {
+    .ctl <- if (identical(est, "focei")) foceiControl else mfoceiControl
+    suppressWarnings(suppressMessages(nlmixr2(
+      model,
+      data,
+      est,
+      .ctl(print = 0L, covExact = .exact, rxControl = rxode2::rxControl(cores = 1L), ...)
+    )))
+  }
+  list(fe = .one(TRUE), ff = .one(FALSE))
+}
+
+.covExactOne <- function() {
+  ini({
+    tka <- 0.45
+    tcl <- 1
+    tv <- 3.45
+    eta.ka ~ 0.6
+    eta.cl ~ 0.3
+    eta.v ~ 0.1
+    add.sd <- 0.7
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv + eta.v)
+    d / dt(depot) <- -ka * depot
+    d / dt(center) <- ka * depot - cl / v * center
+    cp <- center / v
+    cp ~ add(add.sd)
+  })
+}
+
+test_that("covExact: an invWishart() prior and fo = TRUE keep the fit's own covariance step", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  .prior <- suppressMessages(.covExactOne |> ini(prior(eta.cl) ~ invWishart(4)))
+  .p <- .covExactPair(.prior, nlmixr2data::theo_sd)
+  # a later run takes the invWishart() scale from the estimates (om.eta.cl SE 0.086, not 0.050)
+  expect_false(isTRUE(.p$fe$env$covExactDeferred))
+  expect_match(.p$fe$env$covExactNote, "prior")
+  expect_equal(.p$fe$cov, .p$ff$cov)
+  .f <- .covExactPair(.covExactOne, nlmixr2data::theo_sd, fo = TRUE)
+  expect_match(.f$fe$env$covExactNote, "fo = TRUE")
+  expect_identical(.f$fe$covMethod, .f$ff$covMethod)
+  expect_equal(.f$fe$cov, .f$ff$cov)
+})
+
+test_that("covExact: mfocei takes the exact route, and a decline of its recompute says why", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  .m <- .covExactPair(.covExactOne, nlmixr2data::theo_sd, est = "mfocei")
+  expect_true(isTRUE(.m$fe$env$covRGrad))
+  expect_equal(sqrt(diag(.m$fe$cov)), sqrt(diag(.m$ff$cov)), tolerance = 0.06)
+  .prior <- suppressMessages(.covExactOne |> ini(prior(tcl) ~ dnorm(1, 1)))
+  expect_message(
+    f <- suppressWarnings(nlmixr2(
+      .prior,
+      nlmixr2data::theo_sd,
+      "mfocei",
+      mfoceiControl(print = 0L, rxControl = rxode2::rxControl(cores = 1L))
+    )),
+    "covExact: using the finite-difference covariance, a prior"
+  )
+  expect_true(is.matrix(f$cov))
+})
+
+test_that("covExact: censored data agree with covExact = FALSE", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  .d <- nlmixr2data::theo_sd
+  .d$CENS <- as.integer(.d$EVID == 0 & .d$DV < 2)
+  .d$DV[.d$CENS == 1L] <- 2
+  .p <- .covExactPair(.covExactOne, .d)
+  expect_true(isTRUE(.p$fe$env$covRGrad))
+  expect_equal(.p$fe$objf, .p$ff$objf)
+  expect_equal(sqrt(diag(.p$fe$cov)), sqrt(diag(.p$ff$cov)), tolerance = 0.06)
+})
+
+test_that("covExact: inter-occasion variability agrees with covExact = FALSE on the thetas", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  .iov <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      iov.cl ~ 0.1 | occ
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl + iov.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .d <- nlmixr2data::theo_md
+  .d$occ <- 1L + as.integer(.d$TIME >= 100)
+  .p <- .covExactPair(.iov, .d)
+  .th <- c("tka", "tcl", "tv")
+  expect_equal(.p$fe$objf, .p$ff$objf)
+  expect_equal(sqrt(diag(.p$fe$cov))[.th], sqrt(diag(.p$ff$cov))[.th], tolerance = 0.1)
+})
+
+test_that("covExact: a mixture agrees with covExact = FALSE", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  .mix <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 0.7
+      tcl2 <- 1.3
+      tv <- 3.45
+      p1 <- 0.5
+      eta.ka ~ 0.6
+      eta.cl ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- mix(exp(tcl + eta.cl), p1, exp(tcl2 + eta.cl))
+      v <- exp(tv)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .p <- .covExactPair(.mix, nlmixr2data::theo_sd)
+  expect_equal(.p$fe$objf, .p$ff$objf)
+  expect_identical(dimnames(.p$fe$cov), dimnames(.p$ff$cov))
+  # the stencil is computed again after the fit: its own noise is about 15 %
+  expect_equal(sqrt(diag(.p$fe$cov))[["tka"]], sqrt(diag(.p$ff$cov))[["tka"]], tolerance = 0.2)
+})
