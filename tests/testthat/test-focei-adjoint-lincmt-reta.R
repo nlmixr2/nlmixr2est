@@ -115,6 +115,14 @@
       cp <- linCmt(); cp ~ add(ad) + prop(sd)
     })
   },
+  # an eta of R correlated with one of the prediction: its FOCE mode is not 0
+  corr = function() {
+    ini({ tcl <- 1; tv <- 3.45; tsd <- -0.4; eta.v ~ 0.1; eta.cl + eta.sd ~ c(0.3, 0.1, 0.2) })
+    model({
+      cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); sd <- exp(tsd + eta.sd)
+      cp <- linCmt(); cp ~ add(sd)
+    })
+  },
   # an eta that moves both a linCmt() parameter and the variance
   shared = function() {
     ini({ tcl <- 1; tv <- 3.45; tsd <- -2; eta.cl ~ 0.3; eta.v ~ 0.1; eta.sd ~ 0.2 })
@@ -145,11 +153,34 @@ test_that("the gradient with an eta in the residual error agrees with central di
   }
 })
 
+# the error rows of iniDf do not show that these variances move: R has to come from the eta = 0 solve
+test_that("FOCE with a frozen variance that reads an eta agrees with central differences", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
+  for (.n in c("combined1", "corr")) {
+    .a <- .gr(.rEtaMods[[.n]], .dat(FALSE), TRUE, "foce", fd = TRUE, foce = "nonmem", sigdig = 8)
+    .f <- .gr(.rEtaMods[[.n]], .dat(FALSE), FALSE, "foce", foce = "nonmem", sigdig = 8)
+    expect_gt(.a$env$nAdjSeeded, 0L, label = .n)
+    expect_lt(max(abs(.a$g - .a$fd) / (abs(.a$fd) + 1)), 1e-4, label = .n)
+    expect_lt(max(abs(.f$g - .a$fd) / (abs(.a$fd) + 1)), 1e-4, label = paste(.n, "forward"))
+  }
+})
+
+test_that("whether a residual parameter is computed in the model", {
+  expect_true(.foceiSdComputed(rxode2::assertRxUi(.rEtaMods$combined1)))
+  expect_true(.foceiSdComputed(rxode2::assertRxUi(.rEtaMods$corr)))
+  .m <- function() {
+    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; add.sd <- 0.5; prop.sd <- 0.2 })
+    model({ cl <- exp(tcl + eta.cl); v <- exp(tv); cp <- linCmt(); cp ~ add(add.sd) + prop(prop.sd) })
+  }
+  expect_false(.foceiSdComputed(rxode2::assertRxUi(.m)))
+})
+
 test_that("FOCE, frozen and live variance: an eta in the residual error stays on the adjoint gradient", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
   for (.foce in c("nonmem", "foce+")) {
-    for (.n in c("add", "prop", "combined1", "shared")) {
+    for (.n in c("add", "corr", "prop", "combined1", "shared")) {
       .expectServed(.rEtaMods[[.n]], .dat(.n == "add"), paste(.n, .foce), "foce", foce = .foce)
     }
   }

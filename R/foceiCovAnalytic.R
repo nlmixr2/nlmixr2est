@@ -1725,6 +1725,18 @@
   list(nom = nom, dOi = dOi, d2Oi = d2Oi, d2LD = d2LD, dLD = dLD)
 }
 
+#' Does an endpoint take a residual parameter from the model block?
+#'
+#' `sd <- exp(tsd + eta.sd); cp ~ prop(sd)`: such a parameter has no error row in `iniDf`, so the error rows alone
+#' do not tell what the variance reads.
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiSdComputed <- function(ui) {
+  .p <- as.data.frame(ui$predDf)
+  any(!is.na(unlist(.p[intersect(c("a", "b", "c", "d", "e", "f"), names(.p))])))
+}
+
 #' Symbolic error machinery (rho/p f-derivatives + sigma partials) for one
 #' Gaussian add/prop endpoint; `NULL` for anything else (multi-endpoint, lnorm,
 #' propT/propF, a DV transform, combined1, or pure proportional) -> FD fallback.
@@ -1804,7 +1816,7 @@
       focePlus = NULL,
       foceiOnly = TRUE,
       canVanish = !.hasAddFloor,
-      dependsF0 = !all(.tok == "add"),
+      dependsF0 = !all(.tok == "add") || .foceiSdComputed(ui),
       estLam = .estLam,
       ev = function(e, f, y, f0 = f) NULL
     ))
@@ -1835,8 +1847,9 @@
     all(er$err %in% c("add", "prop")) &&
     !identical(addPr, "combined1")
   # R0 (FOCE nonmem frozen variance) needs the eta=0 population solve only when R depends
-  # on the prediction (any non-additive error term); pure additive R is constant.
-  .dependsF0 <- !all(er$err == "add")
+  # on the prediction (any non-additive error term) or its sd is computed in the model, where it can read an
+  # eta; pure additive R is constant.
+  .dependsF0 <- !all(er$err == "add") || .foceiSdComputed(ui)
   if (!.isAddProp) {
     return(list(
       sgVar = character(0),

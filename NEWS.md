@@ -219,6 +219,10 @@
 
 ## Bug fixes
 
+- FOCE with `foce = "nonmem"` and a residual parameter computed in the model (`cp ~ add(add.sd) + prop(sd)` with
+  `sd <- exp(tsd + eta.sd)`, or an `add(sd)` whose eta is correlated with another) had a wrong analytic outer
+  gradient: the variance was taken at the conditional etas instead of at eta = 0 (#2520).
+
 - The warning that a mixed `linCmt()` + ODE model is solved as ODEs no longer says this is slower: in timed
   FOCEi and Laplace fits the ODE form was the faster one.  Estimates and objective are unchanged.
 
