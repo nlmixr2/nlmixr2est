@@ -244,7 +244,7 @@
     est,
     "' cannot use the analytic 'linCmt()' in a model that also has ODEs ",
     "(the sensitivity compartments it adds renumber the linear compartments); ",
-    "the linear compartments are solved as ODEs instead, which is slower. ",
+    "the linear compartments are solved as ODEs instead (in timed fits this was the faster form). ",
     "'est=\"saem\"' uses the analytic 'linCmt()'.",
     call. = FALSE
   )
