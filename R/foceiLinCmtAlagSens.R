@@ -213,7 +213,9 @@
   }
   if (.lanes) {
     for (.k in seq_along(.kinds)) {
-      .addRows(.doseRows[[.k]], -16, function(call, sym) call, function(q) 4L * q + .k - 1L)
+      # relative to each dose's own value, except the lag
+      .chain <- if (.kinds[.k] == "lag") function(call, sym) call else function(call, sym) call / sym
+      .addRows(.doseRows[[.k]], -16, .chain, function(q) 4L * q + .k - 1L)
     }
   } else if (!.fd) {
     .addRows(.doseRows$lag, -9, function(call, sym) call)
