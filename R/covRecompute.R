@@ -91,7 +91,8 @@
           data = .a$data,
           est = est,
           control = control,
-          likPenalty = .likPenaltyRefitSpecs(fit)
+          likPenalty = .likPenaltyRefitSpecs(fit),
+          envir = nlmixr2global$nlmixrEvalEnv$envir
         )
       )
     )),
