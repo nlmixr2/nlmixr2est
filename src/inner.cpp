@@ -4747,6 +4747,13 @@ static bool etaHessSeedAbs(mat &H) {
   return true;
 }
 
+// Makes the eta Hessian positive definite.  With n1qn1 a Hessian for the optimization is only the starting matrix.
+static void etaHessRepair(mat &H, bool forOptimization) {
+  if (H.is_sympd()) return;
+  if (forOptimization && op_focei.innerOpt == 1 && etaHessSeedAbs(H)) return;
+  etaHessNearPd(H);
+}
+
 // The conditional model serves two consumers that can be switched on
 // independently: the inner optimizer (innerHessian) and the objective's
 // log-determinant (detHessian).
@@ -4824,8 +4831,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
   if (conditional && forOptimization && innerOptTrustFamily(op_focei.innerOpt)) return H.is_finite();
   // the factorizations below throw on a non-finite H, and this runs on worker threads
   if (!H.is_finite()) return false;
-  const bool seed = forOptimization && op_focei.innerOpt == 1;   // only a starting matrix (warmZm())
-  if (!seed || H.is_sympd() || !etaHessSeedAbs(H)) etaHessNearPd(H);
+  etaHessRepair(H, forOptimization);
   if (fInd->doChol) {
     arma::mat Hout, Hin = H;
     bool success = chol_sym(Hout, Hin);
