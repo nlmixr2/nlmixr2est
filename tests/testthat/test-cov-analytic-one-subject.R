@@ -75,7 +75,7 @@ nmTest({
         .rs <- .osS(.n, "r,s", .fast, TRUE)
         expect_identical(.rs$covMethod, "r")
         expect_identical(sub("^exact route: ", "", .rs$env$covTried$outcome), c(.why, "used"))
-        expect_false(any(grepl("(full)", .rs$runInfo, fixed = TRUE)))
+        expect_false(any(grepl("subjects <= 6", .rs$runInfo))) # said once
       }
       .s <- .osS(5, "s", .fast, FALSE)
       expect_identical(.s$covMethod, "s")
