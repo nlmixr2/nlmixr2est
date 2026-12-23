@@ -3083,6 +3083,7 @@
       # from here, so every parameter contracts through the same rho(f,R) machinery.
       .sigTh <- integer(0)
       .sigL <- character(0)
+      .rOnly <- character(0)
       if (!is.null(.rvar)) {
         .rvarStr <- as.character(.rvar)
         .erTh <- ui$iniDf$ntheta[!is.na(ui$iniDf$err)]
@@ -3249,7 +3250,7 @@
       .lcs <- NULL
       if (isTRUE(lcSlots)) {
         .lcs <- if (is.null(.lcc)) {
-          .foceiLinCmtSlotLines(ui, .s, dirs[startsWith(dirs, "ETA_")], .sigTh)
+          .foceiLinCmtSlotLines(ui, .s, dirs[startsWith(dirs, "ETA_")], .sigTh, .rOnly)
         } else {
           "a time-varying linCmt() parameter"
         }
@@ -3415,7 +3416,18 @@
           },
           if (!is.null(.lapCols)) list(lap = .lapCols),
           if (!is.null(.lcs)) {
-            list(lc = c(.lcs$cols, list(used = .lcs$used, nEta = .lcs$nEta, ncmt = .lcs$ncmt, oral = .lcs$oral)))
+            list(
+              lc = c(
+                .lcs$cols,
+                list(
+                  used = .lcs$used,
+                  nEta = .lcs$nEta,
+                  ncmt = .lcs$ncmt,
+                  oral = .lcs$oral,
+                  rEta = .lcs$rEta
+                )
+              )
+            )
           }
         ),
         cores = .cores,

@@ -9618,7 +9618,10 @@ struct OuterCols {
   std::vector<int> cs;          // rx_cs_: per-subject covariate scales (closed-form rows)
   // linCmt() costate sweep (lcSlots build): the used kernel slots' value, d/deta (slot-major, then eta), d2/deta2
   // (slot-major, then the pairs i <= j in column order) and the A-level first-order lane value g
-  std::vector<int> lcSlot, lcD, lcD2, lcUsed, lcRf, lcRff, lcRfs;   // dR/df, d2R/df2, d2R/df dsigma (R a function of f only)
+  std::vector<int> lcSlot, lcD, lcD2, lcUsed, lcRf, lcRff, lcRfs;   // dR/df, d2R/df2, d2R/df dsigma
+  // the etas R reads besides f (lcREta) and R's derivatives in them at a fixed f: dR/deta, d2R/df deta, d2R/deta2
+  // (pairs i <= j in column order), d2R/dsigma deta (sigma-major, then eta); empty when R is a function of f only
+  std::vector<int> lcREta, lcRe, lcRfe, lcRee, lcRes;
   int lcNEta = 0, lcNcmt = 0, lcOral = 0;
   bool lcOn = false;   // the adjoint gradient runs this sweep (adjCbLin), not the ODE companion
 };
@@ -9749,7 +9752,8 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   int mx = C.predf;
   if (C.hasR && C.rvarf > mx) mx = C.rvarf;
   const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.f3, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr, &C.cs,
-                                  &C.lcSlot, &C.lcD, &C.lcD2, &C.lcRf, &C.lcRff, &C.lcRfs};
+                                  &C.lcSlot, &C.lcD, &C.lcD2, &C.lcRf, &C.lcRff, &C.lcRfs,
+                                  &C.lcRe, &C.lcRfe, &C.lcRee, &C.lcRes};
   for (size_t v = 0; v < sizeof(vs) / sizeof(vs[0]); ++v) {
     if (!outerColsScan(*vs[v], mx)) return false;
   }
@@ -9803,6 +9807,8 @@ static void colsFromList(List cols, OuterCols &C) {
     C.lcUsed = _ivFrom(l["used"]); C.lcNEta = as<int>(l["nEta"]);
     if (l.containsElementNamed("rf")) {
       C.lcRf = _ivFrom(l["rf"]); C.lcRff = _ivFrom(l["rff"]); C.lcRfs = _ivFrom(l["rfs"]);
+      C.lcREta = _ivFrom(l["rEta"]); C.lcRe = _ivFrom(l["re"]); C.lcRfe = _ivFrom(l["rfe"]);
+      C.lcRee = _ivFrom(l["ree"]); C.lcRes = _ivFrom(l["res"]);
       C.lcNcmt = as<int>(l["ncmt"]); C.lcOral = as<int>(l["oral"]);
     }
   }
@@ -22531,6 +22537,7 @@ struct AdjSub {
   // linCmt() slots (OuterCols::lc*): value [nSlot], d/deta [nSlot][nEta], d2 [nSlot][nEta(nEta+1)/2], all read at the
   // subject's first observation (constant slots), and g [nobs][nSlot]; sized once per read-back
   std::vector<double> lcSlot, lcD, lcD2, lcRf, lcRff, lcRfs;
+  arma::mat lcRe, lcRfe, lcRee, lcRes;   // R's own eta derivatives (OuterCols::lcRe ...), one column each
   int lcRows = 0;   // the observation rows outerReadE read back (must agree with the record walk of adjCbLinRun)
   std::vector<double> out;   // the swept thetas' quadratures
   arma::vec lam;             // objective Lagrangian multiplier H^-1 u = mu - 2 H^-1 G (FOCEI)
@@ -24950,7 +24957,13 @@ static void adjReadBackAllocLc(const FoceiGradPooledSetup &G, int nobs, AdjSub &
   S.lcSlot.assign(G.lcSlot.size(), 0.0); S.lcD.assign(G.lcD.size(), 0.0); S.lcD2.assign(G.lcD2.size(), 0.0);
   S.lcRfs.assign((size_t)nobs * G.lcRfs.size(), 0.0);
   S.lcRf.assign((size_t)nobs, 0.0); S.lcRff.assign((size_t)nobs, 0.0);
+  S.lcRe.zeros(nobs, G.lcRe.size()); S.lcRfe.zeros(nobs, G.lcRfe.size());
+  S.lcRee.zeros(nobs, G.lcRee.size()); S.lcRes.zeros(nobs, G.lcRes.size());
   S.lcRows = 0;
+}
+// the columns `ix` of one output row into row ko of M
+static inline void adjReadBackCols(const std::vector<int> &ix, int ko, const double *l, arma::mat &M) {
+  for (size_t p = 0; p < ix.size(); ++p) M((arma::uword)ko, p) = l[ix[p]];
 }
 // one read-back row ko of the linCmt() costate buffers
 static void adjReadBackLcRow(const FoceiGradPooledSetup &G, int ko, int nobs, const double *l, AdjSub &S) {
@@ -24967,6 +24980,9 @@ static void adjReadBackLcRow(const FoceiGradPooledSetup &G, int ko, int nobs, co
   const bool flat = l[G.rvarf] < foceiRFloor;   // a floored R is constant (its d2R/df2 may be Inf at f = 0)
   S.lcRf[(size_t)ko] = flat ? 0.0 : l[G.lcRf[0]];
   S.lcRff[(size_t)ko] = flat ? 0.0 : l[G.lcRff[0]];
+  if (flat) return;
+  adjReadBackCols(G.lcRe, ko, l, S.lcRe); adjReadBackCols(G.lcRfe, ko, l, S.lcRfe);
+  adjReadBackCols(G.lcRee, ko, l, S.lcRee); adjReadBackCols(G.lcRes, ko, l, S.lcRes);
 }
 // A subject the engine refuses or fails keeps ok = 0.
 // The subject's read-back: E as outerSolveFill reads it, the covariate-scale columns, the raw R and the
@@ -25137,6 +25153,7 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
 // weights of adjLinSeed, once backward.  With b_l the seeds on a_l = dC/deta_l (R folded in by dR/df), every set needs
 //   sum_o wC a_m + sum_o,l b_l C_lm,   v C_lm = sum_s,r A_sr D_sl D_rm + sum_s g_s D2_slm - a_m D_vl - a_l D_vm - C D2_vlm:
 // row l of the Hessian has b = w on a_l alone, one weight w for all rows, so H_sr = sum_o w A_sr serves the q of them.
+// Etas R reads besides f add terms in a and R's derivatives alone (adjLinREta*): they do not change the sweep.
 typedef struct {   // rxode2lincmt's linCmtAdjObsArgs (linCmtAdjApi.h)
   int ncmt, oral, trans;
   const double *th;
@@ -25211,6 +25228,82 @@ static void adjLinFirst(AdjLin &L, const double *g) {
     }
   }
 }
+// R's own eta terms: dR/deta_l += R_e and d2R/dsigma deta_l += R_sigma,e (0 where R is floored)
+static void adjLinREtaFirst(AdjLin &L) {
+  VaeOuterE &E = L.E;
+  const std::vector<int> &re = L.X.G->lcREta;
+  const size_t nE = re.size(), nSg = L.X.G->lcRfs.size();
+  for (size_t i = 0; i < nE; ++i) {
+    E.aR.col(re[i]) += L.S.lcRe.col(i);
+    for (size_t k = 0; k < nSg; ++k) E.RsigDir.slice(k).col(re[i]) += L.S.lcRes.col(k * nE + i);
+  }
+}
+// sum_o b_o x_o y_o
+static inline double adjLinDot3(int n, const double *b, const double *x, const double *y) {
+  double v = 0.0;
+  for (int o = 0; o < n; ++o) v += b[o] * x[o] * y[o];
+  return v;
+}
+// sum_o r (d2R/deta_l deta_j without its R_f C_lj and R_ff a_l a_j) into M(l, j) for a weight r
+static void adjLinREta2(const AdjLin &L, const double *r, arma::mat &M) {
+  const std::vector<int> &re = L.X.G->lcREta;
+  M.zeros(L.q, L.q);
+  for (size_t j = 0, p = 0; j < re.size(); ++j) {
+    for (int l = 0; l < L.q; ++l) {
+      const double v = adjLinDot3(L.nobs, r, L.E.a.colptr(l), L.S.lcRfe.colptr(j));
+      M(l, re[j]) += v; M(re[j], l) += v;
+    }
+    for (size_t i = 0; i <= j; ++i, ++p) {
+      const double *ree = L.S.lcRee.colptr(p);
+      double v = 0.0;
+      for (int o = 0; o < L.nobs; ++o) v += r[o] * ree[o];
+      M(re[i], re[j]) += v;
+      if (i != j) M(re[j], re[i]) += v;
+    }
+  }
+}
+// what R's own eta terms add to the q Hessian rows of adjLinRows.  With dR/deta_l = rm a_l + e_l the row of eta_l has
+// the seeds rfR e_l on f and rRR e_l on R more, and every row reads R along eta_j through e_j too
+static void adjLinREtaRows(AdjLin &L) {
+  const FoceiAdj &K = L.S.K;
+  const bool foce = L.X.mode.foce, live = L.X.mode.live;
+  if (foce && !live) return;   // R is frozen
+  const std::vector<int> &re = L.X.G->lcREta;
+  std::vector<double> on((size_t)L.nobs, 1.0), r((size_t)L.nobs), s((size_t)L.nobs);
+  for (arma::uword o : L.S.floored) on[o] = 0.0;
+  for (int l = 0; l < L.q; ++l) {   // R's seed of row l, times e_j
+    const double *a = L.E.a.colptr(l), *aR = L.E.aR.colptr(l);
+    for (int o = 0; o < L.nobs; ++o)
+      s[(size_t)o] = on[(size_t)o] * (K.rfR[o] * a[o] + (foce ? 0.0 : K.rRR[o] * aR[o]));
+    for (size_t j = 0; j < re.size(); ++j) {
+      const double *e = L.S.lcRe.colptr(j);
+      for (int o = 0; o < L.nobs; ++o) L.Q(l, re[j]) += s[(size_t)o] * e[o];
+    }
+  }
+  if (foce) return;   // foce+: the score has no dR/deta term
+  for (int o = 0; o < L.nobs; ++o) {   // e_l in the seeds of row l, times a_j
+    s[(size_t)o] = K.rfR[o] + on[(size_t)o] * K.rRR[o] * L.S.lcRf[(size_t)o];
+    r[(size_t)o] = on[(size_t)o] * K.rR[o];
+  }
+  for (size_t i = 0; i < re.size(); ++i)
+    for (int j = 0; j < L.q; ++j)
+      L.Q(re[i], j) += adjLinDot3(L.nobs, s.data(), L.S.lcRe.colptr(i), L.E.a.colptr(j));
+  arma::mat M;
+  adjLinREta2(L, r.data(), M);
+  L.Q.head_rows(L.q) += M;
+}
+// ... and to the gradient set of adjLinGrad: A' reads R through e_j and, by its seeds on dR/deta_l, its second
+// derivatives
+static void adjLinREtaGrad(AdjLin &L) {
+  const std::vector<int> &re = L.X.G->lcREta;
+  const arma::mat &A = L.S.K.seedA;
+  for (size_t j = 0; j < re.size(); ++j) L.Q(L.q, re[j]) += arma::dot(A.col(1), L.S.lcRe.col(j));
+  arma::mat M;
+  for (int l = 0; l < L.q; ++l) {
+    adjLinREta2(L, A.colptr(2 + L.q + l), M);
+    L.Q.row(L.q) += M.row(l);
+  }
+}
 // sum_o b (g_s - C at s = v) for a seed column b, the weight of the slots' second eta derivatives
 static void adjLinGb(const AdjLin &L, const double *g, const double *b, double *gb) {
   std::fill(gb, gb + L.m, 0.0);
@@ -25282,11 +25375,14 @@ static void adjLinGrad(AdjLin &L, const double *g, double *wA) {
 }
 static int adjLinSeed(void *ctx, const double *g, double *wH, double *wA) {
   AdjLin &L = *(AdjLin *)ctx;
+  const bool rEta = !L.X.G->lcREta.empty();
   adjLinFirst(L, g);
+  if (rEta) adjLinREtaFirst(L);
   L.seeded = true;
   if (L.X.mode.kind == adjPop || !adjCbLd(L.cSub, L.nobs, L.X, L.S, false)) return 0;
   adjLinRows(L, g, wH);
   adjLinGrad(L, g, wA);
+  if (rEta) { adjLinREtaRows(L); adjLinREtaGrad(L); }
   return 1;
 }
 // the sweep's H and p into the sets' values

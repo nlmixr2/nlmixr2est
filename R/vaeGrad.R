@@ -118,7 +118,7 @@
   }
   # the linCmt() costate sweep's slot columns (lcSlots = TRUE builds)
   if (!is.null(.cm$lc)) {
-    .lc <- lapply(.cm$lc[c("slot", "d", "d2", "rf", "rff", "rfs")], .ix)
+    .lc <- lapply(.cm$lc[c("slot", "d", "d2", "rf", "rff", "rfs", "re", "rfe", "ree", "res")], .ix)
     if (any(vapply(.lc, is.null, logical(1)))) {
       return(NULL)
     }
@@ -128,7 +128,8 @@
         used = as.integer(.cm$lc$used),
         nEta = as.integer(.cm$lc$nEta),
         ncmt = as.integer(.cm$lc$ncmt),
-        oral = as.integer(.cm$lc$oral)
+        oral = as.integer(.cm$lc$oral),
+        rEta = as.integer(.cm$lc$rEta - 1L)
       )
     )
   }

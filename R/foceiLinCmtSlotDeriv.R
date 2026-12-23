@@ -10,16 +10,20 @@
 #' An `f()`, `alag()`, `rate()` or `dur()` is a slot like these, with k = 8 + 4 * compartment (depot first) + 0, 1, 2
 #' or 3 ([.foceiLinCmtDoseSlots()]).
 #' Columns: `rx_lcSl<k>_` (value), `rx_lcD<k>_<i>_` (d/deta_i), `rx_lcDD<k>_<i>_<j>_` (i <= j), `rx_lcRf_`, `rx_lcRff_`
-#' (dR/df, d2R/df2) and `rx_lcRfs<n>_` (d2R/df dsigma_n).
+#' (dR/df, d2R/df2) and `rx_lcRfs<n>_` (d2R/df dsigma_n); with etas in `R` besides the prediction also their columns
+#' ([.foceiLinCmtREtaLines()]).
 #' @param ui rxode2 ui
 #' @param s pruned symengine env of the build
 #' @param eta eta symbol names (`ETA_<i>_`) of the directions
 #' @param sigTh theta numbers of the residual parameters
+#' @param rOnly named character `THETA_n_ -> ETA_k_`: residual slots that hold `dR/dtheta - dR/deta`
+#'   ([.foceiMuRefROnly()])
 #' @return a reason (character) when the model is out of scope, else list(lines, cols) with `cols` the column
 #'   names (`slot`, `d`, `d2`: for the used slots k in `used`; `rf`, `rff`, `rfs`; `d` is slot-major then eta,
-#'   `d2` slot-major then the pair (i <= j) in column order), `used`, `nEta`
+#'   `d2` slot-major then the pair (i <= j) in column order; `re`, `rfe`, `ree`, `res`), `used`, `nEta`, `rEta` (the
+#'   positions in `eta` of the etas in `R`)
 #' @noRd
-.foceiLinCmtSlotLines <- function(ui, s, eta, sigTh = integer(0)) {
+.foceiLinCmtSlotLines <- function(ui, s, eta, sigTh = integer(0), rOnly = character(0)) {
   if (!.foceiUsesLinCmt(ui) || !.foceiLinCmtHasSecondOrder()) {
     return("the installed rxode2lincmt has no second-order linCmt() reads")
   }
@@ -77,8 +81,7 @@
   if (!is.null(.why)) {
     return(.why)
   }
-  # R = R(f) only: its eta dependence runs through the concentration (dR/df, d2R/df2 are written out; an explicit eta
-  # term of R is not part of the sweep)
+  # R = R(f, eta): the sweep follows f, the derivatives of R at a fixed f are written out
   .pc <- .rxFoceiCarryPredCall(s)
   if (is.null(.pc) || !isTRUE(.pc$bare)) {
     return("a transformed or composite linCmt() prediction")
@@ -89,8 +92,8 @@
   }
   .F <- symengine::S("rx_lcF_")
   .rF <- symengine::subs(symengine::S(.rvar), .pc$call, .F)
-  if (any(vapply(eta, function(.v) !.rxFoceiCarryIsZero(symengine::D(.rF, symengine::S(.v))), logical(1)))) {
-    return("an eta in the residual variance besides the prediction")
+  if (.foceiLinCmtReadsAmount(str2lang(.foceiEcSe(.rF)), c(.tvSyms, .tvFns))) {
+    return("a residual variance that reads a linCmt() amount besides the prediction")
   }
   .rf <- symengine::D(.rF, .F)
   .rff <- symengine::D(.rf, .F)
@@ -123,16 +126,58 @@
   .conc <- .foceiEcCall(.txt, "-1", -1L)
   .sub <- function(.x) gsub("rx_lcF_", .conc, .foceiEcSe(.x), fixed = TRUE)
   .lines <- c(.lines, paste0("rx_lcRf_=", .sub(.rf)), paste0("rx_lcRff_=", .sub(.rff)))
+  .rs <- lapply(paste0("THETA_", sigTh, "_", recycle0 = TRUE), function(.v) {
+    .d <- symengine::D(.rF, symengine::S(.v))
+    if (.v %in% names(rOnly)) .d - symengine::D(.rF, symengine::S(rOnly[[.v]])) else .d
+  })
   for (.k in seq_along(sigTh)) {
     .nmR <- .nm("rx_lcRfs", .k)
-    .lines <- c(.lines, paste0(.nmR, "=", .sub(symengine::D(.rf, symengine::S(paste0("THETA_", sigTh[.k], "_"))))))
+    .lines <- c(.lines, paste0(.nmR, "=", .sub(symengine::D(.rs[[.k]], .F))))
     .cols$rfs <- c(.cols$rfs, .nmR)
   }
   .cols$rf <- "rx_lcRf_"
   .cols$rff <- "rx_lcRff_"
+  .re <- .foceiLinCmtREtaLines(.rF, .F, .rs, eta, .sub)
   c(
-    list(lines = .lines, cols = .cols),
-    list(used = .used, nEta = length(eta), ncmt = .ncmt, oral = as.integer(.txt[5]))
+    list(lines = c(.lines, .re$lines), cols = c(.cols, .re$cols)),
+    list(used = .used, nEta = length(eta), ncmt = .ncmt, oral = as.integer(.txt[5]), rEta = .re$rEta)
+  )
+}
+
+#' The derivatives of a `linCmt()` model's residual variance in the etas it reads besides the prediction
+#'
+#' All at a fixed prediction: `rx_lcRe<i>_` (dR/deta_i), `rx_lcRfe<i>_` (d2R/df deta_i), `rx_lcRee<i>_<j>_`
+#' (d2R/deta_i deta_j, i <= j) and `rx_lcRes<n>_<i>_` (d2R/dsigma_n deta_i), with i and j positions in `eta`.
+#' @param r `R` with the prediction replaced by the symbol `f`
+#' @param f symengine symbol of the prediction
+#' @param rs list of the residual slots' `dR/dsigma`
+#' @param eta eta symbol names (`ETA_<i>_`)
+#' @param toRx function turning an expression in `f` into model text
+#' @return list(lines, cols, rEta); no lines and an empty `rEta` when `R` reads no eta of its own
+#' @noRd
+.foceiLinCmtREtaLines <- function(r, f, rs, eta, toRx) {
+  .d1 <- lapply(eta, function(.v) symengine::D(r, symengine::S(.v)))
+  .on <- which(!vapply(.d1, .rxFoceiCarryIsZero, logical(1)))
+  .put <- function(name, e) stats::setNames(paste0(name, "=", toRx(e)), name)
+  .chr <- function(x) as.character(unlist(x))
+  .l <- list(
+    re = lapply(.on, function(.i) .put(paste0("rx_lcRe", .i, "_"), .d1[[.i]])),
+    rfe = lapply(.on, function(.i) .put(paste0("rx_lcRfe", .i, "_"), symengine::D(.d1[[.i]], f))),
+    ree = lapply(.on, function(.j) {
+      lapply(.on[.on <= .j], function(.i) {
+        .put(paste0("rx_lcRee", .i, "_", .j, "_"), symengine::D(.d1[[.i]], symengine::S(eta[.j])))
+      })
+    }),
+    res = lapply(seq_along(rs), function(.n) {
+      lapply(.on, function(.i) {
+        .put(paste0("rx_lcRes", .n, "_", .i, "_"), symengine::D(rs[[.n]], symengine::S(eta[.i])))
+      })
+    })
+  )
+  list(
+    lines = .chr(.l),
+    cols = lapply(.l, function(.x) sub("=.*$", "", .chr(.x))),
+    rEta = .on
   )
 }
 
