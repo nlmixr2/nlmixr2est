@@ -9,6 +9,12 @@
 
 ## New features
 
+- A default `est = "laplace"` fit of a `linCmt()` model takes its exact inner Hessian from one solve and one backward
+  sweep of rxode2lincmt, also with an estimated `f()`, `alag()`, `rate()` or `dur()`, for which the second-order model
+  has no derivatives (those fits used finite differences).  Slots that change within a subject, initial amounts and
+  steady-state doses beside dose parameters keep the earlier route.  It needs an rxode2 with
+  `rxode2LinCmtAdjArmThread()` and an rxode2lincmt with the costate sweep.
+
 - `laplace` without `fast` solves the subjects in parallel again when the data contain doses and the exact
   inner Hessian is used (before, such fits ran one subject at a time whatever `cores` was).  Each thread solves
   the second-order model under its own dose-event sensitivities; results are identical for any number of threads.
