@@ -208,6 +208,11 @@
 
 ## Bug fixes
 
+- `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
+  ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
+  derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
+  objective is fixed in rxode2 (nlmixr2/rxode2#2637).  When the first analytic outer gradient declines, the
+  message now names the site and the reason.
 - `est = "saem"` with default settings did not estimate a parameter without an eta that enters only `alag()`,
   `f()`, `rate()` or `dur()` of a `linCmt()` model: it stayed at its initial value and the other estimates were
   wrong.  Fits of such models should be repeated.  The Newton step now solves such a model as ODEs; the fit keeps
@@ -221,12 +226,6 @@
   reported as "does not affect the objective function".
 - `est = "bfgs"`, `"cg"`, `"lbfgsb"`, `"neldermead"`, `"sann"` and `"brent"` translate a combined
   `linCmt()`/ODE model as `est = "optim"` does.
-
-- `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
-  ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
-  derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
-  objective is fixed in rxode2 (nlmixr2/rxode2#2637).  When the first analytic outer gradient declines, the
-  message now names the site and the reason.
 - `est = "saem"` with the default `nonMuTheta = "regress"` estimated a
   covariate effect on a theta without an eta as 0: in
   `f <- exp(tf + f.cov * COV)` with no eta on `tf`, `f.cov` went to about
