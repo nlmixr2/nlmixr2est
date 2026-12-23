@@ -8258,7 +8258,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .tape <- if (isTRUE(.control$fast) && .foceiUsesLinCmt(.ui)) .foceiLinCmtTapeWhy(.ui, .control, env$data) else NA
   .control$linCmtTapeDoses <- if (is.null(.tape)) TRUE
   if (isTRUE(.control$fast) && !is.null(.tape) && .foceiLinCmtNoOuter(.ui, .control$adjointGrad)) {
-    .why <- .foceiLinCmtTimingWhy(.ui)
+    .why <- if (is.na(.tape)) .foceiLinCmtTimingWhy(.ui) else .tape
     .minfo(
       paste0(
         "linCmt() model: the analytic 'fast' gradient does not apply",
