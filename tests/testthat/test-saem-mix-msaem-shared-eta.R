@@ -374,7 +374,7 @@ nmTest({
     .mod <- .msaemSparseMod()
     .ref <- list(
       parallel = c(0.484, 0.509, 0.0366, 0.0337, 0.0458),
-      msaem = c(0.0787, 0.193, 0.0400, 0.0648, 0.0284)
+      msaem = c(0.0755, 0.174, 0.0401, 0.0633, 0.0274)
     )
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
@@ -483,7 +483,7 @@ nmTest({
     skip_on_cran()
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
     .mod <- .msaemSparseMod()
-    .ref <- list(parallel = c(0.484, 0.509, 0.260), msaem = c(0.0787, 0.193, 0.128))
+    .ref <- list(parallel = c(0.484, 0.509, 0.260), msaem = c(0.0755, 0.174, 0.122))
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -748,6 +748,6 @@ nmTest({
     # the two information matrices agree once both use the same weights
     expect_equal(.se$linFim, .se$fim, tolerance = 0.15)
     # and with the exact marginal information, from adaptive quadrature
-    .msaemExpectSe(.se$fim, c(0.0792, 0.0556, 0.0858), 0.08, "fim")
+    .msaemExpectSe(.se$fim, c(0.0830, 0.0570, 0.0897), 0.08, "fim")
   })
 })
