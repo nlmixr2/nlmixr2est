@@ -5710,6 +5710,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   digest::digest(c(
     if (.conditional) "conditionalInner1",
     if (.rxFoceiLinCmtDoseLanes()) "linCmtDoseSens1",
+    if (.rxFoceiLinCmtDoseDirs()) "linCmtDoseDirs1",
     .ui$predDfFocei$distribution,
     all(is.na(.iniDf$neta1)),
     .combSens,

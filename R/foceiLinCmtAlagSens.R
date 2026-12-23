@@ -100,6 +100,51 @@
   is.function(.f) && "doseSens" %in% .f()
 }
 
+#' Can every record give its own derivatives of the dose parameters?
+#'
+#' `linCmtB(which1 = -37)` with a negative `which2` hands `d(parameter)/d(eta)` of the record to
+#' rxode2lincmt, which `which1 = -16` then reads by direction, so a covariate or an occasion in
+#' `alag()`, or an additive term, may differ between the doses.
+#' @return logical
+#' @noRd
+.rxFoceiLinCmtDoseDirs <- function() {
+  .f <- get0(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
+  is.function(.f) && "doseDirs" %in% .f()
+}
+
+#' Add the dose-parameter terms of `d(rx_pred_)/d(eta)` by direction
+#'
+#' One direction per eta in a dose parameter: the read of that direction, plus the calls (each
+#' worth 0) that give the record's `d(parameter)/d(eta)` of every dose parameter.
+#' @param doseRows `.rxFoceiLinCmtEventRows()` by kind
+#' @param dirs the etas of those rows
+#' @param predArgs `symengine::get_args()` of the structural call
+#' @param qOf 0-based linCmt() block index by compartment
+#' @param accum `function(param, term)`
+#' @noRd
+.rxFoceiLinCmtDoseDirTerms <- function(doseRows, dirs, predArgs, qOf, accum) {
+  for (.a in seq_along(dirs)) {
+    accum(dirs[.a], .rxFoceiLinCmtOriginCall(predArgs, -16, 15L + .a))
+  }
+  for (.kind in names(doseRows)) {
+    for (.cmt in names(doseRows[[.kind]])) {
+      .row <- doseRows[[.kind]][[.cmt]]
+      .first <- (4L * qOf[[.cmt]] + match(.kind, c("f", "lag", "rate", "dur")) - 1L) * 16L
+      for (.p in .row$drivers) {
+        .d <- symengine::D(.row$sym, symengine::S(.p))
+        if (paste(.d) %in% c("0", "0.0")) {
+          next
+        }
+        .args <- predArgs[seq_len(15L)]
+        .args[[6]] <- symengine::S("-37.0")
+        .args[[7]] <- symengine::S(sprintf("%.1f", -1 - .first - (match(.p, dirs) - 1L)))
+        .args[[11]] <- .d
+        accum(.p, do.call(symengine::Function("linCmtB"), as.list(.args)))
+      }
+    }
+  }
+}
+
 #' Build a per-origin `linCmtB()` call from the model's own structural
 #' `rx_pred_` call
 #'
@@ -213,7 +258,10 @@
       }
     }
   }
-  if (.lanes) {
+  .dirs <- intersect(etaVars, unlist(lapply(.doseRows, function(r) lapply(r, `[[`, "drivers"))))
+  if (.lanes && .rxFoceiLinCmtDoseDirs() && length(.dirs) > 0L && length(.dirs) <= 16L) {
+    .rxFoceiLinCmtDoseDirTerms(.doseRows, .dirs, .predArgs, .qOf, .accum)
+  } else if (.lanes) {
     for (.kind in .kinds) {
       # relative to each dose's own value, except the lag
       .chain <- if (.kind == "lag") function(call, sym) call else function(call, sym) call / sym
