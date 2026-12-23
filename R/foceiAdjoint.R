@@ -133,7 +133,10 @@
   if (!is.null(.rd) && "EVID" %in% names(.rd)) {
     .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
     .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
-    if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evTan <- TRUE
+    if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) {
+      .f$evTan <- TRUE
+    }
+    .f$ssClassic <- any(!is.na(.ev) & .ev > 100 & (.ev %% 100) %in% c(9, 10, 19, 20, 40))
   }
   # the event jumps move the tangents, on every adjoint engine; not with steady-state doses, nor the second-order
   # states of the Laplace model
@@ -304,6 +307,10 @@
   if (!isTRUE(facts$ss) && !isTRUE(facts$anySs)) {
     return("an eta in a dosing modifier needs an rxode2 whose event jumps move the tangent states")
   }
+  # (the copies of such a record are not split into the steady state and its dose: a silently wrong gradient)
+  if (isTRUE(facts$ssClassic)) {
+    return("an eta in a dosing modifier with a steady-state dose in classic EVID form is not covered")
+  }
   .caps <- .foceiAdjointDoseCaps(engine)
   .has <- function(.fn) {
     if (is.null(dose)) {
@@ -324,10 +331,7 @@
   }
   if (.has("f") || .has("alag|lag")) {
     if (!.caps[["etaDoseSs"]] || isTRUE(.k$infRate) || isTRUE(.k$infDur)) {
-      return(paste0(
-        "a steady-state dose with an eta in a bioavailability or lag is not covered",
-        if (.caps[["etaDoseSs"]]) " with infusion records"
-      ))
+      return("a steady-state dose with an eta in a bioavailability or lag is not covered")
     }
     return("bolus")
   }
@@ -593,8 +597,15 @@
       }
     },
     timeDose = function(x) {
-      # (the event jumps carry the derivative in time of every modifier)
       if (isTRUE(x$facts$jump)) {
+        # the event jumps carry the derivative in time of every modifier, but not that of a dose's time read by a
+        # modifier, which an eta in a lag moves (rxode2 refuses such a subject)
+        .d <- x$dose[grepl("^\\s*(f|alag|lag|rate|dur)\\(", x$dose)]
+        .lag <- grep("^\\s*(alag|lag)\\(", .d, value = TRUE)
+        .clock <- "(^|[^A-Za-z0-9_.])(tad|tafd|tlast|tfirst)0?\\("
+        if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .lag)) && any(grepl(.clock, .d))) {
+          return("a dosing modifier reading the time of a dose, with an eta in a lag, is not covered")
+        }
         return(NULL)
       }
       .re <- paste0(

@@ -87,7 +87,7 @@ nmTest({
     expect_equal(.f1$theta, .f0$theta, tolerance = 1e-3)
   })
 
-  test_that("a modeled lag reaches a one-step solver's gradient; a lag with steady-state doses is declined at set-up", {
+  test_that("a modeled lag reaches a one-step solver's gradient; a lag with steady-state doses is served where rxode2 says so", {
     for (.m in c("dop853", "ros4")) {
       .skipM(.m)
       .lag <- function() {
@@ -131,13 +131,22 @@ nmTest({
           invokeRestart("muffleMessage")
         }
       )
-      expect_equal(sum(grepl("adjointGrad: a lag with steady-state doses is not covered", .msg)), 1L)
-      expect_equal(.f2$env$nAdjSeeded, 0L)
+      if (.foceiAdjointDoseCaps(.foceiAdjointEngine(.m))[["lagSs"]]) {
+        expect_gt(.f2$env$nAdjSeeded, 0L)
+        expect_equal(
+          .foceiGradDirect(.fit(TRUE, .m, mod = .lag, dat = .dss, tol = 1e-9)),
+          .foceiGradDirect(.fit(FALSE, .m, mod = .lag, dat = .dss, tol = 1e-9)),
+          tolerance = 1e-6
+        )
+      } else {
+        expect_equal(sum(grepl("adjointGrad: a lag with steady-state doses is not covered", .msg)), 1L)
+        expect_equal(.f2$env$nAdjSeeded, 0L)
+      }
     }
   })
 
-  # an eta in alag() or f() of an infusion (a fixed duration or rate, a modeled rate or duration): the tangent copies of the
-  # moving infusion window run on every one-step engine (the Radau reversal needs the rxode2 that reports tangentCopiesRadau)
+  # an eta in alag() or f() of an infusion (a fixed duration or rate, a modeled rate or duration): the event jumps
+  # move the tangents on every one-step engine
   .infMod <- function(dose, th, eta, nl = FALSE) {
     .v <- c(tcl = -1, tv = 1.5, th)
     .src <- c(
@@ -264,8 +273,8 @@ nmTest({
     for (.m in c("dop853", "ros4", "radauiia5")) {
       .skipM(.m)
       skip_if_not(
-        .foceiAdjointDoseCaps(.foceiAdjointEngine(.m))[["etaLagInf"]],
-        "this rxode2 does not report the capability"
+        .foceiAdjointDoseCaps()[["tanJump"]],
+        "this rxode2 does not jump the adjoint's tangent states"
       )
       .tol <- if (.m == "radauiia5") 1e-8 else 1e-10
       for (.nm in c(FALSE, TRUE)) {
@@ -292,41 +301,6 @@ nmTest({
         }
       }
     }
-  })
-
-  test_that("an rxode2 without the Radau jump reversal declines an eta in the lag or f() of an infusion on radauiia5 only", {
-    skip_on_cran()
-    testthat::local_mocked_bindings(
-      .nmRxFun = function(name) {
-        if (identical(name, ".rxAdjointDoseFixes")) {
-          function() {
-            c(
-              etaLagInf = TRUE,
-              etaFixedRateF = TRUE,
-              etaFRateDur = TRUE,
-              etaLagInfRetrans = TRUE,
-              etaFRateDurTied = TRUE
-            )
-          }
-        } else {
-          NULL
-        }
-      }
-    )
-    .k <- c("etaLagInf", "etaFixedRateF", "etaFRateDur")
-    expect_false(any(.foceiAdjointDoseCaps("radauiia5s")[.k]))
-    expect_true(all(.foceiAdjointDoseCaps("dop853s")[.k]))
-    expect_true(all(.foceiAdjointDoseCaps("ros4s")[.k]))
-    testthat::local_mocked_bindings(
-      .nmRxFun = function(name) {
-        if (identical(name, ".rxAdjointDoseFixes")) {
-          function() c(etaLagInf = TRUE, etaFixedRateF = TRUE, etaFRateDur = TRUE, tangentCopiesRadau = TRUE)
-        } else {
-          NULL
-        }
-      }
-    )
-    expect_true(all(.foceiAdjointDoseCaps("radauiia5s")[.k]))
   })
 
   test_that("a steady-state infusion with a modeled duration reaches the Rosenbrock solver's gradient", {

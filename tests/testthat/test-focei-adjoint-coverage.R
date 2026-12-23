@@ -251,8 +251,8 @@ nmTest({
     .declined(
       .mRe,
       .doseCols(.sim(.mRe), RATE = -1),
-      "an eta in a modeled rate or duration of an infusion is not covered",
-      "etaRateDur"
+      "an eta in a dosing modifier needs an rxode2 whose event jumps move the tangent states",
+      "tanJump"
     )
     # with steady-state doses an eta in a rate or duration is served when rxode2 reports ssInfusionThreads and etaRateDurSs
     # (and etaRateDurSs2 for SS = 2 doses), else declined
@@ -272,8 +272,8 @@ nmTest({
     .declined(
       .mDe,
       .doseCols(.sim(.mDe), RATE = -2),
-      "an eta in a modeled rate or duration of an infusion is not covered",
-      "etaRateDur"
+      "an eta in a dosing modifier needs an rxode2 whose event jumps move the tangent states",
+      "tanJump"
     )
   })
 

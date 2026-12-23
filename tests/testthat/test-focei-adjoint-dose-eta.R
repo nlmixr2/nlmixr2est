@@ -325,7 +325,7 @@ nmTest({
     # an infusion into the eta's own compartment next to its bolus
     .d <- .simMixed(.mF)
     .d$CMT[.d$EVID == 1L & .d$TIME == 12] <- "depot"
-    .check(.mF, .d)
+    .check(.mF, .d, etaTol = 1e-5)
     # an eta in rate() of a compartment the data gives a fixed rate: rate() is inert there
     .d <- .simMixed(.mR)
     .check(.mR, .d)

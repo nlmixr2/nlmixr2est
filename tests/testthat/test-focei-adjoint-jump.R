@@ -194,13 +194,31 @@ nmTest({
   test_that("a lag or a bioavailability reading the time, a covariate or the dose history", {
     .skip()
     .d <- .dat(.bolus, .late)
-    for (.h in c("tad0()", "tlast0()", "dose0()", "dosenum()", "t")) {
+    for (.h in c("dose0()", "dosenum()", "t")) {
       .served(.mod(paste0("alag(center) <- exp(tlag + eta.lag + 0.002 * ", .h, ")")), .d, fd = "tlag")
     }
-    .served(.mod("f(center) <- exp(tx + eta.x + 0.05 * tad0())", .mL), .d, fd = c("tx", "tlag"))
+    .served(.mod("f(center) <- exp(tx + eta.x + 0.05 * tad0())"), .d, fd = "tx")
     .d <- .dat(.bolus, .rate)
     .d$WT <- 60 + 5 * .d$ID + 3 * .d$TIME
     .served(.mod("f(center) <- exp(tx + eta.x) * (WT / 70)^0.7", .mL), .d, fd = c("tx", "tlag"))
+  })
+
+  test_that("a modifier reading the time of a dose is declined and named with an eta in a lag", {
+    .skip()
+    .d <- .sim(.mod(.mL), .dat(.bolus, .late))
+    for (.m in list(
+      .mod("alag(center) <- exp(tlag + eta.lag + 0.002 * tlast0())"),
+      .mod("f(center) <- exp(tx + eta.x + 0.05 * tad0())", .mL)
+    )) {
+      .r <- .fit(.m, .d, TRUE)
+      expect_match(
+        .r$msg,
+        "reading the time of a dose, with an eta in a lag, is not covered",
+        fixed = TRUE,
+        all = FALSE
+      )
+      expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    }
   })
 
   test_that("every adjoint engine moves the tangent states with the event jumps", {
@@ -216,6 +234,17 @@ nmTest({
       .served(.mod(.mF, .mL, .mR), .dat(.rec(0, 100, rate = -1), .late), method = .method, tol = .t)
       .served(.mod(.mF, .mL), .dat(.bolus, .rec(3.5, 40, evid = 5L), .late), method = .method, tol = .t)
     }
+  })
+
+  test_that("a steady-state dose in classic EVID form with an eta in a modifier is declined and named", {
+    .skip()
+    .d <- .dat(.bolus)
+    .w <- .d$EVID == 1L
+    .d$EVID[.w] <- 210L
+    .d$II[.w] <- 12
+    .r <- .fit(.mod(.mF), .sim(.mod(.mF), .d[, setdiff(names(.d), c("CMT", "RATE", "DUR", "SS"))]), TRUE)
+    expect_match(.r$msg, "a steady-state dose in classic EVID form is not covered", fixed = TRUE, all = FALSE)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
   })
 
   test_that("steady-state data keep the dosed copies and rate() beside dur() is served", {
