@@ -233,7 +233,7 @@
 #' @param s pruned symengine env
 #' @return [.foceiLinCmtSlotLines()]'s list, or a reason (character)
 #' @noRd
-.foceiLinCmtHessLines <- function(ui, s = ui$loadPruneSens) {
+.foceiLinCmtInnerHessLines <- function(ui, s = ui$loadPruneSens) {
   .ok <- .foceiLinCmtAdjOk()
   if (!isTRUE(.ok)) {
     return(attr(.ok, "reason"))
@@ -260,8 +260,8 @@
 #' @param data the fit's data
 #' @return `NULL` or a reason (character)
 #' @noRd
-.foceiLinCmtHessWhy <- function(ui, data) {
-  .r <- .foceiLinCmtHessLines(ui)
+.foceiLinCmtInnerHessWhy <- function(ui, data) {
+  .r <- .foceiLinCmtInnerHessLines(ui)
   if (is.character(.r)) {
     return(.r)
   }
@@ -276,7 +276,7 @@
 #' @return `.s` with `..HdEta2` and `..hess2Lc`, or a reason (character)
 #' @noRd
 .foceiAddHdEta2Lc <- function(ui, .s) {
-  .r <- .foceiLinCmtHessLines(ui, .s)
+  .r <- .foceiLinCmtInnerHessLines(ui, .s)
   if (is.character(.r)) {
     return(.r)
   }

@@ -8005,7 +8005,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   .nLin <- tryCatch(unname(rxode2::.rxLinNcmt(ui)["numLin"]), error = function(e) NA_integer_)
   .foceiNoteConstCovs(ui, data)
-  if (is.null(.foceiLinCmtHessWhy(ui, data))) {
+  if (is.null(.foceiLinCmtInnerHessWhy(ui, data))) {
     return(TRUE)
   }
   !.foceiLinCmtNoSecondOrder(ui) &&
