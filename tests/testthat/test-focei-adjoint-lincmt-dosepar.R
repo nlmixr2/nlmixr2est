@@ -294,3 +294,43 @@ test_that("a fixed f() with a bolus at the time of a steady-state dose", {
     expect_lt(max(abs(.a$g - .o$g) / (abs(.o$g) + 1)), 1e-8, label = paste("ss", .ss))
   }
 })
+
+test_that("a dose parameter that reads a linCmt() amount declines, one that names a compartment does not", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  .why <- function(line) {
+    attr(.foceiLinCmtAdjOk(rxode2::rxode2(.dpLine(.dpModel(1L, 1L, character(0)), line))), "reason")
+  }
+  expect_match(.why("f(depot) <- 0.5 + 0.005 * central"), "f(depot) reads a linCmt() amount", fixed = TRUE)
+  expect_match(.why("alag(depot) <- 0.5 + 0.005 * central"), "alag(depot) reads a linCmt() amount", fixed = TRUE)
+  # through a variable that also moves with an eta
+  expect_match(.why("c0 <- central / v\nf(depot) <- 0.5 + 0.1 * c0"), "f(depot) reads a linCmt() amount", fixed = TRUE)
+  expect_null(.why("f(central) <- 0.5 + 0.1 * podo0(central) / 100"))
+  expect_null(.why("f(depot) <- 0.5"))
+  .a <- .dpGrad(
+    .dpLine(.dpModel(1L, 1L, character(0)), "f(depot) <- 0.5 + 0.005 * central"),
+    .dpData(1L, list(c(0, 100, 1, 0), c(5, 80, 1, 0))),
+    TRUE
+  )
+  expect_true(.a$declined)
+})
+
+test_that("a replace or multiply record that a reset cancels leaves the gradient alone", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  .m <- lapply(c(FALSE, TRUE), function(ode) {
+    .dpLine(.dpModel(1L, 1L, character(0), ode = ode), "alag(central) <- 2")
+  })
+  # the record at 5 would arrive at 7; the reset at 6 cancels it (resetCancelsPending = TRUE, the default)
+  .d <- .dpData(1L, list(c(0, 100, 1, 0), c(6, 100, 1, 0)))
+  .d$EVID[.d$TIME == 6 & .d$EVID == 1] <- 4
+  for (.r in list(c(5, 30), c(6, 0.4))) {
+    .x <- rbind(data.frame(ID = 1:2, TIME = 5, EVID = .r[1], AMT = .r[2], CMT = 2, RATE = 0, DV = NA), .d)
+    .x <- .x[order(.x$ID, .x$TIME), ]
+    .eta <- .dpGrad(.m[[2]], .x, FALSE)$eta
+    .o <- .dpGrad(.m[[2]], .x, FALSE, eta = .eta)
+    .a <- .dpGrad(.m[[1]], .x, TRUE, eta = .eta)
+    expect_gt(.a$n, 0L, label = paste("evid", .r[1]))
+    expect_lt(max(abs(.a$g - .o$g) / (abs(.o$g) + 1)), 1e-8, label = paste("evid", .r[1]))
+  }
+})

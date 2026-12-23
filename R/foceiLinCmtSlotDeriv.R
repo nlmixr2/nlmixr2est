@@ -150,6 +150,12 @@
   .v <- .foceiAnalyticDoseVars(s)
   .e <- lapply(.v, function(.n) symengine::S(get(.n, envir = s)))
   .vars <- .foceiLinCmtDoseReads(s)
+  # the amounts move with the etas, fixed or estimated: a dose parameter that reads one has a derivative of its own
+  .amt <- vapply(.e, function(.x) .foceiLinCmtReadsAmount(str2lang(.foceiEcSe(.x)), tv), logical(1))
+  if (any(.amt)) {
+    .n <- sub("^rx_(.+?)_(.+)_$", "\\1(\\2)", .v[.amt][1L], perl = TRUE)
+    return(paste0(sub("^lag", "alag", .n), " reads a linCmt() amount"))
+  }
   if (!any(grepl("^(THETA|ETA)($|_|\\[)", unlist(.vars)))) {
     return(list(used = integer(0), expr = list()))
   }
@@ -172,6 +178,23 @@
 .foceiLinCmtDoseReads <- function(s) {
   .v <- .foceiAnalyticDoseVars(s)
   stats::setNames(lapply(.v, function(.n) all.names(str2lang(.foceiEcSe(symengine::S(get(.n, envir = s)))))), .v)
+}
+
+#' Does an expression read an amount of the `linCmt()` compartments?
+#' @param e language object
+#' @param fns functions whose argument is the name of a compartment, not its amount (`podo0(central)`, `tad(depot)`)
+#' @return logical
+#' @noRd
+.foceiLinCmtReadsAmount <- function(e, fns) {
+  if (is.symbol(e)) {
+    return(as.character(e) %in% c("depot", "central", "peripheral1", "peripheral2"))
+  }
+  if (!is.call(e)) {
+    return(FALSE)
+  }
+  .fn <- paste(deparse(e[[1L]]), collapse = "")
+  startsWith(.fn, "linCmt") ||
+    (!(.fn %in% fns) && any(vapply(as.list(e)[-1L], .foceiLinCmtReadsAmount, logical(1), fns = fns)))
 }
 
 #' Why steady-state doses keep a `linCmt()` model with dose parameters from the costate sweep
