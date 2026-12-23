@@ -177,6 +177,8 @@
     return(NULL)
   }
   list2env(.restore, envir = nlmixr2global$nlmixr2EstEnv)
+  # new data numbered as the user's model reads them (predict(), simulate())
+  .ui <- .linCmtOdeKeepCmt(ui, .ui)
   if (is.data.frame(data)) {
     list(ui = .ui, data = .linCmtCarryRemapCmt(data, ui, .ui))
   } else {

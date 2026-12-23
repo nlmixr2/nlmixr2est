@@ -380,7 +380,6 @@
     return(NULL)
   }
   warning("linCmt() solved as ODEs: no exact linCmt() sensitivity for the estimated ", .what, call. = FALSE)
-  .ret$ui <- .linCmtOdeKeepCmt(ui, .ret$ui)
   .ret
 }
 
