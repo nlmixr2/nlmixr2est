@@ -91,6 +91,10 @@ likInner <- function(eta, id = 1L) {
     .Call(`_nlmixr2est_foceiCalcGradGet`)
 }
 
+.foceiEtaPolishWhy <- function() {
+    .Call(`_nlmixr2est_foceiEtaPolishWhyGet`)
+}
+
 .foceiOuterDeclined <- function() {
     .Call(`_nlmixr2est_foceiOuterDeclinedGet`)
 }

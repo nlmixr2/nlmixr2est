@@ -2954,7 +2954,8 @@
         .p2m <- !(.P2$i %in% .covDirs) & !(.P2$j %in% .covDirs)
         for (.i in seq_len(.nA)) {
           .nd <- .lapU$nodes[[.i]]
-          .lapL <- c(.lapL, paste0(.lapU$syms[.i], " ~ ", .toRx(.nd)))
+          # the censoring arguments are read as value columns (cols$lap$cens), so they stay output columns
+          .lapL <- c(.lapL, paste0(.lapU$syms[.i], if (.i %in% .lapU$cens) " = " else " ~ ", .toRx(.nd)))
           .p1 <- paste0("rx_u", .i, "f1_")
           if (.triv[.i]) {
             .lapL <- c(.lapL, paste0(.p1, symengine::get_str(.nd), "=1"))
