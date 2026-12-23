@@ -10241,13 +10241,16 @@ static bool analyticOuterGradDirectCounted(double *theta, double *g) {
   return false;
 }
 
+static std::string foceiHessianWhy;   // why the last exact outer Hessian, or difference in a gradient, was refused
+
 static void analyticOuterGradWarnDecline() {
   if (op_focei.warnedAnalyticFallback) return;
   // A structural decline at the first gradient moves a fast fit to the fallback optimizer.
   if (op_focei.outerWatch && !op_focei.outerSeenGrad &&
       !declineIsTransient(op_focei.firstDeclineSite)) return;
   op_focei.warnedAnalyticFallback = 1;
-  Rf_warning("analytic outer gradient declined; used finite differences");
+  const std::string why = foceiHessianWhy.empty() ? "" : " (" + foceiHessianWhy + ")";
+  Rf_warning("analytic outer gradient declined%s; used finite differences", why.c_str());
 }
 
 // The objective at theta the gradient kernel reads, reusing the last one when it is there.
@@ -10267,6 +10270,7 @@ static bool analyticOuterGradObjective(double *theta) {
 static bool analyticOuterGrad(double *theta, double *g) {
   if (!op_foceiUseAnalyticGrad || !op_foceiFitEnvSet) return false;
   op_focei.firstDeclineSite = 0;
+  foceiHessianWhy.clear();
   foceiBestEvalStart(theta);
   op_focei.calcGrad = 1;
   const bool objReused = analyticOuterGradObjective(theta);
@@ -24248,8 +24252,6 @@ static bool llGradFdThetas(const LlGradCtx &c, int p, std::vector<double> &thp,
   return true;
 }
 
-static std::string foceiHessianWhy;   // why the last exact outer Hessian was refused
-
 // An event time that moves with eta (the stop of an infusion) can pass an observation between two
 // points of a difference: the second derivatives jump there, and jump/h would enter the difference.
 // The rules below read values at the centre, +h, -h, +h/2 and -h/2.
@@ -24270,10 +24272,28 @@ struct DiffSideScan {
   }
   DiffSide side(double noise) const {
     if (apart <= noise || apart <= 0.1*size) return DiffSide::central;
-    if (std::min(up,down) > std::max(100*noise,0.01*std::max(up,down))) return DiffSide::both;
+    if (std::min(up,down) > std::max(noise,0.01*std::max(up,down))) return DiffSide::both;
     return up < down ? DiffSide::up : DiffSide::down;
   }
 };
+
+// Do the two points of a central rule disagree by more than a smooth curve can?  bend = |p - 2 at + m|,
+// slope = the larger of |p - at| and |at - m|, change = slope on the scale the curve is judged by.  Two
+// jumps of opposite sign cancel in bend, so a change that is too large for the step counts as well.
+// `true` only costs the two points at the other step.
+static bool diffPairJump(double bend, double slope, double change, double h, double noise) {
+  return (bend > noise && bend > 0.1*slope) || change > std::max(noise,10*h);
+}
+
+static void diffBetweenEvents(int id) {
+  foceiHessianWhy = "an observation of subject " + std::to_string(id + 1) +
+    " lies between two event times that move with an eta, too close to difference on either side";
+}
+
+// The relative noise of a solve at the fit's tolerance
+static double diffFitNoise(double factor) {
+  return std::min(1e-2,std::max(1e-7,factor*std::max(op_focei.fitAtol,op_focei.fitRtol)));
+}
 
 // d/dh at the centre: the (h, h/2) Richardson rule, or the second-order rule of one side.
 static double diffSideRule(DiffSide side, double at, double p, double m, double p2, double m2, double h) {
@@ -24297,13 +24317,14 @@ static bool llHdiffSide(const arma::mat &at, const arma::mat &p, const arma::mat
   return side != DiffSide::both;
 }
 
-// Do a subject's two points disagree by more than a smooth curve can?
-static bool llHdiffPairJump(const arma::mat &at, const arma::mat &p, const arma::mat &m, double noise) {
+// diffPairJump() for a subject's block; an off-diagonal change is judged by its two diagonals
+static bool llHdiffPairJump(const arma::mat &at, const arma::mat &p, const arma::mat &m, double h, double noise) {
   const double largest = arma::abs(at).max();
   if (!(largest > 0)) return false;
   const arma::mat scale = arma::clamp(arma::abs(at),1e-4*largest,largest);
-  const double bend = arma::abs((p-2*at+m)/scale).max();
-  return bend > noise && bend > 0.1*std::max(arma::abs((p-at)/scale).max(),arma::abs((at-m)/scale).max());
+  const arma::mat slope = arma::max(arma::abs(p-at),arma::abs(at-m));
+  const arma::vec d = arma::sqrt(arma::clamp(arma::abs(at.diag()),1e-4*largest,largest));
+  return diffPairJump(arma::abs((p-2*at+m)/scale).max(),(slope/scale).max(),(slope/(d*d.t())).max(),h,noise);
 }
 
 // Per-subject dH/dX for one outer direction by central difference of the inner Hessian.
@@ -24323,9 +24344,9 @@ static bool llHdiffFill(bool useHess2, const LlGradCtx &c, const std::vector<dou
   std::vector<arma::mat> Hp, Hm, Hp2, Hm2;
   if (!fill(thp, ebP, Hp) || !fill(thm, ebM, Hm)) return declineHere(132);
   // these solves run at the fit's tolerance
-  const double noise = std::min(1e-2, std::max(1e-7, 1e3 * std::max(op_focei.fitAtol, op_focei.fitRtol)));
+  const double noise = diffFitNoise(1e3);
   bool four = kk >= 0 && std::fabs(c.thVals[(size_t)kk]) >= 4.0 * hFD;
-  for (size_t i = 0; !four && i < (size_t)c.nsub; ++i) four = llHdiffPairJump(Hc[i], Hp[i], Hm[i], noise);
+  for (size_t i = 0; !four && i < (size_t)c.nsub; ++i) four = llHdiffPairJump(Hc[i], Hp[i], Hm[i], hFD, noise);
   dH.assign((size_t)c.nsub, arma::mat());
   if (!four) {
     for (size_t i = 0; i < (size_t)c.nsub; ++i) dH[i] = (Hp[i] - Hm[i]) / (2.0 * hFD);
@@ -24338,7 +24359,10 @@ static bool llHdiffFill(bool useHess2, const LlGradCtx &c, const std::vector<dou
   }
   if (!fill(th2p, 2.0 * ebP - c.ebes, Hp2) || !fill(th2m, 2.0 * ebM - c.ebes, Hm2)) return declineHere(133);
   for (size_t i = 0; i < (size_t)c.nsub; ++i)
-    if (!llHdiffSide(Hc[i], Hp2[i], Hm2[i], Hp[i], Hm[i], 2.0 * hFD, noise, dH[i])) return declineHere(133);
+    if (!llHdiffSide(Hc[i], Hp2[i], Hm2[i], Hp[i], Hm[i], 2.0 * hFD, noise, dH[i])) {
+      diffBetweenEvents((int)i);
+      return declineHere(133);
+    }
   return true;
 }
 
@@ -24783,9 +24807,9 @@ static double foceiHessianColScale(const arma::cube &c, int a, int b, double lar
   return std::max(arma::abs(c.slice(b).col(a)).max(),1e-4*largest);
 }
 
-// Do the two points of the plain central rule disagree by more than a smooth curve can?
+// diffPairJump() for every observation of a subject
 static bool foceiHessianPairJump(const std::vector<std::vector<VaeOuterE>> &probe, const VaeOuterE &centre,
-                                 int id, bool ofR, double noise) {
+                                 int id, bool ofR, double h, double noise) {
   const arma::cube &at = foceiHessianSecond(centre,ofR), &p = foceiHessianSecond(probe[0][id],ofR),
     &m = foceiHessianSecond(probe[1][id],ofR);
   const double largest = arma::abs(at).max();
@@ -24798,7 +24822,9 @@ static bool foceiHessianPairJump(const std::vector<std::vector<VaeOuterE>> &prob
     bend = arma::max(bend,arma::abs(p.slice(b).col(a)-2*at.slice(b).col(a)+m.slice(b).col(a))/scale);
     slope = arma::max(slope,arma::max(up,dn));
   }
-  return arma::any(bend > noise && bend > 0.1*slope);
+  for (arma::uword o = 0; o < bend.n_elem; ++o)
+    if (diffPairJump(bend[o],slope[o],slope[o],h,noise)) return true;
+  return false;
 }
 
 static void foceiHessianScanAdd(const std::vector<std::vector<VaeOuterE>> &probe, const VaeOuterE &centre,
@@ -24839,10 +24865,12 @@ struct FoceiHessianDiff {
     }
     return true;
   }
-  bool pairJump() const {
+  // the centre comes from the fit's own solve here
+  bool pairJump(double h) const {
+    const double loose = std::max(noise,diffFitNoise(100));
     for (size_t id = 0; id < base.size(); ++id)
-      if (foceiHessianPairJump(probe,base[id],id,false,noise) ||
-          (!foce && foceiHessianPairJump(probe,base[id],id,true,noise))) return true;
+      if (foceiHessianPairJump(probe,base[id],id,false,h,loose) ||
+          (!foce && foceiHessianPairJump(probe,base[id],id,true,h,loose))) return true;
     return false;
   }
   // The sides of every observation with `at` as the centre; true when one may hold a jump (this does not
@@ -24867,7 +24895,7 @@ struct FoceiHessianDiff {
   bool column(int l, double &h, int points) {
     for (int attempt = 0; attempt < 2; ++attempt, h /= 16) {
       if (!probes(l,h,0,(size_t)points)) return false;
-      if (points == 2 && !pairJump()) return true;
+      if (points == 2 && !pairJump(h)) return true;
       if (points == 2 && !probes(l,h,2,4)) return false;
       if (centre.empty() && !scan(base)) return true;
       if (centre.empty()) {
@@ -24877,8 +24905,7 @@ struct FoceiHessianDiff {
       scan(centre);
       if (bothId < 0) return true;
     }
-    foceiHessianWhy = "an observation of subject " + std::to_string(bothId + 1) +
-      " lies between two event times that move with an eta, too close to difference on either side";
+    diffBetweenEvents(bothId);
     return false;
   }
   void fill(int l, double h, bool ofR, std::vector<arma::cube> &third) const {

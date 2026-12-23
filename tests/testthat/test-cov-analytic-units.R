@@ -513,9 +513,17 @@ nmTest({
     .d <- .foceiAnalyticSideDiff(.v[[1]], .v[[2]], .v[[3]], .v[[4]], .v[[5]], .h, 1e-7)
     expect_equal(.d, matrix(1, 4, 3), tolerance = 1e-4)
     expect_equal(.d[1, ], rep(1, 3), tolerance = 1e-9)
-    expect_true(.foceiAnalyticPairJump(.v[[1]], .v[[2]], .v[[3]], 1e-7))
+    expect_true(.foceiAnalyticPairJump(.v[[1]], .v[[2]], .v[[3]], .h, 1e-7))
     .one <- lapply(.v, function(.x) .x[1, , drop = FALSE])
-    expect_false(.foceiAnalyticPairJump(.one[[1]], .one[[2]], .one[[3]], 1e-7))
+    expect_false(.foceiAnalyticPairJump(.one[[1]], .one[[2]], .one[[3]], .h, 1e-7))
+    # equal jumps on both sides cancel in p - 2 at + m
+    .equal <- function(x) matrix(1 + x + 0.2 * (x > 1e-3) - 0.2 * (x < -1e-3), 1)
+    expect_true(.foceiAnalyticPairJump(.equal(0), .equal(.h), .equal(-.h), .h, 1e-7))
+    # a non-finite value is left for the caller to name
+    .na <- .one[[2]]
+    .na[1, 1] <- NA
+    expect_false(.foceiAnalyticPairJump(.one[[1]], .na, .one[[3]], .h, 1e-7))
+    expect_true(anyNA(.foceiAnalyticSideDiff(.one[[1]], .na, .one[[3]], .one[[4]], .one[[5]], .h, 1e-7)))
     # an event on each side leaves no side to use
     .two <- function(x) matrix(exp(x) + 0.2 * (x > 1e-3) - 0.1 * (x < -1e-3), 1)
     .v <- lapply(c(0, .h, -.h, .h / 2, -.h / 2), .two)

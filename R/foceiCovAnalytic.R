@@ -187,6 +187,7 @@
   .foceiAnalyticWhy$reason <- NULL
   .foceiAnalyticWhy$short <- NULL
   .foceiAnalyticWhy$detail <- NULL
+  .foceiAnalyticWhy$between <- FALSE
   invisible()
 }
 
@@ -661,6 +662,9 @@
       NULL
     }
     if (.batch && is.null(.EsAll)) {
+      if (isTRUE(.foceiAnalyticWhy$between)) {
+        return(.foceiAnalyticFallback("a third-order difference that failed", scope = FALSE))
+      }
       .batch <- FALSE
       .foceiAnalyticNote(NULL)
     }
@@ -838,6 +842,9 @@
     NULL
   }
   if (.batch && is.null(.EsAll)) {
+    if (isTRUE(.foceiAnalyticWhy$between)) {
+      return(.foceiAnalyticFallback("a third-order difference that failed", scope = FALSE))
+    }
     .batch <- FALSE
     .foceiAnalyticNote(NULL)
   }
@@ -1097,6 +1104,9 @@
       labels = ids
     )
     if (is.null(.EsAll)) {
+      if (isTRUE(.foceiAnalyticWhy$between)) {
+        return(.foceiAnalyticFallback("a third-order difference that failed", scope = FALSE))
+      }
       # batched solve failed -> per-subject fallback, whose own failure is what to report
       .batch <- FALSE
       .foceiAnalyticNote(NULL)
@@ -3492,13 +3502,16 @@
 #' An event time that moves with the eta (the stop of an infusion) can pass an
 #' observation between them: the second derivatives jump there.
 #' @param at,p,m values at the centre, +h and -h, observations in rows
+#' @param h the step
 #' @param noise the relative noise of the solves
 #' @noRd
-.foceiAnalyticPairJump <- function(at, p, m, noise) {
+.foceiAnalyticPairJump <- function(at, p, m, h, noise) {
   .s <- .foceiAnalyticColScale(at)
   .row <- function(x) apply(abs(x) / .s, 1L, max)
   .bend <- .row(p - 2 * at + m)
-  any(.bend > noise & .bend > 0.1 * pmax(.row(p - at), .row(at - m)))
+  .slope <- pmax(.row(p - at), .row(at - m))
+  # two jumps of opposite sign cancel in the bend, so a change too large for the step counts too
+  any((.bend > noise & .bend > 0.1 * .slope) | .slope > max(noise, 10 * h), na.rm = TRUE)
 }
 
 #' Each column's size, not below 1e-4 of the largest one, as a matrix like `at`
@@ -3526,8 +3539,9 @@
   .size <- apply(pmax(abs(.u), abs(.d)), 1L, max)
   .up <- abs(.u[.k])
   .dn <- abs(.d[.k])
-  .jump <- .apart > noise & .apart > 0.1 * .size
-  if (any(.jump & pmin(.up, .dn) > pmax(100 * noise, 0.01 * pmax(.up, .dn)))) {
+  # a non-finite row is no jump: the caller names it
+  .jump <- (.apart > noise & .apart > 0.1 * .size) %in% TRUE
+  if (any(.jump & pmin(.up, .dn) > pmax(noise, 0.01 * pmax(.up, .dn)))) {
     return(NULL)
   }
   .out <- (8 * (p2 - m2) - (p - m)) / (6 * h)
@@ -3768,6 +3782,7 @@
   sigSel = NULL,
   labels = ids
 ) {
+  .foceiAnalyticWhy$between <- FALSE
   dirs <- am$dirs
   nd <- length(dirs)
   neta <- ncol(ebes)
@@ -3815,7 +3830,7 @@
     }
     .p <- lapply(s1$Ep, .flat)
     .m <- lapply(s1$Em, .flat)
-    if (!any(mapply(.foceiAnalyticPairJump, .f0, .p, .m, MoreArgs = list(noise = .noise)))) {
+    if (!any(mapply(.foceiAnalyticPairJump, .f0, .p, .m, MoreArgs = list(h = h, noise = .noise)))) {
       return(Map(function(p, m) (p - m) / (2 * h), .p, .m))
     }
     s2 <- .cdiff(li, h / 2)
@@ -3844,6 +3859,8 @@
     }
     .both <- which(vapply(.d, is.null, logical(1)))
     if (length(.both) > 0L) {
+      # no other difference would do better: the callers decline on this one
+      .foceiAnalyticWhy$between <- TRUE
       return(.foceiAnalyticNote(paste0(
         "subject ",
         labels[.both[1L]],

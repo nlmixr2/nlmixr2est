@@ -88,20 +88,21 @@ test_that("an observation between two moving stops takes a smaller step or says 
 })
 
 # DV is such that eta = 0 is the inner optimum, with a residual at the observation next to the stop
-movingStopGradient <- function(model, near, dv, ...) {
-  data <- data.frame(
-    ID = 1L,
-    TIME = c(0, 0.7, 1.4, near, 2.6, 4, 7, 11),
-    DV = c(NA, dv),
-    AMT = c(100, rep(0, 7)),
-    RATE = c(-2, rep(0, 7)),
-    EVID = c(1L, rep(0L, 7))
-  )
+movingStopGradient <- function(model, near, dv, ..., data = NULL, analytic = TRUE, looser = FALSE) {
+  data <- data %||%
+    data.frame(
+      ID = 1L,
+      TIME = c(0, 0.7, 1.4, near, 2.6, 4, 7, 11),
+      DV = c(NA, dv),
+      AMT = c(100, rep(0, 7)),
+      RATE = c(-2, rep(0, 7)),
+      EVID = c(1L, rep(0L, 7))
+    )
   out <- NULL
   probe <- function(par, fn, gr, lower, upper, control) {
     fn(par)
     analytic <- as.numeric(gr(par))
-    h <- 5e-6
+    h <- if (looser) 1e-3 else 5e-6
     difference <- vapply(
       seq_along(par),
       function(j) {
@@ -117,26 +118,38 @@ movingStopGradient <- function(model, near, dv, ...) {
     out <<- list(analytic = analytic, difference = difference)
     list(x = par, convergence = 0L, message = "probe")
   }
-  fit <- .nlmixr(
-    model,
-    data,
-    "focei",
-    control = foceiControl(
-      fast = TRUE,
-      outerOpt = probe,
-      print = 0,
-      covMethod = "",
-      calcTables = FALSE,
-      maxInnerIterations = 2000L,
-      epsilon = 1e-11,
-      sigdig = 8,
-      etaPolish = "none",
-      rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12),
-      ...
-    )
+  tight <- list(
+    maxInnerIterations = 2000L,
+    epsilon = 1e-11,
+    sigdig = 8,
+    etaPolish = "none",
+    rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12)
   )
-  expect_gt(fit$env$nAnalyticGradDirect, 0)
+  args <- list(fast = TRUE, outerOpt = probe, print = 0, covMethod = "", calcTables = FALSE, ...)
+  fit <- .nlmixr(model, data, "focei", control = do.call(foceiControl, c(args, if (!looser) tight)))
+  if (analytic) {
+    expect_gt(fit$env$nAnalyticGradDirect, 0)
+  }
   out
+}
+
+movingStopLl <- function() {
+  ini({
+    tcl <- log(2)
+    tv <- log(10)
+    tdur <- log(2)
+    add.sd <- 0.5
+    eta.cl ~ 0.1
+    eta.dur ~ 0.1
+  })
+  model({
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv)
+    d/dt(central) <- -cl / v * central
+    dur(central) <- exp(tdur + eta.dur)
+    cp <- central / v
+    ll(cp) ~ -log(add.sd) - 0.5 * ((DV - cp) / add.sd)^2
+  })
 }
 
 movingStopData <- list(
@@ -160,26 +173,96 @@ test_that("the gradient with detHessian = 'conditional' is right next to an esti
 
 test_that("the gradient of an ll() model is right next to an estimated infusion stop", {
   skip_on_cran()
-  model <- function() {
-    ini({
-      tcl <- log(2)
-      tv <- log(10)
-      tdur <- log(2)
-      add.sd <- 0.5
-      eta.cl ~ 0.1
-      eta.dur ~ 0.1
-    })
-    model({
-      cl <- exp(tcl + eta.cl)
-      v <- exp(tv)
-      d/dt(central) <- -cl / v * central
-      dur(central) <- exp(tdur + eta.dur)
-      cp <- central / v
-      ll(cp) ~ -log(add.sd) - 0.5 * ((DV - cp) / add.sd)^2
-    })
-  }
   for (d in movingStopData) {
-    g <- movingStopGradient(model, d$near, d$dv)
+    g <- movingStopGradient(movingStopLl, d$near, d$dv)
     expect_equal(g$analytic, g$difference, tolerance = 1e-3, info = paste("observation at", d$near))
   }
+})
+
+# Equal infusions at `starts`, 2 h long at eta = 0, observed at `t`: DV is such that eta = 0 is the inner optimum
+movingStopTwo <- function(t, starts, amt) {
+  cp <- function(e) {
+    cl <- 2 * exp(e[1])
+    dur <- 2 * exp(e[2])
+    one <- function(s) {
+      a <- 1 - exp(-cl / 10 * pmin(pmax(s, 0), dur))
+      amt / dur / cl * a * exp(-cl / 10 * pmax(s - dur, 0))
+    }
+    rowSums(vapply(starts, function(s) one(t - s), numeric(length(t))))
+  }
+  h <- 1e-7
+  j <- cbind(cp(c(h, 0)) - cp(c(-h, 0)), cp(c(0, h)) - cp(c(0, -h))) / (2 * h)
+  e <- 0.3 * sin(seq_along(t)^2)
+  dv <- cp(c(0, 0)) + e - j %*% solve(crossprod(j), crossprod(j, e))
+  n <- length(starts)
+  data <- data.frame(
+    ID = 1L,
+    TIME = c(starts, t),
+    DV = c(rep(NA, n), dv),
+    AMT = c(rep(amt, n), 0 * t),
+    RATE = c(rep(-2, n), 0 * t),
+    EVID = c(rep(1L, n), 0L * seq_along(t))
+  )
+  data[order(data$TIME, -data$EVID), ]
+}
+
+test_that("a gradient sees equal jumps on both sides of an observation", {
+  skip_on_cran()
+  data <- movingStopTwo(c(0.5, 1, 1.5, 2.0003, 3, 4, 6, 8, 11), c(0, 6e-4), 50)
+  g <- movingStopGradient(movingStopModel, detHessian = "conditional", data = data)
+  expect_equal(g$analytic, g$difference, tolerance = 1e-3)
+})
+
+test_that("an ll() gradient between two moving stops is by differences and names the subject", {
+  skip_on_cran()
+  # two of many observations: each jump is small in the subject's summed block
+  t <- sort(c(seq(0.2, 1.9, 0.1), seq(2.1, 11.9, 0.1), seq(12.2, 13.9, 0.1), seq(14.1, 23, 0.1), 2 - 3e-5, 14 + 3e-5))
+  g <- NULL
+  expect_warning(
+    g <- movingStopGradient(movingStopLl, data = movingStopTwo(t, c(0, 12), 100), analytic = FALSE, looser = TRUE),
+    "observation of subject 1 lies between"
+  )
+  expect_equal(g$analytic[2], g$difference[2], tolerance = 0.02)
+})
+
+test_that("the analytic covariance sees an observation between two moving stops", {
+  skip_on_cran()
+  fit <- function(gap, amt) {
+    data <- do.call(
+      rbind,
+      lapply(1:3, function(i) {
+        data.frame(
+          ID = i,
+          TIME = c(0, gap, 1, if (i == 1) 2 + gap / 2 else 1.7, 3, 6, 10),
+          DV = c(NA, NA, c(4.2, 8.9, 6.1, 4.1, 1.2) * c(1, 1.15, 0.9)[i]),
+          AMT = c(amt, rep(0, 5)),
+          RATE = c(-2, -2, rep(0, 5)),
+          EVID = c(1L, 1L, rep(0L, 5))
+        )
+      })
+    )
+    .nlmixr(
+      movingStopModel,
+      data,
+      "focei",
+      control = foceiControl(
+        fast = FALSE,
+        print = 0,
+        covMethod = "analytic",
+        calcTables = FALSE,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 0L,
+        etaMat = matrix(0, 3, 2),
+        etaPolish = "none"
+      )
+    )
+  }
+  se <- function(f) sqrt(diag(as.matrix(f$cov)))[1:4]
+  near <- fit(6e-4, c(50, 50))
+  expect_match(near$covMethod, "analytic")
+  # (the second standard error was 0.030 with the jumps in the difference)
+  expect_equal(se(near)[2], se(fit(0.02, c(50, 50)))[2], tolerance = 0.05)
+  # too close for any step: declined, with the subject
+  expect_message(close <- fit(2e-6, c(80, 20)), "subject 1: an observation lies between two event times")
+  expect_no_match(close$covMethod, "analytic")
 })
