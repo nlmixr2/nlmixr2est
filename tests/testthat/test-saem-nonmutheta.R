@@ -468,11 +468,16 @@ test_that("the newton step keeps a matExp() model on the matrix exponential", {
   expect_false(grepl("d/dt(", .txt, fixed = TRUE))
   .rx <- suppressMessages(rxode2::rxode2(.txt))
   expect_identical(rxode2::rxParam(.rx), c("tka", "tcl", "tv"))
+  .ui <- rxode2::rxode2(.mod)
+  .base <- suppressMessages(rxode2::rxode2(.saemModelText(list(.ui))))
+  .st <- rxode2::rxModelVars(.base)$state
+  # sensitivity states may precede the observation-only cp/output states, never a dosable one
+  expect_true(.saemNewtonStatesMatch(.ui, .st, rxode2::rxModelVars(.rx)$state))
+  expect_false(.saemNewtonStatesMatch(.ui, .st, rev(rxode2::rxModelVars(.rx)$state)))
   .ev <- rxode2::et(amt = 320, cmt = "depot")
   .ev <- rxode2::et(.ev, c(0.5, 1, 2, 4, 8, 12, 24))
   .p0 <- c(tka = 0.45, tcl = 1, tv = 3.45)
   .s <- rxode2::rxSolve(.rx, .p0, .ev, method = "indLin")
-  .base <- suppressMessages(rxode2::rxode2(.saemModelText(list(rxode2::rxode2(.mod)))))
   expect_equal(.s$rx_pred_, rxode2::rxSolve(.base, .p0, .ev, method = "indLin")$rx_pred_, tolerance = 1e-8)
   for (.k in 1:2) {
     .nm <- c("tka", "tv")[.k]
@@ -773,6 +778,98 @@ test_that("newuoa gets at least 20 evaluations per free non-mu theta", {
     )
   ))
   expect_identical(saemPhi0RefBudget_()[["max"]], 40)
+})
+
+test_that("a covariate on a theta without an eta stays in the model under nonMuTheta='regress'", {
+  # refinePhi0Lik gives every subject one value per phi0 column, so a
+  # covariate absorbed into that column's design is back-solved to 0.
+  .mod <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      v.wt <- 0.5
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + v.wt * LWT)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  .cov <- function(control) {
+    .ui <- rxode2::rxUiDecompress(rxode2::assertRxUi(.mod))
+    assign("control", control, envir = .ui)
+    .ui$saemMuRefCovariateDataFrame
+  }
+  expect_equal(nrow(.cov(saemControl(nonMuTheta = "regress"))), 0L)
+  expect_equal(.cov(saemControl(nonMuTheta = "eta"))$covariateParameter, "v.wt")
+  # nlme reads the same table and has no phi0 refinement
+  expect_equal(.cov(nlmeControl())$covariateParameter, "v.wt")
+})
+
+test_that("nonMuTheta='regress' estimates a covariate on a theta without an eta", {
+  skip_on_cran()
+  # v.wt on tv (no eta) and the same model with the covariate term on its own
+  # line must be one and the same fit, with v.wt estimated rather than held
+  # at 0 by the refinement's one-value-per-column phi0.
+  .mod <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      v.wt <- 0.5
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + v.wt * LWT)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  .split <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      v.wt <- 0.5
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      vcov <- v.wt * LWT
+      v <- exp(tv + vcov)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  .dat <- nlmixr2data::theo_sd
+  .dat$LWT <- log(.dat$WT / 70)
+  .fit <- suppressWarnings(nlmixr2(
+    .mod,
+    .dat,
+    est = "saem",
+    control = saemControl(nBurn = 20, nEm = 20, print = 0, seed = 1042)
+  ))
+  .ref <- suppressWarnings(nlmixr2(
+    .split,
+    .dat,
+    est = "saem",
+    control = saemControl(nBurn = 20, nEm = 20, print = 0, calcTables = FALSE, covMethod = "", seed = 1042)
+  ))
+  expect_gt(abs(fixef(.fit)[["v.wt"]]), 1e-3)
+  expect_equal(fixef(.fit), fixef(.ref))
+  # the covariance step and the tables see v.wt as a phi0 of its own
+  expect_true(is.finite(.fit$parFixedDf["v.wt", "SE"]))
+  expect_true(all(is.finite(.fit$IPRED)))
 })
 
 test_that("a non-mu covariate effect in f(depot) converges near the truth (#1229, #1688)", {
