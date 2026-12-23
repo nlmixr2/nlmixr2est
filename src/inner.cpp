@@ -4445,6 +4445,47 @@ static bool etaHessClose(mat &H, int ne) {
   return true;
 }
 
+// The second-order model's solve of one subject, record by record, into H (and the conditional value and score)
+static bool hess2Walk(int _rxId, rx_solving_options_ind *ind, rx_solving_options *op, OdeSwapScope &guard, mat &H,
+                      bool conditional, FoceiInnerResult &result) {
+  const int ne = op_focei.neta;
+  iniSubjectE(_rxId, 1, ind, op, rx, rxHess2.update_inis);
+  OdeSwapCmtScope _h2Cmt(odeSlotHess2, op, ind);   // pooled table -> hess2's basis
+  double *lhs = guard.lhs();   // private buffer; never rxode2's inner-sized slice
+  LhsWalk lhsWalk;
+  for (int jj = 0; jj < getIndNallTimes(ind); ++jj) {
+    setIndIdx(ind, jj);
+    int kk2 = getIndIx(ind, jj);
+    bool obs2 = getIndEvid(ind, kk2) == 0;
+    if (!obs2 && !op_focei.hess2AllRows) continue;        // observations only
+    double curT2 = getTime(kk2, ind);
+    lhsWalkRecord(ind, jj, lhsWalk);
+    odeLhs(rxHess2, _rxId, curT2, getOpIndSolve(op, ind, jj), lhs);
+    // a dose row: the eta-space carry advanced through the record
+    if (obs2 && !hess2ObsAdd(ind, kk2, ne, lhs, H, conditional, result)) return false;
+  }
+  return true;
+}
+// The same from the sweep of a linCmt() solve; a refusal keeps rxode2lincmt's reason
+static bool lcEtaHess(int _rxId, rx_solving_options_ind *ind, rx_solving_options *op, OdeSwapScope &guard, mat &H,
+                      bool conditional, FoceiInnerResult &result) {
+  LcHessCall call = {_rxId, conditional, H, result, guard};
+  lcHessSolve(call);
+  if (!call.ok || odeSwapIndBadSolveSlot(op, ind, odeSlotHess2)) {
+    if (call.why != 0) op_focei.etaHessWhy.store(call.why, std::memory_order_relaxed);
+    return false;
+  }
+  op_focei.nEtaHessLinCmt.fetch_add(1, std::memory_order_relaxed);
+  return true;
+}
+// its solve and read, by the route of the fit
+static bool hess2Solve(int _rxId, rx_solving_options_ind *ind, rx_solving_options *op, OdeSwapScope &guard, mat &H,
+                       bool conditional, FoceiInnerResult &result) {
+  if (lcHessOn()) return lcEtaHess(_rxId, ind, op, guard, H, conditional, result);
+  odeSwapSolveInd(odeSlotHess2, _rxId);
+  return !odeSwapIndBadSolveSlot(op, ind, odeSlotHess2) && hess2Walk(_rxId, ind, op, guard, H, conditional, result);
+}
+
 // One second-order solve supplies the conditional value, gradient and Hessian.
 static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
                                 rx_solving_options_ind *ind, mat &H, bool conditional,
@@ -4477,33 +4518,7 @@ static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
   setIndSolve(ind, -1);
   resetOpBadSolve(op);
   countSolve(spHess2);
-  if (lcHessOn()) {
-    LcHessCall call = {_rxId, conditional, H, result, _h2Guard};
-    lcHessSolve(call);
-    if (!call.ok || odeSwapIndBadSolveSlot(op, ind, odeSlotHess2)) {
-      if (call.why != 0) op_focei.etaHessWhy.store(call.why, std::memory_order_relaxed);
-      return false;
-    }
-    op_focei.nEtaHessLinCmt.fetch_add(1, std::memory_order_relaxed);
-    return etaHessClose(H, ne) && (!conditional || result.isFinite());
-  }
-  odeSwapSolveInd(odeSlotHess2, _rxId);
-  if (odeSwapIndBadSolveSlot(op, ind, odeSlotHess2)) return false;
-  iniSubjectE(_rxId, 1, ind, op, rx, rxHess2.update_inis);
-  OdeSwapCmtScope _h2Cmt(odeSlotHess2, op, ind);   // pooled table -> hess2's basis
-  double *lhs = _h2Guard.lhs();   // private buffer; never rxode2's inner-sized slice
-  LhsWalk lhsWalk;
-  for (int jj = 0; jj < getIndNallTimes(ind); ++jj) {
-    setIndIdx(ind, jj);
-    int kk2 = getIndIx(ind, jj);
-    bool obs2 = getIndEvid(ind, kk2) == 0;
-    if (!obs2 && !op_focei.hess2AllRows) continue;        // observations only
-    double curT2 = getTime(kk2, ind);
-    lhsWalkRecord(ind, jj, lhsWalk);
-    odeLhs(rxHess2, _rxId, curT2, getOpIndSolve(op, ind, jj), lhs);
-    // a dose row: the eta-space carry advanced through the record
-    if (obs2 && !hess2ObsAdd(ind, kk2, ne, lhs, H, conditional, result)) return false;
-  }
+  if (!hess2Solve(_rxId, ind, op, _h2Guard, H, conditional, result)) return false;
   return etaHessClose(H, ne) && (!conditional || result.isFinite());
 }
 
@@ -4554,6 +4569,28 @@ static void penEtaHessAdd(arma::mat &H, int id, double *eta, focei_ind *fInd) {
   H = 0.5 * (H + H.t());
 }
 
+static void etaHessFallbackWarn() {
+  if (op_focei.nEtaHessFallback.load(std::memory_order_relaxed) > 0) {
+    const int why = op_focei.etaHessWhy.load(std::memory_order_relaxed);
+    warning(why == 0 ? _("exact eta Hessian not finite for %d subjects; used the finite difference") :
+            _("the linCmt() sweep has no exact eta Hessian for %d subjects (%s); used the finite difference"),
+            op_focei.nEtaHessFallback.load(std::memory_order_relaxed), lcSweepWhy(why));
+  }
+}
+
+// the model's sweep lines, when it has them (no columns of its own: the sweep gives the Hessian)
+static void lcHessFromModel(List model) {
+  if (!model.containsElementNamed("innerHess2Lc") || Rf_isNull(model["innerHess2Lc"])) return;
+  lcHessSetup(model["innerHess2Lc"]);
+  if (lcHessOn()) op_focei.conditionalHess2Offset = 0;
+}
+
+// a subject whose exact Hessian failed, counted once
+static void etaHessNoteFallback(focei_ind *fInd) {
+  if (!fInd->hess2Fail) op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
+  fInd->hess2Fail = 1;
+}
+
 // The exact (second-order model) eta Hessian into H: 1 when H is it, 0 when
 // the finite difference is to be used instead (no second-order model, or its
 // Hessian is not finite for this subject and the fit can fall back), -1 when
@@ -4569,8 +4606,7 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
     return 1;
   }
   if (op_focei.detHessFd) {
-    if (lcHessOn() && !fInd->hess2Fail) op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
-    fInd->hess2Fail = fInd->hess2Fail || lcHessOn();
+    if (lcHessOn()) etaHessNoteFallback(fInd);
     H.zeros();
     return 0;
   }
@@ -4580,8 +4616,7 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
   // the second-order solve): the finite difference, for this evaluation only unless
   // the reads are linCmt()'s, so the objective at a point does not depend on the
   // points evaluated before it.
-  if (!fInd->hess2Fail) op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
-  fInd->hess2Fail = 1;
+  etaHessNoteFallback(fInd);
   H.zeros();
   return 0;
 }
@@ -19285,10 +19320,7 @@ Environment foceiFitCpp_(Environment e){
           op_focei.varianceHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2r_1_1__");
           op_focei.hess2AllRows = odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
           op_focei.hess2LinCmt = odeSwapSlotNdiffHess(odeSlotHess2);
-          if (model.containsElementNamed("innerHess2Lc") && !Rf_isNull(model["innerHess2Lc"])) {
-            lcHessSetup(model["innerHess2Lc"]);
-            if (lcHessOn()) op_focei.conditionalHess2Offset = 0;   // no columns of its own: the sweep's result
-          }
+          lcHessFromModel(model);
           if (op_focei.varianceHess2Offset >= 0) {
             op_focei.conditionalHess2Offset = op_focei.predHess2Offset;
             op_focei.predHess2Offset = -1;
@@ -19694,12 +19726,7 @@ Environment foceiFitCpp_(Environment e){
     warning(_("eta finite differences solved on neither side %d times; slope 0"),
             op_focei.nEtaFdNoSlope.load(std::memory_order_relaxed));
   }
-  if (op_focei.nEtaHessFallback.load(std::memory_order_relaxed) > 0) {
-    const int why = op_focei.etaHessWhy.load(std::memory_order_relaxed);
-    warning(why == 0 ? _("exact eta Hessian not finite for %d subjects; used the finite difference") :
-            _("the linCmt() sweep has no exact eta Hessian for %d subjects (%s); used the finite difference"),
-            op_focei.nEtaHessFallback.load(std::memory_order_relaxed), lcSweepWhy(why));
-  }
+  etaHessFallbackWarn();
   // The covariance step's searches, listed by parameter: foceiCalcCov() keeps
   // them by the index of its own parameter set (the thetas, by default), which
   // fixedTrans maps once it has run
