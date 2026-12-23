@@ -9680,6 +9680,7 @@ struct FoceiGradPooledSetup : OuterCols {
   std::vector<int> adjType, adjSrc, adjScale, adjJacRow, adjJacCol, adjJacVal, adjH2, adjH2Dim;
   std::vector<int> adjChkTan, adjChkPar;   // rxode2's reversal check: the tangent map (empty: not given)
   int adjNbase = 0, adjNout = 0, adjNp = 0, adjMethod = 0, adjJacN = 0;
+  bool lcBad = false;   // the linCmt() slots do not fit each other or the kernel: the setup is refused
   bool adjRefuseAll = false;   // a refused subject sends the fit to the forward gradient (no finite difference)
   t_dydt adjJacFn = nullptr;   // the Jacobian companion
   // the Laplace adjoint (an ll() fit with adjointGrad = TRUE): the adjoint model is the contracted model (x, S, sigma)
@@ -10074,10 +10075,27 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   G.adjOn = G.adjJacFn != nullptr && !G.adjJacRow.empty() && !G.adjH2.empty() && G.adjH2Dim.size() == 3;
   loadGradPooledSetupAdjLap(st, G);
 }
+// Do the linCmt() slots fit the kernel and each other?  adjCbLinRun indexes its buffers by them.  A slot is the
+// kernel's parameter (1 .. 2 ncmt, 7 = ka) or 8 + 4 * compartment + dose parameter; v1 (2) must be there.
+static bool lcSlotsOk(const FoceiGradPooledSetup &G) {
+  if (G.lcNcmt < 1 || G.lcNcmt > 3 || G.lcOral < 0 || G.lcOral > 1 || G.neta < 1 || G.lcNEta != G.neta) return false;
+  const size_t m = G.lcUsed.size(), q = (size_t)G.neta;
+  if (G.lcSlot.size() != m || G.lcD.size() != m * q || G.lcD2.size() != m * q * (q + 1) / 2) return false;
+  if (G.lcRf.size() != 1 || G.lcRff.size() != 1 || G.lcRfs.size() > G.rsig.size()) return false;
+  std::vector<int> used(G.lcUsed);
+  std::sort(used.begin(), used.end());
+  if (std::adjacent_find(used.begin(), used.end()) != used.end()) return false;
+  for (int k : used) {
+    const bool par = k >= 1 && (k <= 2 * G.lcNcmt || (k == 7 && G.lcOral == 1));
+    if (!par && !(k >= 8 && k < 8 + 4 * (G.lcNcmt + G.lcOral))) return false;
+  }
+  return std::binary_search(used.begin(), used.end(), 2);
+}
 // The linCmt() costate sweep's layout: no companion, every swept theta mu-referenced (cs = etas)
 static void loadGradPooledSetupLc(List st, FoceiGradPooledSetup &G) {
   if (!st.containsElementNamed("adjLc") || nmLinCmtAdjSet == NULL || G.lcRf.empty() ||
       G.lcUsed.empty()) return;
+  if (!lcSlotsOk(G)) { G.lcBad = true; return; }
   G.adjType = _ivFrom(st["adjType"]); G.adjSrc = _ivFrom(st["adjSrc"]); G.adjScale = _ivFrom(st["adjScale"]);
   G.adjNbase = 0; G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
   G.lcOn = G.adjOn = true;
@@ -10125,6 +10143,7 @@ static void loadGradPooledSetupList(List st) {
     G.hasNode = true;
   }
   loadGradPooledSetupHsAdj(st, G);
+  if (G.lcBad) return;
   // The (f,R) kernels contract a variance model; an ll() endpoint has none, because its
   // rx_pred_ IS the per-observation log density.  So hasR is required for every shape
   // EXCEPT ll(), where demanding it is what used to reject those fits outright.
@@ -22594,6 +22613,24 @@ struct AdjKeep {
 static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
                     std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S, const AdjMode &mode);
+// The subjects any solve of this gradient refused (the eta = 0 solve, a Newton iteration, the gradient's own):
+// FOCE's Newton skips such a subject, which must not hide the refusal.
+static std::vector<char> _adjRefusedSub;
+static void adjRefusedMark(const std::vector<int> &ok) {
+  if (_adjRefusedSub.size() < ok.size()) _adjRefusedSub.resize(ok.size(), 0);
+  for (size_t i = 0; i < ok.size(); ++i) if (!ok[i]) _adjRefusedSub[i] = 1;
+}
+static bool adjRefusedAt(int i) { return (size_t)i < _adjRefusedSub.size() && _adjRefusedSub[(size_t)i]; }
+// Most subjects refused: the model is not for this route, the fit goes forward (as at any other decline).  (A
+// modeled rate or duration at a steady state: the finite difference of its subject is not exact either.)
+static bool adjRefusedTooMany(const FoceiGradPooledSetup &G, int nsub) {
+  int n = 0;
+  for (int i = 0; i < nsub; ++i) if (adjRefusedAt(i)) n++;
+  if (!(n * 4 > nsub || (n > 0 && G.adjRefuseAll))) return false;
+  op_focei.adjRefusedSubjects = n;
+  op_focei.adjRefusedSite = 33;
+  return true;
+}
 // one iteration's solve of every subject at etaOut; false: the adjoint route declined it (the site is recorded)
 static bool foceEbeNewtonSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
                                const std::vector<VaeOuterE> *E0all, const arma::mat &Oi, int cores,
@@ -23097,7 +23134,7 @@ struct InnerPolishState {
   bool valid = false, foce = false;
   std::vector<double> th;
   arma::mat Oi, eta;
-  std::vector<char> foceSkip;
+  std::vector<char> foceSkip, refused;   // refused: _adjRefusedSub of the polish's solves
   std::vector<VaeOuterE> E0s;
 };
 static InnerPolishState _innerPolish;
@@ -23197,6 +23234,7 @@ static void innerEtaPolishSolve(const FoceiGradPooledSetup &G, bool isFoce,
   }
   const bool needE0 = G.dependsF0;
   P.foceSkip.assign((size_t)nsub, 0);
+  _adjRefusedSub.assign((size_t)nsub, 0);
   if (needE0) {
     foceE0Solve(G, thVals, Oi, cores, op, nsub, neta, P.E0s);
     for (int i = 0; i < nsub; ++i)
@@ -23204,6 +23242,7 @@ static void innerEtaPolishSolve(const FoceiGradPooledSetup &G, bool isFoce,
   }
   foceEbeNewton(G, thVals, ebes, Oi, needE0 ? &P.E0s : NULL, cores, op, nsub, neta, etaHat,
                 P.foceSkip);
+  P.refused = _adjRefusedSub;
 }
 
 // Re-evaluate one moved subject's objective at its polished eta: 0 ok, 1 failed, 2 newton1
@@ -25348,6 +25387,7 @@ static void adjSolveLc(AdjCtx &X, const std::vector<double> &thVals, const arma:
   outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, X.op, nsub, neta, *X.Es, -1, X.pre);
   int nOk = 0;
   for (int i = 0; i < nsub; ++i) { if ((*X.ok)[(size_t)i]) nOk++; else (*X.Es)[(size_t)i].ok = false; }
+  adjRefusedMark(*X.ok);
   op_focei.adjRefusedSubjects = nsub - nOk;
 }
 static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
@@ -25397,6 +25437,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
     if (ok[(size_t)i]) n++;
     else Es[(size_t)i].ok = false;
   }
+  adjRefusedMark(ok);
   // a refused subject is left flagged (Es.ok false): the caller serves it like a subject whose solve failed
   op_focei.adjRefusedSubjects = nsub - n;
   return 0;
@@ -25622,12 +25663,12 @@ static int adjRefusedFlag(const FoceiGradPooledSetup &G, bool needE0, int nsub, 
                           const std::vector<char> &foceSkip, const std::vector<VaeOuterE> &Epop,
                           std::vector<VaeOuterE> &Es) {
   int site = 0;
-  for (int i = 0; i < nsub; ++i) if (needE0 && G.adjNp > neta && !Epop[(size_t)i].ok) Es[(size_t)i].ok = false;
+  for (int i = 0; i < nsub; ++i)
+    if (adjRefusedAt(i) || (needE0 && G.adjNp > neta && !Epop[(size_t)i].ok)) Es[(size_t)i].ok = false;
   int n = 0;
-  // (a subject FOCE's Newton skipped takes the per-subject finite difference on either route: not rxode2's refusal)
-  for (int i = 0; i < nsub; ++i) if (!foceSkip[(size_t)i] && !Es[(size_t)i].ok) n++;
-  // most subjects refused: the model is not for this route, the fit goes forward (as at any other decline)
-  // (a modeled rate or duration at a steady state: the finite difference of its subject is not exact either)
+  // (a subject FOCE's Newton skipped for another reason takes the per-subject finite difference on either route: not
+  // a refusal; one skipped because a solve refused it is one)
+  for (int i = 0; i < nsub; ++i) if ((!foceSkip[(size_t)i] || adjRefusedAt(i)) && !Es[(size_t)i].ok) n++;
   if (n * 4 > nsub || (n > 0 && G.adjRefuseAll)) { op_focei.adjRefusedSubjects = n; site = 33; }
   else if (n > 0 && !op_focei.warnedAdjRefused) {
     op_focei.warnedAdjRefused = 1;
@@ -25740,6 +25781,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // FOCE subjects whose frozen variance or mode could not be found; they are
   // finite-differenced below like a subject whose augmented solve failed
   std::vector<char> foceSkip((size_t)nsub, 0);
+  _adjRefusedSub.assign((size_t)nsub, 0);
   AdjKeep adjKeep;   // adjoint route: FOCE's last Newton solve
   std::vector<VaeOuterE> esNewton;   // the Newton's last solve, when taken at the etas it returns
   const bool needE0 = isFoce && (G.foceType == 0) && G.dependsF0;
@@ -25751,7 +25793,9 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   if (foceDone) {
     foceEta = ebes;
     foceSkip = _innerPolish.foceSkip;
+    _adjRefusedSub = _innerPolish.refused;
     if (needE0) E0s = _innerPolish.E0s;
+    if (adjRefusedTooMany(G, nsub)) return declineHere(33);
     bool anyOk = false;
     for (int i = 0; i < nsub; ++i) if (!foceSkip[(size_t)i]) anyOk = true;
     if (!anyOk) { op_focei.nDeclineNewton++; return declineHere(10); }
@@ -25767,8 +25811,9 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                                         cores, op, nsub, neta, foceEta, foceSkip, adjKeepPtr(G, adjKeep),
                                         &esNewton)) {
       op_focei.nDeclineNewton++;
-      return declineHere(10);
+      return declineHere(adjRefusedTooMany(G, nsub) ? 33 : 10);
     }
+    if (adjRefusedTooMany(G, nsub)) return declineHere(33);
   }
   // FOCEI / AGQ: the inner mode, polished inside the inner (innerEtaPolish)
   const arma::mat &ebesUse = isFoce ? foceEta : ebes;

@@ -410,6 +410,23 @@ nmTest({
     expect_false(.f$evPairs)
   })
 
+  # the records as the solve sees them
+  .tr <- function(d) {
+    .m <- function() {
+      ini({
+        tk <- 0.1
+        add.sd <- 0.2
+      })
+      model({
+        k <- exp(tk)
+        d / dt(depot) <- -k * depot
+        d / dt(center) <- k * depot - k * center
+        center ~ add(add.sd)
+      })
+    }
+    .foceiAdjointRecords(rxode2::rxode2(.m), d)
+  }
+
   test_that("classic EVID infusions are read as infusions, not boluses", {
     .k <- function(evid, amt = 10) {
       .r <- .foceiAdjointDoseKinds(data.frame(
@@ -443,22 +460,21 @@ nmTest({
     expect_true(.k(10140)$infFixed)
     expect_true(.k(40101)$bolus)
     # a modeled rate (9 / 7) and a modeled duration (8 / 6), also from RATE = -1 / -2
-    .km <- function(evid, rate = 0) {
-      .r <- .foceiAdjointDoseKinds(
-        data.frame(ID = 1, TIME = c(0, 1), EVID = c(evid, 0), AMT = c(10, 0), RATE = c(rate, 0), DV = c(NA, 1))
-      )
+    .km <- function(evid, rate = 0, translate = FALSE) {
+      .d <- data.frame(ID = 1, TIME = c(0, 1), EVID = c(evid, 0), AMT = c(10, 0), RATE = c(rate, 0), DV = c(NA, 1))
+      .r <- .foceiAdjointDoseKinds(if (translate) .tr(.d) else .d)
       c(rate = .r$infModelRate, dur = .r$infModelDur)
     }
     expect_identical(.km(90101), c(rate = TRUE, dur = FALSE))
     expect_identical(.km(70101), c(rate = TRUE, dur = FALSE))
     expect_identical(.km(80101), c(rate = FALSE, dur = TRUE))
     expect_identical(.km(60101), c(rate = FALSE, dur = TRUE))
-    expect_identical(.km(1, -1), c(rate = TRUE, dur = FALSE))
-    expect_identical(.km(1, -2), c(rate = FALSE, dur = TRUE))
+    expect_identical(.km(1, -1, translate = TRUE), c(rate = TRUE, dur = FALSE))
+    expect_identical(.km(1, -2, translate = TRUE), c(rate = FALSE, dur = TRUE))
     # a steady-state constant infusion (AMT = 0, a rate, SS = 1) is a fixed-rate infusion
-    .ci <- .foceiAdjointDoseKinds(
+    .ci <- .foceiAdjointDoseKinds(.tr(
       data.frame(ID = 1, TIME = c(0, 1), EVID = c(1, 0), AMT = 0, RATE = c(5, 0), SS = c(1, 0), II = 0, DV = c(NA, 1))
-    )
+    ))
     expect_true(.ci$infFixed)
     expect_false(.ci$bolus)
   })
@@ -474,7 +490,7 @@ nmTest({
       RATE = c(0, 50, 0),
       DV = c(NA, NA, 1)
     )
-    .by <- .foceiAdjointDoseKindsByCmt(.d, .st)
+    .by <- .foceiAdjointDoseKindsByCmt(.tr(.d), .st)
     expect_true(.by$depot$bolus)
     expect_false(.by$depot$infRate)
     expect_true(.by$center$infFixed)
@@ -482,20 +498,20 @@ nmTest({
     # compartment numbers are the model's states, in order
     .dn <- .d
     .dn$CMT <- c(1, 2, 2)
-    expect_identical(.foceiAdjointDoseKindsByCmt(.dn, .st), .by)
+    expect_identical(.foceiAdjointDoseKindsByCmt(.tr(.dn), .st), .by)
     # a factor compartment is read by its labels; a classic EVID by its compartment digits
     .df <- .d
     .df$CMT <- factor(.df$CMT, levels = c("center", "depot"))
-    expect_identical(.foceiAdjointDoseKindsByCmt(.df, .st), .by)
+    expect_identical(.foceiAdjointDoseKindsByCmt(.tr(.df), .st), .by)
     .dc <- .d
     .dc$EVID <- c(101, 10201, 0)
     .dc$CMT <- NULL
     .dc$RATE <- NULL
-    expect_identical(.foceiAdjointDoseKindsByCmt(.dc, .st)[c("depot", "center")], .by[c("depot", "center")])
+    expect_identical(.foceiAdjointDoseKindsByCmt(.tr(.dc), .st)[c("depot", "center")], .by[c("depot", "center")])
     .facts <- function(d, ss = FALSE) {
       list(
-        dose = .foceiAdjointDoseKinds(d),
-        doseCmt = .foceiAdjointDoseKindsByCmt(d, .st),
+        dose = .foceiAdjointDoseKinds(.tr(d)),
+        doseCmt = .foceiAdjointDoseKindsByCmt(.tr(d), .st),
         states = .st,
         ss = ss,
         anySs = ss
