@@ -25172,6 +25172,7 @@ struct AdjLin {   // one subject's call
   int cSub, nobs, q, m, vp;   // observations, etas, slots, the central volume's place among them
   double v;
   arma::mat Q;                 // the sets' values, (q + 1) x q
+  bool seeded = false;         // the kernel gave dC/dslot and E was filled from it
   double D(int s, int l) const { return S.lcD[(size_t)s * q + l]; }
   double D2(int s, int l, int k) const {
     const int i = std::min(l, k), j = std::max(l, k);
@@ -25270,6 +25271,7 @@ static void adjLinGrad(AdjLin &L, const double *g, double *wA) {
 static int adjLinSeed(void *ctx, const double *g, double *wH, double *wA) {
   AdjLin &L = *(AdjLin *)ctx;
   adjLinFirst(L, g);
+  L.seeded = true;
   if (L.X.mode.kind == adjPop || !adjCbLd(L.cSub, L.nobs, L.X, L.S, false)) return 0;
   adjLinRows(L, g, wH);
   adjLinGrad(L, g, wA);
@@ -25317,7 +25319,7 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   lcAdjObsArgs a = {G.lcNcmt, G.lcOral, 1, th.data(), m, lane.data(), nobs, obsRow.data(), adjLinSeed, &L,
                     H.data(), p.data(), 0, S.lcSlot.data()};
   const int swept = lcAdjObsFn(ind, &a);
-  if (X.mode.kind == adjPop) { ok = a.why == 5; return 0; }   // the eta = 0 solve: its a and dR/deta are read, no sweep
+  if (X.mode.kind == adjPop) { ok = L.seeded; return 0; }   // the eta = 0 solve: its a and dR/deta are read, no sweep
   if (!swept) return 0;
   adjLinSweepTerms(L, H, p);
   const arma::mat grad = L.Q.t();   // [set][eta]

@@ -167,7 +167,16 @@ test_that("FOCE with a frozen variance that depends on f: the eta = 0 solve has 
       cp <- linCmt(); cp ~ prop(prop.sd) + add(add.sd)
     })
   }
-  for (.cs in list(list(.prop, .dat(FALSE, FALSE)), list(.comb, .dat(TRUE, FALSE)))) {
+  # two compartments, some observations recorded with the peripheral compartment's CMT (not doses into it)
+  .two <- function() {
+    ini({ tcl <- 1; tv <- 3; tq <- 0.5; tvp <- 3; eta.cl ~ 0.3; eta.v ~ 0.1; prop.sd <- 0.2 })
+    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); q <- exp(tq); vp <- exp(tvp); cp <- linCmt(); cp ~ prop(prop.sd) })
+  }
+  .per <- .dat(FALSE, FALSE)
+  .per$CMT[.per$EVID == 0 & .per$TIME > 4] <- 2
+  .two <- rxode2::rxode2(.two)
+  .two <- rxode2::ini(.two, tq = fix, tvp = fix)
+  for (.cs in list(list(.prop, .dat(FALSE, FALSE)), list(.comb, .dat(TRUE, FALSE)), list(.two, .per))) {
     .a <- .gr(.cs[[1]], .cs[[2]], TRUE, "foce")
     .f <- .gr(.cs[[1]], .cs[[2]], FALSE, "foce")
     expect_gt(.a$env$nAdjSeeded, 0L)
