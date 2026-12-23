@@ -8008,6 +8008,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     return(TRUE)
   }
   .nLin <- tryCatch(unname(rxode2::.rxLinNcmt(ui)["numLin"]), error = function(e) NA_integer_)
+  ui <- rxode2::rxUiDecompress(ui)
   .foceiNoteConstCovs(ui, data)
   if (is.null(.foceiLinCmtInnerHessWhy(ui, data))) {
     return(TRUE)
@@ -8027,6 +8028,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (!.foceiUsesLinCmt(ui)) {
     return(FALSE)
   }
+  ui <- rxode2::rxUiDecompress(ui)
   .foceiNoteConstCovs(ui, data)
   .foceiLinCmtNoOuter(ui, control$adjointGrad)
 }
