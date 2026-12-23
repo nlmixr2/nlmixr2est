@@ -651,18 +651,49 @@ OdeSwapEsBatch::~OdeSwapEsBatch() {
 }
 
 #ifdef RXODE2_ES_THREAD_SHAPE
-static rxode2EventSensThreadShape_t odeSwapThreadShapeFn() {
-  static rxode2EventSensThreadShape_t fn =
-    (rxode2EventSensThreadShape_t) R_GetCCallable("rxode2", "rxode2EventSensThreadShape");
-  return fn;
+// Looked up on the main thread only, under R_ToplevelExec: for an rxode2 without the function R_GetCCallable() raises
+// an R error rather than returning NULL (see solveWarnHelper.h), and the subject loops stay serial instead
+static rxode2EventSensThreadShape_t _odeThreadShapeFn = NULL;
+static bool _odeThreadShapeLooked = false;
+static std::string _odeThreadShapeName("rxode2EventSensThreadShape");
+
+static void odeSwapThreadShapeLookup(void *fn) {
+  *static_cast<DL_FUNC*>(fn) = R_GetCCallable("rxode2", _odeThreadShapeName.c_str());
+}
+
+static bool odeSwapThreadShapeFound() {
+  if (!_odeThreadShapeLooked) {
+    DL_FUNC fn = NULL;
+    if (R_ToplevelExec(odeSwapThreadShapeLookup, &fn)) {
+      _odeThreadShapeFn = reinterpret_cast<rxode2EventSensThreadShape_t>(fn);
+    }
+    _odeThreadShapeLooked = true;
+  }
+  return _odeThreadShapeFn != NULL;
 }
 #endif
+
+// Can the subject loops give each thread its own shape?  For the tests: a name looks that function up instead, which
+// stands for an rxode2 without it.
+extern "C" SEXP _nlmixr2est_esThreadShape(SEXP name) {
+#ifdef RXODE2_ES_THREAD_SHAPE
+  if (!Rf_isNull(name)) {
+    _odeThreadShapeName = CHAR(STRING_ELT(name, 0));
+    _odeThreadShapeFn = NULL;
+    _odeThreadShapeLooked = false;
+    _odeEsThreadShape.clear();
+  }
+  return Rf_ScalarLogical(odeSwapThreadShapeFound());
+#else
+  return Rf_ScalarLogical(FALSE);
+#endif
+}
 
 bool nmHess2EsFork() {
 #ifdef RXODE2_ES_THREAD_SHAPE
   // the outer loop took the snapshot before it forked; without one, stay serial
   if (omp_in_parallel()) return !_odeEsThreadShape.empty();
-  if (odeSwapThreadShapeFn() == NULL) return false;
+  if (!odeSwapThreadShapeFound()) return false;
   // install, copy and put back: the models' libraries may have been reloaded since the last loop
   OdeSwapEsBatch batch(odeSlotHess2);
   if (!odeSwapEsSlotLive(odeSlotHess2)) return false;
@@ -676,13 +707,13 @@ bool nmHess2EsFork() {
 OdeSwapEsThread::OdeSwapEsThread() {
 #ifdef RXODE2_ES_THREAD_SHAPE
   _odeEsThreadOn = !_odeEsThreadShape.empty() &&
-    odeSwapThreadShapeFn()(_odeEsThreadShape.data(), (int)_odeEsThreadShape.size()) != 0;
+    _odeThreadShapeFn(_odeEsThreadShape.data(), (int)_odeEsThreadShape.size()) != 0;
 #endif
 }
 
 OdeSwapEsThread::~OdeSwapEsThread() {
 #ifdef RXODE2_ES_THREAD_SHAPE
-  if (_odeEsThreadOn) odeSwapThreadShapeFn()(NULL, 0);
+  if (_odeEsThreadOn) _odeThreadShapeFn(NULL, 0);
   _odeEsThreadOn = false;
 #endif
 }
@@ -722,6 +753,7 @@ void odeSwapClear(int slot) {
 
 void odeSwapClearAll() {
   _odeEsThreadShape.clear(); // no shape of an earlier fit
+  _odeEsThreadOn = false;    // (a longjmp out of a subject loop skips ~OdeSwapEsThread())
   for (int s = 0; s < odeSlotN; ++s) odeSwapClear(s);
   odeSwapSlotListFree(&_odeModels);
   odeSwapSlotListFree(&_odeTrans);
