@@ -920,7 +920,7 @@ curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 \code{outerTrustHessian}; it is the default for fast FOCEi and FOCE (with
 the BFGS curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 whose steps keep leaving the box is held on its bound.  Other optimizers
-can be added with [foceiOuterOptRegister()]; \code{outerOpt} may also be
+can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
 an optimizer function itself.}
 
 \item{outerOptFallback}{Bounded derivative-free outer optimizer (a registered name)
@@ -1718,7 +1718,7 @@ formula is verified by rxode2's per-subject check (the reversed
 fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 tighter tolerance, and only one that still fails takes the finite
 difference.  The tolerance a subject needed is where its later gradients
-start.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
+start.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
 subjects declined.
 A `linCmt()` model is covered too, by a backward sweep over its closed-form
 solution: one `linCmt()` call in clearances and volumes, every estimated theta in it
@@ -1743,7 +1743,7 @@ keep the forward gradient there.
 The objective is evaluated with the first-order mode correction (the
 Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 first-order error in the inner mode is cancelled with the multiplier of the
-last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).}
+last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).}
 }
 \value{
 The control object that changes the options for the FOCEi
