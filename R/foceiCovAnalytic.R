@@ -3642,6 +3642,11 @@
   # the step's two sides are checked without solving again.
   .tried <- new.env(parent = emptyenv())
   Aflat <- function(.tt) {
+    # a point the step search already solved is not solved again
+    .k <- match(.tt[.tried$idx], .tried$x)
+    if (!is.na(.k) && .tried$ok[.k]) {
+      return(.tried$v[[.k]])
+    }
     E <- .foceiAnalyticSolveFA(aug, setNames(.tt, names(params)), ev, times, tol = tol)
     .v <- if (is.null(E)) NULL else .foceiAnalyticFD3Flat(E, .hasR, .dRsig)
     # shi21Central takes a result of another length as a failed solve too
@@ -3651,6 +3656,7 @@
     .ok <- length(.v) == length(f0) && all(is.finite(.v))
     .tried$x <- c(.tried$x, .tt[.tried$idx])
     .tried$ok <- c(.tried$ok, .ok)
+    .tried$v <- c(.tried$v, list(.v))
     if (!.ok) {
       return(NULL)
     }
@@ -3666,6 +3672,7 @@
     .tried$idx <- idx
     .tried$x <- numeric(0)
     .tried$ok <- logical(0)
+    .tried$v <- list()
     sc <- shi21CentralWrap(Aflat, params, f0, idx, .fdEps) # C++ shi21Central
     # A failed solve reaches shi21Central as NaN.  With every solve failing, or the
     # plus side only, it returns a zero difference; with the minus side only, a

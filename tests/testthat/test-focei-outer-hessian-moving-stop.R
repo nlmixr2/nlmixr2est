@@ -288,3 +288,110 @@ test_that("the analytic covariance sees an observation between two moving stops"
   expect_match(close$msg, "subject 1: an observation lies between two event times", all = FALSE)
   expect_no_match(close$fit$covMethod, "analytic")
 })
+
+# every infusion stops 2 h after its start (eta = 0 kept); `near` is the observation next to the stop
+movingStopCov <- function(near, ...) {
+  data <- do.call(
+    rbind,
+    lapply(1:3, function(i) {
+      data.frame(
+        ID = i,
+        TIME = c(0, 1, if (i == 1) near else 1.7, 3, 6, 10),
+        DV = c(NA, c(4.2, 8.9, 6.1, 4.1, 1.2) * c(1, 1.15, 0.9)[i]),
+        AMT = c(100, rep(0, 5)),
+        RATE = c(-2, rep(0, 5)),
+        EVID = c(1L, rep(0L, 5))
+      )
+    })
+  )
+  .nlmixr(
+    movingStopModel,
+    data,
+    "focei",
+    control = foceiControl(
+      print = 0,
+      calcTables = FALSE,
+      maxOuterIterations = 0L,
+      maxInnerIterations = 0L,
+      etaMat = matrix(0, 3, 2),
+      etaPolish = "none",
+      rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12),
+      ...
+    )
+  )
+}
+
+test_that("the per-subject third-order differences use one side of a moving stop", {
+  skip_on_cran()
+  se <- function(near, batch) {
+    withr::with_envvar(c(FOCEI_NO_FD3_BATCH = if (batch) "" else "1"), {
+      f <- movingStopCov(near, fast = FALSE, covMethod = "analytic")
+    })
+    expect_match(f$covMethod, "analytic")
+    sqrt(diag(as.matrix(f$cov)))[1:3]
+  }
+  for (near in c(1.99997, 2.00003)) {
+    expect_equal(se(near, FALSE), se(near, TRUE), tolerance = 1e-4, info = paste("observation at", near))
+  }
+})
+
+# one subject whose eta is exactly 0 at the estimates: the residuals are orthogonal to the derivatives
+movingStopModeData <- function(near) {
+  t <- c(0.7, 1.4, near, 2.6, 4, 7, 11)
+  cc <- function(e) {
+    cl <- 2 * exp(e[1])
+    dur <- 2 * exp(e[2])
+    k <- cl / 10
+    100 / dur / cl * (1 - exp(-k * pmin(t, dur))) * exp(-k * pmax(t - dur, 0))
+  }
+  h <- 1e-6
+  j1 <- (cc(c(h, 0)) - cc(c(-h, 0))) / (2 * h)
+  # one-sided for eta.dur, on the observation's side of the stop
+  s <- if (near > 2) -h / 10 else h / 10
+  jac <- cbind(j1, (cc(c(0, s)) - cc(c(0, 0))) / s)
+  res <- -c(0.3, -0.2, 1, 0.1, -0.3, 0.2, 0.1)
+  res <- 0.6 * (res - jac %*% solve(crossprod(jac), crossprod(jac, res)))
+  data.frame(
+    ID = 1L,
+    TIME = c(0, t),
+    DV = c(NA, cc(c(0, 0)) + res),
+    AMT = c(100, rep(0, 7)),
+    RATE = c(-2, rep(0, 7)),
+    EVID = c(1L, rep(0L, 7))
+  )
+}
+
+test_that("the covariance by differences of the exact gradient uses one side of a moving stop", {
+  skip_on_cran()
+  fit <- function(near) {
+    .nlmixr(
+      movingStopModel,
+      movingStopModeData(near),
+      "focei",
+      control = foceiControl(
+        fast = TRUE,
+        covMethod = "r",
+        print = 0,
+        calcTables = FALSE,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 2000L,
+        epsilon = 1e-11,
+        sigdig = 8,
+        etaPolish = "none",
+        rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12)
+      )
+    )
+  }
+  # the covariance's steps move the stop by about 1e-4 h; the standard errors are continuous on each side
+  for (sgn in c(-1, 1)) {
+    at <- fit(2 + sgn * 3e-5)
+    by <- fit(2 + sgn * 5e-4)
+    expect_true(isTRUE(at$env$covRGrad), info = paste("side", sgn))
+    expect_equal(
+      sqrt(diag(as.matrix(at$cov)))[1:3],
+      sqrt(diag(as.matrix(by$cov)))[1:3],
+      tolerance = 0.01,
+      info = paste("side", sgn)
+    )
+  }
+})

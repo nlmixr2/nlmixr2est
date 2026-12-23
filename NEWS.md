@@ -212,7 +212,9 @@
   that moves with an eta (`f()`, `rate()`, `dur()`, `alag()`): the derivatives were differenced across the stop,
   where the second-order sensitivities jump.  This concerned the gradient of `ll()` models without a third-order
   block (observation within about 0.01 % of the stop), and the gradient of `detHessian = "conditional"`, the exact
-  outer Hessian and the analytic covariance (within about 0.1 %).  Each observation now uses its own side of the stop.
+  outer Hessian and the analytic covariance (within about 0.1 %, also when it solves subject by subject).  Each
+  observation now uses its own side of the stop.  The covariance from differences of the exact gradient
+  (`covGrad`) takes each subject's side of the stop.
 
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its

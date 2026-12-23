@@ -16378,6 +16378,58 @@ static bool foceiFdFullNeedS(Environment e) {
   return op_focei.covMethod == 1 || op_focei.covMethod == 3 || req == 1 || req == 3;
 }
 
+// An event time that moves with eta (the stop of an infusion) can pass an observation between two
+// points of a difference: the second derivatives jump there, and jump/h would enter the difference.
+// The rules below read values at the centre, +h, -h, +h/2 and -h/2.
+enum class DiffSide { central, up, down, both };
+
+// Which side of the centre an observation's differences may use, from all its second derivatives
+// together.  With u and d the second differences of the two sides, a smooth curve has u = d (up to a
+// factor 1 + O(h)) and u + d = half the second difference over both sides.  Jumps at one or both
+// sides, of whatever size and place, violate one of the two; `off` is the larger violation.  A
+// jump makes its own side's second difference larger.  The element with the largest violation decides
+// for the whole observation: its other elements may only change slope there, which is too small to
+// tell the sides apart.  `both`: the smaller second difference holds a jump too.
+struct DiffSideScan {
+  double off = 0, size = 0, up = 0, down = 0;
+  double apart = 0;   // the largest |u - d|, which does not depend on the centre
+  void add(double at, double p, double m, double p2, double m2, double scale) {
+    const double u = (p-2*p2+at)/scale, d = (m-2*m2+at)/scale;
+    const double v = std::max(std::fabs(u-d),std::fabs(u+d-(p-2*at+m)/(2*scale)));
+    apart = std::max(apart,std::fabs(u-d));
+    size = std::max(size,std::max(std::fabs(u),std::fabs(d)));
+    if (v <= off) return;
+    off = v; up = std::fabs(u); down = std::fabs(d);
+  }
+  // May there be a jump, asked with a centre from a looser solve?
+  bool ask(double noise, double loose) const { return apart > noise || off > loose; }
+  DiffSide side(double noise) const {
+    if (off <= noise || off <= 0.1*size) return DiffSide::central;
+    if (std::min(up,down) > std::max(noise,0.01*std::max(up,down))) return DiffSide::both;
+    return up < down ? DiffSide::up : DiffSide::down;
+  }
+};
+
+// Do the two points of a central rule disagree by more than a smooth curve can?  bend = |p - 2 at + m|,
+// slope = the larger of |p - at| and |at - m|, both relative to the curve's size.  Two jumps of opposite
+// sign cancel in bend, so a slope above `most` counts as well.  `true` only costs the two points at the
+// other step.
+static bool diffPairJump(double bend, double slope, double most, double noise) {
+  return (bend > noise && bend > 0.1*slope) || slope > std::max(noise,most);
+}
+
+// The relative noise of a solve at the fit's tolerance
+static double diffFitNoise(double factor) {
+  return std::min(1e-2,std::max(1e-7,factor*std::max(op_focei.fitAtol,op_focei.fitRtol)));
+}
+
+// d/dh at the centre: the (h, h/2) Richardson rule, or the second-order rule of one side.
+static double diffSideRule(DiffSide side, double at, double p, double m, double p2, double m2, double h) {
+  if (side == DiffSide::up) return (4*p2-p-3*at)/h;
+  if (side == DiffSide::down) return (3*at-4*m2+m)/h;
+  return (8*(p2-m2)-(p-m))/(6*h);
+}
+
 // covGrad: the exact gradient of the full stage's objective at x, in its own
 // parameterization (natural theta, Omega variance-covariance elements), and each
 // subject's d(-2LL_i)/dx in sub.  The kernel takes the Omega derivatives as inputs, so
@@ -16540,7 +16592,8 @@ static inline int foceiFdFullKerCol(const FdFullCtx &c, const std::vector<int> &
 // in d: it cancels in the central difference.
 static bool foceiFdFullGradPred(const FdFullCtx &c, const std::vector<int> &row,
                                 const std::vector<double> &x0, int k, double d,
-                                const arma::mat &ebes0, const arma::cube &etaP0, arma::vec &g) {
+                                const arma::mat &ebes0, const arma::cube &etaP0, arma::vec &g,
+                                arma::mat *sub) {
   std::vector<double> x = x0;
   x[k] += d;
   if (!foceiFdSetAt(c, x.data())) return false;
@@ -16549,37 +16602,83 @@ static bool foceiFdFullGradPred(const FdFullCtx &c, const std::vector<int> &row,
   for (int i = 0; i < (int)eb.n_rows; ++i) eb.row(i) += d * etaP0.slice(i).col(col).t();
   ScopedRestore<bool> _pred(gradAtPredicted);
   gradAtPredicted = true;
-  return eb.is_finite() && foceiFdFullKernelAt(c, row, eb, g, NULL, NULL);
+  return eb.is_finite() && foceiFdFullKernelAt(c, row, eb, g, sub, NULL);
+}
+// The exact gradient and each subject's part of it at x0 + d e_k (predicted or re-converged modes)
+static bool foceiFdFullGradStep(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
+                                bool pred, int k, double d, const arma::mat &ebes0, const arma::cube &etaP0,
+                                arma::vec &g, arma::mat &sub) {
+  if (pred) return foceiFdFullGradPred(c, row, x0, k, d, ebes0, etaP0, g, &sub);
+  std::vector<double> x = x0;
+  x[k] += d;
+  return foceiFdFullGradAt(c, row, x, g, &sub);
+}
+// Column k of H where the two points of a subject's gradient lie on different sides of an event that
+// moves past an observation (DiffSide): the side without the jump, one side per subject as for ll().
+// Other subjects keep the central difference.  false: a solve failed, or both sides hold a jump.
+static bool foceiFdFullGradSides(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
+                                 bool pred, int k, double &h, const arma::mat &ebes0, const arma::cube &etaP0,
+                                 arma::mat &centre, arma::vec &col) {
+  const double noise = diffFitNoise(1e3), size = std::max(std::fabs(x0[k]), foceiFdFullStepFloor(c, k));
+  arma::vec g;
+  for (int attempt = 0; attempt < 2; ++attempt, h /= 16) {
+    arma::mat p, m, p2, m2;
+    if (!foceiFdFullGradStep(c, row, x0, pred, k, h, ebes0, etaP0, g, p)) return false;
+    col = g;
+    if (!foceiFdFullGradStep(c, row, x0, pred, k, -h, ebes0, etaP0, g, m)) return false;
+    col = (col - g) / (2.0 * h);
+    if (centre.is_empty() && !foceiFdFullGradStep(c, row, x0, pred, k, 0.0, ebes0, etaP0, g, centre)) return false;
+    arma::rowvec scale = arma::max(arma::abs(centre), 0);
+    scale = arma::clamp(scale, std::max(1e-4 * scale.max(), DBL_MIN), DBL_MAX);
+    bool jump = false;
+    for (arma::uword i = 0; i < centre.n_rows && !jump; ++i) {
+      const arma::rowvec up = (p.row(i) - centre.row(i)) / scale, dn = (centre.row(i) - m.row(i)) / scale;
+      jump = diffPairJump(arma::abs(up - dn).max(), std::max(arma::abs(up).max(), arma::abs(dn).max()),
+                          50 * h / size, noise);
+    }
+    if (!jump) return true;
+    if (!foceiFdFullGradStep(c, row, x0, pred, k, h / 2, ebes0, etaP0, g, p2) ||
+        !foceiFdFullGradStep(c, row, x0, pred, k, -h / 2, ebes0, etaP0, g, m2)) return false;
+    bool both = false;
+    arma::vec fix(col.n_elem, arma::fill::zeros);
+    for (arma::uword i = 0; i < centre.n_rows && !both; ++i) {
+      DiffSideScan scan;
+      for (arma::uword j = 0; j < centre.n_cols; ++j)
+        scan.add(centre(i, j), p(i, j), m(i, j), p2(i, j), m2(i, j), scale[j]);
+      const DiffSide one = scan.side(noise);
+      both = one == DiffSide::both;
+      if (one == DiffSide::central || both) continue;
+      for (arma::uword j = 0; j < centre.n_cols; ++j)
+        fix[j] += diffSideRule(one, centre(i, j), p(i, j), m(i, j), p2(i, j), m2(i, j), h) -
+          (p(i, j) - m(i, j)) / (2.0 * h);
+    }
+    if (!both) {
+      col += fix;
+      return true;
+    }
+  }
+  return false;
 }
 // Central differences of the exact gradient over the stage's parameters at steps h
 // (relative `rel` unless one was given): inner solves at x0 +- h (pred = false), or the
-// predicted modes (pred = true).  H column k = (g(x0 + h e_k) - g(x0 - h e_k)) / (2 h).
+// predicted modes (pred = true).  H column k = (g(x0 + h e_k) - g(x0 - h e_k)) / (2 h),
+// one-sided for a subject next to a moving event (foceiFdFullGradSides).
 static bool foceiFdFullGradDiff(const FdFullCtx &c, const std::vector<int> &row,
                                 const std::vector<double> &x0, bool pred, double rel,
-                                const arma::mat &ebes0, const arma::cube &etaP0,
+                                const arma::mat &ebes0, const arma::cube &etaP0, const arma::mat &sub0,
                                 std::vector<double> &h, arma::mat &H) {
   const int np = c.nth + c.nom;
   H.set_size(np, np);
-  std::vector<double> x = x0;
-  arma::vec gp, gm;
+  // the predicted-mode centre is evaluated like its points; the re-converged one is at hand
+  arma::mat centre = pred ? arma::mat() : sub0;
+  arma::vec col;
   for (int k = 0; k < np; ++k) {
     // a relative step, unless one was given.  A theta at 0 is floored at 0.1; an Omega
     // element at the scale of its variances, so a small variance is not stepped past 0
     double hk = (R_FINITE(h[k]) && h[k] > 0) ? h[k] : rel * std::max(std::fabs(x0[k]), foceiFdFullStepFloor(c, k));
+    if (!foceiFdFullGradSides(c, row, x0, pred, k, hk, ebes0, etaP0, centre, col)) return false;
     h[k] = hk;   // the steps used, for the covariance store
-    bool ok;
-    if (pred) {
-      ok = foceiFdFullGradPred(c, row, x0, k, hk, ebes0, etaP0, gp) &&
-        foceiFdFullGradPred(c, row, x0, k, -hk, ebes0, etaP0, gm);
-    } else {
-      x[k] = x0[k] + hk;
-      ok = foceiFdFullGradAt(c, row, x, gp, NULL);
-      x[k] = x0[k] - hk;
-      ok = ok && foceiFdFullGradAt(c, row, x, gm, NULL);
-      x[k] = x0[k];
-    }
-    if (!ok) return false;
-    H.col(k) = (gp - gm) / (2.0 * hk);
+    H.col(k) = col;
   }
   return true;
 }
@@ -16607,10 +16706,10 @@ static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
   // predicted modes for FOCEI and FOCE; the exact Laplace and AGQ re-converge them
   const bool pred = !_gradPooled.isLL && _gradPooled.nAGQ <= 1 && etaP0.n_slices == ebes0.n_rows && etaP0.n_rows == ebes0.n_cols &&
     etaP0.n_cols == (arma::uword)(_gradPooled.nth + _gradPooled.nsg + _gradPooled.nom) && etaP0.is_finite();
-  bool ok = pred && foceiFdFullGradDiff(c, row, x0, true, 1e-4, ebes0, etaP0, h, H);
+  bool ok = pred && foceiFdFullGradDiff(c, row, x0, true, 1e-4, ebes0, etaP0, sub, h, H);
   if (!ok) {
     h = h0;
-    ok = foceiFdFullGradDiff(c, row, x0, false, 1e-3, ebes0, etaP0, h, H);
+    ok = foceiFdFullGradDiff(c, row, x0, false, 1e-3, ebes0, etaP0, sub, h, H);
   }
   if (!ok) return false;
   // the differenced Hessian of a smooth objective is symmetric up to the differencing
@@ -24256,61 +24355,9 @@ static bool llGradFdThetas(const LlGradCtx &c, int p, std::vector<double> &thp,
   return true;
 }
 
-// An event time that moves with eta (the stop of an infusion) can pass an observation between two
-// points of a difference: the second derivatives jump there, and jump/h would enter the difference.
-// The rules below read values at the centre, +h, -h, +h/2 and -h/2.
-enum class DiffSide { central, up, down, both };
-
-// Which side of the centre an observation's differences may use, from all its second derivatives
-// together.  With u and d the second differences of the two sides, a smooth curve has u = d (up to a
-// factor 1 + O(h)) and u + d = half the second difference over both sides.  Jumps at one or both
-// sides, of whatever size and place, violate one of the two; `off` is the larger violation.  A
-// jump makes its own side's second difference larger.  The element with the largest violation decides
-// for the whole observation: its other elements may only change slope there, which is too small to
-// tell the sides apart.  `both`: the smaller second difference holds a jump too.
-struct DiffSideScan {
-  double off = 0, size = 0, up = 0, down = 0;
-  double apart = 0;   // the largest |u - d|, which does not depend on the centre
-  void add(double at, double p, double m, double p2, double m2, double scale) {
-    const double u = (p-2*p2+at)/scale, d = (m-2*m2+at)/scale;
-    const double v = std::max(std::fabs(u-d),std::fabs(u+d-(p-2*at+m)/(2*scale)));
-    apart = std::max(apart,std::fabs(u-d));
-    size = std::max(size,std::max(std::fabs(u),std::fabs(d)));
-    if (v <= off) return;
-    off = v; up = std::fabs(u); down = std::fabs(d);
-  }
-  // May there be a jump, asked with a centre from a looser solve?
-  bool ask(double noise, double loose) const { return apart > noise || off > loose; }
-  DiffSide side(double noise) const {
-    if (off <= noise || off <= 0.1*size) return DiffSide::central;
-    if (std::min(up,down) > std::max(noise,0.01*std::max(up,down))) return DiffSide::both;
-    return up < down ? DiffSide::up : DiffSide::down;
-  }
-};
-
-// Do the two points of a central rule disagree by more than a smooth curve can?  bend = |p - 2 at + m|,
-// slope = the larger of |p - at| and |at - m|, both relative to the curve's size.  Two jumps of opposite
-// sign cancel in bend, so a slope above `most` counts as well.  `true` only costs the two points at the
-// other step.
-static bool diffPairJump(double bend, double slope, double most, double noise) {
-  return (bend > noise && bend > 0.1*slope) || slope > std::max(noise,most);
-}
-
 static void diffBetweenEvents(int id) {
   foceiHessianWhy = "an observation of subject " + std::to_string(id + 1) +
     " lies between two event times that move with an eta, too close to difference on either side";
-}
-
-// The relative noise of a solve at the fit's tolerance
-static double diffFitNoise(double factor) {
-  return std::min(1e-2,std::max(1e-7,factor*std::max(op_focei.fitAtol,op_focei.fitRtol)));
-}
-
-// d/dh at the centre: the (h, h/2) Richardson rule, or the second-order rule of one side.
-static double diffSideRule(DiffSide side, double at, double p, double m, double p2, double m2, double h) {
-  if (side == DiffSide::up) return (4*p2-p-3*at)/h;
-  if (side == DiffSide::down) return (3*at-4*m2+m)/h;
-  return (8*(p2-m2)-(p-m))/(6*h);
 }
 
 // The size a change of a subject's block is judged by: element (l, m) by the diagonals of l and m, and an
