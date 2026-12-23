@@ -210,3 +210,26 @@ test_that("the theta carry takes the one linCmt() call that several endpoints sh
   )
   expect_equal(as.numeric(attr(.nlmixrNlmFunC(x), "gradient")), fd, tolerance = 1e-4)
 })
+
+test_that("a model without etas fits with linear covariate interpolation", {
+  skip_on_cran()
+
+  mod <- function() {
+    ini({
+      tv <- log(3)
+      sd <- 0.3
+    })
+    model({
+      v <- exp(tv)
+      d/dt(central) <- -0.05 * wt * central
+      cp <- central / v
+      cp ~ add(sd)
+    })
+  }
+  d <- data.frame(id = rep(1:4, each = 4), time = rep(0:3, 4), evid = rep(c(1, 0, 0, 0), 4))
+  d$amt <- 10 * d$evid
+  d$wt <- 1 + d$time / 10
+  d$dv <- ifelse(d$evid == 1, 0, 3 * exp(-0.05 * d$time))
+  ctl <- nlmControl(print = 0L, rxControl = rxode2::rxControl(covsInterpolation = "linear"))
+  expect_error(suppressMessages(suppressWarnings(nlmixr2(mod, d, "nlm", ctl))), NA)
+})

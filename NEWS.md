@@ -208,6 +208,9 @@
 
 ## Bug fixes
 
+- `covsInterpolation = "linear"` no longer stops a model without etas (`nlm` and its family, or `focei`)
+  with "cannot identify parameters for sensitivity analysis".
+
 - `nlm` and the other optimizers of that family gave a wrong gradient for a
   `linCmt()` model with several endpoints and a covariate on a parameter that
   changes over time: the one `linCmt()` call, written once per endpoint, was taken
