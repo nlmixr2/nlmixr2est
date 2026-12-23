@@ -202,6 +202,45 @@ nmTest({
     }
   })
 
+  test_that("a modifier reading tad0() with an eta in a lag is declined and named", {
+    .skip()
+    .m <- .mod(
+      "f(center) <- exp(tx + eta.x + 0.05 * tad0())\n alag(center) <- exp(tlag + eta.lag)"
+    )
+    .r <- .fit(.m, .sim(.mod(.mL), .dat(.bolus, .late)), TRUE)
+    expect_match(.r$msg, "reading tad0() or tafd0(), with an eta in a lag", fixed = TRUE, all = FALSE)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+  })
+
+  test_that("the expansion is told which covariates change in time", {
+    .skip()
+    expect_equal(
+      .foceiAdjointTimeCovs(list(tv = "WT"), function(object, calcSens, timeCovs = NULL) NULL),
+      list(timeCovs = "WT")
+    )
+    expect_equal(.foceiAdjointTimeCovs(list(tv = "WT"), function(object, calcSens) NULL), list())
+    skip_if_not("timeCovs" %in% names(formals(rxode2::.rxAdjointExpand)), "this rxode2 has no timeCovs")
+    # a covariate that is constant in every subject gets no time terms in the generated model
+    .m <- .mod("alag(depot) <- exp(-1.5)\n f(depot) <- (WT / 70)^0.1")
+    .dt <- .dat(.rec(0, 100, "depot"), .rec(6, 60, "depot"))
+    .dt$WT <- 60 + 5 * .dt$ID
+    .r <- .fit(.m, .sim(.m, .dt), TRUE)
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    .lhs <- rxode2::rxModelVars(rxUiGet.foceiOuter(list(.r$fit$ui))$augMod)$lhs
+    expect_length(grep("^rx__adjTm_", .lhs), 0L)
+  })
+
+  # the sweep of another solver does not transpose the jumps, so its model keeps the dosed copies
+  test_that("the event jumps are used with liblsoda only", {
+    .skip()
+    .m <- rxode2::rxUiDecompress(suppressMessages(rxode2::rxode2(.mod(.mL))))
+    .dt <- .dat(.bolus, .late)
+    for (.method in c("liblsoda", "dop853")) {
+      rxode2::rxAssignControlValue(.m, "rxControl", rxode2::rxControl(method = .method))
+      expect_equal(isTRUE(.foceiAdjointFacts(.m, .dt)$jump), .method == "liblsoda")
+    }
+  })
+
   test_that("steady-state data keep the dosed copies and rate() beside dur() is served or named", {
     .skip()
     .d <- .dat(.bolus, .late)

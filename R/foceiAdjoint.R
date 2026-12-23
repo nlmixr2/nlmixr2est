@@ -33,11 +33,13 @@
 #' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any
 #' change here.  `tanJump`: the event jumps of `eventSens = "jump"` move the tangent states and the sweep transposes
 #' them, so a fit without steady-state doses needs no dosed copies (`.foceiAdjointJumpWhy()`); `tanJumpRateDur`: with
-#' `rate()` and `dur()` on one compartment too; `tanJumpTime`: with modifiers reading time or a time-varying covariate.
+#' `rate()` and `dur()` on one compartment too; `tanJumpTime`: with modifiers reading time or a time-varying covariate;
+#' `tanJumpMovingRate`: the jumps include the input rate's derivatives at a lagged record inside a running infusion,
+#' and `tanJump` counts only with it.
 #' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`,
 #'   `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
-#'   `etaFRateDurTied`, `tanJump`, `tanJumpRateDur`, `tanJumpTime`
+#'   `etaFRateDurTied`, `tanJump`, `tanJumpRateDur`, `tanJumpTime`, `tanJumpMovingRate`
 #' @noRd
 .foceiAdjointDoseCaps <- function() {
   .k <- c(
@@ -57,7 +59,8 @@
     "etaFRateDurTied",
     "tanJump",
     "tanJumpRateDur",
-    "tanJumpTime"
+    "tanJumpTime",
+    "tanJumpMovingRate"
   )
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
@@ -70,6 +73,9 @@
   for (.n in intersect(names(.o), .k)) {
     .r[[.n]] <- isTRUE(unname(.o[[.n]]))
   }
+  # the jumps are used only when they also move a lagged record inside an infusion whose rate a parameter moves
+  # (without that they give a silently wrong gradient there)
+  .r[["tanJump"]] <- .r[["tanJump"]] && .r[["tanJumpMovingRate"]]
   .r
 }
 
@@ -117,8 +123,10 @@
     .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
     if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evTan <- TRUE
   }
-  # the event jumps move the tangents: not with steady-state doses, nor the second-order states of the Laplace model
+  # the event jumps move the tangents: liblsoda's sweep alone transposes them, not with steady-state doses, nor the
+  # second-order states of the Laplace model
   .f$jump <- .foceiAdjointDoseCaps()[["tanJump"]] &&
+    identical(.foceiAdjointSolver(ui), "liblsoda") &&
     isTRUE(.f$evPairs) &&
     !isTRUE(.f$ss) &&
     !isTRUE(.f$anySs) &&
@@ -346,7 +354,10 @@
       # (rxode2 doses the copies of a split ss BOLUS in the same ss cycle; an ss infusion with such an eta is
       # not served)
       if (!.caps[["etaDoseSs"]] || .inf) {
-        return("a steady-state dose with an eta in a bioavailability or lag is not covered")
+        return(paste0(
+          "a steady-state dose with an eta in a bioavailability or lag is not covered",
+          if (.caps[["etaDoseSs"]]) " with infusion records"
+        ))
       }
       return("bolus")
     }
@@ -494,7 +505,12 @@
     },
     events = function(x) {
       if (isTRUE(x$facts$evBad)) {
-        "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
+        paste0(
+          "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered",
+          if (.foceiAdjointDoseCaps()[["tanJump"]] && (isTRUE(x$facts$ss) || isTRUE(x$facts$anySs))) {
+            " in data with a steady-state dose"
+          }
+        )
       }
     },
     # read from the model text, before the symbolic step that cannot expand it
@@ -582,6 +598,15 @@
       .lag <- sub("^[^=]*=", "", grep("^\\s*(alag|lag)\\(", x$dose, value = TRUE))
       if (any(grepl("(^|[^A-Za-z0-9_.])(tad0|tafd0|tlast0|tfirst0)\\(", .lag))) {
         return("a lag reading the time since or of a dose (tad0(), tlast0()) is not covered")
+      }
+      # nor, in another modifier, the time since a dose that an eta in a lag moves
+      .d <- x$dose[grepl("^\\s*(f|alag|lag|rate|dur)\\(", x$dose)]
+      if (
+        isTRUE(x$facts$jump) &&
+          any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", grep("^\\s*(alag|lag)\\(", .d, value = TRUE))) &&
+          any(grepl("(^|[^A-Za-z0-9_.])(tad0|tafd0)\\(", .d))
+      ) {
+        return("a dosing modifier reading tad0() or tafd0(), with an eta in a lag, is not covered")
       }
       if (isTRUE(x$facts$jump) && .foceiAdjointDoseCaps()[["tanJumpTime"]]) {
         return(NULL)
@@ -799,6 +824,22 @@
   modTxt
 }
 
+#' The `timeCovs` argument of rxode2's adjoint expansion
+#'
+#' A dose that a lag moves has terms in the slope of every covariate that changes in time.  Naming them keeps the
+#' expansion from forming those terms for covariates that are constant in every subject.
+#' @param facts `.foceiAdjointFacts()`, or `NULL` when the data were not read
+#' @param expand rxode2's `.rxAdjointExpand()`
+#' @return `list(timeCovs = )`, or an empty list when rxode2 has no such argument or the facts are not known (it then
+#'   takes every parameter that can be a covariate)
+#' @noRd
+.foceiAdjointTimeCovs <- function(facts, expand) {
+  if (is.null(facts) || !"timeCovs" %in% names(formals(expand))) {
+    return(list())
+  }
+  list(timeCovs = as.character(facts$tv))
+}
+
 #' Replace the augmented model by its adjoint expansion
 #'
 #' Renames the eta-sensitivity states (`rx__sens_<x>_BY_<eta>__`) to base states `rx_as_<x>_<eta>`,
@@ -888,17 +929,23 @@
   if (is.null(.outs)) {
     .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
   }
-  .x <- rxode2::.rxAdjointExpand(
-    rxode2::rxModelVars(paste(.rev, collapse = "\n")),
-    .cs,
-    slots = FALSE,
-    vjp = FALSE,
-    jac = FALSE,
-    stiff = {
-      .stiff <- .nmRxFun(".rxAdjointMethodStiff")
-      !is.null(.stiff) && isTRUE(.stiff("liblsodaadj"))
-    },
-    outputs1 = vapply(.outs, .outRhs, character(1))
+  .x <- do.call(
+    rxode2::.rxAdjointExpand,
+    c(
+      list(
+        rxode2::rxModelVars(paste(.rev, collapse = "\n")),
+        .cs,
+        slots = FALSE,
+        vjp = FALSE,
+        jac = FALSE,
+        stiff = {
+          .stiff <- .nmRxFun(".rxAdjointMethodStiff")
+          !is.null(.stiff) && isTRUE(.stiff("liblsodaadj"))
+        },
+        outputs1 = vapply(.outs, .outRhs, character(1))
+      ),
+      .foceiAdjointTimeCovs(split$facts, rxode2::.rxAdjointExpand)
+    )
   )
   if (!setequal(.x$st, .base)) {
     return("adjoint base-state layout mismatch")
