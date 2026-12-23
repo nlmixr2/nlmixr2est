@@ -137,10 +137,28 @@ nmTest({
     .check(.pop, .nested, "nlm", nlmControl(iterlim = 1, print = 0, covMethod = ""))
   })
 
+  # translated as .foceiPreProcessData() does; $AMT holds the new rates
+  .prep <- function(dat, mod, ...) {
+    dat$nlmixrRowNums <- seq_len(nrow(dat))
+    .et <- suppressWarnings(rxode2::etTrans(
+      dat,
+      mod,
+      addCmt = TRUE,
+      dropUnits = TRUE,
+      allTimeVar = TRUE,
+      keep = "nlmixrRowNums",
+      ...
+    ))
+    .row <- attr(class(.et), ".rxode2.lst")$keepL[[1]]$nlmixrRowNums
+    .d <- as.data.frame(.et)
+    .d$AMT <- .infPairRates(.et, .row)
+    list(et = .et, d = .d)
+  }
+
   test_that("only the rates of recorded pairs change, and only in the last bits", {
     .amt <- function(dat, mod) {
-      .et <- rxode2::etTrans(dat, mod, addCmt = TRUE, dropUnits = TRUE, allTimeVar = TRUE)
-      list(old = .et$AMT, new = .infPairRates(.et), evid = .et$EVID)
+      .r <- .prep(dat, mod)
+      list(old = .r$et$AMT, new = .r$d$AMT)
     }
     .a <- .amt(.nested, .sim)
     expect_equal(.a$new, .a$old, tolerance = 1e-12)
@@ -170,17 +188,10 @@ nmTest({
 
   # the data prepared for a fit, solved as a fit solves it, against the original
   .checkData <- function(sim, dat, addlDropSs = TRUE) {
-    .et <- suppressWarnings(rxode2::etTrans(
-      dat,
-      sim,
-      addCmt = TRUE,
-      dropUnits = TRUE,
-      allTimeVar = TRUE,
-      addlDropSs = addlDropSs
-    ))
+    .r <- .prep(dat, sim, addlDropSs = addlDropSs)
+    .et <- .r$et
+    .d <- .r$d
     expect_false(is.null(attr(.et, "rxInfPair")))
-    .d <- as.data.frame(.et)
-    .d$AMT <- .infPairRates(.et)
     expect_false(identical(.d$AMT, .et$AMT))
     # every record before a lagged steady-state start has the rate of a start
     .lead <- which(.d$EVID > 100 & .d$EVID %% 100 %in% c(8, 9, 12, 19))
@@ -208,16 +219,71 @@ nmTest({
     expect_equal(as.data.frame(.f)$PRED, .s$cp, tolerance = 1e-4)
   })
 
+  # rxode2 5.1.8 cannot solve these copies again once translated
+  .skipSplit <- function() {
+    skip_if_not(utils::packageVersion("rxode2") > "5.1.8")
+  }
+
   test_that("splitInfusion() copies of a lagged steady-state dose", {
+    .skipSplit()
     .checkData(.splitSim, .nestedSs)
     .checkData(.splitSim, .ssAddl)
+  })
+
+  # each row's rate kept apart by hand: rxSolve() then cannot mix up the stops
+  .apart <- function(dat, sim, p, ...) {
+    .solve <- function(x) {
+      suppressWarnings(rxode2::rxSolve(sim, p, x, returnType = "data.frame", ...))$cp
+    }
+    .r <- .prep(dat, sim, ...)
+    expect_false(is.null(attr(.r$et, "rxInfPair")))
+    .e <- 1 + (seq_len(nrow(dat)) - 1) * 1e-7
+    dat$AMT <- dat$AMT * .e
+    dat$RATE <- dat$RATE * .e
+    expect_equal(.solve(.r$d), .solve(dat), tolerance = 1e-5)
+  }
+
+  test_that("a plain infusion at the time and rate of a lagged steady-state one", {
+    .p <- c(tcl = log(2), tv = log(20), tf = 0, eta.cl = 0, lagt = 0.5)
+    .ss <- .inf(3, 60, ii = 12, ss = 1)
+    .apart(.dat(.ss, .inf(3, 30)), .sim, .p)
+    .apart(.dat(.inf(3, 30), .ss), .sim, .p)
+    # at the time of a repeat that stays at steady state
+    .d <- rbind(.ssAddl, transform(.ssAddl[.ssAddl$EVID == 1, ], TIME = 12, AMT = 30, II = 0, SS = 0, ADDL = 0))
+    .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+    .apart(.d, .sim, .p, addlDropSs = FALSE)
+    # in both compartments of a split
+    .skipSplit()
+    .apart(.dat(.ss, .inf(3, 30), .inf(4, 10)), .splitSim, .p[c("tcl", "tv", "eta.cl")])
+  })
+
+  test_that("copies of one steady-state dose keep a common rate", {
+    # c2 has a recorded pair and central has none; rxode2 keeps the lagged copy
+    # in c2 through the reset of the one in central by their equal rate
+    .copySim <- rxode2::rxode2({
+      splitInfusion(central, central, c2)
+      d/dt(central) <- -0.1 * central
+      d/dt(c2) <- -0.2 * c2
+      alag(central) <- 0.5
+      alag(c2) <- 1
+      cp <- central + 3 * c2
+    })
+    .d <- .dat(.inf(0, 60), .inf(1, 20), .inf(8, 60, ii = 12, ss = 1))
+    .d$CMT <- ifelse(.d$EVID == 1 & .d$SS == 0, "c2", "central")
+    .r <- .prep(.d, .copySim, ssAtDoseTime = FALSE)
+    .w <- .r$d$TIME == 8 & .r$d$EVID > 100 & .r$d$ID == 1
+    expect_equal(sum(.w), 2L)
+    expect_length(unique(.r$d$AMT[.w]), 1L)
+    expect_false(identical(.r$d$AMT, .r$et$AMT))
+    .apart(.d, .copySim, NULL, ssAtDoseTime = FALSE)
   })
 
   test_that("the rates add up to exactly 0 after the last stop", {
     .d <- .nested
     .d$RATE <- .d$RATE / 3
-    .et <- rxode2::etTrans(.d, .sim, addCmt = TRUE, dropUnits = TRUE, allTimeVar = TRUE)
-    .amt <- .infPairRates(.et)
+    .r <- .prep(.d, .sim)
+    .et <- .r$et
+    .amt <- .r$d$AMT
     for (.i in 1:3) {
       expect_identical(Reduce(`+`, .amt[.et$ID == .i & .et$EVID > 100], 0), 0)
     }
@@ -227,9 +293,9 @@ nmTest({
 
   # relative to the peak, data prepared for a fit against the original
   .err <- function(dat, tf, lagt = 0) {
-    .et <- suppressWarnings(rxode2::etTrans(dat, .sim, addCmt = TRUE, dropUnits = TRUE, allTimeVar = TRUE))
-    .d <- as.data.frame(.et)
-    .d$AMT <- .infPairRates(.et)
+    .r <- .prep(dat, .sim)
+    .et <- .r$et
+    .d <- .r$d
     # rates that differ stay different, and hardly change
     .r <- which(.d$EVID > 100)
     .pair <- unique(data.frame(old = abs(.et$AMT[.r]), new = abs(.d$AMT[.r]), id = .d$ID[.r]))
