@@ -217,8 +217,10 @@
   - This needs an rxode2lincmt with nlmixr2/rxode2lincmt#67, and for `ss = 2` an rxode2 with
     nlmixr2/rxode2#2923.  With an older one the carry is off for such data, classic event ids
     included, and the fit says that its objective is approximate.
-  - An estimated `alag()` with `ss = 2` doses and a time-varying covariate is not followed: the fit
-    says that the carry is off.
+  - The nlm family and `nls` had the same wrong gradient after a steady-state dose.  It is now
+    exact; with an older rxode2lincmt or rxode2 they use finite differences there and say so.
+  - An estimated `alag()` with `ss = 2` doses and a time-varying covariate stays approximate: the
+    fit says so and names the ODE form (`rxode2::linToOde()`).
 
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its

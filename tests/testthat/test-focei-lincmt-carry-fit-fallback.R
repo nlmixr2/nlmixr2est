@@ -257,7 +257,7 @@ test_that("a steady state as the first record, weight changing at the next: ODE 
       f <- fit(TRUE, d, interp)
       if (!.rxFoceiLinCmtCarrySsPartCapable()) {
         expect_identical(f$foceiControl$linCmtSensCarry, "none")
-        expect_true(any(grepl("objective is approximate", unlist(f$runInfo))))
+        expect_true(any(grepl("objective is approximate", unlist(f$runInfo), fixed = TRUE)))
         next
       }
       expect_equal(f$objective, fit(FALSE, d, interp)$objective, tolerance = 1e-7, label = paste(interp, second))
@@ -266,23 +266,97 @@ test_that("a steady state as the first record, weight changing at the next: ODE 
   }
 })
 
-test_that("alag() with an added steady state and a changing covariate is declined", {
-  skip_if_not(.rxFoceiLinCmtCarryCapable())
+test_that("alag() with ss = 2 and a changing covariate fits, and says it is approximate", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable() && .rxFoceiLinCmtCarryJumpCapable())
   p <- .foceiLinCmtCarryPairs(.carryUiJump())
   d <- data.frame(id = 1, time = c(0, 4, 8), evid = c(1, 1, 0), amt = c(60, 100, 0), cmt = 1)
   d$ii <- c(0, 12, 0)
   d$ss <- c(0, 2, 0)
-  why <- "ss=2 doses with alag() and a time-varying covariate"
-  expect_identical(.rxFoceiCarryJumpDataProblem(p, d, 1L), why)
-  # constant within every subject: the lag's two terms cancel
-  expect_null(.rxFoceiCarryJumpDataProblem(p, d, 1L, "wt"))
-  # the classic event id of the same dose
   cls <- d[, names(d) != "ss"]
   cls$evid <- c(101, 120, 0)
-  expect_identical(.rxFoceiCarryJumpDataProblem(p, cls, 1L), why)
-  # a replacing steady state is followed, and so is ss = 2 without a lag
-  expect_null(.rxFoceiCarryJumpDataProblem(p, transform(d, ss = c(0, 1, 0)), 1L))
-  expect_null(.rxFoceiCarryJumpDataProblem(p[is.na(p$lagD), ], d, 1L))
+  expect_true(.rxFoceiCarryLagSs2(p, d))
+  expect_true(.rxFoceiCarryLagSs2(p, cls))
+  # exact: a constant covariate, a replacing steady state, no lag
+  expect_false(.rxFoceiCarryLagSs2(p, d, "wt"))
+  expect_false(.rxFoceiCarryLagSs2(p, transform(d, ss = c(0, 1, 0))))
+  expect_false(.rxFoceiCarryLagSs2(p[is.na(p$lagD), ], d))
+  mod <- function() {
+    ini({
+      tcl <- -0.1
+      tv <- 2.3
+      tlag <- -0.7
+      eta.cl ~ 0.1
+      eta.lag ~ 0.08
+      add.sd <- 0.7
+    })
+    model({
+      ka <- 1.3
+      cl <- exp(tcl + eta.cl + 0.75 * log(wt / 70))
+      v <- exp(tv)
+      cp <- linCmt(ka, cl, v)
+      alag(depot) <- exp(tlag + eta.lag)
+      cp ~ add(add.sd)
+    })
+  }
+  tobs <- c(1, 3, 5, 7.3, 9, 13, 16, 24)
+  d <- do.call(
+    rbind,
+    lapply(1:4, function(i) {
+      x <- data.frame(
+        id = i,
+        time = c(0, 4, tobs),
+        evid = c(101, 120, 0 * tobs),
+        amt = c(60, 100, 0 * tobs),
+        ii = c(0, 12, 0 * tobs),
+        dv = c(0, 0, 8 * exp(-0.09 * tobs) * (1 + 0.05 * i))
+      )
+      x$wt <- (60 + 3 * i) * (1 + 0.02 * x$time)
+      x[order(x$time), ]
+    })
+  )
+  fit <- suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
+    mod,
+    d,
+    est = "focei",
+    control = nlmixr2est::foceiControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      sigdig = 8,
+      maxOuterIterations = 0L,
+      maxInnerIterations = 500L
+    )
+  )))
+  # the ODE model's is 463.9670
+  expect_equal(fit$objective, 463.967, tolerance = 1e-4)
+  expect_true(
+    any(grepl("linToOde", unlist(fit$runInfo), fixed = TRUE)) ||
+      # an ODE translation of the dose made the fit exact
+      any(grepl("solved as ODEs", unlist(fit$runInfo), fixed = TRUE))
+  )
+})
+
+test_that("the steady-state read is only in the model of data with a steady state", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  skip_if_not(.rxFoceiLinCmtCarrySsPartCapable() && .rxFoceiLinCmtIntervalCovs())
+  d <- .carryFitDat(2L)
+  d$dv <- ifelse(d$evid == 0, 3, 0)
+  s <- d
+  s$ii <- ifelse(s$evid == 1, 12, 0)
+  s$ss <- as.integer(s$evid == 1)
+  ctl <- .carryFitCtl("auto")
+  ctl$rxControl$covsInterpolation <- 1L
+  txt <- function(data) {
+    .carryInnerTxt(suppressWarnings(suppressMessages(
+      nlmixr2est::nlmixr2(.carryModCov, data, est = "focei", control = ctl)
+    )))
+  }
+  none <- txt(d)
+  expect_true(grepl("rx_lcCarryAdv_", none, fixed = TRUE))
+  expect_false(grepl(",-15,", none, fixed = TRUE))
+  expect_true(grepl(",-15,", txt(s), fixed = TRUE))
 })
 
 test_that("evid=2 rows fall back to the standard gradient with a runInfo note", {

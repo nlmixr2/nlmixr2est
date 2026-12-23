@@ -125,6 +125,8 @@
   # TRUE when the data has steady-state records and rxode2lincmt's direction
   # carry cannot follow them: no outer gradient through the carry
   "foceiLinCmtSsNoGrad",
+  # whether the data has steady-state records, so the carry reads their part
+  "foceiLinCmtSs",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
   "outerOptDefault",

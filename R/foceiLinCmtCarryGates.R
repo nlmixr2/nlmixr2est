@@ -29,6 +29,14 @@
     exists(".linCmtCarrySsPart", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
 }
 
+#' Does this build emit the which1 = -15 term?  Not for data known to have no
+#' steady-state record (`foceiLinCmtSs`, set from the fit's data), where every
+#' such read is 0; a build without data does.
+#' @noRd
+.rxFoceiLinCmtCarrySsPartOn <- function(ui) {
+  !isFALSE(rxode2::rxGetControl(ui, "foceiLinCmtSs", NULL)) && .rxFoceiLinCmtCarrySsPartCapable()
+}
+
 #' Does the loaded rxode2 have the fast-path pin (which1=-8) an event jump
 #' needs?  Detected via linCmtCarrySentinelMax(), added with it.
 #' @noRd
@@ -151,6 +159,7 @@
     x[[1]]$allCovs,
     .rxFoceiLinCmtCarryInterp(x[[1]], x[[1]]$allCovs)
   )
+  attr(.pairs, "carrySsPart") <- .rxFoceiLinCmtCarrySsPartOn(x[[1]])
   .pairs
 }
 

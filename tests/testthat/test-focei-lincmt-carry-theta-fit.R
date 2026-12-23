@@ -174,3 +174,67 @@ test_that("theta-side carry through a real est='nls' fit reaches its ODE twin", 
   expect_equal(fitC$objf, fitO$objf, tolerance = 1e-6)
   expect_equal(unname(unlist(fitC$theta)), unname(unlist(fitO$theta)), tolerance = 1e-3)
 })
+
+test_that("nlm and nls with steady-state rows: carried, or finite differences with packages that cannot", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  mod <- function() {
+    ini({
+      tcl <- 0.1
+      tv <- 2.3
+      add.sd <- 0.5
+    })
+    model({
+      cl <- exp(tcl) * (wt / 70)^0.75
+      v <- exp(tv) * (wt / 70)^0.9
+      cp <- linCmt()
+      cp ~ add(add.sd)
+    })
+  }
+  tobs <- c(1, 4, 8, 13, 15, 19, 26)
+  d <- data.frame(
+    id = 1,
+    time = c(0, 12, tobs),
+    evid = c(1, 1, 0 * tobs),
+    amt = c(100, 100, 0 * tobs),
+    ii = c(0, 12, 0 * tobs),
+    ss = c(0, 1, 0 * tobs),
+    dv = c(0, 0, 9 * exp(-0.07 * (tobs %% 12)))
+  )
+  d$wt <- 60 * (1 + 0.02 * d$time)
+  d <- d[order(d$time), ]
+  flags <- function(data, ctl = nlmixr2est::nlmControl) {
+    u <- rxode2::.copyUi(suppressMessages(nlmixr2est::nlmixr2(mod)))
+    assign("control", ctl(print = 0), envir = u)
+    .nlmFamilyLinCmtSs(u, data)
+    e <- suppressWarnings(suppressMessages(if (identical(ctl, nlmixr2est::nlmControl)) u$nlmEnv else u$nlsEnv))
+    list(carry = !is.null(e$..linCmtCarryThetaPairs), fd = all(e$.eventTheta == 1L))
+  }
+  grad <- function(data) {
+    p <- suppressWarnings(suppressMessages(
+      nlmObjectiveSetup(mod, data, control = nlmixr2est::nlmControl(print = 0), gradient = TRUE)
+    ))
+    on.exit(.nlmFreeEnv(), add = TRUE)
+    g <- attr(.nlmixrNlmFunC(p), "gradient")
+    fd <- vapply(seq_along(p), .carryThetaNlmCentral, numeric(1), p = p)
+    expect_equal(g, fd, tolerance = 1e-4)
+  }
+  noSs <- d
+  noSs$ss <- 0
+  noSs$ii <- 0
+  same <- transform(d, wt = 60)
+  # packages without the reads
+  local({
+    local_mocked_bindings(.rxFoceiLinCmtCarrySsServed = function(data) FALSE)
+    for (ctl in list(nlmixr2est::nlmControl, nlmixr2est::nlsControl)) {
+      expect_identical(flags(d, ctl), list(carry = FALSE, fd = TRUE))
+      expect_identical(flags(noSs, ctl), list(carry = TRUE, fd = FALSE))
+      expect_identical(flags(same, ctl), list(carry = TRUE, fd = FALSE))
+    }
+    grad(d)
+  })
+  if (.rxFoceiLinCmtCarrySsServed(d)) {
+    expect_identical(flags(d), list(carry = TRUE, fd = FALSE))
+    grad(d)
+  }
+})

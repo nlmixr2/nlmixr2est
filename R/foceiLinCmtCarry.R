@@ -138,7 +138,7 @@
         )
       )
       .terms <- c(.terms, paste0(.g, "*", .dloc))
-      if (!is.null(cx$covInterval) && .rxFoceiLinCmtCarrySsPartCapable()) {
+      if (!is.null(cx$covInterval) && cx$ssPart) {
         # a steady state on this row is solved with the row's own parameters,
         # not the interval's
         .terms <- c(

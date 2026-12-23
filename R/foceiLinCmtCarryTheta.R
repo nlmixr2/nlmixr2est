@@ -157,6 +157,7 @@
     x[[1]]$allCovs,
     .rxFoceiLinCmtCarryInterp(x[[1]], x[[1]]$allCovs)
   )
+  attr(.pairs, "carrySsPart") <- .rxFoceiLinCmtCarrySsPartOn(x[[1]])
   list(pairs = .pairs, fp = .fp)
 }
 

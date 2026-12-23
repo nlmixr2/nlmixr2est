@@ -5425,8 +5425,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## carry sentinels and on how many carry columns it has (the pairs past
   ## them keep the standard gradient), so all three key the cache, as do
   ## whether rxode2lincmt takes the eta-carry stride sentinel, how many
-  ## directions that carry takes and whether it reads a steady state's own part
-  ## (which1 = -15, a line of the model text).  Steady-state data without a
+  ## directions that carry takes and whether the model reads a steady state's
+  ## own part (which1 = -15, only for data with a steady state).  Steady-state data without a
   ## direction carry for it has no outer model.
   ## covsInterpolation gates the substitution ("linear" skips it), so it must
   ## key the cache too, else a locf build would be reused for a linear fit
@@ -5441,7 +5441,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     ",",
     .foceiEcDirMax(),
     ",",
-    .rxFoceiLinCmtCarrySsPartCapable(),
+    .rxFoceiLinCmtCarrySsPartOn(.ui),
     ",",
     isTRUE(rxode2::rxGetControl(.ui, "foceiLinCmtSsNoGrad", FALSE)),
     ",",
@@ -8085,6 +8085,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .ssBad <- .ss && !.rxFoceiLinCmtCarrySsServed(env$data)
     .ssNoGrad <- .ss && !.rxFoceiLinCmtCarrySsCapable()
     rxode2::rxAssignControlValue(ui, "foceiLinCmtSsNoGrad", .ssNoGrad)
+    rxode2::rxAssignControlValue(ui, "foceiLinCmtSs", .ss)
     if (!identical(rxode2::rxGetControl(ui, "linCmtSensCarry", "auto"), "auto")) {
       return(invisible(NULL))
     }
@@ -8119,9 +8120,15 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     if (is.null(.pairs) || nrow(.pairs) == 0L) {
       return(invisible(NULL))
     }
+    .const <- rxode2::rxGetControl(ui, "foceiConstCovs", NULL)
+    # exact without the carry when no covariate changes within a subject
+    .ssBad <- .ssBad && !all(.rxFoceiLinCmtCarryConstPairs(.pairs, .const))
+    # approximate, but the fit can do nothing better with linCmt(): without
+    # the carry the lag has no derivative at all at that record
+    .lagSs2 <- .rxFoceiCarryLagSs2(.pairs, .rd, .const)
     .why <- if (.bad) {
       "evid=2 rows"
-    } else if (.ssBad) {
+    } else if (.ssBad && !.lagSs2) {
       "steady-state rows need a newer rxode2 or rxode2lincmt, so the objective is approximate"
     }
     if (is.null(.why)) {
@@ -8133,11 +8140,17 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       if (is.null(.oral0)) {
         .oral0 <- .rxFoceiLinCmtCarryShape(ui$foceiEtaS)$oral0
       }
-      .why <- .rxFoceiCarryJumpDataProblem(.pairs, .rd, .oral0, rxode2::rxGetControl(ui, "foceiConstCovs", NULL))
+      .why <- .rxFoceiCarryJumpDataProblem(.pairs, .rd, .oral0)
     }
     if (!is.null(.why)) {
       rxode2::rxAssignControlValue(ui, "linCmtSensCarry", "none")
       warning(.why, ": linCmt() carry gradient off for this fit", call. = FALSE)
+    } else if (.lagSs2) {
+      warning(
+        "alag() with ss=2 doses and a time-varying covariate: the linCmt() objective is approximate; ",
+        "write the model as ODEs (rxode2::linToOde()) for an exact one",
+        call. = FALSE
+      )
     }
   })
   # Building the optimization environment (`ui$foceiOptEnv`) is where the
