@@ -30,18 +30,17 @@
 #' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
 #' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
 #' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`,
-#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any
-#' change here.  `tanJump`: the event jumps of `eventSens = "jump"` move the tangent states and the sweep transposes
-#' them, so a fit without steady-state doses needs no dosed copies (`.foceiAdjointJumpWhy()`); `tanJumpRateDur`: with
-#' `rate()` and `dur()` on one compartment too; `tanJumpTime`: with modifiers reading time or a time-varying covariate;
-#' `tanJumpMovingRate`: the jumps include the input rate's derivatives at a lagged record inside a running infusion,
-#' and `tanJump` counts only with it.
+#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`; `rateDurSsStiff` for `rateDurSs` on `ros4s`
+#' and `radauiia5s`), and that row stops declining without any change here.  `tanJump`: the event jumps of
+#' `eventSens = "jump"` move the tangent states and the sweep transposes them, so a fit whose steady-state doses have
+#' no eta in a modifier needs no dosed copies.
 #' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
+#' @param engine the adjoint engine (see `.foceiAdjointEngineLacks`)
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`,
 #'   `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
-#'   `etaFRateDurTied`, `tanJump`, `tanJumpRateDur`, `tanJumpTime`, `tanJumpMovingRate`
+#'   `etaFRateDurTied`, `rateDurSsStiff`, `tanJump`
 #' @noRd
-.foceiAdjointDoseCaps <- function() {
+.foceiAdjointDoseCaps <- function(engine = "liblsodaadj") {
   .k <- c(
     "ss2",
     "lagSs",
@@ -57,10 +56,8 @@
     "etaFRateDur",
     "etaLagInfRetrans",
     "etaFRateDurTied",
-    "tanJump",
-    "tanJumpRateDur",
-    "tanJumpTime",
-    "tanJumpMovingRate"
+    "rateDurSsStiff",
+    "tanJump"
   )
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
@@ -73,11 +70,36 @@
   for (.n in intersect(names(.o), .k)) {
     .r[[.n]] <- isTRUE(unname(.o[[.n]]))
   }
-  # the jumps are used only when they also move a lagged record inside an infusion whose rate a parameter moves
-  # (without that they give a silently wrong gradient there)
-  .r[["tanJump"]] <- .r[["tanJump"]] && .r[["tanJumpMovingRate"]]
+  # what an engine does not reverse exactly whatever rxode2 reports (see .foceiAdjointEngineLacks)
+  if (length(engine) == 1L && !is.na(engine)) {
+    .r[intersect(names(.r), .foceiAdjointEngineLacks[[engine]])] <- FALSE
+    # the Radau reversal of those jumps is exact from the rxode2 that reports tangentCopiesRadau
+    if (identical(engine, "radauiia5s") && !any(names(.v) == "tangentCopiesRadau" & .v)) {
+      .r[c("etaLagInf", "etaFixedRateF", "etaFRateDur")] <- FALSE
+    }
+    # the stiff one-step engines reverse a steady-state infusion with a modeled rate or duration only in an rxode2 that
+    # says so
+    if (engine %in% c("ros4s", "radauiia5s")) {
+      .r[["rateDurSs"]] <- .r[["rateDurSs"]] && .r[["rateDurSsStiff"]]
+    }
+  }
   .r
 }
+
+#' The dose cases an engine does not reverse exactly
+#'
+#' The one-step drivers do not record the period map of a steady-state dose into a compartment with a modeled lag
+#' (they stop at that dose): that case is declined at set-up, by the rows of the decline table.
+#' An eta in the lag or the bioavailability of an infusion is served by every engine; the Radau reversal needs the
+#' rxode2 that reports `tangentCopiesRadau` (before it, a nonlinear model was off by 1e-6 to 4e-4 once a dose time
+#' moved).
+#' @noRd
+.foceiAdjointEngineLacks <- list(
+  liblsodaadj = character(0),
+  dop853s = c("lagSs", "etaDoseSs"),
+  ros4s = c("lagSs", "etaDoseSs"),
+  radauiia5s = c("lagSs", "etaDoseSs")
+)
 
 #' What the data say the adjoint route needs to know
 #'
@@ -123,10 +145,10 @@
     .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
     if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evTan <- TRUE
   }
-  # the event jumps move the tangents: liblsoda's sweep alone transposes them, not with steady-state doses, nor the
-  # second-order states of the Laplace model
+  # the event jumps move the tangents, on every adjoint engine; not with steady-state doses, nor the second-order
+  # states of the Laplace model
   .f$jump <- .foceiAdjointDoseCaps()[["tanJump"]] &&
-    identical(.foceiAdjointSolver(ui), "liblsoda") &&
+    !is.na(.foceiAdjointEngine(.foceiAdjointSolver(ui))) &&
     isTRUE(.f$evPairs) &&
     !isTRUE(.f$ss) &&
     !isTRUE(.f$anySs) &&
@@ -134,29 +156,6 @@
   # without them such records are declined, even where rxode2's pair rows cross them for the sweep
   .f$evBad <- .f$evTan && !.f$jump
   .f
-}
-
-#' What the event jumps of the tangent states do not serve
-#'
-#' With `facts$jump` every dose, infusion start or stop and state record moves the tangents by the tables of
-#' `eventSens = "jump"`, whatever its kind; these are the modifiers whose tables are not complete.
-#' @param dose dosing-modifier lines
-#' @param facts `.foceiAdjointFacts()`
-#' @return character(1) or `NULL`
-#' @noRd
-.foceiAdjointJumpWhy <- function(dose, facts) {
-  .cmt <- function(.fn) sub("^[^(]*\\(\\s*([^) ]*).*$", "\\1", grep(paste0("^\\s*(", .fn, ")\\("), dose, value = TRUE))
-  # one derivative block holds rate() or dur(): the rate() one when a compartment has both
-  .both <- intersect(.cmt("rate"), .cmt("dur"))
-  .by <- facts$doseCmt[intersect(c(.both, ".unknown"), names(facts$doseCmt))]
-  if (
-    length(.both) &&
-      !.foceiAdjointDoseCaps()[["tanJumpRateDur"]] &&
-      any(vapply(.by, function(.k) isTRUE(.k$infModelDur), logical(1)))
-  ) {
-    return("rate() and dur() on one compartment with modeled-duration doses is not covered")
-  }
-  NULL
 }
 
 #' Do the tangent states of this fit need the event jumps (and so every one of them, in the jumps' order)?
@@ -311,15 +310,16 @@
 #' bolus and infusion records together into a compartment whose dosing modifier carries the eta (the kinds are read
 #' over that compartment's records, `.foceiAdjointDoseKindsActive()`).
 #' @param facts `.foceiAdjointFacts()`
+#' @param engine the adjoint engine (see `.foceiAdjointEngineLacks`)
 #' @param dose dosing-modifier lines (without them an eta in `f()` / `alag()` is assumed)
 #' @return `"bolus"`, `"infusion"`, or the reason this data is not covered
 #' @noRd
-.foceiAdjointDoseKind <- function(facts, dose = NULL) {
+.foceiAdjointDoseKind <- function(facts, dose = NULL, engine = "liblsodaadj") {
   .k <- .foceiAdjointDoseKindsActive(facts, dose)
   if (is.null(.k)) {
     return("the dose records could not be read")
   }
-  .caps <- .foceiAdjointDoseCaps()
+  .caps <- .foceiAdjointDoseCaps(engine)
   .etaRe <- "(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+"
   .has <- function(.fn) {
     if (is.null(dose)) {
@@ -417,6 +417,62 @@
   if (is.character(.m)) .m else names(.t)[match(.m, .t)]
 }
 
+#' The adjoint engines: the fit's solver (`rxControl(method =)`) and the rxode2 method that runs it forward and
+#' backward, the recorded steps of that same solver reversed exactly
+#'
+#' One row per covered solver.  The engine is chosen from the user's method at set-up, here, and nowhere else.
+#' A solver without a row is declined by name.
+#' @noRd
+.foceiAdjointEngines <- c(
+  liblsoda = "liblsodaadj",
+  dop853 = "dop853s",
+  ros4 = "ros4s",
+  radauiia5 = "radauiia5s"
+)
+
+#' The adjoint engine of a solver, by name
+#' @param method solver name
+#' @return the rxode2 adjoint method name, or `NA_character_` when the solver is not covered (or this rxode2 lacks
+#'   its engine)
+#' @noRd
+.foceiAdjointEngine <- function(method) {
+  .e <- unname(.foceiAdjointEngines[method])
+  if (length(.e) != 1L || is.na(.e) || !.e %in% names(rxode2::odeMethodToInt(NULL))) {
+    return(NA_character_)
+  }
+  # the one-step engines need rxode2's output-seed covers and its plain-solver step control
+  if (
+    !identical(.e, "liblsodaadj") &&
+      (is.null(.nmRxFun(".rxAdjointOneStepOutputSeeds")) || is.null(.nmRxFun(".rxOneStepCtl")))
+  ) {
+    return(NA_character_)
+  }
+  .e
+}
+
+#' Switch on the plain solvers' step control of rxode2's one-step engines for the duration of a fit
+#'
+#' The one-step engines reverse the solver the user chose only when their steps are that solver's steps
+#' (`rxode2:::.rxOneStepCtl(TRUE)`: dop853's own controller, ros4's embedded error); the setting is restored when the
+#' fit ends.
+#' @param setup `.foceiGradPooledSetup()`
+#' @return a function that restores the setting, or `NULL` when nothing was changed
+#' @noRd
+.foceiAdjointStepControl <- function(setup) {
+  .m <- setup$adjMethod
+  if (
+    is.null(.m) || !length(.m) || identical(as.integer(.m), as.integer(rxode2::odeMethodToInt(NULL)[["liblsodaadj"]]))
+  ) {
+    return(NULL)
+  }
+  .f <- .nmRxFun(".rxOneStepCtl")
+  if (is.null(.f)) {
+    return(NULL)
+  }
+  .old <- .f(1L)
+  function() invisible(.f(.old))
+}
+
 #' Does the model call a function, by its text?
 #' @param ui model UI
 #' @param fn function name
@@ -478,7 +534,9 @@
     },
     solver = function(x) {
       .n <- .foceiAdjointSolver(x$ui)
-      if (!identical(.n, "liblsoda")) paste0("the '", .n, "' solver is not covered (liblsoda only)")
+      if (is.na(.foceiAdjointEngine(.n))) {
+        paste0("the '", .n, "' solver is not covered (", paste(names(.foceiAdjointEngines), collapse = ", "), " only)")
+      }
     },
     etaPolish = function(x) {
       if (!identical(as.character(rxode2::rxGetControl(x$ui, "etaPolish", "none")), "none")) {
@@ -501,7 +559,9 @@
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) .foceiAdjointLambdaWhy(x),
     ss2 = function(x) {
-      if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
+      if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps(x$engine)[["ss2"]]) {
+        "steady-state doses with SS = 2 are not covered"
+      }
     },
     events = function(x) {
       if (isTRUE(x$facts$evBad)) {
@@ -546,7 +606,7 @@
       # tangent state (rxode2::.rxAdjointDoseTangents(), see .foceiAdjointBody()), for bolus or
       # fixed/modeled-duration infusion records without steady state
       if (isTRUE(x$facts$jump)) {
-        return(.foceiAdjointJumpWhy(x$dose, x$facts))
+        return(NULL)
       }
       .d <- x$dose[grepl("^\\s*(f|alag|lag)\\(", x$dose)]
       if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) {
@@ -554,7 +614,7 @@
         if (is.null(.nmRxFun(".rxAdjointDoseTangents"))) {
           return("an eta in a bioavailability or lag is not covered")
         }
-        .k <- .foceiAdjointDoseKind(x$facts, x$dose)
+        .k <- .foceiAdjointDoseKind(x$facts, x$dose, x$engine)
         if (!.k %in% c("bolus", "infusion")) .k
       }
     },
@@ -566,13 +626,17 @@
       if (
         (isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)) &&
           any(grepl("^\\s*(alag|lag)\\(", x$dose)) &&
-          !.foceiAdjointDoseCaps()[["lagSs"]]
+          !.foceiAdjointDoseCaps(x$engine)[["lagSs"]]
       ) {
         "a lag with steady-state doses is not covered"
       }
     },
     lagAddl = function(x) {
-      if (isTRUE(x$facts$addl) && any(grepl("^\\s*(alag|lag)\\(", x$dose)) && !.foceiAdjointDoseCaps()[["lagAddl"]]) {
+      if (
+        isTRUE(x$facts$addl) &&
+          any(grepl("^\\s*(alag|lag)\\(", x$dose)) &&
+          !.foceiAdjointDoseCaps(x$engine)[["lagAddl"]]
+      ) {
         "a lag with additional doses (ADDL) is not covered"
       }
     },
@@ -581,7 +645,7 @@
       if (!length(.d) || !isTRUE(x$facts$anyInf)) {
         return(NULL)
       }
-      .caps <- .foceiAdjointDoseCaps()
+      .caps <- .foceiAdjointDoseCaps(x$engine)
       .ss <- isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)
       .eta <- any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))
       if (.ss && .eta && !.foceiAdjointServesEtaRateDurSs(.caps, x$facts)) {
@@ -593,22 +657,8 @@
       }
     },
     timeDose = function(x) {
-      # a lag that reads the clock of a dose moves with the dose it delays: the event jumps (forward and reverse) miss
-      # that part, whatever the route
-      .lag <- sub("^[^=]*=", "", grep("^\\s*(alag|lag)\\(", x$dose, value = TRUE))
-      if (any(grepl("(^|[^A-Za-z0-9_.])(tad0|tafd0|tlast0|tfirst0)\\(", .lag))) {
-        return("a lag reading the time since or of a dose (tad0(), tlast0()) is not covered")
-      }
-      # nor, in another modifier, the time since a dose that an eta in a lag moves
-      .d <- x$dose[grepl("^\\s*(f|alag|lag|rate|dur)\\(", x$dose)]
-      if (
-        isTRUE(x$facts$jump) &&
-          any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", grep("^\\s*(alag|lag)\\(", .d, value = TRUE))) &&
-          any(grepl("(^|[^A-Za-z0-9_.])(tad0|tafd0)\\(", .d))
-      ) {
-        return("a dosing modifier reading tad0() or tafd0(), with an eta in a lag, is not covered")
-      }
-      if (isTRUE(x$facts$jump) && .foceiAdjointDoseCaps()[["tanJumpTime"]]) {
+      # (the event jumps carry the derivative in time of every modifier)
+      if (isTRUE(x$facts$jump)) {
         return(NULL)
       }
       .re <- paste0(
@@ -655,7 +705,7 @@
     return(NULL)
   }
   .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
-  .x <- list(ui = ui, dir = dir, facts = .facts)
+  .x <- list(ui = ui, dir = dir, facts = .facts, engine = .foceiAdjointEngine(.foceiAdjointSolver(ui)))
   # an ll() / est = "laplace" fit has its own table (foceiAdjointLaplace.R)
   .why <- if (.foceiLapAdjScope(ui)) .foceiLapAdjDecline(.x) else .foceiAdjointDeclines("control", .x)
   if (is.null(.why) && is.null(.facts)) {
@@ -715,7 +765,8 @@
     src = .src,
     scale = .scale,
     facts = .facts,
-    focei = isTRUE(as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 1L)
+    focei = isTRUE(as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 1L),
+    engine = .foceiAdjointEngine(.foceiAdjointSolver(ui))
   )
 }
 
@@ -824,22 +875,6 @@
   modTxt
 }
 
-#' The `timeCovs` argument of rxode2's adjoint expansion
-#'
-#' A dose that a lag moves has terms in the slope of every covariate that changes in time.  Naming them keeps the
-#' expansion from forming those terms for covariates that are constant in every subject.
-#' @param facts `.foceiAdjointFacts()`, or `NULL` when the data were not read
-#' @param expand rxode2's `.rxAdjointExpand()`
-#' @return `list(timeCovs = )`, or an empty list when rxode2 has no such argument or the facts are not known (it then
-#'   takes every parameter that can be a covariate)
-#' @noRd
-.foceiAdjointTimeCovs <- function(facts, expand) {
-  if (is.null(facts) || !"timeCovs" %in% names(formals(expand))) {
-    return(list())
-  }
-  list(timeCovs = as.character(facts$tv))
-}
-
 #' Replace the augmented model by its adjoint expansion
 #'
 #' Renames the eta-sensitivity states (`rx__sens_<x>_BY_<eta>__`) to base states `rx_as_<x>_<eta>`,
@@ -863,7 +898,15 @@
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
   .why <- .foceiAdjointDeclines(
     "text",
-    list(lines = .lines, dose = dose, pastLines = pastLines, mfDirs = mfDirs, facts = split$facts, mtime = mtime)
+    list(
+      lines = .lines,
+      dose = dose,
+      pastLines = pastLines,
+      mfDirs = mfDirs,
+      facts = split$facts,
+      engine = split$engine,
+      mtime = mtime
+    )
   )
   if (!is.null(.why)) {
     return(.why)
@@ -929,24 +972,21 @@
   if (is.null(.outs)) {
     .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
   }
-  .x <- do.call(
-    rxode2::.rxAdjointExpand,
-    c(
-      list(
-        rxode2::rxModelVars(paste(.rev, collapse = "\n")),
-        .cs,
-        slots = FALSE,
-        vjp = FALSE,
-        jac = FALSE,
-        stiff = {
-          .stiff <- .nmRxFun(".rxAdjointMethodStiff")
-          !is.null(.stiff) && isTRUE(.stiff("liblsodaadj"))
-        },
-        outputs1 = vapply(.outs, .outRhs, character(1))
-      ),
-      .foceiAdjointTimeCovs(split$facts, rxode2::.rxAdjointExpand)
-    )
+  .stiffF <- .nmRxFun(".rxAdjointMethodStiff")
+  .stiff <- !is.null(.stiffF) && isTRUE(.stiffF(split$engine))
+  # (the stiff engines read dJ/dy and dJ/dtheta as rows of the companion too: no dense lhs in the model; an rxode2
+  # without the argument has no stiff engine to ask for it)
+  .spArg <- if ("stiffSp" %in% names(formals(rxode2::.rxAdjointExpand))) list(stiffSp = .stiff)
+  .expArgs <- list(
+    rxode2::rxModelVars(paste(.rev, collapse = "\n")),
+    .cs,
+    slots = FALSE,
+    vjp = FALSE,
+    jac = FALSE,
+    stiff = .stiff,
+    outputs1 = vapply(.outs, .outRhs, character(1))
   )
+  .x <- do.call(rxode2::.rxAdjointExpand, c(.expArgs, .spArg))
   if (!setequal(.x$st, .base)) {
     return("adjoint base-state layout mismatch")
   }
@@ -1000,6 +1040,7 @@
       h2 = as.integer(rbind(.h$row, .h$u, .h$r, .h$val)),
       h2dim = as.integer(c(.h$nb, .h$nh, .h$nOut))
     ),
+    engine = split$engine,
     chkTan = as.integer(.chkTan),
     chkPar = length(split$adjTheta) + seq_len(.nE) - 1L,
     type = split$type,
@@ -1037,7 +1078,12 @@
     adjNbase = as.integer(.a$nBase),
     adjNout = as.integer(.a$nOut),
     adjNp = as.integer(.a$nPar),
-    adjChkTan = if (isTRUE(getOption("nlmixr2est.adjointCheck", TRUE))) as.integer(.a$chkTan) else integer(0),
+    # (liblsodaadj's reversal is checked afterwards; the one-step engines reverse their recorded stages exactly)
+    adjChkTan = if (identical(.a$engine, "liblsodaadj") && isTRUE(getOption("nlmixr2est.adjointCheck", TRUE))) {
+      as.integer(.a$chkTan)
+    } else {
+      integer(0)
+    },
     adjChkPar = as.integer(.a$chkPar),
     adjTrans = .comp$trans,
     adjN = .comp$n,
@@ -1046,7 +1092,7 @@
     adjJacVal = as.integer(.a$jacComp$val),
     adjH2 = as.integer(.a$jacComp$h2),
     adjH2Dim = as.integer(.a$jacComp$h2dim),
-    adjMethod = as.integer(rxode2::odeMethodToInt(NULL)[["liblsodaadj"]]),
+    adjMethod = as.integer(rxode2::odeMethodToInt(NULL)[[.a$engine]]),
     adjRefuseAll = as.integer(.ssMod)
   )
 }
