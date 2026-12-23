@@ -210,9 +210,10 @@ test_that("a replace or multiply record takes f() as the solve applies it, fixed
         .eta <- .dpGrad(.m[[2]], .d, FALSE)$eta
         .o <- .dpGrad(.m[[2]], .d, FALSE, .s[3], .eta)
         .a <- tryCatch(.dpGrad(.m[[1]], .d, TRUE, .s[3], .eta), error = conditionMessage)
-        # the inner problem's read for f() is NA after such a record without nlmixr2/rxode2lincmt#66: no fit, whatever
-        # the outer gradient
-        if (.f == "est" && is.character(.a) && grepl("failed for every subject", .a, fixed = TRUE)) {
+        # an rxode2lincmt without "doseSens" reads NA for the inner problem's f() after such a record: the fit then
+        # fails on the forward gradient too, whatever the sweep does.  With "doseSens" it must fit.
+        if (.f == "est" && is.character(.a) && !"doseSens" %in% rxode2lincmt::.linCmtCapabilities()) {
+          expect_identical(tryCatch(.dpGrad(.m[[1]], .d, FALSE, .s[3], .eta), error = conditionMessage), .a, label = .l)
           next
         }
         expect_false(is.character(.a), label = .l)
@@ -334,5 +335,121 @@ test_that("a replace or multiply record that a reset cancels leaves the gradient
     .a <- .dpGrad(.m[[1]], .x, TRUE, eta = .eta)
     expect_gt(.a$n, 0L, label = paste("evid", .r[1]))
     expect_lt(max(abs(.a$g - .o$g) / (abs(.o$g) + 1)), 1e-8, label = paste("evid", .r[1]))
+  }
+})
+
+# every subject's doses classic EVID 111: SS = 3 (a bolus into central, on top of the state)
+.dpSs3 <- function(d, id = unique(d$ID), ii = 12) {
+  .w <- d$EVID == 1 & d$ID %in% id
+  d$II <- ifelse(.w, ii, 0)
+  d$EVID[.w] <- 111
+  d
+}
+
+test_that("the kind of a dose is read from the translated records: DUR = -1 / -2, split doses, classic SS = 3", {
+  skip_on_cran()
+  .why <- function(f, d) {
+    .ui <- rxode2::rxode2(f)
+    .foceiLinCmtInnerDoseWhy(.ui, .foceiAdjointFacts(.ui, d))
+  }
+  .d <- .dpData(0L, list(c(0, 100, 1, 0)))
+  .d$DUR <- ifelse(.d$EVID == 1, -1, 0)
+  expect_match(.why(.dpModel(1L, 0L, c(rate = "central")), .d), "rate(central)", fixed = TRUE)
+  .d$DUR <- ifelse(.d$EVID == 1, -2, 0)
+  expect_match(.why(.dpModel(1L, 0L, c(dur = "central")), .d), "dur(central)", fixed = TRUE)
+  # a bolus into the depot that the model splits into a modeled infusion of central (rxode2 takes the directive in
+  # an ODE model only)
+  .split <- .dpLine(.dpModel(1L, 1L, c(dur = "central"), ode = TRUE), "splitBolusInfusion(depot, depot, central)")
+  .k <- .foceiAdjointFacts(rxode2::rxode2(.split), .dpData(1L, list(c(0, 100, 1, 0))))$doseCmt
+  expect_true(.k$central$infModelDur)
+  expect_true(.k$depot$bolus)
+  .ui <- rxode2::rxode2(.dpModel(1L, 0L, c(f = "central")))
+  .facts <- .foceiAdjointFacts(.ui, .dpSs3(.dpData(0L, list(c(0, 100, 1, 0)))))
+  expect_true(.facts$anySs)
+  expect_match(.foceiLinCmtSsDoseWhy(.ui, .facts), "steady-state doses", fixed = TRUE)
+})
+
+test_that("a kernel that does not apply f() to a multiply record is named by what it lacks", {
+  skip_on_cran()
+  skip_if_not_installed("rxode2lincmt")
+  withr::local_options(nlmixr2est.lincmtEntries = NULL)
+  testthat::local_mocked_bindings(
+    .linCmtCapabilities = function() c("etaOrder1", "sameTimeObs", "adjSteadyState", "adjEvents"),
+    .package = "rxode2lincmt"
+  )
+  .ok <- .foceiLinCmtEntriesOk()
+  expect_false(isTRUE(.ok))
+  expect_match(attr(.ok, "reason"), "adjApplied", fixed = TRUE)
+})
+
+test_that("a subject FOCE's solves refuse counts as refused, not only as one its Newton step skipped", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  skip_if_not(.foceiAdjointRxOk(), "rxode2 without the discrete adjoint")
+  # the sweep refuses a steady-state dose next to an estimated f() at run time: the early decline is lifted
+  local_mocked_bindings(.foceiLinCmtInnerDoses = function() TRUE, .foceiLinCmtSsDoseWhy = function(ui, facts) NULL)
+  .d <- .dpSs3(.dpData(0L, list(c(0, 100, 1, 0))), id = 1L)
+  for (.err in c("prop(add.sd)", "add(add.sd)")) {
+    .a <- .dpGrad(.dpModel(1L, 0L, c(f = "central"), err = .err), .d, TRUE, est = "foce")
+    expect_true(.a$declined, label = .err)
+    expect_equal(.a$n, 0L, label = .err)
+  }
+})
+
+test_that("a setup whose linCmt() slots do not fit is refused when it is loaded", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  skip_if_not(.foceiAdjointRxOk(), "rxode2 without the discrete adjoint")
+  .st <- NULL
+  .orig <- .foceiGradPooledSetup
+  local_mocked_bindings(.foceiGradPooledSetup = function(...) {
+    .r <- .orig(...)
+    if (!is.null(.r$cols$lc)) {
+      .st <<- .r
+    }
+    .r
+  })
+  .dpGrad(.dpModel(1L, 0L, character(0)), .dpData(0L, list(c(0, 100, 1, 0))), TRUE)
+  expect_true(foceiGradPooledSetupLoad_(.st))
+  .bad <- list(
+    used0 = function(l) replace(l, "used", list(replace(l$used, 1L, 0L))),
+    usedBig = function(l) replace(l, "used", list(replace(l$used, 1L, 99L))),
+    usedTwice = function(l) replace(l, "used", list(rep(2L, length(l$used)))),
+    d = function(l) replace(l, "d", list(l$d[-1L])),
+    d2 = function(l) replace(l, "d2", list(l$d2[-1L])),
+    slot = function(l) replace(l, "slot", list(l$slot[-1L])),
+    nEta = function(l) replace(l, "nEta", list(l$nEta + 1L)),
+    ncmt = function(l) replace(l, "ncmt", list(7L))
+  )
+  for (.n in names(.bad)) {
+    .s <- .st
+    .s$cols$lc <- .bad[[.n]](.s$cols$lc)
+    expect_false(foceiGradPooledSetupLoad_(.s), label = .n)
+  }
+})
+
+# No derivative exists there: every route returns the one-sided one of rxode2's record order (nlmixr2/rxode2#2928)
+test_that("an observation exactly at an estimated lagged bolus takes the side the ODE adjoint takes", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  skip_if_not(.foceiAdjointRxOk(), "rxode2 without the discrete adjoint")
+  # alag = exp(0 + eta.lag) = 1 at eta = 0, the time of the second observation
+  .model <- function(ode, err) {
+    .f <- .dpModel(1L, 0L, c(alag = "central"), ode = ode, err = err)
+    .t <- paste(deparse(body(.f)), collapse = "\n")
+    eval(str2lang(paste0("function() ", sub("talagcentral <- -0.9", "talagcentral <- 0", .t, fixed = TRUE))))
+  }
+  .d <- .dpData(0L, list(c(0, 100, 1, 0)))
+  .eta <- matrix(0, 2, 3)
+  for (.est in c("focei", "foce")) {
+    for (.err in c("add(add.sd)", "prop(add.sd)")) {
+      .f <- .dpGrad(.model(TRUE, .err), .d, FALSE, eta = .eta, est = .est)
+      .o <- .dpGrad(.model(TRUE, .err), .d, TRUE, eta = .eta, est = .est)
+      .a <- .dpGrad(.model(FALSE, .err), .d, TRUE, eta = .eta, est = .est)
+      .l <- paste(.est, .err)
+      expect_gt(.a$n, 0L, label = .l)
+      expect_lt(max(abs(.a$g - .o$g) / (abs(.o$g) + 1)), 1e-8, label = .l)
+      expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .l)
+    }
   }
 })

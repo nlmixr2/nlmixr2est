@@ -390,7 +390,7 @@
   .cls <- !is.na(.evid) & .evid > 100
   .wh0 <- .evid[.cls] %% 100
   .whI <- (.evid[.cls] %/% 10000) %% 10
-  .ss <- any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40))
+  .ss <- any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 11, 12, 13, 19, 20, 40))
   .cmt <- if ("CMT" %in% names(.rd)) .rd[["CMT"]] else NULL
   .cmtOff <- any(.wh0 == 30) ||
     (!is.null(.cmt) && if (is.numeric(.cmt)) any(.cmt < 0, na.rm = TRUE) else any(grepl("^\\s*-", as.character(.cmt))))
@@ -404,14 +404,14 @@
   .evPairs <- .foceiHessianSweepEvents()
   if (.evPairs && .ss) {
     # (the classic EVIDs of a lagged steady-state dose: not looked at)
-    .ss <- any(.wh0 %in% c(9, 19))
+    .ss <- any(.wh0 %in% c(9, 12, 19))
   }
   list(
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
     ss = .ss,
     evPairs = .evPairs,
     # for a model whose dosing modifiers read a direction: steady-state doses, infusions, multiply records
-    anySs = any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40)),
+    anySs = any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 11, 12, 13, 19, 20, 40)),
     anyInf = any(.col("RATE") != 0, na.rm = TRUE) ||
       any(.col("DUR") != 0, na.rm = TRUE) ||
       any(!(.whI %in% c(0, 4, 5))) ||
