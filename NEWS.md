@@ -216,12 +216,13 @@
 
 - `est = "laplace"` stops, as `est = "focei"` does, when no subject's likelihood has an eta derivative.  A `linCmt()`
   model with an eta in `f()` and an `ss = 2` dose returned an objective without meaning (for example 1140.74 where the
-  ODE model gives 581.87), without a message.  Both now say that `linCmt()` has no sensitivity to `f()` for such a dose
-  and name the ODE form.
+  ODE model gives 581.87), without a message.  Such a model is now solved as ODEs; where it cannot be (data that
+  number the compartments), both say that `linCmt()` has no sensitivity to `f()` for such a dose and name the ODE form.
 
 - `linCmt()` models with a time-varying covariate and steady-state doses (`fast = TRUE`):
   - Records coded with classic event ids (for example `EVID = 110`) had a silently wrong outer
-    gradient.  It now matches finite differences.
+    gradient, and in some data a wrong objective or "Could not fit data" (for example an IV model
+    with `EVID = 111`, a steady state that starts from the current amounts).  Both now match.
   - Records coded with an `SS` column switched the sensitivity carry off, so the objective was
     only approximate.  It now equals the ODE model's (for example 77.65 is corrected to 76.80),
     so such fits give different results than before.

@@ -303,7 +303,7 @@ test_that("laplace, fast = TRUE, steady-state doses and a changing covariate: th
   expect_true(TRUE)
 })
 
-test_that("an eta in f() with an ss = 2 dose: focei and laplace stop and say why, or fit as the ODE model", {
+test_that("an eta in f() with an ss = 2 dose: focei and laplace fit as the ODE model", {
   skip_on_cran()
   mod <- function(lin) {
     eval(parse(
@@ -364,13 +364,11 @@ test_that("an eta in f() with an ss = 2 dose: focei and laplace stop and say why
     list("laplace", cls, FALSE)
   )
   for (case in cases) {
-    f <- try(fit(TRUE, case[[2]], case[[1]], case[[3]]), silent = TRUE)
-    if (inherits(f, "try-error")) {
-      expect_match(conditionMessage(attr(f, "condition")), "no sensitivity to f() with an ss=2 dose", fixed = TRUE)
-    } else {
-      # an rxode2lincmt that has the sensitivity, or the ODE form used instead
-      expect_equal(f$objective, fit(FALSE, d, case[[1]], case[[3]])$objective, tolerance = 1e-4)
-    }
+    # solved as ODEs, or by an rxode2lincmt that has the sensitivity
+    f <- fit(TRUE, case[[2]], case[[1]], case[[3]])
+    o <- fit(FALSE, d, case[[1]], case[[3]])
+    expect_equal(f$objective, o$objective, tolerance = 1e-6)
+    expect_equal(as.matrix(f$eta[, -1]), as.matrix(o$eta[, -1]), tolerance = 1e-4)
   }
   # a replacing steady state is served
   d$ss[d$ss == 2] <- 1

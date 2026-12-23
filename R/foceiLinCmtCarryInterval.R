@@ -79,11 +79,14 @@
 
 #' Why linCmt() has no eta derivative for this model and data, or NULL
 #'
-#' rxode2lincmt's f() sensitivity is NA for a regimen with an added steady
-#' state (ss = 2), so a fit with an eta in f() cannot start.
+#' rxode2lincmt's older f() read is NA for a regimen with an added steady
+#' state (ss = 2), so a fit with an eta in f() cannot start.  The dose
+#' sensitivities (`.rxFoceiLinCmtDoseLanes()`) are exact there.  This is
+#' reached only when the model could not be solved as ODEs.
 #' @noRd
 .rxFoceiLinCmtNoFSs2 <- function(ui, data) {
-  if (!.foceiUsesLinCmt(ui) || !.rxFoceiLinCmtHasSs2(data)) {
+  .lanes <- get0(".rxFoceiLinCmtDoseLanes", mode = "function")
+  if (!.foceiUsesLinCmt(ui) || !.rxFoceiLinCmtHasSs2(data) || (!is.null(.lanes) && .lanes())) {
     return(NULL)
   }
   .s <- ui$foceiEtaS
