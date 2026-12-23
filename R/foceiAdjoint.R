@@ -577,6 +577,12 @@
       }
     },
     timeDose = function(x) {
+      # a lag that reads the clock of a dose moves with the dose it delays: the event jumps (forward and reverse) miss
+      # that part, whatever the route
+      .lag <- sub("^[^=]*=", "", grep("^\\s*(alag|lag)\\(", x$dose, value = TRUE))
+      if (any(grepl("(^|[^A-Za-z0-9_.])(tad0|tafd0|tlast0|tfirst0)\\(", .lag))) {
+        return("a lag reading the time since or of a dose (tad0(), tlast0()) is not covered")
+      }
       if (isTRUE(x$facts$jump) && .foceiAdjointDoseCaps()[["tanJumpTime"]]) {
         return(NULL)
       }

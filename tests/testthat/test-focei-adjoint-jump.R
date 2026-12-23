@@ -151,6 +151,57 @@ nmTest({
     .served(.mod(.mF, .mL), .dat(.bolus, .rate), cores = 2L)
   })
 
+  # a linear model whose only eta is in f(): no tangent equation reads a state, so the costate of the states gets
+  # nothing through the steps, only the jumps at the records
+  .linF <- function(lag = "") {
+    eval(parse(
+      text = paste0(
+        "function() {\n ini({ tka <- 0.3; tcl <- 1; tv <- 3.4; tx <- -0.2; eta.x ~ 0.05; add.sd <- 0.3 })\n",
+        " model({ ka <- exp(tka); cl <- exp(tcl); v <- exp(tv)\n f(center) <- exp(tx + eta.x)\n",
+        lag,
+        "\n d/dt(depot) <- -ka * depot\n d/dt(center) <- ka * depot - cl / v * center\n cp <- center / v\n",
+        " cp ~ add(add.sd) })\n}"
+      )
+    ))
+  }
+  .linDat <- function() .dat(.bolus, .rec(3.5, 0.5, evid = 6L), .rec(5, 40, evid = 5L), .rate)
+
+  test_that("a linear model with an eta only in f()", {
+    .skip()
+    .served(.linF(), .dat(.bolus, .rate, .late), fd = "tx")
+  })
+
+  test_that("a linear model with an eta only in f(): replace and multiply records under a fixed lag", {
+    .skip()
+    .served(.linF("alag(center) <- 0.4"), .linDat(), fd = c("tcl", "tx"))
+  })
+
+  # (the blocks are declared by the nlmixr2est that reads nlmixr2est.adjointBlocks; without it both runs are alike)
+  test_that("the jumps keep the state costate with and without declared blocks", {
+    .skip()
+    for (.blocks in c(TRUE, FALSE)) {
+      withr::local_options(nlmixr2est.adjointBlocks = .blocks)
+      .served(.linF("alag(center) <- 0.4"), .linDat())
+    }
+  })
+
+  test_that("a lag reading the time since or of a dose is declined and named", {
+    .skip()
+    for (.h in c("tad0()", "tlast0()")) {
+      .m <- .mod(paste0("alag(center) <- exp(tlag + eta.lag + 0.002 * ", .h, ")"))
+      .r <- .fit(.m, .sim(.mod(.mL), .dat(.bolus, .late)), TRUE)
+      expect_match(.r$msg, "a lag reading the time since or of a dose", fixed = TRUE, all = FALSE)
+      expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    }
+  })
+
+  test_that("a lag reading dose0() or dosenum() is served", {
+    .skip()
+    for (.h in c("dose0()", "dosenum()")) {
+      .served(.mod(paste0("alag(center) <- exp(tlag + eta.lag + 0.002 * ", .h, ")")), .dat(.bolus, .late), fd = "tlag")
+    }
+  })
+
   test_that("steady-state data keep the dosed copies and rate() beside dur() is served or named", {
     .skip()
     .d <- .dat(.bolus, .late)
