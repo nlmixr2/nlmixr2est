@@ -2,14 +2,13 @@
 
 ## New features
 
-- User-visible change: with `fast = TRUE` and the default `outerOpt = "trust"`, `outerTrustHessian = "auto"` now
-  uses the exact outer Hessian from one backward sweep (it was the damped-BFGS update) when the installed rxode2 has
-  the sweep engine and the model is one it serves (a liblsoda FOCEi/FOCE fit; not a `linCmt()`, mixture or prior
-  model, an estimated lambda, compartment-off or `EVID = 7` records, or a lagged steady-state dose on an rxode2
-  that does not report `sweepLagSs`).  The covariance step then takes R from the same sweep.  A fit the sweep cannot serve keeps the BFGS update, as before,
-  and `fast = FALSE` is unchanged.  `options(nlmixr2est.outerHessianSweep = FALSE)` restores the previous behaviour.
-  `outerTrustHessian = "analytic"` or `"hybrid"` and a custom `outerOpt` function behave as before.
-  A requested `covMethod = "analytic"` stays analytic; only `options(nlmixr2est.outerHessianSweep = TRUE)` replaces it.
+- With `fast = TRUE` the covariance step takes R from the exact outer Hessian of one backward sweep when the
+  installed rxode2 has the sweep engine and the model is one it serves (a liblsoda FOCEi/FOCE fit; not a `linCmt()`,
+  mixture or prior model, an estimated lambda, compartment-off or `EVID = 7` records, or a lagged steady-state dose on
+  an rxode2 that does not report `sweepLagSs`).  The optimizer does not change: `outerTrustHessian = "auto"` stays the
+  damped-BFGS update, and reads the sweep's exact Hessian only with `options(nlmixr2est.outerHessianSweep = TRUE)`.
+  `options(nlmixr2est.outerHessianSweep = FALSE)` leaves the sweep out altogether.  A requested
+  `covMethod = "analytic"` stays analytic; only `options(nlmixr2est.outerHessianSweep = TRUE)` replaces it.
 
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
