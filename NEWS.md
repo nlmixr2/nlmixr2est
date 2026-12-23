@@ -210,11 +210,13 @@
 
 - `est = "saem"` with default settings did not estimate a parameter without an eta that enters only `alag()`,
   `f()`, `rate()` or `dur()` of a `linCmt()` model: it stayed at its initial value and the other estimates were
-  wrong.  The same held for `est = "impmap"` and its relatives and the gradient-based `nlm` family (#1334).  In the
-  FOCEi family an eta on `rate()` or `dur()`, on `f()` with infusions, or on an `alag()` that changes between doses
-  gave wrong etas, objectives and estimates.  Fits of such models should be repeated.  A `linCmt()` model is now
-  solved as ODEs (`rxode2::linToOde()`), with a warning that gives the reason, unless every sensitivity to a dosing
-  parameter that the estimation method uses is one `linCmt()` has for the doses in the data.
+  wrong.  Fits of such models should be repeated.  The Newton step now solves such a model as ODEs; the fit keeps
+  `linCmt()`.  The same held for `est = "impmap"`, `"imp"`, `"its"`, `"qrpem"`, `"npag"`, `"npb"`, `"emvi"`,
+  `"fbvi"` and the gradient-based `nlm` family (#1334), and in the FOCEi family an eta on `rate()` or `dur()`, on `f()` with
+  infusions, or on an `alag()` that changes between doses gave wrong etas, objectives and estimates.  These models
+  are now solved as ODEs (`rxode2::linToOde()`), with a warning that gives the reason.
+- `addCwres()` of a `saem` fit gave wrong `CPRED` and `CWRES` for a `linCmt()` model with an eta on `rate()` or
+  `dur()`, or on `f()` with infusions.
 - A parameter that enters only `f()`, `alag()`, `rate()` or `dur()` of a `linCmt()` compartment is no longer
   reported as "does not affect the objective function".
 - `est = "bfgs"`, `"cg"`, `"lbfgsb"`, `"neldermead"`, `"sann"` and `"brent"` translate a combined

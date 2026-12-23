@@ -66,6 +66,9 @@ nmTest({
       bfgs = optimControl,
       saem = function(...) saemControl(nBurn = 30L, nEm = 20L, ...),
       impmap = function(...) impmapControl(nIter = 10L, ...),
+      its = function(...) itsControl(nIter = 10L, ...),
+      emvi = emviControl,
+      fbvi = fbviControl,
       foceiControl
     )
     .w <- character(0)
@@ -154,9 +157,9 @@ nmTest({
   })
 
   # a theta without an eta in a dose: its value never left the start
-  for (.est in c("impmap", "nlm", "bfgs")) {
+  for (.est in c("impmap", "its", "emvi", "fbvi", "nlm", "bfgs")) {
     test_that(paste0("a lag without an eta moves as in the ODE model: ", .est), {
-      .pop <- .est != "impmap"
+      .pop <- .est %in% c("nlm", "bfgs")
       .d <- .data("alag", 0, 0)
       .l <- .fit(.mod(TRUE, "alag", eta = FALSE, cl = !.pop), .d, .est)
       .o <- .fit(.mod(FALSE, "alag", eta = FALSE, cl = !.pop), .d, .est)
@@ -207,35 +210,48 @@ nmTest({
     expect_equal(.l$CPRED, .cpred, tolerance = 1e-3)
   })
 
+  # an oral model with a lag, doses into both compartments
+  .oral <- function(lin) {
+    eval(parse(
+      text = paste0(
+        "function() {\n ini({ tcl <- 0.5; tv <- 2; tka <- 0; tp <- -1; eta.cl ~ 0.06; eta.p ~ 0.09; add.sd <- 0.3 })\n",
+        " model({ cl <- exp(tcl + eta.cl + 0.75 * log(WT / 70)); v <- exp(tv); ka <- exp(tka)\n",
+        " alag(depot) <- exp(tp + eta.p)\n",
+        if (lin) {
+          " cp <- linCmt(cl, v, ka)"
+        } else {
+          " d/dt(depot) <- -ka * depot\n d/dt(central) <- ka * depot - cl / v * central\n cp <- central / v"
+        },
+        "\n cp ~ add(add.sd) })\n}"
+      )
+    ))
+  }
+  .tm <- c(0.7, 1.9, 4.3, 7.7, 12.9, 14.6, 19.7)
+  .oralData <- do.call(
+    rbind,
+    lapply(1:4, function(i) {
+      .r <- data.frame(ID = i, TIME = c(0, 11.8, .tm), AMT = c(100, 80, 0 * .tm), EVID = c(101, 201, 0 * .tm))
+      .r$DV <- ifelse(.r$EVID == 0, 5 + i + sin(.r$TIME), NA)
+      .r$WT <- 60 + 3 * i + 2 * .r$TIME
+      .r[order(.r$TIME), ]
+    })
+  )
+
   test_that("doses into both compartments with a time-varying covariate, by classic event ids", {
-    .m <- function(lin) {
-      eval(parse(
-        text = paste0(
-          "function() {\n ini({ tcl <- 0.5; tv <- 2; tka <- 0; tp <- -1; eta.cl ~ 0.06; eta.p ~ 0.09; add.sd <- 0.3 })\n",
-          " model({ cl <- exp(tcl + eta.cl + 0.75 * log(WT / 70)); v <- exp(tv); ka <- exp(tka)\n",
-          " alag(depot) <- exp(tp + eta.p)\n",
-          if (lin) {
-            " cp <- linCmt(cl, v, ka)"
-          } else {
-            " d/dt(depot) <- -ka * depot\n d/dt(central) <- ka * depot - cl / v * central\n cp <- central / v"
-          },
-          "\n cp ~ add(add.sd) })\n}"
-        )
-      ))
-    }
-    .tm <- c(0.7, 1.9, 4.3, 7.7, 12.9, 14.6, 19.7)
-    .d <- do.call(
-      rbind,
-      lapply(1:4, function(i) {
-        .r <- data.frame(ID = i, TIME = c(0, 11.8, .tm), AMT = c(100, 80, 0 * .tm), EVID = c(101, 201, 0 * .tm))
-        .r$DV <- ifelse(.r$EVID == 0, 5 + i + sin(.r$TIME), NA)
-        .r$WT <- 60 + 3 * i + 2 * .r$TIME
-        .r[order(.r$TIME), ]
-      })
-    )
-    .l <- .fit(.m(TRUE), .d, maxOuterIterations = 0L)
+    .d <- .oralData
+    .l <- .fit(.oral(TRUE), .d, maxOuterIterations = 0L)
     expect_true(.l$asOde)
-    expect_equal(.l$fit$objf, .fit(.m(FALSE), .d, maxOuterIterations = 0L)$fit$objf, tolerance = 1e-5)
+    expect_equal(.l$fit$objf, .fit(.oral(FALSE), .d, maxOuterIterations = 0L)$fit$objf, tolerance = 1e-5)
+  })
+
+  test_that("fast = TRUE with doses into both compartments equals the ODE model", {
+    .d <- transform(.oralData, WT = 60 + 3 * ID)
+    .l <- .fit(.oral(TRUE), .d, fast = TRUE)
+    expect_true(.l$asOde)
+    expect_equal(.l$fit$objf, .fit(.oral(FALSE), .d, fast = TRUE)$fit$objf, tolerance = 1e-4)
+    # all doses into the compartment with the lag: linCmt() is right
+    .d <- .d[.d$EVID != 201, ]
+    expect_false(.fit(.oral(TRUE), .d, fast = TRUE, maxOuterIterations = 0L)$asOde)
   })
 
   test_that("a fit solved as ODEs reads the user's own compartment numbers", {
@@ -248,12 +264,13 @@ nmTest({
         tka <- 0
         e0 <- 5
         tp <- 3.5
+        eta.cl ~ 0.06
         eta.p ~ 0.09
         add.sd <- 0.3
         pd.sd <- 0.4
       })
       model({
-        cl <- exp(tcl)
+        cl <- exp(tcl + eta.cl)
         v <- exp(tv)
         q <- exp(tq)
         v2 <- exp(tv2)
@@ -348,6 +365,9 @@ test_that("the dosing parameters that need the ODEs are read from the model and 
   for (.e in c("saem", "vae", "emvi", "fbvi", "nlme")) {
     expect_null(.why("rate(central) <- y", .e))
   }
+  expect_equal(.why("alag(central) <- exp(tp)", "npag"), "lag")
+  expect_null(.why("alag(central) <- exp(tp)", "npag", nonMuThetaOpt = "bobyqa"))
+  expect_null(.why("alag(central) <- exp(tp)", "vae"))
   expect_null(.why("alag(central) <- exp(tp)", "bobyqa"))
   expect_null(.why("alag(central) <- exp(tp)", "optim"))
   expect_equal(.why("alag(central) <- exp(tp)", "optim", method = "BFGS"), "lag")

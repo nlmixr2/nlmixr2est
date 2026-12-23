@@ -68,7 +68,7 @@
 
 #' Methods that move a theta without an eta along the theta-sensitivity model
 #' @noRd
-.linCmtDoseThetaFamily <- c("impmap", "imp", "its", "qrpem")
+.linCmtDoseThetaFamily <- c("impmap", "imp", "its", "qrpem", "npag", "npb", "emvi", "fbvi")
 
 #' Estimated parameters whose dose sensitivity a method uses
 #'
@@ -83,7 +83,7 @@
   .theta <- NULL
   if (est %in% .linCmtNlmEstFamily && .linCmtDoseNlmGrad(est, control)) {
     .theta <- .ini$name[!is.na(.ini$ntheta) & is.na(.ini$err) & !(.ini$fix %in% TRUE)]
-  } else if (est %in% .linCmtDoseThetaFamily) {
+  } else if (est %in% .linCmtDoseThetaFamily && !identical(control$nonMuThetaOpt, "bobyqa")) {
     .theta <- .ini$name[match(.impmapEstTheta(ui)$struct, .ini$ntheta)]
   }
   # individual values are estimated for an eta with a fixed variance too
@@ -209,9 +209,6 @@
   if (!is.null(.dose) && (length(cmt) != 1L || !.rxFoceiCarryDoseCmtOk(.dose, cmt, .oral))) {
     return("fast = TRUE with doses outside its compartment")
   }
-  if (length(ui$allCovs) > 0L && .linCmtCarryMayVary(ui$allCovs, data)) {
-    return("fast = TRUE with a covariate that changes within a subject")
-  }
   NULL
 }
 
@@ -224,6 +221,11 @@
 .linCmtDoseNoSens <- function(ui, est, data, control = list()) {
   .dep <- .linCmtDoseDepends(ui)
   .par <- .linCmtDoseSensPars(ui, est, control)
+  .etas <- ui$iniDf$name[!is.na(ui$iniDf$neta1)]
+  if (est %in% c("emvi", "fbvi") && any(unlist(.dep) %in% .etas)) {
+    # their ODE form has no gradient for the eta (yet)
+    return(NULL)
+  }
   .served <- .linCmtDoseLagServed(ui)
   .fast <- isTRUE(control$fast) && !.served && length(.par$inner) > 0L
   .why <- lapply(stats::setNames(names(.dep), names(.dep)), function(.mod) {
