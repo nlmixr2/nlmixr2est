@@ -33,12 +33,16 @@ nmTest({
   }
   .nsub <- 8L
   .ts <- c(0.25, 0.5, 1, 2, 4, 6, 8, 12.5, 14, 16, 20, 24)
+  # the first dose of the even subjects is at 0.2: the states are at rest (exactly 0) before it, so liblsoda's steps grow far
+  # past the stability limit of the formula and these subjects need the check, whatever the solver does at a restart
+  .t0 <- function(i) if (i %% 2 == 0) 0.2 else 0
+  .dv <- function(i) 4 * exp(-0.1 * .ts) * (1 + 0.05 * i)
   .d <- do.call(
     rbind,
     lapply(seq_len(.nsub), function(i) {
       rbind(
-        data.frame(ID = i, TIME = c(0, 12), AMT = 320 * (1 + 0.02 * i), EVID = 1L, CMT = "depot", DV = 0),
-        data.frame(ID = i, TIME = .ts, AMT = 0, EVID = 0L, CMT = "depot", DV = 4 * exp(-0.1 * .ts) * (1 + 0.05 * i))
+        data.frame(ID = i, TIME = .t0(i) + c(0, 12), AMT = 320 * (1 + 0.02 * i), EVID = 1L, CMT = "depot", DV = 0),
+        data.frame(ID = i, TIME = .ts, AMT = 0, EVID = 0L, CMT = "depot", DV = .dv(i))
       )
     })
   )
@@ -58,10 +62,10 @@ nmTest({
       ...
     )
   }
-  .fitMsg <- function(ctl, mod = .stiff) {
+  .fitMsg <- function(ctl, mod = .stiff, data = .d) {
     .msg <- character(0)
     .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(mod, .d, "focei", ctl)),
+      suppressWarnings(nlmixr2(mod, data, "focei", ctl)),
       message = function(m) {
         .msg <<- c(.msg, conditionMessage(m))
         invokeRestart("muffleMessage")
@@ -189,13 +193,17 @@ nmTest({
         0.14799452522280501
       )
     )
+    # the data the point was recorded on (every first dose at 0): with the later first dose of the other tests the
+    # faulty f7ebcdf14 passes this comparison (gap 1e-5), on these data it fails it (0.14).  Whether a subject needs
+    # the reversal check on these data depends on how liblsoda restarts at a dose, so that is not asked here
+    .d0 <- .d
+    .d0$TIME[.d0$EVID == 1L] <- rep(c(0, 12), .nsub)
     .g <- function(adj) {
-      .f <- .fitMsg(.ctl(adj, etaMat = .eta, inner = 0L), mod = .ui)$fit
+      .f <- .fitMsg(.ctl(adj, etaMat = .eta, inner = 0L), mod = .ui, data = .d0)$fit
       list(fit = .f, g = .foceiGradDirect(.f))
     }
     .a <- .g(TRUE)
     .f <- .g(FALSE)
-    expect_gt(.a$fit$env$nAdjCheck[["need"]], 0L)
     expect_gt(.a$fit$env$nAdjSeeded, 0L)
     # no subject fell back to the finite difference, which would match the forward gradient anyway
     expect_equal(.a$fit$env$nAdjCheck[["failed"]], 0L)
