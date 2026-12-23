@@ -18,6 +18,51 @@
     )
 }
 
+#' Why the outer model of a `linCmt()` fit cannot take its estimated dose parameters from the solve's tape
+#'
+#' The forward `linCmtB()` reads have no second order for an estimated `f()`, `rate()` or `dur()` (and for some lags).
+#' `linCmtThird` has: with one sum per observation it gives the first and second derivatives of every prediction, and
+#' with the Hessian's weights the third order, so the outer gradient and Hessian are those of any other model.
+#' @param ui rxode2 ui, with the constant covariates noted ([.foceiNoteConstCovs()])
+#' @param control the fit's control
+#' @param data the fit's data
+#' @return `NULL` or a reason (character); `NA` when the model has no such parameter
+#' @noRd
+.foceiLinCmtTapeWhy <- function(ui, control, data) {
+  if (!.foceiLinCmtDoseModeled(ui, c("f", "alag", "lag", "rate", "dur"))) {
+    return(NA_character_)
+  }
+  if (!all(ui$predDf$distribution == "norm") || isTRUE(control$laplace) || !identical(as.integer(control$nAGQ), 1L)) {
+    return("only for the FOCEi and FOCE objective of a Gaussian endpoint")
+  }
+  .ok <- .foceiLinCmtAdjOk()
+  if (!isTRUE(.ok)) {
+    return(attr(.ok, "reason"))
+  }
+  .third <- tryCatch(isTRUE(.Call(`_nlmixr2est_lincmtThirdOk`, PACKAGE = "nlmixr2est")), error = function(e) FALSE)
+  if (!.third || !isTRUE(unname(.rxode2Optional()["linCmtAdjSetThread"]))) {
+    return("the installed rxode2 or rxode2lincmt has no third order with dose parameters")
+  }
+  if (!.foceiLinCmtInnerDoses() || identical(control$eventSens, "fd")) {
+    return("the inner problem has no sensitivity to every dose parameter")
+  }
+  .eta <- paste0("ETA_", seq_len(max(0L, as.integer(ui$iniDf$neta1), na.rm = TRUE)), "_", recycle0 = TRUE)
+  .sc <- tryCatch(.foceiLinCmtSlotScope(ui, ui$loadPruneSens, .eta), error = function(e) conditionMessage(e))
+  if (is.character(.sc)) {
+    return(.sc)
+  }
+  if (!any(.sc$used > 7L)) {
+    return(NA_character_)
+  }
+  .foceiLinCmtSsDoseWhy(ui, .foceiAdjointFacts(ui, data))
+}
+
+#' Does this fit take its dose parameters from the tape? (decided once, in `.foceiFamilyControl()`)
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtTapeDoses <- function(ui) isTRUE(rxode2::rxGetControl(ui, "linCmtTapeDoses", FALSE))
+
 #' Say once per fit that a `linCmt()` outer Hessian comes from differences of the second-order solves, and why
 #' @param where the model's ui, or the finished fit's environment
 #' @param why the reason
@@ -68,7 +113,7 @@
   if (is.character(.sc)) {
     return(.sc)
   }
-  if (any(.sc$used > 7L)) {
+  if (any(.sc$used > 7L) && !.foceiLinCmtTapeDoses(ui)) {
     return("an estimated f(), alag(), rate() or dur()")
   }
   .conc <- .foceiEcCall(.sc$txt, "-1", -1L)
@@ -78,10 +123,14 @@
     .lines <<- c(.lines, paste0(.nm, "=", .txt))
     .nm
   }
-  .slot <- vapply(.sc$used, function(.k) .add(paste0("rx_lhS", .k, "_"), .sc$a[[8L + .k]]), character(1))
+  .slot <- vapply(
+    seq_along(.sc$used),
+    function(.p) .add(paste0("rx_lhS", .sc$used[.p], "_"), .sc$sl[[.p]]),
+    character(1)
+  )
   .d <- list()
   for (.p in seq_along(.sc$used)) {
-    .l <- .foceiLinCmtHessDeriv(.sc$a[[8L + .sc$used[.p]]], dirs, startsWith(dirs, "ETA_"))
+    .l <- .foceiLinCmtHessDeriv(.sc$sl[[.p]], dirs, startsWith(dirs, "ETA_"))
     .d <- c(.d, lapply(.l, function(.x) list(slot = .p, at = .x$at, e = .x$e)))
   }
   .dNm <- vapply(

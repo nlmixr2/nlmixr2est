@@ -371,7 +371,7 @@
   NULL
 }
 
-#' The outer model lines of a model served by the costate sweep, without the `linCmt()` derivative reads
+#' The model lines of a model served by the costate sweep or the tape, without the `linCmt()` derivative reads
 #'
 #' `df/deta`, `dR/deta` and `d2R/dsigma deta` come from the sweep's own forward run over the tape, so their columns
 #' are written as 0 (the column layout stays) and the solve evaluates `linCmt()` for its value only.
@@ -379,5 +379,5 @@
 #' @return the lines, with the first-order columns set to 0
 #' @noRd
 .foceiLinCmtZeroFirst <- function(lines) {
-  sub("^(rx_(f1|rvar1|rsig1)_[A-Za-z0-9_]+|rx__sens_rx_(pred|r)__BY_ETA_[0-9]+___)=.*$", "\\1=0", lines)
+  sub("^(rx_(f1|f2|rvar1|rvar2|rsig1)_[A-Za-z0-9_]+|rx__sens_rx_(pred|r)__BY_ETA_[0-9]+___)=.*$", "\\1=0", lines)
 }

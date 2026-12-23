@@ -2438,15 +2438,17 @@
   lcSlots = FALSE
 ) {
   # the forward second derivatives of a modeled f() read 0; only the costate sweep (lcSlots) has them
-  if (!isTRUE(lcSlots) && .foceiUsesLinCmt(ui) && .foceiLinCmtDoseModeled(ui, "f")) {
+  .tape <- !isTRUE(lcSlots) && .foceiLinCmtTapeDoses(ui)
+  if (!isTRUE(lcSlots) && !.tape && .foceiUsesLinCmt(ui) && .foceiLinCmtDoseModeled(ui, "f")) {
     .foceiAnalyticWhy$detail <- "a linCmt() model with a modeled f() has no forward second-order sensitivities"
     return(NULL)
   }
   order <- as.integer(order)
   # the ll() route (third) has its own symmetric layout (.symL below): the minimal grid is for FOCEI / FOCE
-  minimal <- isTRUE(minimal) && !isTRUE(third) && order >= 2L && "symmetric" %in% names(formals(rxode2::.rxSens))
+  # (a model read from the tape writes no second-order expression at all)
+  minimal <- isTRUE(minimal) && !.tape && !isTRUE(third) && order >= 2L && "symmetric" %in% names(formals(rxode2::.rxSens))
   .minAsked <- minimal
-  .lcHess <- !isTRUE(llik) && .foceiLinCmtHessAsk(ui)
+  .lcHess <- !isTRUE(llik) && (.tape || .foceiLinCmtHessAsk(ui))
   .key <- tryCatch(
     paste0(
       rxUiGet.foceiModelDigest(list(ui)),
@@ -2466,6 +2468,7 @@
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(lcSlots)) "|lcs",
       if (.lcHess) "|lch",
+      if (.tape) "|tape",
       if (isTRUE(llik)) "|llk",
       if (.foceiOuterShare(ui)) "|shr",
       if (minimal) "|min",
@@ -2658,7 +2661,7 @@
       # Shared text (see .foceiOuterShare()): the heavy expressions (prediction / variance derivatives) are
       # collected as symengine expressions, each right-hand side stays a token until all are written at once
       # from one expression graph, every distinct sub-expression once.
-      .shr <- !lcSlots && .foceiOuterShare(ui)
+      .shr <- !lcSlots && !.tape && .foceiOuterShare(ui)
       .shBox <- new.env(parent = emptyenv())
       .shBox$expr <- list()
       .toRxS <- function(.l) {
@@ -3279,8 +3282,18 @@
           "a time-varying linCmt() parameter"
         }
         if (is.character(.lch)) {
+          if (.tape) {
+            return(.foceiAnalyticNote(.lch))
+          }
           .foceiLinCmtHessSay(ui, .lch)
           .lch <- NULL
+        }
+        if (.tape) {
+          # every derivative of the prediction and of R in it comes from the tape
+          .fL1 <- .foceiLinCmtZeroFirst(.fL1)
+          .fL2 <- .foceiLinCmtZeroFirst(.fL2)
+          .rvarL <- .foceiLinCmtZeroFirst(.rvarL)
+          .sigL <- .foceiLinCmtZeroFirst(.sigL)
         }
       }
       .predfL <- paste0("rx_predf_=", .toRxS(.pred))

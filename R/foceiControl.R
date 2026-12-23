@@ -117,6 +117,8 @@
   "foceiConstCovs",
   # what the data say the adjoint gradient needs (.foceiAdjointFacts())
   "adjointDataFacts",
+  # TRUE when the outer model of a linCmt() fit reads its dose parameters from the solve's tape (.foceiLinCmtTapeWhy())
+  "linCmtTapeDoses",
   # why a linCmt() fit gets no outer Hessian for these data (.foceiLinCmtEventPrepare())
   "linCmtEventWhy",
   # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag

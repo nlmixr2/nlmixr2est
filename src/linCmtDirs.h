@@ -36,6 +36,32 @@ static inline const char *lcSweepWhy(int why) {
   }
 }
 
+typedef struct {   // rxode2lincmt's linCmtThirdArgs (linCmtAdjApi.h)
+  int ncmt, oral, trans;
+  const double *th;
+  int nLane;
+  const int *lane;
+  int nObs;
+  const int *obsRow;
+  int nW;
+  const double *w;
+  double *out;
+  int why;
+  const double *laneVal;
+  int order;
+} lcThirdArgs;
+// rxode2lincmt's LINCMT_THIRD_LAYOUT for this struct; its entry linCmtThirdLayout gives the installed one
+static const int lcThirdLayout = 2000 + (int)sizeof(lcThirdArgs);
+typedef int (*lcThird_t)(rx_solving_options_ind *ind, lcThirdArgs *a);
+static inline const char *lcThirdWhy(int why) {
+  switch (why) {
+  case 0: return "its solve or sensitivities were not usable";
+  case 4: return "it has a dosing record the third-order run does not follow";
+  case 6: return "two of its disposition rates nearly coincide";
+  default: return "its records are not in the order of the solve";
+  }
+}
+
 struct LcDirs {
   int nobs, q, m, vp;          // observations, etas, slots, the central volume's place among them
   double v;                    // its value

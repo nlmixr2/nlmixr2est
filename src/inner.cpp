@@ -4413,6 +4413,13 @@ static inline bool hess2ObsAdd(rx_solving_options_ind *ind, int kk2, int ne, dou
   return true;
 }
 
+// The calling thread's linCmt() solves record their tape and hand it to `fn`, for the life of this object.  The main
+// thread arms once before a parallel loop: that looks up what the threads arm.
+struct LcThreadArm {
+  LcThreadArm(int (*fn)(rx_solving_options_ind *, int, void *), void *ctx) { nmLinCmtAdjSetThread((void *)fn, ctx); }
+  ~LcThreadArm() { nmLinCmtAdjSetThread(NULL, NULL); }
+};
+
 // The inner Hessian of a linCmt() model from rxode2lincmt's sweep of one solve (defined with the sweep below)
 struct LcHessCall {
   int id;
@@ -9671,6 +9678,7 @@ struct OuterCols {
   // and those of R in the prediction and the residual thetas
   std::vector<int> lhSlot, lhD, lhR, lhAt, lhUsed;
   int lhNcmt = 0, lhOral = 0;
+  bool lhDose = false;   // with estimated dose parameters: the first and second order are the tape's too
   bool lcOn = false;   // the adjoint gradient runs this sweep (adjCbLin), not the ODE companion
 };
 
@@ -9852,6 +9860,7 @@ static void colsFromList(List cols, OuterCols &C) {
     List l = as<List>(cols["thirdLc"]);
     C.lhSlot = _ivFrom(l["slot"]); C.lhD = _ivFrom(l["d"]); C.lhR = _ivFrom(l["r"]); C.lhAt = _ivFrom(l["at"]);
     C.lhUsed = _ivFrom(l["used"]); C.lhNcmt = as<int>(l["ncmt"]); C.lhOral = as<int>(l["oral"]);
+    C.lhDose = std::any_of(C.lhUsed.begin(), C.lhUsed.end(), [](int k) { return k > 7; });
   }
   if (cols.containsElementNamed("lc")) {
     List l = as<List>(cols["lc"]);
@@ -22116,6 +22125,119 @@ static bool outerRescueNonFinite(int slot, rxSolveF *fns, rx_solving_options *op
   return true;
 }
 
+// ---- a linCmt() outer model with estimated f(), alag(), rate() or dur(): the forward reads have no second order for
+// these, so the first and second derivatives of every observation come from the tape too (rxode2lincmt's linCmtThird
+// with one sum per observation), through the slots' own derivatives (lhSlot, lhD, lhR; R/foceiLinCmtHess.R)
+static lcThird_t lcThirdFn = NULL;
+static void lcThirdLookUp() { lcThirdFn = (lcThird_t)R_GetCCallable("rxode2lincmt", "linCmtThird"); }
+static int lhLen(int m, int order) {
+  return 1 + m + m * (m + 1) / 2 + (order < 3 ? 0 : m * (m + 1) * (m + 2) / 6);
+}
+struct LhSub {   // one subject: the rows' own columns
+  std::vector<double> slot, d;
+  arma::mat r;   // [obs][lhR]
+  int why = 0;   // rxode2lincmt's reason for a refusal
+};
+static void lhReadRow(const OuterCols &G, int ko, const double *l, LhSub &S) {
+  if (ko == 0) {
+    for (size_t p = 0; p < G.lhSlot.size(); ++p) S.slot[p] = l[G.lhSlot[p]];
+    for (size_t p = 0; p < G.lhD.size(); ++p) S.d[p] = l[G.lhD[p]];
+  }
+  if (ko >= (int)S.r.n_rows || l[G.rvarf] < foceiRFloor) return;   // a floored R is constant
+  for (size_t p = 0; p < G.lhR.size(); ++p) S.r(ko, p) = l[G.lhR[p]];
+}
+// the slots' derivatives as arrays over (slot, direction) and lists of the higher orders
+struct LhSlots {
+  struct Item { int slot, a, b, c; double v; };
+  arma::mat D;                       // [slot][direction]
+  std::vector<Item> d2, d3;
+  LhSlots(const OuterCols &G, const LhSub &S) : D(G.lhSlot.size(), G.nd, arma::fill::zeros) {
+    for (size_t p = 0; p < S.d.size(); ++p) {
+      const int *at = &G.lhAt[4 * p];
+      if (at[2] == 0) D(at[0] - 1, at[1] - 1) = S.d[p];
+      else (at[3] == 0 ? d2 : d3).push_back({at[0] - 1, at[1] - 1, at[2] - 1, at[3] - 1, S.d[p]});
+    }
+  }
+};
+// out [sum][.]: the weighted sums of the concentration and their derivatives in the slots; 0 or the reason
+static int lhThird(rx_solving_options_ind *ind, const OuterCols &G, const LhSub &S, const std::vector<int> &obsRow,
+                   int nW, const double *w, int order, double *out) {
+  std::vector<int> lane;
+  std::vector<double> th;
+  if (lcLanes(G.lhUsed, S.slot.data(), G.lhNcmt, G.lhOral, lane, th) < 0) return 1;
+  lcThirdArgs a = {G.lhNcmt, G.lhOral, 1, th.data(), (int)lane.size(), lane.data(), (int)obsRow.size(), obsRow.data(),
+                   nW, w, out, 0, S.slot.data(), order};
+  if (lcThirdFn(ind, &a)) return 0;
+  // (3: no record changes the central amount before an observation: the sums are 0)
+  if (a.why == 3) std::fill(out, out + (size_t)nW * lhLen(a.nLane, order), 0.0);
+  return a.why == 3 ? 0 : a.why;
+}
+// df and dR of every observation in the directions, to the second order, into E; R = R(f, sigma)
+static int lhFill(rx_solving_options_ind *ind, const OuterCols &G, const LhSub &S, const std::vector<int> &obsRow,
+                  VaeOuterE &E) {
+  const int nobs = (int)obsRow.size(), m = (int)G.lhUsed.size(), nd = G.nd, len = lhLen(m, 2);
+  const arma::mat w(nobs, nobs, arma::fill::eye);
+  std::vector<double> out((size_t)len * nobs);
+  const int why = lhThird(ind, G, S, obsRow, nobs, w.memptr(), 2, out.data());
+  if (why != 0) return why;
+  const LhSlots P(G, S);
+  arma::mat H(m, m);
+  for (int o = 0; o < nobs; ++o) {
+    const double *c = &out[(size_t)o * len], *h = c + 1 + m;
+    for (int i = 0; i < m; ++i) for (int j = 0; j <= i; ++j) H(i, j) = H(j, i) = *h++;
+    const arma::vec a = P.D.t() * arma::vec(c + 1, m);
+    arma::mat A = P.D.t() * H * P.D;
+    for (const auto &x : P.d2) {
+      A(x.a, x.b) += c[1 + x.slot] * x.v;
+      if (x.a != x.b) A(x.b, x.a) += c[1 + x.slot] * x.v;
+    }
+    for (int s = 0; s < nd; ++s) {
+      E.a(o, s) = a[s]; E.aR(o, s) = S.r(o, 0) * a[s];
+      for (int k = 0; k < G.nsig; ++k) E.RsigDir(o, s, k) = S.r(o, 3 + k * (2 + G.nsig)) * a[s];
+      for (int t = 0; t < nd; ++t) {
+        E.A(o, s, t) = A(s, t);
+        E.AR(o, s, t) = S.r(o, 0) * A(s, t) + S.r(o, 1) * a[s] * a[t];
+      }
+    }
+  }
+  return 0;
+}
+// the solve's outputs of one subject into E and S
+static bool lhReadBack(rx_solving_options_ind *ind, int cSub, rx_solving_options *op, const OuterCols &G, int neta,
+                       std::vector<int> &obsRow, VaeOuterE &E, LhSub &S) {
+  lcObsRows(ind, obsRow);
+  const int nobs = (int)obsRow.size();
+  if (nobs == 0) return false;
+  outerAllocE(E, G, nobs, neta);
+  E.nobs = nobs;
+  S.slot.assign(G.lhSlot.size(), 0.0); S.d.assign(G.lhD.size(), 0.0);
+  S.r.zeros(nobs, G.lhR.size());
+  std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)));
+  std::function<void(int, const double *)> grab = [&](int ko, const double *l) { lhReadRow(G, ko, l, S); };
+  if (!outerReadE(odeSlotOuter, rx, op, ind, cSub, &rxVaeOuter, G, neta, nobs, lhs.data(), E, &grab)) return false;
+  if (G.lhDose) S.why = lhFill(ind, G, S, obsRow, E);
+  return S.why == 0;
+}
+struct LhFirst {   // a solve of outerSolveFillOne that reads its subject back from the tape
+  const OuterCols &C;
+  rx_solving_options *op;
+  int neta;
+  VaeOuterE &E;
+  int ok = 0;
+  bool ran = false;
+};
+template <class F>
+static int adjSeedGuard(int cSub, int pass, int neq, int *ok, F body);
+static int lhFirstCb(rx_solving_options_ind *ind, int cSub, void *ctx) {
+  LhFirst &L = *(LhFirst *)ctx;
+  L.ran = true; L.ok = 0;
+  return adjSeedGuard(cSub, 0, getOpNeq(L.op), &L.ok, [&]() {
+    std::vector<int> obsRow;
+    LhSub S;
+    L.ok = lhReadBack(ind, cSub, L.op, L.C, L.neta, obsRow, L.E, S);
+    return 0;
+  });
+}
 static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double> &thVals,
                               const arma::mat &ebes, const OuterCols &C, rx_solving_options *op,
                               int neta, int id, VaeOuterE &E, const std::vector<char> *pre,
@@ -22159,6 +22281,10 @@ static void outerSolveFill(int slot, rxSolveF *fns,
   // the pair of them (this and NLMIXR2EST_OUTER_FD_SKIP).  Both can go once the path has been
   // exercised another way -- the test file goes with them.
   const std::vector<int> _failIds = outerFailIds();
+  if (C.lhDose) {   // what the threads arm and call, looked up here
+    lcThirdLookUp();
+    LcThreadArm look(lhFirstCb, NULL);
+  }
   if (doParallel) { sortIds(rx, 2); _innerParallel.store(1, std::memory_order_release); }
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(cores) schedule(dynamic) if(doParallel)
@@ -22214,6 +22340,8 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     setIndSolve(ind, -1);
     iniSubjectE(_rxId, 1, ind, op, rx, fns->update_inis);
     OuterTolScope _outerTol(ind, id);
+    const bool tape = C.lhDose && pre == nullptr;
+    LhFirst first = {C, op, neta, E};
     // Loosen THIS subject's tolerance and retry rather than failing it straight
     // to the caller's finite-difference fallback: a solve that succeeds at a
     // looser tolerance still yields an analytic gradient, which is expected to
@@ -22227,6 +22355,7 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
         // rxode2 runs this model's own output function on every record of the solve: the endpoint (CMT)
         // column of the pooled table in this model's basis, as outerReadE() reads it
         OdeSwapCmtScope cmtGuard(slot, op, ind);
+        std::unique_ptr<LcThreadArm> arm(tape ? new LcThreadArm(lhFirstCb, &first) : nullptr);
         odeSwapSolveInd(slot, _rxId);
       }, foceiOuterRetryOpts(), _ohk);
     }
@@ -22249,8 +22378,8 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     // (nobs, nd, nd) of zeros.  Skipping the allocation only becomes safe once no R
     // caller reads these (8F.6); the AGQ node solve is the one that would benefit.
     // the adjoint seed callback already read this subject's solve back
-    const bool prefilled = pre != nullptr && (*pre)[(size_t)id];
-    if (!prefilled) outerAllocE(E, C, nobs, neta);
+    const bool prefilled = tape || (pre != nullptr && (*pre)[(size_t)id]);
+    if (!prefilled || (tape && !first.ran)) outerAllocE(E, C, nobs, neta);
     // OUR lhs buffer, this model's width -- never rxode2's inner-sized slice
     double *lhs = NULL;   // from neqGuard.lhs(), after each iniSubjectE() below
     // Read the solve table back into E and judge what was read.  A lambda because the
@@ -22277,7 +22406,7 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     // subject that already reads finite.
     // a record with likelihood 0 is the data, not the solve: re-solving cannot help
     if (!fin && !E.fNegInf) fin = outerRescueNonFinite(slot, fns, op, ind, id, _rxId, fillFromSolve);
-    E.ok = fin;
+    E.ok = tape ? first.ran && first.ok : fin;
     // Test hook: force this subject's augmented solve to count as failed, so the
     // per-subject fallback can be exercised deterministically.  It needs a hook because
     // NO model-level knob reaches this state: the augmented solve and the inner solve
@@ -25478,15 +25607,10 @@ static int lcHessCb(rx_solving_options_ind *ind, int id, void *ctx) {
 }
 // arming on the main thread looks up what the threads arm
 void nmHess2LcFork() {
-  if (omp_in_parallel()) return;
-  nmLinCmtAdjSetThread((void *)lcHessCb, NULL);
-  nmLinCmtAdjSetThread(NULL, NULL);
+  if (!omp_in_parallel()) LcThreadArm look(lcHessCb, NULL);
 }
 static void lcHessSolve(LcHessCall &call) {
-  struct Arm {
-    explicit Arm(LcHessCall &c) { nmLinCmtAdjSetThread((void *)lcHessCb, &c); }
-    ~Arm() { nmLinCmtAdjSetThread(NULL, NULL); }
-  } arm(call);
+  LcThreadArm arm(lcHessCb, &call);
   odeSwapSolveInd(odeSlotHess2, call.id);
 }
 

@@ -4139,6 +4139,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @noRd
 .foceiLinCmtNoOuter <- function(ui, adjointGrad = rxode2::rxGetControl(ui, "adjointGrad", FALSE)) {
   .foceiLinCmtNoSecondOrder(ui) &&
+    !.foceiLinCmtTapeDoses(ui) &&
     (!isTRUE(adjointGrad) ||
       !.foceiLinCmtHasSecondOrder() ||
       .foceiLinCmtIniModeled(ui))
@@ -5943,6 +5944,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     if (.foceiOuterWantsHessian(.ui)) "outerHessianFullGrid",
     # the outer model holds the lines of the one-solve linCmt() Hessian only when rxode2lincmt has its kernel
     if (.foceiLinCmtHessAsk(.ui)) "linCmtHess",
+    if (.foceiLinCmtTapeDoses(.ui)) "linCmtTape",
     .foceType,
     .agqNodes,
     .constCovs,
@@ -8251,7 +8253,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # linCmt() has no symbolic state sensitivities, so the augmented `..outer` model
   # cannot be built -- downgrade fast once here (plain focei gradient) instead of
   # re-attempting the symengine build on every outer-gradient call.
-  if (isTRUE(.control$fast) && .foceiLinCmtNoOuter(.ui, .control$adjointGrad)) {
+  .tape <- if (isTRUE(.control$fast) && .foceiUsesLinCmt(.ui)) .foceiLinCmtTapeWhy(.ui, .control, env$data) else NA
+  .control$linCmtTapeDoses <- if (is.null(.tape)) TRUE
+  if (isTRUE(.control$fast) && !is.null(.tape) && .foceiLinCmtNoOuter(.ui, .control$adjointGrad)) {
     .why <- .foceiLinCmtTimingWhy(.ui)
     .minfo(
       paste0(
