@@ -776,6 +776,7 @@ struct focei_options {
   int nHessLinCmt = 0;         // outer Hessians of a linCmt() model from one solve (linCmtHess.h)
   std::string lcHessWhy;       // the first subject that route refused, and why
   bool lcHessOff = false;      // it would be refused in every call
+  std::string lcEventWhy;      // the data hold a record the linCmt() sensitivities do not follow: no outer Hessian
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
   int etaPolishWhy = 0;        // first reason the in-inner eta polish declined (innerEtaPolishWhy), 0 none
   int nEtaPolish = 0;          // objective evaluations the in-inner polish ran
@@ -11965,6 +11966,9 @@ NumericVector foceiSetup_(const RObject &obj,
   // .Call) is still running -- op_focei.priorSpec stays valid for the
   // whole fit.
   op_focei.priorSpec = NULL;
+  op_focei.lcEventWhy.clear();
+  if (foceiO.containsElementNamed("linCmtEventWhy") && TYPEOF(foceiO["linCmtEventWhy"]) == STRSXP)
+    op_focei.lcEventWhy = as<std::string>(foceiO["linCmtEventWhy"]);
   if (foceiO.containsElementNamed("priorSpec")) {
     SEXP priorSpecS = foceiO["priorSpec"];
     if (TYPEOF(priorSpecS) == EXTPTRSXP) {
@@ -34793,6 +34797,7 @@ static bool foceiHessianObjectiveSupport(bool covStep = false) {
 
 static bool foceiHessianObservationSupport() {
   const auto &g = _gradPooled;
+  if (!op_focei.lcEventWhy.empty()) return false;
   if ((hasRxCens(rx) || hasRxLimit(rx)) && g.censOpt != 0) return false;
   if (g.nAGQ > 1 && g.interaction == 0) return false;
   for (int k : g.gMap) if (k < 0 || k >= g.nth+g.nsg+g.nom) return false;
@@ -34812,7 +34817,8 @@ extern "C" int nlmixr2FoceiOuterHessian(const double *theta, int n, double relSt
   foceiHessianWhy.clear();
   if (!foceiHessianSensitivitySupport(n) || !foceiHessianObjectiveSupport() ||
       !foceiHessianObservationSupport()) {
-    foceiHessianWhy = "the fit is outside the analytic Hessian's scope (see the outer Hessian conditions)";
+    foceiHessianWhy = !op_focei.lcEventWhy.empty() ? op_focei.lcEventWhy :
+      "the fit is outside the analytic Hessian's scope (see the outer Hessian conditions)";
     return -4;
   }
   try {

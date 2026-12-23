@@ -34,7 +34,7 @@ struct LhSub {   // one subject: the rows' own columns
   arma::mat r;   // [obs][lhR]
 };
 static bool linCmtHessOn(const FoceiGradPooledSetup &g) {
-  return !op_focei.lcHessOff && !g.lhSlot.empty() && nmLinCmtAdjSet != NULL && g.nAGQ <= 1 &&
+  return !op_focei.lcHessOff && op_focei.lcEventWhy.empty() && !g.lhSlot.empty() && nmLinCmtAdjSet != NULL && g.nAGQ <= 1 &&
     g.lhAt.size() == 4 * g.lhD.size() && (int)g.lhR.size() == 3 + g.nsig * (2 + g.nsig);
 }
 static void lhReadRow(const FoceiGradPooledSetup &G, int ko, const double *l, LhSub &S) {

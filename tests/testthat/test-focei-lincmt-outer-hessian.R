@@ -224,15 +224,59 @@ nmTest({
     .expectEv(.ev(1, 700, 1, 1, 12))
   })
 
-  # The Hessian also reads the forward first- and second-order sensitivities.  After these records they are wrong or NA
-  # without the two companions, so the reference is no reference there: remove the skip when both are merged.
+  # The Hessian also reads the forward first- and second-order sensitivities, which follow these records with
+  # rxode2#2927 and rxode2lincmt#66 only
   test_that("reset, replace and multiply records are served, with a sample at their time and as the last record", {
     skip_on_cran()
     skip_if_not(.lcThirdOk())
-    skip("needs rxode2#2927 and rxode2lincmt#66")
+    skip_if_not(.foceiLinCmtEventsOk(), "needs rxode2#2927 and rxode2lincmt#66")
     .expectEv(.ev(3, 0, 1))
     .expectEv(.ev(5, 300, 1))
     .expectEv(.ev(6, 0.5, 1))
+  })
+
+  test_that("without the repaired sensitivities a reset gets no outer Hessian, said once with the reason", {
+    skip_on_cran()
+    local_mocked_bindings(.foceiLinCmtEventsOk = function() FALSE, .package = "nlmixr2est")
+    .run <- function(evid) {
+      .m <- .err <- character(0)
+      .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        fn(par)
+        gr(par)
+        .err <<- tryCatch(
+          {
+            control$hessian(par)
+            "served"
+          },
+          error = conditionMessage
+        )
+        list(x = par, convergence = 0L, message = "probe")
+      }
+      .f <- withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          .iv[[1]],
+          .ivData(c(1, 6, 23, 30), .ev(evid, if (evid == 4) 500 else 0, 1)),
+          "focei",
+          foceiControl(print = 0L, calcTables = FALSE, covMethod = "", fast = TRUE, outerOpt = .probe)
+        )),
+        message = function(m) {
+          .m <<- c(.m, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+      list(err = .err, said = sum(grepl("linCmt() outer Hessian: not used", .m, fixed = TRUE)), fit = .f)
+    }
+    for (evid in 3:4) {
+      r <- .run(evid)
+      expect_match(r$err, "the data hold a reset", info = evid)
+      expect_equal(r$said, 1L, info = evid)
+      expect_match(r$fit$env$declines$linCmtHessian, "rxode2lincmt#66", fixed = TRUE)
+      expect_equal(r$fit$env$nHessLinCmt, 0L)
+    }
+    # data without such a record do not ask
+    r <- .run(2)
+    expect_equal(r$err, "served")
+    expect_equal(r$said, 0L)
   })
 
   test_that("a refused subject is said once, with the reason, and the Hessian comes from the differences", {

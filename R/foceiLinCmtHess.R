@@ -115,3 +115,87 @@
     )
   )
 }
+
+.foceiLinCmtEventCache <- new.env(parent = emptyenv())
+
+#' Do the installed rxode2 and rxode2lincmt carry the `linCmt()` sensitivities over a reset, replace or multiply?
+#'
+#' Neither package names the repair (nlmixr2/rxode2#2927: the first order, nlmixr2/rxode2lincmt#66: the second), so
+#' one small solve asks for it: a bolus into the central compartment, then nothing, a reset, or a multiply by 0.5.  By
+#' linearity both orders are afterwards 0, or half of those without the record.  Once per session.
+#' @return logical
+#' @noRd
+.foceiLinCmtEventsOk <- function() {
+  if (is.null(.foceiLinCmtEventCache$ok)) {
+    .foceiLinCmtEventCache$ok <- isTRUE(tryCatch(
+      suppressMessages(suppressWarnings(.foceiLinCmtEventsProbe())),
+      error = function(e) FALSE
+    ))
+  }
+  .foceiLinCmtEventCache$ok
+}
+
+#' The solve of `.foceiLinCmtEventsOk()`
+#' @return logical (`NA` when a value is missing)
+#' @noRd
+.foceiLinCmtEventsProbe <- function() {
+  .call <- function(w1, w2) {
+    sprintf("linCmtB(rx__PTR__, t, 2, 1, 1, %d, %d, 1, cl, v, 0, 0, 0, 0, ka)", w1, w2)
+  }
+  .m <- rxode2::rxode2(paste(
+    c(
+      "cl <- 2",
+      "v <- 20",
+      "ka <- 1",
+      paste0("cp <- ", .call(-1L, -1L)),
+      paste0("d1 <- ", .call(-2L, 0L)),
+      paste0("d2 <- ", .call(-21L, 0L))
+    ),
+    collapse = "\n"
+  ))
+  .one <- function(id, evid, amt) {
+    data.frame(id = id, time = c(0, 1, 6, 9), evid = c(1, 0, evid, 0), amt = c(100, 0, amt, 0), cmt = 2)
+  }
+  .ev <- rbind(.one(1, 2, 0), .one(2, 3, 0), .one(3, 6, 0.5))
+  .r <- as.data.frame(rxode2::rxSolve(.m, events = .ev, returnType = "data.frame", addDosing = FALSE, cores = 1L))
+  .r <- .r[.r$time == 9, c("d1", "d2")]
+  .ref <- unlist(.r[1L, ])
+  .off <- abs(rbind(unlist(.r[2L, ]), unlist(.r[3L, ]) - 0.5 * .ref))
+  all(.ref != 0) && all(.off < 1e-6 * rep(abs(.ref), each = 2L))
+}
+
+#' No outer Hessian of a `linCmt()` fit whose data hold a record its installed sensitivities do not follow
+#'
+#' The Hessian, from one solve or from differences, reads the forward second-order sensitivities.  Without the repair
+#' they are silently wrong after a reset, so the fit gets no exact Hessian at all: the optimizer and the covariance
+#' step take the routes they have for a refused one.
+#' @param ui model UI holding the fit's control
+#' @param data the fit's data
+#' @return invisibly NULL
+#' @noRd
+.foceiLinCmtEventPrepare <- function(ui, data) {
+  .why <- NULL
+  if (.foceiUsesLinCmt(ui) && .foceiOuterWantsHessian(ui) && .foceiLinCmtHasEvents(data) && !.foceiLinCmtEventsOk()) {
+    .why <- paste0(
+      "the data hold a reset, replace or multiply record, which the linCmt() sensitivities of the installed ",
+      "rxode2 and rxode2lincmt do not follow (they need nlmixr2/rxode2#2927 and nlmixr2/rxode2lincmt#66)"
+    )
+    .foceiDecline(ui, "linCmtHessian", .why, paste0("linCmt() outer Hessian: not used, ", .why), fun = .minfo)
+  }
+  rxode2::rxAssignControlValue(ui, "linCmtEventWhy", .why)
+  invisible(NULL)
+}
+
+#' Do the data hold a reset (EVID 3 or 4), replace (5) or multiply (6) record?
+#' @param data the fit's data
+#' @return logical; `TRUE` when the data cannot be read
+#' @noRd
+.foceiLinCmtHasEvents <- function(data) {
+  .rd <- .foceiEventFrame(data)
+  if (is.null(.rd)) {
+    return(TRUE)
+  }
+  .evid <- suppressWarnings(as.numeric(.rd[["EVID"]]))
+  # (a classic rxode2 EVID holds the kind in its 10000s: 4 replace, 5 multiply)
+  any(.evid %in% 3:6 | (.evid > 100 & (.evid %/% 10000) %% 10 %in% 4:5), na.rm = TRUE)
+}
