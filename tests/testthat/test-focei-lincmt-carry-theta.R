@@ -127,7 +127,7 @@ test_that("theta-side carry eligibility keeps bias-to-false rules", {
   ui <- suppressMessages(nlmixr2est::nlmixr2(modExp))
   s <- suppressMessages(ui$nlmThetaS)
   thetaVars <- paste0("THETA_", seq_len(s$..maxTheta), "_")
-  fp <- .rxCarryFactorPred(s)
+  fp <- .rxFoceiCarryPredCall(s)
   expect_false(is.null(fp))
   pairs <- .rxCarryThetaEligible(list(ui), s, thetaVars, fp)
   # two estimated thetas share the cl slot, so BOTH are rejected (one
@@ -152,7 +152,61 @@ test_that("theta-side carry eligibility keeps bias-to-false rules", {
   ui2 <- suppressMessages(nlmixr2est::nlmixr2(modExpFix))
   s2 <- suppressMessages(ui2$nlmThetaS)
   thetaVars2 <- paste0("THETA_", seq_len(s2$..maxTheta), "_")
-  fp2 <- .rxCarryFactorPred(s2)
+  fp2 <- .rxFoceiCarryPredCall(s2)
   pairs2 <- .rxCarryThetaEligible(list(ui2), s2, thetaVars2, fp2)
   expect_true("tcl" %in% pairs2$etaName)
+})
+
+test_that("the theta carry takes the one linCmt() call that several endpoints share", {
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  skip_on_cran()
+
+  mod <- function() {
+    ini({
+      tcl <- log(3)
+      tv <- log(30)
+      sd <- 0.3
+      sd2 <- 0.3
+    })
+    model({
+      cl <- exp(tcl) * wt
+      v <- exp(tv)
+      cp <- linCmt()
+      cp2 <- cp * 2
+      cp ~ add(sd)
+      cp2 ~ add(sd2)
+    })
+  }
+  d <- do.call(
+    rbind,
+    lapply(1:4, function(i) {
+      time <- c(1, 2, 3, 4, 6, 8)
+      wt <- c(1, 1, 1.5, 1.5, 1.5, 1) + i / 10
+      dv <- 3 * exp(-0.1 * time) + 0.1 * sin(time * i)
+      rbind(
+        data.frame(id = i, time = 0, evid = 1, amt = 100, wt = wt[1], dv = 0, cmt = "central"),
+        data.frame(id = i, time = time, evid = 0, amt = 0, wt = wt, dv = dv, cmt = "cp"),
+        data.frame(id = i, time = time, evid = 0, amt = 0, wt = wt, dv = 2 * dv + 0.05, cmt = "cp2")
+      )
+    })
+  )
+  d <- d[order(d$id, d$time, d$evid != 1), ]
+
+  # nlm's gradient at the initial estimates and central differences
+  ui <- rxode2::assertRxUi(mod)
+  ctl <- nlmControl(print = 0L, solveType = "grad")
+  ret <- new.env(parent = emptyenv())
+  .foceiPreProcessData(d, ret, ui, ctl$rxControl)
+  on.exit(.nlmFreeEnv())
+  p <- setNames(ui$nlmParIni, ui$nlmParName)
+  x <- .nlmSetupEnv(p, ui, ret$dataSav, ui$nlmSensModel, ctl)$par.ini + 0
+  fd <- vapply(
+    seq_along(x),
+    function(i) {
+      e <- replace(numeric(length(x)), i, 1e-5)
+      (nlmSolveR(x + e) - nlmSolveR(x - e)) / 2e-5
+    },
+    numeric(1)
+  )
+  expect_equal(as.numeric(attr(.nlmixrNlmFunC(x), "gradient")), fd, tolerance = 1e-4)
 })

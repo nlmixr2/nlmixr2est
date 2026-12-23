@@ -208,6 +208,11 @@
 
 ## Bug fixes
 
+- `nlm` and the other optimizers of that family gave a wrong gradient for a
+  `linCmt()` model with several endpoints and a covariate on a parameter that
+  changes over time: the one `linCmt()` call, written once per endpoint, was taken
+  for several, so the sensitivity was not carried from record to record.
+
 - The warning that a mixed `linCmt()` + ODE model is solved as ODEs no longer says this is slower: in timed
   FOCEi and Laplace fits the ODE form was the faster one.  Estimates and objective are unchanged.
 
