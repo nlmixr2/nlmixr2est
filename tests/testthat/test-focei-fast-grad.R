@@ -883,8 +883,11 @@ nmTest({
       )))
     }
     # a target the solve reaches (the 1e-9 default can sit at its noise floor)
-    .ok <- .at(fast = TRUE, foceEbeTol = 1e-7) # no stall
-    .st <- .at(fast = TRUE, foceEbeTol = 1e-13) # unreachable target: stalls, accepted
+    # etaPolish = "none": the stall acceptance is the Newton's own path; with the default polish
+    # ("newton") the same unreachable target is met by the polish and counts no stall
+    # (5 stalls with "none" on main and here; "newton": 24 on main, 0 with the earlier stops)
+    .ok <- .at(fast = TRUE, foceEbeTol = 1e-7, etaPolish = "none") # no stall
+    .st <- .at(fast = TRUE, foceEbeTol = 1e-13, etaPolish = "none") # unreachable target: stalls, accepted
     # ...and a decrement bound nothing meets.  etaPolish shares that bound, so under
     # "newton" every subject fails the polish and the whole gradient declines instead.
     .no <- .at(fast = TRUE, foceEbeTol = 1e-30, etaPolish = "none")
@@ -910,6 +913,10 @@ nmTest({
     expect_false(is.null(gSt))
     # accepting at the noise floor must not move the gradient it hands back
     expect_equal(unname(gSt), unname(gOk), tolerance = 1e-6)
+    # the default polish at the same unreachable target: no decline, same gradient
+    .pol <- .at(fast = TRUE, foceEbeTol = 1e-13)
+    expect_equal(unname(.pol$env$nFDGradFast), 0L)
+    expect_equal(unname(.foceiGradDirect(.pol)), unname(gOk), tolerance = 1e-6)
     base <- fixef(.ok)
     ofvAt <- function(nm, val) {
       ui2 <- do.call(rxode2::ini, c(list(.ok$finalUi), setNames(list(val), nm)))
