@@ -871,6 +871,8 @@
       covWarn = unique(.log$w)
     ))
   }
+  # the C++ step's own warning is not a .covWarn(); the nested fit kept it
+  .log$w <- c(.log$w, grep("gradient problems with covariance", .fit2$runInfo, fixed = TRUE, value = TRUE))
   .env2 <- .fit2$env
   # The base-model re-fit rendered a correct parameter table (SEs computed from its
   # cov) for the SAME parameters at the SAME estimates, so carry its cov + already-
@@ -902,6 +904,7 @@
     "parFixed",
     "se",
     "covRGrad",
+    "covExactNote",
     "covRSweep",
     "covRSource",
     "covSweepWhy",
@@ -1064,7 +1067,12 @@
   if (is.null(.r) || !is.environment(.env)) {
     return(invisible(FALSE))
   }
-  .covInstall(.env, .r$cov, .r$covMethod, what = .r$what, extras = .r$extras, refresh = "none")
+  .ok <- .covInstall(.env, .r$cov, .r$covMethod, what = .r$what, extras = .r$extras, refresh = "none")
+  # the nested fit's decline message was suppressed with the rest of its output
+  if (isTRUE(.ok) && !is.null(.r$extras$covExactNote)) {
+    .foceiExactCovSay(.env, .r$extras$covExactNote)
+  }
+  invisible(.ok)
 }
 
 #' Why the exact covariance route does not apply to a control, or `NULL` when it does
@@ -1105,7 +1113,10 @@
   if (!isTRUE(control$covFull)) {
     return("covFull = FALSE has no exact route")
   }
-  if (est == "agq" && identical(control$agqCenter, "start") && isTRUE(control$nAGQ > 1)) {
+  if (isTRUE(as.logical(control$fo))) {
+    return("fo = TRUE has no exact route")
+  }
+  if (identical(control$agqCenter, "start") && isTRUE(control$nAGQ > 1)) {
     # that grid stays where the run's first evaluation put it: a second run would place it at
     # the estimates and take the covariance of another objective
     return("agqCenter = \"start\" has no exact route")

@@ -17,12 +17,14 @@
   (warfarin omega) against a tight Richardson reference; the exact route is within 0.06 percent.  The fit's own
   stencil step is left out; after the fit the covariance is computed at the converged estimates on the analytic
   gradient model (the exact sweep Hessian where it serves, else the central difference of the exact gradient).  A
-  model it does not cover (`covFull = FALSE`, an explicit `covGrad = FALSE`, a model the gradient model declines
-  such as one with priors, a mixture or, in some cases, fixed parameters, Laplace until its sweep Hessian
-  serves it) gets the stencil afterwards and says why in one message (`fit$env$covExactNote`).  AGQ fits (`est =
-  "agq"`) take the same route; an `agqCenter = "start"` grid keeps the fit's own step.  `foceiControl(covExact
+  model it does not cover (`covFull = FALSE`, an explicit `covGrad = FALSE`, an `invWishart()` omega prior,
+  `fo = TRUE`, a model the gradient model declines such as a mixture or, in some cases, fixed parameters,
+  Laplace until its sweep Hessian serves it) gets the stencil afterwards and says why in one message
+  (`fit$env$covExactNote`).  AGQ fits (`est = "agq"`) take the same route; an `agqCenter = "start"` grid keeps
+  the fit's own step.  `foceiControl(covExact
   = FALSE)` restores the previous behaviour.  The gradient model is compiled once per model, which adds a few seconds
-  to a small model and saves the stencil time (warfarin fit 26 to 22 s).
+  to a small model and saves the stencil time (warfarin fit 26 to 22 s).  The mu-referenced FOCEi families
+  (`mfocei`, `ifocei`, ...), whose covariance is recomputed after the fit, take the same route.
 
 - User-visible change: with `fast = TRUE` and the default `outerOpt = "trust"`, `outerTrustHessian = "auto"` now
   uses the exact outer Hessian from one backward sweep (it was the damped-BFGS update) when the installed rxode2 has
