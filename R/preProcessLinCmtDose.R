@@ -21,9 +21,8 @@
 #' @noRd
 .linCmtDoseDepends <- function(ui) {
   .kind <- c(f = "f", F = "f", alag = "lag", lag = "lag", rate = "rate", dur = "dur")
-  .dep <- list()
-  .dose <- list()
-  .cmt <- list()
+  .acc <- new.env(parent = emptyenv())
+  .acc$dep <- .acc$dose <- .acc$cmt <- list()
   .walk <- function(e, .cond = character(0)) {
     if (!is.call(e)) {
       return(invisible(NULL))
@@ -35,11 +34,11 @@
       .vars <- c(all.names(e[[3]]), .cond)
       if (is.name(.lhs)) {
         .n <- as.character(.lhs)
-        .dep[[.n]] <<- union(.dep[[.n]], .vars)
+        .acc$dep[[.n]] <- union(.acc$dep[[.n]], .vars)
       } else if (is.call(.lhs) && as.character(.lhs[[1]])[1] %in% names(.kind)) {
         .n <- .kind[[as.character(.lhs[[1]])[1]]]
-        .dose[[.n]] <<- union(.dose[[.n]], .vars)
-        .cmt[[.n]] <<- union(.cmt[[.n]], as.character(.lhs[[2]]))
+        .acc$dose[[.n]] <- union(.acc$dose[[.n]], .vars)
+        .acc$cmt[[.n]] <- union(.acc$cmt[[.n]], as.character(.lhs[[2]]))
       }
       return(invisible(NULL))
     }
@@ -53,7 +52,8 @@
   for (.e in ui$lstExpr) {
     .walk(.e)
   }
-  .ret <- lapply(.dose, function(vars) {
+  .dep <- .acc$dep
+  .ret <- lapply(.acc$dose, function(vars) {
     repeat {
       .new <- union(vars, unlist(.dep[intersect(vars, names(.dep))]))
       if (length(.new) == length(vars)) {
@@ -62,7 +62,7 @@
       vars <- .new
     }
   })
-  attr(.ret, "cmt") <- .cmt
+  attr(.ret, "cmt") <- .acc$cmt
   .ret
 }
 
