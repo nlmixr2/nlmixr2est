@@ -2314,6 +2314,33 @@
     logical(1)
   ))
 }
+#' Write the outer model's derivative text from a shared expression graph?
+#'
+#' The forward outer model (the third-order one of an ll() / Laplace fit above all) repeats the same factors in
+#' every sensitivity right-hand side and output line.  With sharing, rxode2 writes each distinct sub-expression once
+#' (`rxode2:::.rxSeShare()`) and the text needs no `rxOptExpr()` pass; the values equal the unshared ones to
+#' round-off.  Set by `foceiControl(outerShare=)`; a control without it (saem, nlm, vae) does not share.  Needs an
+#' rxode2 whose `.rxSens()` takes `share`.
+#'
+#' The adjoint gradient and the outer Hessian sweep drop the shared definitions from their companion models
+#' (nlmixr2/nlmixr2est#2217), so a fit asking for either keeps the unshared text.
+#' @param ui model UI holding the fit's control
+#' @return logical
+#' @noRd
+.foceiOuterShare <- function(ui) {
+  isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE)) &&
+    !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
+    !isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
+    "share" %in% names(formals(rxode2::.rxSens)) &&
+    exists(".rxSeShare", envir = asNamespace("rxode2"), inherits = FALSE)
+}
+
+#' rxode2's shared-expression writer
+#' @noRd
+.foceiSeShare <- function(...) {
+  get(".rxSeShare", envir = asNamespace("rxode2"), inherits = FALSE)(...)
+}
+
 # Is the model one whose state sensitivities carry more than the right-hand sides, initial values and
 # dosing modifiers: a delay(), mtime(), an event-time variable or matExp()/indLin()?
 .foceiSensExotic <- function(s) {
@@ -2427,6 +2454,7 @@
       rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L),
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk",
+      if (.foceiOuterShare(ui)) "|shr",
       if (minimal) "|min",
       if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
@@ -2525,7 +2553,7 @@
       # .g1/.g2 below reduce to plain symbolic derivatives when .st is empty, which is exactly
       # right.  Bailing on the empty expansion made every such model fall back to finite
       # differences.
-      .s1 <- .nmRxSens(.s, .tDirs)
+      .s1 <- .nmRxSens(.s, .tDirs, share = .foceiOuterShare(ui))
       # (sensPrune leaves every state out when none of them depends on the directions: that expansion is
       # empty by design, and the symbolic derivatives below are then exact)
       if (length(.st) > 0L && length(.s1) == 0L && !(isTRUE(.s$..nmSensPrune) && length(.s$..sensZero) > 0L)) {
@@ -2609,6 +2637,20 @@
       .toRx <- function(.l) {
         force(.l)
         rxode2::rxFromSE(.l)
+      }
+      # Shared text (see .foceiOuterShare()): the heavy expressions (prediction / variance derivatives) are
+      # collected as symengine expressions, each right-hand side stays a token until all are written at once
+      # from one expression graph, every distinct sub-expression once.
+      .shr <- .foceiOuterShare(ui)
+      .shBox <- new.env(parent = emptyenv())
+      .shBox$expr <- list()
+      .toRxS <- function(.l) {
+        force(.l)
+        if (!.shr) {
+          return(rxode2::rxFromSE(.l))
+        }
+        .shBox$expr[[length(.shBox$expr) + 1L]] <- symengine::S(.l)
+        sprintf("rxShTok%dq", length(.shBox$expr))
       }
       # state-sensitivity chains only for model directions .mfDirs (a sigma or covariate-reuse
       # direction contributes no integrated state chain -- sigma has d(state)/dsigma=0, and a
@@ -2741,13 +2783,13 @@
       .s2 <- if (order < 2L) {
         character(0)
       } else if (.symL) {
-        .nmRxSens(.s, .tDirs, .e3t, symmetric = TRUE)
+        .nmRxSens(.s, .tDirs, .e3t, symmetric = TRUE, share = .foceiOuterShare(ui))
       } else if (minimal) {
         # minimal grid: the gradient kernel reads only S_eta,dir, so integrate the eta x dir pairs
         # (eta-eta once, theta-eta once) instead of the full ordered d x d grid
-        .nmRxSens(.s, c(.etaM, setdiff(.tDirs, .etaM)), .etaM, symmetric = TRUE)
+        .nmRxSens(.s, c(.etaM, setdiff(.tDirs, .etaM)), .etaM, symmetric = TRUE, share = .foceiOuterShare(ui))
       } else {
-        .nmRxSens(.s, .tDirs, .tDirs, symmetric = .symF)
+        .nmRxSens(.s, .tDirs, .tDirs, symmetric = .symF, share = .foceiOuterShare(ui))
       }
       # f2_i_j == f2_j_i, so only the i<=j triangle is differentiated/compiled (~2x off
       # the dominant model-build cost); the reader mirrors A[,i,j]=A[,j,i].
@@ -2780,7 +2822,7 @@
         character(0)
       } else {
         c(
-          vapply(.mfDirs, function(.p) paste0("rx_f1_", .p, "=", .toRx(.g1(.pred, .p))), character(1)),
+          vapply(.mfDirs, function(.p) paste0("rx_f1_", .p, "=", .toRxS(.g1(.pred, .p))), character(1)),
           vapply(.covDirs, function(.cd) .emitScaled1("rx_f1_", "", .cd), character(1))
         )
       }
@@ -2791,7 +2833,7 @@
         c(
           vapply(
             which(.p2mod),
-            function(.r) .emitPair("rx_f2_", .P2$i[.r], .P2$j[.r], function(.a, .b) .toRx(.g2(.pred, .a, .b)), .fDirs),
+            function(.r) .emitPair("rx_f2_", .P2$i[.r], .P2$j[.r], function(.a, .b) .toRxS(.g2(.pred, .a, .b)), .fDirs),
             character(1)
           ),
           vapply(which(!.p2mod), function(.r) .emitPair("rx_f2_", .P2$i[.r], .P2$j[.r], NULL, .fDirs), character(1))
@@ -2801,7 +2843,9 @@
       # through forward 3rd-order (eta, eta, dir) states.  Left out (dH/dX is then differenced)
       # when an eta or an alag() direction sits in a dosing modifier (the dose jumps of the
       # 3rd-order states are not available there) or when an initial condition depends on a
-      # direction.
+      # direction.  A linCmt() has no third derivatives: rxode2's derivative of its second-order
+      # read is a finite difference of a read that does not depend on the call's arguments, i.e.
+      # 0, so the block would silently miss the terms of the third derivative of the concentration.
       .s3 <- character(0)
       .P3 <- NULL
       .f3L <- character(0)
@@ -2810,6 +2854,7 @@
         isTRUE(third) &&
           order >= 2L &&
           length(.e3) &&
+          !.foceiUsesLinCmt(ui) &&
           is.null(.foceiLLFwdDoseWhy(.s, .mfDirs)) &&
           (!is.null(.lapU) || !.foceiIcDependsOn(.s, .st, .mfDirs))
       ) {
@@ -2817,9 +2862,9 @@
         .s3 <- if (!length(.e3t)) {
           character(0)
         } else if (.symL) {
-          .nmRxSens(.s, .tDirs, .e3t, .e3t, symmetric = TRUE)
+          .nmRxSens(.s, .tDirs, .e3t, .e3t, symmetric = TRUE, share = .foceiOuterShare(ui))
         } else {
-          .nmRxSens(.s, .e3t, .e3t, c(.e3t, setdiff(.tDirs, .e3t)))
+          .nmRxSens(.s, .e3t, .e3t, c(.e3t, setdiff(.tDirs, .e3t)), share = .foceiOuterShare(ui))
         }
         .P3 <- expand.grid(i = .e3, j = .e3, k = .k3, stringsAsFactors = FALSE)
         .o3 <- function(.v) match(.v, .k3)
@@ -2851,7 +2896,7 @@
                 .P3$i[.r],
                 .P3$j[.r],
                 .P3$k[.r],
-                .toRx(.g3(.pred, .P3$i[.r], .P3$j[.r], .P3$k[.r]))
+                .toRxS(.g3(.pred, .P3$i[.r], .P3$j[.r], .P3$k[.r]))
               )
             },
             character(1)
@@ -2908,7 +2953,8 @@
         .p2m <- !(.P2$i %in% .covDirs) & !(.P2$j %in% .covDirs)
         for (.i in seq_len(.nA)) {
           .nd <- .lapU$nodes[[.i]]
-          .lapL <- c(.lapL, paste0(.lapU$syms[.i], " ~ ", .toRx(.nd)))
+          # the censoring arguments are read as value columns (cols$lap$cens), so they stay output columns
+          .lapL <- c(.lapL, paste0(.lapU$syms[.i], if (.i %in% .lapU$cens) " = " else " ~ ", .toRx(.nd)))
           .p1 <- paste0("rx_u", .i, "f1_")
           if (.triv[.i]) {
             .lapL <- c(.lapL, paste0(.p1, symengine::get_str(.nd), "=1"))
@@ -3004,7 +3050,7 @@
         .rL1 <- c(
           vapply(
             dirs[!(dirs %in% .covDirs)],
-            function(.p) paste0("rx_rvar1_", .p, "=", .toRx(.g1(.rvar, .p))),
+            function(.p) paste0("rx_rvar1_", .p, "=", .toRxS(.g1(.rvar, .p))),
             character(1)
           ),
           vapply(.covDirs, function(.cd) .emitScaled1("rx_rvar1_", "", .cd), character(1))
@@ -3014,13 +3060,13 @@
           vapply(
             which(.pr2mod),
             function(.r) {
-              .emitPair("rx_rvar2_", .P2r$i[.r], .P2r$j[.r], function(.a, .b) .toRx(.g2(.rvar, .a, .b)), dirs)
+              .emitPair("rx_rvar2_", .P2r$i[.r], .P2r$j[.r], function(.a, .b) .toRxS(.g2(.rvar, .a, .b)), dirs)
             },
             character(1)
           ),
           vapply(which(!.pr2mod), function(.r) .emitPair("rx_rvar2_", .P2r$i[.r], .P2r$j[.r], NULL, dirs), character(1))
         )
-        .rvarL <- c(paste0("rx_rvarf_=", .toRx(.rvar)), .rL1, .rL2)
+        .rvarL <- c(paste0("rx_rvarf_=", .toRxS(.rvar)), .rL1, .rL2)
       }
       # Residual-variance sigma sensitivities: for each error parameter the variance R
       # depends on (an error-model theta appearing in rx_r_), emit dR/dsigma
@@ -3065,17 +3111,17 @@
           }
           .sigL <- c(
             .sigL,
-            paste0("rx_rsig_", .n, "_=", .toRx(.dRs)),
+            paste0("rx_rsig_", .n, "_=", .toRxS(.dRs)),
             vapply(
               dirs[!(dirs %in% .covDirs)],
-              function(.p) paste0("rx_rsig1_", .n, "_", .p, "=", .toRx(.g1(.dRs, .p))),
+              function(.p) paste0("rx_rsig1_", .n, "_", .p, "=", .toRxS(.g1(.dRs, .p))),
               character(1)
             ),
             vapply(.covDirs, function(.cd) .emitScaled1(paste0("rx_rsig1_", .n, "_"), "", .cd), character(1)),
             vapply(
               .sigTh[.sigTh >= .n],
               function(.n2) {
-                paste0("rx_rsig2_", .n, "_", .n2, "=", .toRx(.Dn(.dRs, paste0("THETA_", .n2, "_"))))
+                paste0("rx_rsig2_", .n, "_", .n2, "=", .toRxS(.Dn(.dRs, paste0("THETA_", .n2, "_"))))
               },
               character(1)
             )
@@ -3192,6 +3238,27 @@
       if (is.null(.pastLines)) {
         .pastLines <- character(0)
       }
+      .predfL <- paste0("rx_predf_=", .toRxS(.pred))
+      .fDefs <- character(0)
+      if (.shr && length(.shBox$expr) > 0L) {
+        # write every collected right-hand side from one graph, then put the text in place of the tokens
+        .sh <- .foceiSeShare(.shBox$expr, prefix = "rx_expr_sf_")
+        .fDefs <- .sh$defs
+        .resTok <- function(.x) {
+          .w <- grep("rxShTok", .x, fixed = TRUE)
+          if (length(.w) > 0L) {
+            .k <- as.integer(sub("^.*rxShTok([0-9]+)q$", "\\1", .x[.w]))
+            .x[.w] <- paste0(sub("rxShTok[0-9]+q$", "", .x[.w]), .sh$text[.k])
+          }
+          .x
+        }
+        .predfL <- .resTok(.predfL)
+        .fL1 <- .resTok(.fL1)
+        .fL2 <- .resTok(.fL2)
+        .f3L <- .resTok(.f3L)
+        .rvarL <- .resTok(.rvarL)
+        .sigL <- .resTok(.sigL)
+      }
       .modTxt <- paste(
         c(
           .baseOde,
@@ -3203,7 +3270,8 @@
           .pastLines,
           .lcc$lines,
           .foceiLinCmtCarryPad(ui, .s),
-          paste0("rx_predf_=", .toRx(.pred)),
+          .fDefs,
+          .predfL,
           .fL1,
           .fL2,
           .f3L,
@@ -3243,7 +3311,7 @@
       # symengine (no rx_expr_ temporaries), and re-optimizing optimized text can
       # make old and new temporaries collide.  rxOptExpr() chunks large models.
       .cores <- .optExprCores(ui)
-      if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))) {
+      if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE)) && !.shr) {
         .modTxt <- tryCatch(
           rxode2::rxOptExpr(.modTxt, "FOCEi outer gradient model", parallel = .cores),
           error = function(e) .modTxt

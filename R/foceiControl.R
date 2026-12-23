@@ -131,6 +131,11 @@
   "covGradDefault",
   # TRUE when sensPrune was defaulted, so it follows fast
   "sensPruneDefault",
+  # the routes that declined, route to reason (.foceiDecline(), R/foceiDecline.R): kept on the ui during
+  # set-up, so a control rebuilt from it (the refits) must accept it
+  "declines",
+  # the declines already said before a restart without adjointGrad (.foceiDeclinesReset())
+  "declinesSaid",
   # the built rx_prior_spec_t* external pointer
   # (.nlmixr2BuildPriorSpec(), R/priors.R); not a formal
   # argument, not deparseable/comparable, and rebuilt fresh
@@ -428,6 +433,11 @@
 #'   \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
 #'   data with replace/multiply events or a compartment turned off, and fits with a
 #'   registered estimation interceptor, stay unpruned.
+#' @param outerShare When \code{TRUE} (default), the outer model of the
+#'   \code{fast=TRUE} gradient writes each repeated sub-expression once, which
+#'   shortens the set-up of large models; the gradient is the same to round-off.
+#'   It needs an rxode2 whose \code{.rxSens()} has \code{share=}, and has no
+#'   effect with \code{adjointGrad=TRUE}.
 #' @param priorMethod Which of the shared prior kernel's three omega
 #'     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
 #'     \code{prior()} under -- \code{"general"} (textbook Bayesian),
@@ -1476,7 +1486,9 @@
 #' @param adjointGrad When `TRUE`, the analytic gradient of FOCE/FOCEI is
 #'   formed with rxode2's discrete adjoint instead of forward sensitivities in
 #'   the structural parameters (`fast = TRUE` and `etaPolish = "none"` unless
-#'   given; the default outer optimizer is then `"nlminb"`).  The model is
+#'   given; the default outer optimizer is then `"nlminb"`; `est = "afoceif"` is
+#'   `est = "focei"` with this on, where a `fast` or `etaPolish` equal to its
+#'   default also takes the adjoint default).  The model is
 #'   solved once by liblsoda for the states and their random-effect sensitivities
 #'   with the steps recorded; one backward sweep over exactly those steps (the
 #'   reversal of the solver's own steps) gives the exact inner Hessian, the
@@ -1702,6 +1714,7 @@ foceiControl <- function(
   covFull = TRUE, #
   fast = FALSE, #
   sensPrune = getOption("nlmixr2est.sensPrune", fast),
+  outerShare = TRUE,
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"), #
   fdOutlierZ = 3.5, #
   fdOutlierScale = TRUE, #
@@ -1953,6 +1966,7 @@ foceiControl <- function(
     etaPolish <- "none"
   }
   checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
+  checkmate::assertLogical(outerShare, any.missing = FALSE, len = 1)
   # a defaulted covGrad follows the final fast (a rebuilt control, the derivative-free downgrade)
   .covGradDefault <- missing(covGrad) || isTRUE(list(...)$covGradDefault)
   # a defaulted sensPrune follows the final fast (a rebuilt control, the derivative-free downgrade)
@@ -2728,6 +2742,7 @@ foceiControl <- function(
     covFull = covFull,
     fast = fast,
     sensPrune = sensPrune,
+    outerShare = outerShare,
     priorMethod = priorMethod,
     fdOutlierZ = as.double(fdOutlierZ),
     # Kept as the CHARACTER name, and read as a string in C++.  Storing the integer code
