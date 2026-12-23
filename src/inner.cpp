@@ -24289,10 +24289,9 @@ struct DiffSideScan {
 };
 
 // Do the two points of a central rule disagree by more than a smooth curve can?  bend = |p - 2 at + m|,
-// slope = the larger of |p - at| and |at - m|, both
-// relative to the curve's size.  Two
-// jumps of opposite sign cancel in bend, so a slope above `most` counts as well.
-// `true` only costs the two points at the other step.
+// slope = the larger of |p - at| and |at - m|, both relative to the curve's size.  Two jumps of opposite
+// sign cancel in bend, so a slope above `most` counts as well.  `true` only costs the two points at the
+// other step.
 static bool diffPairJump(double bend, double slope, double most, double noise) {
   return (bend > noise && bend > 0.1*slope) || slope > std::max(noise,most);
 }
