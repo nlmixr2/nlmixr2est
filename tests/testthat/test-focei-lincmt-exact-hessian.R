@@ -224,3 +224,81 @@ nmTest({
     expect_lt(abs(fL$objf - fO$objf), 0.01)
   })
 })
+
+test_that("laplace, fast = TRUE, steady-state doses and a changing covariate: the ODE model's objective", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  # the second-order inner model reads the prediction again after the carry's
+  # calls, within one solver step
+  mod <- function(lin) {
+    eval(parse(
+      text = paste(
+        "function() {",
+        "  ini({ tcl <- -0.1; tv <- 2.3; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.7 })",
+        "  model({",
+        "    cl <- exp(tcl + eta.cl + 0.75 * log(wt / 70))",
+        "    v <- exp(tv + eta.v + 0.9 * log(wt / 70))",
+        if (lin) "    cp <- linCmt()" else "    d/dt(central) <- -cl / v * central\n    cp <- central / v",
+        "    cp ~ add(add.sd)",
+        "  })",
+        "}",
+        sep = "\n"
+      )
+    ))
+  }
+  tobs <- c(1, 3, 5, 7.3, 9, 13, 16, 24)
+  dat <- function(ss, classic) {
+    do.call(
+      rbind,
+      lapply(1:4, function(i) {
+        x <- data.frame(
+          id = i,
+          time = c(0, 6, tobs),
+          evid = c(1, 1, 0 * tobs),
+          amt = c(60, 100, 0 * tobs),
+          ii = c(0, 12, 0 * tobs),
+          ss = c(0, ss, 0 * tobs),
+          dv = c(0, 0, 8 * exp(-0.08 * tobs) * (1 + 0.05 * i))
+        )
+        x$wt <- (60 + 3 * i) * (1 + 0.02 * x$time)
+        if (classic) {
+          x$evid <- ifelse(x$evid == 0, 0, c(101, 110, 120)[x$ss + 1])
+          x$ss <- NULL
+        }
+        x[order(x$time), ]
+      })
+    )
+  }
+  fit <- function(lin, d) {
+    suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
+      mod(lin),
+      d,
+      est = "laplace",
+      control = nlmixr2est::laplaceControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = TRUE,
+        outerOpt = "nlminb",
+        sigdig = 8,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 500L,
+        rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, ssAtol = 1e-11, ssRtol = 1e-11, maxSS = 5000L)
+      )
+    )))
+  }
+  for (ss in 1:2) {
+    d <- dat(ss, FALSE)
+    if (!.rxFoceiLinCmtCarrySsServed(d)) {
+      next
+    }
+    o <- fit(FALSE, d)
+    for (classic in c(FALSE, TRUE)) {
+      f <- fit(TRUE, dat(ss, classic))
+      lab <- paste("ss", ss, "classic", classic)
+      expect_equal(f$objective, o$objective, tolerance = 1e-6, label = lab)
+      expect_equal(.foceiGradDirect(f), .foceiGradDirect(o), tolerance = 1e-4, label = lab)
+    }
+  }
+  expect_true(TRUE)
+})
