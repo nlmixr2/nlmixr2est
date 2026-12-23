@@ -11,3 +11,5 @@
 # shared Newton and trust steps
 ^src/(newtonStep|trustHessianUpdate)\.h$ (^|-)(newton|trust)(-|$)
 ^R/trust\.R$ (^|-)trust(-|$)
+# the residual-variance rule shared by the likelihood and the helpers outside it
+^src/(residVar\.h|inner\.cpp|censEst\.h)$ ^resid-var-rule$

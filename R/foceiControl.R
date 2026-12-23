@@ -1365,8 +1365,9 @@
 #'   a residual variance of 0 is taken as 1 and a tiny one is floored, as the
 #'   FOCEi likelihood always has, for every endpoint and estimation method.
 #'   `"legacy"` keeps each method's earlier handling (for example a
-#'   `dnorm()` endpoint's unguarded variance, or rxode2ll's `llikNorm()` in
-#'   the nlm family).
+#'   `dnorm()` endpoint's unguarded variance, rxode2ll's `llikNorm()` in
+#'   the nlm family, or an importance-sampling M-step that skips a row whose
+#'   variance is 0).
 #'
 #' @param addProp Type of additive-plus-proportional error: `"combined1"`,
 #'   where standard deviations add:

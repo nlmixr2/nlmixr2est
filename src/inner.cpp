@@ -7,6 +7,7 @@
 #include <lbfgsb3ptr.h>
 #include "lbfgsbTask.h"
 #include "censEst.h"
+#include "residVar.h"
 #include "nearPD.h"
 #include "shi21.h"
 #include "fdHess.h"
@@ -487,11 +488,6 @@ static inline bool innerTbsFloored(rx_solving_options_ind *ind, double f) {
 // #define _safe_log(a) log(a)
 #define _safe_zero(a) ((a) == 0 ? DBL_EPSILON : (a))
 //#define _safe_zero(a) (a)
-// Residual-variance floor shared by the objective and the analytic outer gradient
-// (#1132): below it R is constant, so both must treat its derivatives as zero.
-// DBL_MIN^(1/8) keeps the censored partials' R^-5.5 finite yet floors no real
-// prediction (#1285).
-static const double foceiRFloor = std::pow(DBL_MIN, 0.125);
 #define _safe_sqrt(a) ((a) <= 0 ? sqrt(DBL_EPSILON) : sqrt(a))
 //#define _safe_sqrt(a) sqrt(a)
 
@@ -1234,6 +1230,7 @@ struct focei_options {
   bool needOptimHess = false;
   int optimHessType = 1;
   int optimHessCovType = 1;
+  bool propZeroLegacy = false; // control$propZero = "legacy": the theta score skips a zero-variance row
   int censOption = 0;   // 0 gauss (historic Gauss-Newton, default) / 1 laplace (exact censored 2nd deriv)
   double smatPer;
   std::atomic<bool> didLikCalc{false};
@@ -12911,6 +12908,8 @@ NumericVector foceiSetup_(const RObject &obj,
   // censOption: 0 "gauss" (historic uncensored Gauss-Newton, default) / 1 "laplace" (exact
   // censored 2nd deriv).  Tolerate an older control missing the field (-> gauss).
   op_focei.censOption = foceiO.containsElementNamed("censOption") ? as<int>(foceiO["censOption"]) : 0;
+  op_focei.propZeroLegacy = foceiO.containsElementNamed("propZero") &&
+    TYPEOF(foceiO["propZero"]) == STRSXP && as<std::string>(foceiO["propZero"]) == "legacy";
   op_focei.cholAccept=as<double>(foceiO["cholAccept"]);
   op_focei.resetEtaSize=as<double>(foceiO["resetEtaSize"]);
   op_focei.resetThetaSize=as<double>(foceiO["resetThetaSize"]);
@@ -18690,8 +18689,8 @@ static void impThetaAccumObs(const impThetaSensData &c, int k, int jo,
   // log-likelihood and rx_r_ == 0, so the Gauss-Newton (f/V) score below does
   // not apply.  The theta score is d(ll)/d(theta) (dfmat already holds it) and
   // the empirical (BHHH) Fisher information is its outer product -- PSD, so the
-  // Newton step ascends the likelihood.  This must run BEFORE the V<=0 guard,
-  // which would otherwise drop every LL obs (V==0) and freeze the M-step.
+  // Newton step ascends the likelihood.  This must run BEFORE the zero-variance
+  // rule, which would otherwise score every LL obs (V==0) as Gaussian.
   if (jo < (int)c.distv.size() && c.distv[jo] != rxDistributionNorm) {
     arma::rowvec dll = dfmat.row(jo);
     if (!R_finite(f) || !dll.is_finite()) return;
@@ -18699,8 +18698,15 @@ static void impThetaAccumObs(const impThetaSensData &c, int k, int jo,
     H += w * (dll.t() * dll);
     return;
   }
-  if (!R_finite(V) || V <= 0.0 || !R_finite(f)) return;
+  if (!R_finite(V) || !R_finite(f)) return;
   arma::rowvec df = dfmat.row(jo), dV = c.dVmat[k].row(jo);
+  if (op_focei.propZeroLegacy) {
+    if (V <= 0.0) return;
+  } else if (V < foceiRFloor) {
+    // the E-step's likInner0() scores this row at a constant variance (#1794)
+    V = foceiResidVar(V);
+    dV.zeros();
+  }
   if (!df.is_finite() || !dV.is_finite()) return;
   if (hasDvSens) {
     impThetaAccumGauss(c, jo, f, V, df, dV, c.ddvmat.row(jo), c.dlimmat.row(jo),
