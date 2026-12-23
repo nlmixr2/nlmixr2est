@@ -2607,7 +2607,8 @@
       # refusal used to be swallowed by `.toRx()` below and emitted as the
       # literal symbol `.l` into the model text (#1115).  `S()` is idempotent on
       # a Basic, so this is a no-op for every expression that already worked.
-      .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::S(.v))
+      # The variable is a name: `Symbol()`, as `S()` parses it and stops at a dot (a state `cen.tral`).
+      .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::Symbol(.v))
       # Name of a sensitivity state.  A direction that moves no state has none (zero).  In the symmetric
       # layout (.symL) each unordered set of directions is one state: a direction that is not an eta first,
       # then the etas in order (a theta-theta pair has no state and is never asked for).

@@ -2797,7 +2797,7 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @param name sensitivity state name
 #' @noRd
 .nmSensSym <- function(s, name) {
-  if (name %in% s$..sensZero) symengine::S(0) else symengine::S(name)
+  if (name %in% s$..sensZero) symengine::S(0) else symengine::Symbol(name)
 }
 # attr(rxUiGet.loadPruneSens, "desc") <- "load sensitivity with linCmt() promoted"
 attr(rxUiGet.loadPruneSens, "rstudio") <- emptyenv()
@@ -3478,7 +3478,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .st <- rxode2::rxStateOde(.s)
   .s2 <- .nmRxSens(.s, .etaVars, .etaVars) # 2nd-order state-sensitivity ODEs (rx__sens_<st>_BY_ETA_i__BY_ETA_j__)
   .pred <- if (is.null(pred)) get("rx_pred_", .s) else pred
-  .Dn <- function(.e, .v) symengine::D(.e, symengine::S(.v))
+  .Dn <- function(.e, .v) symengine::D(.e, symengine::Symbol(.v))
   .sn1 <- function(.j, ...) .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
   .toRx <- function(.l) rxode2::rxFromSE(.l)
   # eta directions are always model directions, so the aug-model .g1/.g2 direction guards
