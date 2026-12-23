@@ -221,7 +221,7 @@ nlmixr2ObjGrad <- function(
       .savedMuRef <- .muRefTrans$cur
       on.exit(.muRefTrans$cur <- .savedMuRef, add = TRUE)
       .f2 <- suppressMessages(suppressWarnings(
-        nlmixr2(ui, data = getData(fit), est = .est, control = .control)
+        .nlmixr2Nested(ui, data = getData(fit), est = .est, control = .control)
       ))
       .src <- tryCatch(.f2$env, error = function(.) NULL)
       if (is.null(.src)) {

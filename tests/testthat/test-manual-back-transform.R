@@ -380,3 +380,66 @@ nmTest({
     expect_equal(unname(r$parFixedDf["tka", "Back-transformed"]), 100 * unname(r$parFixedDf["tka", "Estimate"]))
   })
 })
+
+nmTest({
+  test_that("the refits of nlme with CWRES and of agqRefine find a locally defined back-transform", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    t100 <- function(x) 100 * x
+    one.cmt <- function() {
+      ini({
+        tka <- 0.45
+        backTransform("t100")
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    f <- suppressWarnings(suppressMessages(nlmixr2(
+      one.cmt,
+      nlmixr2data::theo_sd,
+      "nlme",
+      nlmeControl(covMethod = "r,s", rxControl = rxode2::rxControl(cores = 1L)),
+      table = tableControl(cwres = TRUE)
+    )))
+    expect_equal(unname(f$parFixedDf["tka", "Back-transformed"]), 100 * unname(f$parFixedDf["tka", "Estimate"]))
+
+    set.seed(42)
+    d <- do.call(
+      rbind,
+      lapply(1:40, function(i) {
+        e <- rnorm(1, 0, 2)
+        data.frame(ID = i, TIME = 1:3, DV = rbinom(3, 1, plogis(0.5 + e)))
+      })
+    )
+    binary <- function() {
+      ini({
+        tint <- 0.5
+        backTransform("t100")
+        eta1 ~ 4
+      })
+      model({
+        p <- expit(tint + eta1)
+        n1 <- 1
+        dv ~ dbinom(n1, p)
+      })
+    }
+    g <- suppressWarnings(suppressMessages(nlmixr2(
+      binary,
+      d,
+      "agq",
+      agqControl(nAGQ = 1, agqRefine = TRUE, print = 0, covMethod = "", calcTables = FALSE)
+    )))
+    expect_gt(g$control$nAGQ, 1L)
+    expect_equal(unname(g$parFixedDf["tint", "Back-transformed"]), 100 * unname(g$parFixedDf["tint", "Estimate"]))
+  })
+})
