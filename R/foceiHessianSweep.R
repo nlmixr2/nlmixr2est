@@ -232,9 +232,10 @@
   # a dosing modifier that reads a direction has second-order event terms.  The engine forms them for
   # boluses when only bioavailabilities read one (`depBolus`), and for boluses and infusions when no modifier
   # reads a state and the equations do not read time (`depMove`): then not at steady state, but for a bolus
-  # whose lag time reads no direction.  A multiply record only on compartments whose bioavailability and lag time
-  # read no direction (the engine refuses the others mid-fit, when main's Hessian can no longer serve it).  Never
-  # with ss = 2 doses.
+  # whose lag time reads no direction.  A multiply record is served when none of the multiplied compartments has a
+  # lag time that reads a direction (also when its bioavailability does, if rxode2 reports `sweepMultFdep`), and is
+  # refused in R before the model is built otherwise: a refusal raised mid-fit cannot fall back to main's Hessian.
+  # Never with ss = 2 doses.
   .dl <- if (is.na(doses)) NA_character_ else strsplit(doses, ";", fixed = TRUE)[[1]]
   .fl <- if (is.na(doses)) NULL else strsplit(.dl[1], "", fixed = TRUE)[[1]]
   .bio <- isTRUE(.j$h2$depBolus) &&
@@ -349,9 +350,20 @@
   grepl(paste0("(^|[^A-Za-z0-9_.])", sym, "($|[^A-Za-z0-9_.])"), txt)
 }
 
+#' Does rxode2 reverse a multiply record on a compartment whose bioavailability reads a direction?
+#'
+#' nlmixr2/rxode2#2681 reports it as `sweepMultFdep` in `rxode2::.rxAdjointDoseFixes()`.
+#' @return logical
+#' @noRd
+.foceiHessianSweepMultFdep <- function() {
+  .f <- .nmRxFun(".rxAdjointDoseFixes")
+  !is.null(.f) && isTRUE(unname(.f()["sweepMultFdep"]))
+}
+
 #' Can the sweep reverse the data's multiply records?
 #'
-#' Only when no multiplied compartment has a bioavailability or lag time that reads a direction.
+#' Only when no multiplied compartment has a lag time that reads a direction.  A bioavailability may, with an
+#' rxode2 that reports `sweepMultFdep`.
 #' @param rev the sweep model's lines (dosing modifiers inlined)
 #' @param dirs the directions
 #' @param cmts the multiplied compartments, comma separated (`NA` when not known)
@@ -361,7 +373,8 @@
   if (is.na(cmts) || !nzchar(cmts)) {
     return(FALSE)
   }
-  .re <- "^\\s*(f|alag|lag)\\(\\s*([^) ]+)\\s*\\)\\s*(=|<-)(.*)$"
+  .mods <- if (.foceiHessianSweepMultFdep()) "(alag|lag)" else "(f|alag|lag)"
+  .re <- paste0("^\\s*", .mods, "\\(\\s*([^) ]+)\\s*\\)\\s*(=|<-)(.*)$")
   .mod <- rev[grepl(.re, rev)]
   .rd <- Reduce(`|`, lapply(dirs, function(.t) .foceiReads(sub(.re, "\\4", .mod), .t)), logical(length(.mod)))
   !any(strsplit(cmts, ",", fixed = TRUE)[[1]] %in% sub(.re, "\\2", .mod[.rd]))

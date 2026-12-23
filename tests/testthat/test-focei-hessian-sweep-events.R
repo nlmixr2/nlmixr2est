@@ -389,18 +389,23 @@ nmTest({
     )
     .dirs <- c("ETA_1_", "ETA_2_", "THETA_2_")
     expect_true(.foceiHessianSweepMultOk(.rev, .dirs, "center"))
-    expect_false(.foceiHessianSweepMultOk(.rev, .dirs, "depot"))
-    expect_false(.foceiHessianSweepMultOk(.rev, .dirs, "center,depot"))
+    # a bioavailability that reads a direction is served when rxode2 says so (nlmixr2/rxode2#2681)
+    .fdep <- .foceiHessianSweepMultFdep()
+    expect_equal(.foceiHessianSweepMultOk(.rev, .dirs, "depot"), .fdep)
+    expect_equal(.foceiHessianSweepMultOk(.rev, .dirs, "center,depot"), .fdep)
     expect_false(.foceiHessianSweepMultOk(.rev, .dirs, NA_character_))
     # a lag time that reads a direction (THETA_5_ is one here)
     expect_false(.foceiHessianSweepMultOk(.rev, c(.dirs, "THETA_5_"), "center"))
+    .lag <- c(.rev, "alag(depot)=exp(ETA_1_)")
+    expect_false(.foceiHessianSweepMultOk(.lag, .dirs, "depot"))
+    expect_true(.foceiHessianSweepMultOk(.lag, .dirs, "center"))
     .u <- rxode2::rxode2(one)
     expect_equal(.foceiMultCmt(.u, c(2, 1, 2)), "center,depot")
     expect_equal(.foceiMultCmt(.u, c("center", " center")), "center")
     expect_true(is.na(.foceiMultCmt(.u, 3)))
     expect_true(is.na(.foceiMultCmt(.u, NULL)))
   })
-  test_that("a multiply record on a compartment whose F and lag read no direction: the sweep Hessian equals main's", {
+  test_that("a multiply record on a compartment whose lag reads no eta: the sweep Hessian equals main's, also when its F reads one", {
     .skip()
     oneF <- function(dose = quote(f(depot) <- exp(0.2 * eta.cl))) {
       .f <- function() {
@@ -436,14 +441,45 @@ nmTest({
     }
     # F reads an eta on the depot, the multiply hits the central compartment
     expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 2), mod = oneF()), 1e-7)
-    # the multiply hits the depot, whose F reads the eta
-    .refused(oneF(), 1)
     # the depot's lag time reads an eta: a multiply on the central compartment is reversed, on the depot it is not
     .lag <- oneF(quote(alag(depot) <- exp(0.1 * eta.cl)))
     expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 2), mod = .lag), 1e-7)
     .refused(.lag, 1)
-    # F reads a theta only
-    .refused(oneF(quote(f(depot) <- exp(0.1 * tv))), 1)
+    .th <- oneF(quote(f(depot) <- exp(0.1 * tv)))
+    if (!.foceiHessianSweepMultFdep()) {
+      # without nlmixr2/rxode2#2681 a multiply on a compartment whose F reads a direction keeps main's Hessian
+      .refused(oneF(), 1)
+      .refused(.th, 1)
+    }
+    skip_if_not(.foceiHessianSweepMultFdep(), "this rxode2 lacks rxode2#2681")
+    # the multiply hits the depot: its factor reads the eta (the costate of the depot gains the tangents' jump)
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 1), mod = oneF()), 1e-7)
+    # a second multiply at an early time, when the depot is large
+    expect_lt(.both(.rec(.rec(.theo(), 5.3, 6, 0.7, 1), 0.5, 6, 0.8, 1), mod = oneF()), 1e-7)
+    # F reads two etas
+    twoF <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(0.2 * eta.cl + 0.3 * eta.ka)
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 1), mod = twoF), 1e-7)
+    # the depot's F reads a theta only
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 1), mod = .th), 1e-7)
   })
   test_that("records the sweep does not cover keep main's Hessian with the message", {
     .skip()
