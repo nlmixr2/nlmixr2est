@@ -211,6 +211,9 @@
 - The warning that a mixed `linCmt()` + ODE model is solved as ODEs no longer says this is slower: in timed
   FOCEi and Laplace fits the ODE form was the faster one.  Estimates and objective are unchanged.
 
+- `est = "vae"`, `"emvi"` and `"fbvi"` fits of an ODE model with an eta in `f()`, `alag()`, `rate()` or
+  `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
+  the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
