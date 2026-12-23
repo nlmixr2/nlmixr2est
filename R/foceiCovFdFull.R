@@ -175,7 +175,8 @@
 #'
 #' The sandwich is usable only when `Rinv` and `solve(S)` both are: built from
 #' an indefinite `Rinv` it is still positive semi-definite, so it can pass the
-#' check on its own.
+#' check on its own.  An S with too few subjects (`.covSFewSubjects()`) gives
+#' neither.
 #' @param Rinv full Hessian inverse (`.fdFullCov`)
 #' @param S full score cross-product (`.fdFullS`), or `NULL`
 #' @return named list ("r", "s", "r,s") of `.covGuard()` results, the matrices
@@ -196,6 +197,10 @@
   }
   if (!.shapes$r$ok || !.shapes$s$ok) {
     .shapes[["r,s"]] <- list(ok = FALSE, reason = paste0("needs a positive-definite ", if (.shapes$r$ok) "S" else "R"))
+  }
+  .few <- if (is.matrix(S)) .covSFewSubjects(S) else ""
+  if (nzchar(.few)) {
+    .shapes$s <- .shapes[["r,s"]] <- list(ok = FALSE, reason = paste0("is not PD: ", .few))
   }
   .shapes
 }
@@ -281,7 +286,8 @@
         rm(list = .slot, envir = .ret)
       }
     }
-  } else {
+  } else if (!any(grepl("subjects <= ", .ret$covTried$outcome))) {
+    # the theta-only step already said that there are too few subjects
     .covRejectWarn(.ret, .covFullName(.type), .full[[.type]]$reason)
   }
   for (.n in names(.nat)) {
