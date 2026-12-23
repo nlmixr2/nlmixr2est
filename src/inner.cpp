@@ -1736,8 +1736,7 @@ struct focei_ind {
   // 1 once this subject's exact (model) eta Hessian was not finite: counts the
   // subject once for the warning.  With linCmt() second-order reads the records
   // they cannot follow are fixed by the data and the model, so later calls go
-  // straight to the finite difference, as on the default Laplace route of a Gaussian
-  // endpoint; any other ll() model tries the exact one again
+  // straight to the finite difference; any other model tries the exact one again
   int hess2Fail;
   double *thetaGrad; // Theta gradient; Calculated on the individual level for S matrix calculation
   double thVal[2]; // thVal[0] = lower; thVal[2] = upper
@@ -4511,14 +4510,13 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
                                rx_solving_options_ind *ind, mat &H, bool conditional,
                                FoceiInnerResult *evaluation) {
   if (op_focei.predHess2Offset < 0 && !conditional) return 0;
-  if (fInd->hess2Fail && (op_focei.detHessFd || (op_focei.hess2LinCmt && !conditional))) return 0;
+  if (fInd->hess2Fail && op_focei.hess2LinCmt && !conditional) return 0;
   FoceiInnerResult result;
   if (calcModelEtaHessian(eta,id,fInd,ind,H,conditional,result)) {
     if (evaluation) *evaluation = std::move(result);
     return 1;
   }
   if (op_focei.detHessFd) {
-    fInd->hess2Fail = 1;
     H.zeros();
     return 0;
   }
