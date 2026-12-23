@@ -8107,6 +8107,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # covariate on an eligible pair this is an error, not a silent skip
     .interp <- rxode2::rxGetControl(ui, "rxControl", NULL)$covsInterpolation
     if (identical(as.integer(.interp), 0L) || identical(.interp, "linear")) {
+      # only an eta of a linCmt() model can carry; ui$foceiEtaS needs an eta
+      if (rxode2::.rxLinNcmt(ui)["numLin"] <= 0L || all(is.na(ui$iniDf$neta1))) {
+        return(invisible(NULL))
+      }
       .s <- ui$foceiEtaS
       .rxFoceiLinCmtCarryEligible(
         list(ui),
