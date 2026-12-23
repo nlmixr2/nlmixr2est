@@ -15,12 +15,11 @@
 #' @param s pruned symengine env of the build
 #' @param eta eta symbol names (`ETA_<i>_`) of the directions
 #' @param sigTh theta numbers of the residual parameters
-#' @param muRef the thetas of the slots must be mu-referenced (the gradient; the inner Hessian reads the etas only)
 #' @return a reason (character) when the model is out of scope, else list(lines, cols) with `cols` the column
 #'   names (`slot`, `d`, `d2`: for the used slots k in `used`; `rf`, `rff`, `rfs`; `d` is slot-major then eta,
 #'   `d2` slot-major then the pair (i <= j) in column order), `used`, `nEta`
 #' @noRd
-.foceiLinCmtSlotLines <- function(ui, s, eta, sigTh = integer(0), muRef = TRUE) {
+.foceiLinCmtSlotScope <- function(ui, s, eta) {
   if (!.foceiUsesLinCmt(ui) || !.foceiLinCmtHasSecondOrder()) {
     return("the installed rxode2lincmt has no second-order linCmt() reads")
   }
@@ -74,10 +73,6 @@
   .sl <- c(lapply(.used, function(k) .a[[8L + k]]), .dose$expr)
   .slTxt <- c(.txt[8L + .used], vapply(.dose$expr, .foceiEcSe, character(1)))
   .used <- c(.used, .dose$used)
-  .why <- if (muRef) .foceiLinCmtSlotMuRef(ui, .sl, seq_along(.sl), eta)
-  if (!is.null(.why)) {
-    return(.why)
-  }
   # R = R(f) only: its eta dependence runs through the concentration (dR/df, d2R/df2 are written out; an explicit eta
   # term of R is not part of the sweep)
   .pc <- .rxFoceiCarryPredCall(s)
@@ -93,8 +88,30 @@
   if (any(vapply(eta, function(.v) !.rxFoceiCarryIsZero(symengine::D(.rF, symengine::S(.v))), logical(1)))) {
     return("an eta in the residual variance besides the prediction")
   }
-  .rf <- symengine::D(.rF, .F)
-  .rff <- symengine::D(.rf, .F)
+  list(a = .a, txt = .txt, used = .used, sl = .sl, slTxt = .slTxt, F = .F, rF = .rF)
+}
+
+#' The slot lines of the costate sweep
+#' @inheritParams .foceiLinCmtSlotScope
+#' @param sigTh the residual thetas' numbers
+#' @param muRef the thetas of the slots must be mu-referenced (the gradient; the inner Hessian reads the etas only)
+#' @return list(lines, cols, used, nEta, ncmt, oral), or the reason (character)
+#' @noRd
+.foceiLinCmtSlotLines <- function(ui, s, eta, sigTh = integer(0), muRef = TRUE) {
+  .sc <- .foceiLinCmtSlotScope(ui, s, eta)
+  if (is.character(.sc)) {
+    return(.sc)
+  }
+  .txt <- .sc$txt
+  .used <- .sc$used
+  .sl <- .sc$sl
+  .slTxt <- .sc$slTxt
+  .why <- if (muRef) .foceiLinCmtSlotMuRef(ui, .sl, seq_along(.sl), eta)
+  if (!is.null(.why)) {
+    return(.why)
+  }
+  .rf <- symengine::D(.sc$rF, .sc$F)
+  .rff <- symengine::D(.rf, .sc$F)
   .ncmt <- as.integer(.txt[4])
   .nm <- function(...) paste0(..., "_")
   .lines <- character(0)
@@ -233,7 +250,7 @@
 #' @param s pruned symengine env
 #' @return [.foceiLinCmtSlotLines()]'s list, or a reason (character)
 #' @noRd
-.foceiLinCmtHessLines <- function(ui, s = ui$loadPruneSens) {
+.foceiLinCmtInnerHessLines <- function(ui, s = ui$loadPruneSens) {
   .ok <- .foceiLinCmtAdjOk()
   if (!isTRUE(.ok)) {
     return(attr(.ok, "reason"))
@@ -260,8 +277,8 @@
 #' @param data the fit's data
 #' @return `NULL` or a reason (character)
 #' @noRd
-.foceiLinCmtHessWhy <- function(ui, data) {
-  .r <- .foceiLinCmtHessLines(ui)
+.foceiLinCmtInnerHessWhy <- function(ui, data) {
+  .r <- .foceiLinCmtInnerHessLines(ui)
   if (is.character(.r)) {
     return(.r)
   }
@@ -276,7 +293,7 @@
 #' @return `.s` with `..HdEta2` and `..hess2Lc`, or a reason (character)
 #' @noRd
 .foceiAddHdEta2Lc <- function(ui, .s) {
-  .r <- .foceiLinCmtHessLines(ui, .s)
+  .r <- .foceiLinCmtInnerHessLines(ui, .s)
   if (is.character(.r)) {
     return(.r)
   }

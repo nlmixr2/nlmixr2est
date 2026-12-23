@@ -2446,6 +2446,7 @@
   # the ll() route (third) has its own symmetric layout (.symL below): the minimal grid is for FOCEI / FOCE
   minimal <- isTRUE(minimal) && !isTRUE(third) && order >= 2L && "symmetric" %in% names(formals(rxode2::.rxSens))
   .minAsked <- minimal
+  .lcHess <- !isTRUE(llik) && .foceiLinCmtHessAsk(ui)
   .key <- tryCatch(
     paste0(
       rxUiGet.foceiModelDigest(list(ui)),
@@ -2464,6 +2465,7 @@
       rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L),
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(lcSlots)) "|lcs",
+      if (.lcHess) "|lch",
       if (isTRUE(llik)) "|llk",
       if (.foceiOuterShare(ui)) "|shr",
       if (minimal) "|min",
@@ -3268,6 +3270,19 @@
         .rvarL <- .foceiLinCmtZeroFirst(.rvarL)
         .sigL <- .foceiLinCmtZeroFirst(.sigL)
       }
+      # the lines of the linCmt() outer Hessian; a model they do not serve keeps the differenced third order
+      .lch <- NULL
+      if (.lcHess && order >= 2L && !minimal) {
+        .lch <- if (is.null(.lcc)) {
+          .foceiLinCmtHessLines(ui, .s, dirs, .sigTh)
+        } else {
+          "a time-varying linCmt() parameter"
+        }
+        if (is.character(.lch)) {
+          .foceiLinCmtHessSay(ui, .lch)
+          .lch <- NULL
+        }
+      }
       .predfL <- paste0("rx_predf_=", .toRxS(.pred))
       .fDefs <- character(0)
       if (.shr && length(.shBox$expr) > 0L) {
@@ -3301,6 +3316,7 @@
           .lcc$lines,
           .foceiLinCmtCarryPad(ui, .s),
           .lcs$lines,
+          .lch$lines,
           .fDefs,
           .predfL,
           .fL1,
@@ -3422,6 +3438,9 @@
             )
           },
           if (!is.null(.lapCols)) list(lap = .lapCols),
+          if (!is.null(.lch)) {
+            list(thirdLc = .lch$cols)
+          },
           if (!is.null(.lcs)) {
             list(lc = c(.lcs$cols, list(used = .lcs$used, nEta = .lcs$nEta, ncmt = .lcs$ncmt, oral = .lcs$oral)))
           }

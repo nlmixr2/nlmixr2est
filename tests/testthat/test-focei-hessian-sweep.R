@@ -813,7 +813,7 @@ nmTest({
       1L
     )
   })
-  test_that("a linCmt() model says that it is a linCmt() model, once, and keeps main's Hessian", {
+  test_that("a linCmt() model without its own one-solve Hessian says so, once, and keeps main's Hessian", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     skip_if_not_installed("rxode2lincmt")
     lin <- function() {
@@ -835,6 +835,7 @@ nmTest({
       })
     }
     .m <- character(0)
+    local_mocked_bindings(.foceiLinCmtHessAsk = function(ui) FALSE, .package = "nlmixr2est")
     withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
       withCallingHandlers(
         suppressWarnings(nlmixr2(

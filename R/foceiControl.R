@@ -117,6 +117,8 @@
   "foceiConstCovs",
   # what the data say the adjoint gradient needs (.foceiAdjointFacts())
   "adjointDataFacts",
+  # why a linCmt() fit gets no outer Hessian for these data (.foceiLinCmtEventPrepare())
+  "linCmtEventWhy",
   # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
   "adjointPassed",
   # TRUE when the data is censored: the ll() outer model then carries
