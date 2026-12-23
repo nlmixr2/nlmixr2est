@@ -6972,22 +6972,21 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' What tells infusions of one rate and start time apart: their stop
 #'
 #' rxode2 lets steady-state doses given together share a reset only when their
-#' rates and intervals are equal, however long each lasts, so one in each
-#' compartment keeps a common rate.
+#' rates and intervals are equal, however long each lasts, so those given in
+#' several compartments keep a common rate.
 #'
 #' @param et translated data
 #' @param start rows of the infusion starts
 #' @param stop stop time of each of `start`
-#' @param same subject, kind and rate of each row
+#' @param same subject and rate of each row
 #' @return `stop`, or the interval of steady-state doses that share a rate
 #' @noRd
 .infPairUntil <- function(et, start, stop, same) {
   .ss <- et$EVID[start] %% 100 != 1
   .dose <- paste(same[start], et$TIME[start], et$II[start])
-  .cmt <- paste(.dose, et$EVID[start])
-  # two in one compartment need their own stops
-  .twice <- .dose[.ss][duplicated(.cmt[.ss])]
-  .share <- .ss & !(.dose %in% .twice)
+  .cmt <- !duplicated(paste(.dose, et$CMT[start]))
+  .several <- .dose[.ss & .cmt][duplicated(.dose[.ss & .cmt])]
+  .share <- .ss & .dose %in% .several
   ifelse(.share, paste("ii", et$II[start]), stop)
 }
 
@@ -7030,19 +7029,19 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .ret
 }
 
-#' Rates that differ in the last bits, strictly increasing within a kind
+#' Rates that differ in the last bits, strictly increasing within a subject
 #'
 #' They lie on a grid of 2^44 steps per factor 2, which lets the rates add up to
 #' exactly 0 again after the last stop.
 #'
-#' @param rate positive rates, increasing within `kind`
-#' @param kind what the rates are numbered within
+#' @param rate positive rates, increasing within `id`
+#' @param id subject of each rate
 #' @return the new rates
 #' @noRd
-.infPairGrid <- function(rate, kind) {
+.infPairGrid <- function(rate, id) {
   .exp <- floor(log2(rate))
   .pos <- round((.exp + (rate / 2^.exp - 1)) * 2^44)
-  .pos <- stats::ave(.pos, kind, FUN = function(x) cummax(x - seq_along(x)) + seq_along(x))
+  .pos <- stats::ave(.pos, id, FUN = function(x) cummax(x - seq_along(x)) + seq_along(x))
   .exp <- floor(.pos / 2^44)
   2^.exp * (1 + (.pos / 2^44 - .exp))
 }
@@ -7078,8 +7077,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .flag <- et$EVID %/% 10000 %% 10
   .rows <- which(et$ID %in% et$ID[.pair[1L, ]] & .flag %in% c(1, 2) & abs(.amt) > 0)
   .rate <- match(abs(.amt), unique(abs(.amt)))
-  .kind <- paste(et$ID, .flag)
-  .same <- paste(.kind, .rate)
+  .same <- paste(et$ID, .rate)
   .isLead <- et$EVID[.rows] %% 100 %in% c(8, 9, 12, 19)
   .lead <- .rows[.isLead]
   .start <- .rows[!.isLead & .amt[.rows] > 0]
@@ -7099,8 +7097,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .label[.same %in% .skip] <- NA_character_
   .label <- ifelse(is.na(.label), .same, .label)[.rows]
   .first <- .rows[!duplicated(.label)]
-  .first <- .first[order(.kind[.first], abs(.amt[.first]))]
-  .new <- .infPairGrid(abs(.amt[.first]), .kind[.first])
+  .first <- .first[order(et$ID[.first], abs(.amt[.first]))]
+  .new <- .infPairGrid(abs(.amt[.first]), et$ID[.first])
   .amt[.rows] <- sign(.amt[.rows]) * .new[match(.label, .label[match(.first, .rows)])]
   .amt
 }
