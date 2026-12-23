@@ -220,6 +220,8 @@ SEXP _nlmixr2est_iniLotriPtr(SEXP ptr);
 SEXP _nlmixr2est_iniRxodePtrs(SEXP ptr);
 SEXP _nlmixr2est_iniRxode2Optional(SEXP ptr);
 SEXP _nlmixr2est_rxode2Optional(void);
+SEXP _nlmixr2est_lincmtEntry(SEXP);
+SEXP _nlmixr2est_lincmtLayout(void);
 SEXP _nlmixr2est_nmRxThreadIdTrack(SEXP on);
 SEXP _nlmixr2est_esThreadShape(SEXP name);
 SEXP _nlmixr2est_nmRxThreadIdMissTest(SEXP reset);
@@ -366,6 +368,8 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_iniRxodePtrs", (DL_FUNC) &_nlmixr2est_iniRxodePtrs, 1},
   {"_nlmixr2est_iniRxode2Optional", (DL_FUNC) &_nlmixr2est_iniRxode2Optional, 1},
   {"_nlmixr2est_rxode2Optional", (DL_FUNC) &_nlmixr2est_rxode2Optional, 0},
+  {"_nlmixr2est_lincmtEntry", (DL_FUNC) &_nlmixr2est_lincmtEntry, 1},
+  {"_nlmixr2est_lincmtLayout", (DL_FUNC) &_nlmixr2est_lincmtLayout, 0},
   {"_nlmixr2est_nmRxThreadIdTrack", (DL_FUNC) &_nlmixr2est_nmRxThreadIdTrack, 1},
   {"_nlmixr2est_esThreadShape", (DL_FUNC) &_nlmixr2est_esThreadShape, 1},
   {"_nlmixr2est_nmRxThreadIdMissTest", (DL_FUNC) &_nlmixr2est_nmRxThreadIdMissTest, 1},
