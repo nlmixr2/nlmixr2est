@@ -114,6 +114,8 @@ nmTest({
       {
         skip_on_cran()
         skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
+        # an older rxode2lincmt answers these reads with NA and the gradient is finite differences
+        skip_if_not(utils::packageVersion("rxode2lincmt") >= "0.1.1.9003", "rxode2lincmt without the lag reads")
         .f <- .lagFit(.ss)
         .th <- .f$theta
         .om <- .f$omega
