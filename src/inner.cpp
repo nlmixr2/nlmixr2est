@@ -29,6 +29,7 @@
 #include <initializer_list>
 #include "odeSwap.h"
 #include "nmParallel.h"
+#include "linCmtDirs.h"
 #include "imp.h"
 #include "omegaMap.h"
 #include "np.h"
@@ -287,6 +288,7 @@ extern "C" {
   nmAdjPairSet_t nmAdjPairSet = NULL;
   nmAdjSeedKSet_t nmAdjSeedKSet = NULL;
   nmLinCmtAdjSet_t nmLinCmtAdjSet = NULL;
+  nmLinCmtAdjSet_t nmLinCmtAdjSetThread = NULL;
   nmAdjCheckSet_t nmAdjCheckSet = NULL;
   nmAdjCheckStat_t nmAdjCheckStat = NULL;
   nmPeerSolvable_t nmPeerSolvable = NULL;
@@ -329,6 +331,7 @@ extern "C" {
     // remove with test-dependency-workarounds.R's slot-146 block
     {"peerSolvable", 146, "rxPeerSolvable", (DL_FUNC *) &nmPeerSolvable},
     {"linCmtAdjSet", 149, "rxode2LinCmtAdjArm", (DL_FUNC *) &nmLinCmtAdjSet},
+    {"linCmtAdjSetThread", 153, "rxode2LinCmtAdjArmThread", (DL_FUNC *) &nmLinCmtAdjSetThread},
   };
   static const int rxode2OptionalN =
     (int)(sizeof(rxode2OptionalSlots) / sizeof(rxode2OptionalSlots[0]));
@@ -1120,6 +1123,7 @@ struct focei_options {
   // second-order reads that a lag, modeled rate/duration or replace/multiply
   // record leaves NA -- and so use the finite difference
   std::atomic<int> nEtaHessFallback{0};
+  std::atomic<int> etaHessWhy{0};   // rxode2lincmt's reason, when its sweep refused one
   // Inner solves where a failed attempt's candidate was dropped from the
   // selection because a succeeded one was available.  This is the count that
   // shows the rule is doing something, rather than that it merely exists.
@@ -4406,6 +4410,30 @@ static inline bool hess2ObsAdd(rx_solving_options_ind *ind, int kk2, int ne, dou
   return true;
 }
 
+// The inner Hessian of a linCmt() model from rxode2lincmt's sweep of one solve (defined with the sweep below)
+struct LcHessCall {
+  int id;
+  bool conditional;
+  mat &H;
+  FoceiInnerResult &result;
+  OdeSwapScope &scope;
+  int ok = 0, why = 0;
+};
+static bool lcHessOn();
+static void lcHessSetup(List lc);
+static void lcHessSolve(LcHessCall &call);
+
+// the terms of Omega, and the lower triangle
+static bool etaHessClose(mat &H, int ne) {
+  for (int jc = 0; jc < ne; ++jc)
+    for (int ic = 0; ic <= jc; ++ic) {
+      H(ic, jc) += curOmegaInv()(ic, jc);
+      if (!R_finite(H(ic, jc))) return false;
+      H(jc, ic) = H(ic, jc);
+    }
+  return true;
+}
+
 // One second-order solve supplies the conditional value, gradient and Hessian.
 static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
                                 rx_solving_options_ind *ind, mat &H, bool conditional,
@@ -4438,6 +4466,15 @@ static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
   setIndSolve(ind, -1);
   resetOpBadSolve(op);
   countSolve(spHess2);
+  if (lcHessOn()) {
+    LcHessCall call = {_rxId, conditional, H, result, _h2Guard};
+    lcHessSolve(call);
+    if (!call.ok || odeSwapIndBadSolveSlot(op, ind, odeSlotHess2)) {
+      if (call.why != 0) op_focei.etaHessWhy.store(call.why, std::memory_order_relaxed);
+      return false;
+    }
+    return etaHessClose(H, ne) && (!conditional || result.isFinite());
+  }
   odeSwapSolveInd(odeSlotHess2, _rxId);
   if (odeSwapIndBadSolveSlot(op, ind, odeSlotHess2)) return false;
   iniSubjectE(_rxId, 1, ind, op, rx, rxHess2.update_inis);
@@ -4455,13 +4492,7 @@ static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
     // a dose row: the eta-space carry advanced through the record
     if (obs2 && !hess2ObsAdd(ind, kk2, ne, lhs, H, conditional, result)) return false;
   }
-  for (int jc = 0; jc < ne; ++jc)
-    for (int ic = 0; ic <= jc; ++ic) {
-      H(ic, jc) += curOmegaInv()(ic, jc);
-      if (!R_finite(H(ic, jc))) return false;
-      H(jc, ic) = H(ic, jc);
-    }
-  return !conditional || result.isFinite();
+  return etaHessClose(H, ne) && (!conditional || result.isFinite());
 }
 
 // What likInner0() leaves for readers that do not call it again: the subject's
@@ -4526,6 +4557,8 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
     return 1;
   }
   if (op_focei.detHessFd) {
+    if (lcHessOn() && !fInd->hess2Fail) op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
+    fInd->hess2Fail = fInd->hess2Fail || lcHessOn();
     H.zeros();
     return 0;
   }
@@ -12168,6 +12201,7 @@ NumericVector foceiSetup_(const RObject &obj,
   op_focei.nNearPdDiag.store(0, std::memory_order_relaxed);
   op_focei.nEtaFdNoSlope.store(0, std::memory_order_relaxed);
   op_focei.nEtaHessFallback.store(0, std::memory_order_relaxed);
+  op_focei.etaHessWhy.store(0, std::memory_order_relaxed);
   op_focei.nInnerDropped.store(0, std::memory_order_relaxed);
   // the polish diagnostics, for every method (imp, npag, ... never reach foceiOuter())
   op_focei.etaPolishWhy = 0;
@@ -18989,7 +19023,7 @@ Environment foceiFitCpp_(Environment e){
   // set per fit once hess2 is registered; never outlives the fit
   nmHess2Es = false;
   struct NmHess2EsReset {
-    ~NmHess2EsReset() { nmHess2Es = false; }
+    ~NmHess2EsReset() { nmHess2Es = false; lcHessSetup(List()); }
   } _nmHess2EsReset;
   // Same reason: globalCensFlag accumulates which censoring methods a fit used
   // and is only cleared once foceiFinalizeTables() has READ it, so a fit that
@@ -19199,6 +19233,7 @@ Environment foceiFitCpp_(Environment e){
       op_focei.predHess2Offset = -1;
       op_focei.conditionalHess2Offset = -1;
       op_focei.varianceHess2Offset = -1;
+      lcHessSetup(List());
       op_focei.hess2AllRows = false;
       op_focei.hess2LinCmt = false;
       op_focei.hess2Neq = 0;
@@ -19213,6 +19248,10 @@ Environment foceiFitCpp_(Environment e){
           op_focei.varianceHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2r_1_1__");
           op_focei.hess2AllRows = odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
           op_focei.hess2LinCmt = odeSwapSlotNdiffHess(odeSlotHess2);
+          if (model.containsElementNamed("innerHess2Lc") && !Rf_isNull(model["innerHess2Lc"])) {
+            lcHessSetup(model["innerHess2Lc"]);
+            if (lcHessOn()) op_focei.conditionalHess2Offset = 0;   // no columns of its own: the sweep's result
+          }
           if (op_focei.varianceHess2Offset >= 0) {
             op_focei.conditionalHess2Offset = op_focei.predHess2Offset;
             op_focei.predHess2Offset = -1;
@@ -19619,8 +19658,10 @@ Environment foceiFitCpp_(Environment e){
             op_focei.nEtaFdNoSlope.load(std::memory_order_relaxed));
   }
   if (op_focei.nEtaHessFallback.load(std::memory_order_relaxed) > 0) {
-    warning(_("exact eta Hessian not finite for %d subjects; used the finite difference"),
-            op_focei.nEtaHessFallback.load(std::memory_order_relaxed));
+    const int why = op_focei.etaHessWhy.load(std::memory_order_relaxed);
+    warning(why == 0 ? _("exact eta Hessian not finite for %d subjects; used the finite difference") :
+            _("the linCmt() sweep has no exact eta Hessian for %d subjects (%s); used the finite difference"),
+            op_focei.nEtaHessFallback.load(std::memory_order_relaxed), lcSweepWhy(why));
   }
   // The covariance step's searches, listed by parameter: foceiCalcCov() keeps
   // them by the index of its own parameter set (the thetas, by default), which
@@ -25134,23 +25175,8 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
 // The forward outer model gives f = C = A/v, R(f), the slots s with D = ds/deta and D2, dR/df, d2R/df2 and d2R/dfdsigma;
 // the solve evaluates linCmt() for its value only.  rxode2lincmt runs the tape forward (g = dA/ds) and, with the
 // weights of adjLinSeed, once backward.  With b_l the seeds on a_l = dC/deta_l (R folded in by dR/df), every set needs
-//   sum_o wC a_m + sum_o,l b_l C_lm,   v C_lm = sum_s,r A_sr D_sl D_rm + sum_s g_s D2_slm - a_m D_vl - a_l D_vm - C D2_vlm:
+//   sum_o wC a_m + sum_o,l b_l C_lm   (C_lm: linCmtDirs.h):
 // row l of the Hessian has b = w on a_l alone, one weight w for all rows, so H_sr = sum_o w A_sr serves the q of them.
-typedef struct {   // rxode2lincmt's linCmtAdjObsArgs (linCmtAdjApi.h)
-  int ncmt, oral, trans;
-  const double *th;
-  int nLane;
-  const int *lane;
-  int nObs;
-  const int *obsRow;
-  int (*seed)(void *ctx, const double *g, double *wH, double *wA);
-  void *ctx;
-  double *H, *p;
-  int why;
-  const double *laneVal;
-} lcAdjObsArgs;
-// rxode2lincmt's LINCMT_ADJ_OBS_LAYOUT for this struct; its entry linCmtAdjObsLayout gives the installed one
-static const int lcAdjObsLayout = 2000 + (int)sizeof(lcAdjObsArgs);
 static int lcAdjObsLayoutInstalled(void) {
   return ((int (*)(void))R_GetCCallable("rxode2lincmt", "linCmtAdjObsLayout"))();
 }
@@ -25166,7 +25192,6 @@ extern "C" SEXP _nlmixr2est_lincmtLayout(void) {   // c(installed, needed)
   UNPROTECT(1);
   return ret;
 }
-typedef int (*lcAdjObs_t)(rx_solving_options_ind *ind, lcAdjObsArgs *a);
 static lcAdjObs_t lcAdjObsFn = NULL;
 typedef void (*lcAdjValue_t)(int on);
 static lcAdjValue_t lcAdjValueFn = NULL;
@@ -25175,34 +25200,25 @@ struct AdjLinWork {   // buffers of one thread, kept between subjects
   std::vector<int> obsRow, lane;
   std::vector<double> th, H, p, kap, gw, aw, wC, b, gb;
 };
-struct AdjLin {   // one subject's call
+struct AdjLin : LcDirs {   // one subject's call
   const AdjCtx &X;
   AdjSub &S;
   VaeOuterE &E;
   AdjLinWork &W;
-  int cSub, nobs, q, m, vp;   // observations, etas, slots, the central volume's place among them
-  double v;
+  int cSub;
   arma::mat Q;                 // the sets' values, (q + 1) x q
   bool seeded = false;         // the kernel gave dC/dslot and E was filled from it
-  double D(int s, int l) const { return S.lcD[(size_t)s * q + l]; }
-  double D2(int s, int l, int k) const {
-    const int i = std::min(l, k), j = std::max(l, k);
-    return S.lcD2[(size_t)s * (q * (q + 1) / 2) + (size_t)j * (j + 1) / 2 + i];
-  }
+  AdjLin(const LcDirs &d, const AdjCtx &X_, AdjSub &S_, VaeOuterE &E_, AdjLinWork &W_, int cSub_) :
+    LcDirs(d), X(X_), S(S_), E(E_), W(W_), cSub(cSub_), Q(d.q + 1, d.q, arma::fill::zeros) {}
 };
 // a_l, dR/deta_l and d2R/dsigma deta_l of every observation from g (a floored R is constant)
 static void adjLinFirst(AdjLin &L, const double *g) {
   VaeOuterE &E = L.E;
   const size_t nSg = L.X.G->lcRfs.size();
-  const double *f = E.f.memptr(), *rm = L.S.lcRf.data();
+  const double *rm = L.S.lcRf.data();
   for (int l = 0; l < L.q; ++l) {
     double *a = E.a.colptr(l), *aR = E.aR.colptr(l);
-    const double dv = L.D(L.vp, l) / L.v;
-    for (int o = 0; o < L.nobs; ++o) a[o] = -f[o] * dv;
-    for (int s = 0; s < L.m; ++s) {
-      const double d = L.D(s, l) / L.v;
-      if (d != 0.0) for (int o = 0; o < L.nobs; ++o) a[o] += g[(size_t)o * L.m + s] * d;
-    }
+    L.first(g, l, a);
     for (int o = 0; o < L.nobs; ++o) aR[o] = E.rFloored[o] ? 0.0 : rm[o] * a[o];
     for (size_t k = 0; k < nSg; ++k) {
       double *rs = E.RsigDir.slice_colptr(k, l);
@@ -25210,21 +25226,12 @@ static void adjLinFirst(AdjLin &L, const double *g) {
     }
   }
 }
-// sum_o b (g_s - C at s = v) for a seed column b, the weight of the slots' second eta derivatives
-static void adjLinGb(const AdjLin &L, const double *g, const double *b, double *gb) {
-  std::fill(gb, gb + L.m, 0.0);
-  for (int o = 0; o < L.nobs; ++o) {
-    for (int s = 0; s < L.m; ++s) gb[s] += b[o] * g[(size_t)o * L.m + s];
-    gb[L.vp] -= b[o] * L.E.f[o];
-  }
-}
-// the q Hessian rows: row l has the value seed kap a_l and the seed w on a_l, so all but the sweep's part is
-//   a' kap a + (sum_s gw_s D2_s - D_v (a'w)' - (a'w) D_v') / v
+// the q Hessian rows: row l has the value seed kap a_l and the seed w on a_l
 static void adjLinRows(AdjLin &L, const double *g, double *w) {
   const FoceiAdj &K = L.S.K;
   const bool foce = L.X.mode.foce, live = L.X.mode.live;
-  std::vector<double> &kap = L.W.kap, &gw = L.W.gw, &aw = L.W.aw;
-  kap.resize((size_t)L.nobs); gw.resize((size_t)L.m); aw.assign((size_t)L.q, 0.0);
+  std::vector<double> &kap = L.W.kap;
+  kap.resize((size_t)L.nobs);
   for (int o = 0; o < L.nobs; ++o) kap[(size_t)o] = foce && !live ? 0.0 : 1.0;   // 1: R's seeds are on
   for (arma::uword o : L.S.floored) kap[o] = 0.0;
   for (int o = 0; o < L.nobs; ++o) {
@@ -25233,20 +25240,7 @@ static void adjLinRows(AdjLin &L, const double *g, double *w) {
     w[o] = K.rf[o] + r * rm;
     kap[(size_t)o] = K.rff[o] + K.rfR[o] * ra + on * (K.rfR[o] + K.rRR[o] * ra) * rm + r * L.S.lcRff[(size_t)o];
   }
-  adjLinGb(L, g, w, gw.data());
-  for (int l = 0; l < L.q; ++l) {
-    const double *a = L.E.a.colptr(l);
-    for (int o = 0; o < L.nobs; ++o) aw[(size_t)l] += w[o] * a[o];
-  }
-  for (int l = 0; l < L.q; ++l)
-    for (int j = 0; j <= l; ++j) {
-      const double *al = L.E.a.colptr(l), *aj = L.E.a.colptr(j);
-      double v = -(L.D(L.vp, l) * aw[(size_t)j] + aw[(size_t)l] * L.D(L.vp, j));
-      for (int s = 0; s < L.m; ++s) v += gw[(size_t)s] * L.D2(s, l, j);
-      v /= L.v;
-      for (int o = 0; o < L.nobs; ++o) v += kap[(size_t)o] * al[o] * aj[o];
-      L.Q(l, j) = L.Q(j, l) = v;
-    }
+  L.quad(g, L.E.a.memptr(), w, kap.data(), L.W.gw, L.W.aw, L.Q);
 }
 // the gradient set A' without the sweep's part, and its weights wA = sum_l b_l D_l
 static void adjLinGrad(AdjLin &L, const double *g, double *wA) {
@@ -25268,7 +25262,7 @@ static void adjLinGrad(AdjLin &L, const double *g, double *wA) {
       const double d = L.D(s, l);
       if (d != 0.0) for (int o = 0; o < nobs; ++o) wA[(size_t)o * m + s] += b[(size_t)o] * d;
     }
-    adjLinGb(L, g, b.data(), gb.data());
+    L.slotWeight(g, b.data(), gb.data());
     for (int j = 0; j < q; ++j)
       for (int s = 0; s < m; ++s) L.Q(q, j) += gb[(size_t)s] * L.D2(s, l, j) / L.v;
   }
@@ -25290,15 +25284,9 @@ static int adjLinSeed(void *ctx, const double *g, double *wH, double *wA) {
 }
 // the sweep's H and p into the sets' values
 static void adjLinSweepTerms(AdjLin &L, const std::vector<double> &H, const std::vector<double> &p) {
-  const int q = L.q, m = L.m;
-  for (int j = 0; j < q; ++j)
-    for (int r = 0; r < m; ++r) {
-      const double d = L.D(r, j) / L.v;
-      if (d == 0.0) continue;
-      L.Q(q, j) += p[(size_t)r] * d;
-      for (int l = 0; l < q; ++l)
-        for (int s = 0; s < m; ++s) L.Q(l, j) += L.D(s, l) * H[(size_t)s * m + r] * d;
-    }
+  L.sweep(H.data(), L.Q);
+  for (int j = 0; j < L.q; ++j)
+    for (int r = 0; r < L.m; ++r) L.Q(L.q, j) += p[(size_t)r] * L.D(r, j) / L.v;
 }
 static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   const FoceiGradPooledSetup &G = *X.G;
@@ -25308,25 +25296,16 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   static thread_local AdjLinWork work;
   AdjLinWork &W = work;   // one look-up of the thread's own
   std::vector<int> &obsRow = W.obsRow, &lane = W.lane;
-  obsRow.clear(); lane.clear();
-  for (int i = 0; i < ind->n_all_times; ++i) {
-    const int raw = ind->ix[i];
-    if ((raw >= 0 ? ind->evid[raw] : ind->extraDoseEvid[-1 - raw]) == 0) obsRow.push_back(i);
-  }
+  lcObsRows(ind, obsRow);
   const int nobs = (int)obsRow.size(), q = G.neta, m = (int)G.lcUsed.size();
   if (nobs == 0 || !adjReadBack(cSub, nobs, X, S)) return 0;
   std::vector<double> &th = W.th, &H = W.H, &p = W.p;
-  th.assign((size_t)(2 * G.lcNcmt + G.lcOral), 0.0); H.resize((size_t)m * m); p.resize((size_t)m);
-  int vp = -1;
-  for (int s = 0; s < m; ++s) {
-    const int k = G.lcUsed[(size_t)s];   // > 7: a dose parameter (the kernel's lane code + 1)
-    lane.push_back(k > 7 || k <= 2 * G.lcNcmt ? k - 1 : 2 * G.lcNcmt);
-    if (k <= 7) th[(size_t)lane.back()] = S.lcSlot[(size_t)s];
-    if (k == 2) vp = s;
-  }
+  H.resize((size_t)m * m); p.resize((size_t)m);
+  const int vp = lcLanes(G.lcUsed, S.lcSlot.data(), G.lcNcmt, G.lcOral, lane, th);
   if (vp < 0) return 0;
-  AdjLin L = {X, S, (*X.Es)[(size_t)cSub], W, cSub, nobs, q, m, vp, S.lcSlot[(size_t)vp],
-              arma::mat(q + 1, q, arma::fill::zeros)};
+  VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  const LcDirs d = {nobs, q, m, vp, S.lcSlot[(size_t)vp], E.f.memptr(), S.lcD.data(), S.lcD2.data()};
+  AdjLin L(d, X, S, E, W, cSub);
   lcAdjObsArgs a = {G.lcNcmt, G.lcOral, 1, th.data(), m, lane.data(), nobs, obsRow.data(), adjLinSeed, &L,
                     H.data(), p.data(), 0, S.lcSlot.data()};
   const int swept = lcAdjObsFn(ind, &a);
@@ -25341,6 +25320,143 @@ static int adjCbLin(rx_solving_options_ind *ind, int cSub, void *ctx) {
   const AdjCtx &X = *(const AdjCtx *)ctx;
   return adjSeedGuard(cSub, 0, X.op->neq, &(*X.ok)[(size_t)cSub], [&]() { return adjCbLinRun(ind, cSub, X); });
 }
+// ---- the exact inner Hessian of a linCmt() model from the same sweep -------------------------------------------------
+// The second-order inner model holds f, R(f), the slots with their first and second eta derivatives, dR/df and d2R/df2
+// (R/foceiLinCmtSlotDeriv.R) and is solved for the value of linCmt() only; with the partials cp of -log L in (f, R)
+//   d2(-log L)/deta_l deta_j = sum_o kap a_l a_j + w C_lj,   w = cp_f + cp_R R',
+//   kap = cp_ff + 2 cp_fR R' + cp_RR R'^2 + cp_R R''
+struct LcHess {
+  bool on = false;
+  int ncmt = 0, oral = 0, rf = -1, rff = -1;
+  std::vector<int> used, slot, d, d2;
+};
+static LcHess _lcHess;
+static bool lcHessOn() { return _lcHess.on; }
+
+// the layout of the model in slot odeSlotHess2 (`lc`: .foceiLinCmtSlotLines()'s columns), or off
+static void lcHessSetup(List lc) {
+  _lcHess = LcHess();
+  nmHess2Lc = false;
+  if (lc.size() == 0 || nmLinCmtAdjSetThread == NULL || lcAdjObsLayoutInstalled() != lcAdjObsLayout) return;
+  LcHess h;
+  bool ok = true;
+  auto col = [&](const char *nm) {
+    CharacterVector n = lc[nm];
+    std::vector<int> r;
+    for (R_xlen_t i = 0; i < n.size(); ++i) {
+      r.push_back(odeSwapLhsIndex(odeSlotHess2, CHAR(STRING_ELT(n, i))));
+      ok = ok && r.back() >= 0;
+    }
+    return r;
+  };
+  h.slot = col("slot"); h.d = col("d"); h.d2 = col("d2");
+  h.rf = col("rf")[0]; h.rff = col("rff")[0];
+  h.used = _ivFrom(lc["used"]);
+  h.ncmt = as<int>(lc["ncmt"]); h.oral = as<int>(lc["oral"]);
+  h.on = ok && as<int>(lc["nEta"]) == op_focei.neta;
+  lcAdjObsFn = (lcAdjObs_t)R_GetCCallable("rxode2lincmt", "linCmtAdjObs");
+  _lcHess = h;
+  nmHess2Lc = h.on;
+}
+
+struct LcHessWork {   // buffers of one thread, kept between subjects
+  std::vector<int> obsRow, lane, rec;
+  std::vector<double> th, slot, d, d2, H, p, f, lhs, cp, a, w, kap, gw, aw;
+};
+struct LcHessRun {
+  LcHessCall &call;
+  LcHessWork &W;
+  LcDirs d;
+};
+// f, R and the slots of every observation, and the partials of its log-likelihood
+static bool lcHessRead(rx_solving_options_ind *ind, LcHessCall &call, LcHessWork &W) {
+  rx_solving_options *op = getSolvingOptions(rx);
+  const LcHess &G = _lcHess;
+  const int nobs = (int)W.obsRow.size(), nl = op_focei.hess2Nlhs, ne = op_focei.neta;
+  OdeSwapCmtScope cmt(odeSlotHess2, op, ind);
+  iniSubjectE(call.id, 1, ind, op, rx, rxHess2.update_inis);
+  double *lhs = call.scope.lhs();
+  W.lhs.assign((size_t)nobs * nl, 0.0); W.cp.assign((size_t)nobs * 9, 0.0); W.f.resize((size_t)nobs);
+  LhsWalk lhsWalk;
+  for (int j = 0, o = 0; j < getIndNallTimes(ind) && o < nobs; ++j) {
+    setIndIdx(ind, j);
+    if (W.obsRow[(size_t)o] != j) continue;
+    const int kk = getIndIx(ind, j);
+    lhsWalkRecord(ind, j, lhsWalk);
+    odeLhs(rxHess2, call.id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
+    // the columns of df/deta and dR/deta are filled from the sweep
+    double value, *l = &W.lhs[(size_t)o * nl];
+    std::copy(lhs, lhs + nl, l);
+    if (!conditionalInnerPartials(ind, kk, ne, l, &W.cp[(size_t)o * 9], value)) return false;
+    if (call.conditional) call.result.value += value;
+    W.f[(size_t)o++] = l[op_focei.predOffset];
+  }
+  auto take = [&](const std::vector<int> &ix, std::vector<double> &v) {
+    v.resize(ix.size());
+    for (size_t k = 0; k < ix.size(); ++k) v[k] = W.lhs[(size_t)ix[k]];
+  };
+  take(G.slot, W.slot); take(G.d, W.d); take(G.d2, W.d2);
+  return true;
+}
+static int lcHessSeed(void *ctx, const double *g, double *wH, double *) {
+  LcHessRun &R = *(LcHessRun *)ctx;
+  LcHessWork &W = R.W;
+  const LcDirs &d = R.d;
+  const int nl = op_focei.hess2Nlhs, p = op_focei.predOffset;
+  W.a.resize((size_t)d.nobs * d.q); W.kap.resize((size_t)d.nobs);
+  for (int l = 0; l < d.q; ++l) d.first(g, l, &W.a[(size_t)l * d.nobs]);
+  for (int o = 0; o < d.nobs; ++o) {
+    double *lhs = &W.lhs[(size_t)o * nl];
+    const double *cp = &W.cp[(size_t)o * 9];
+    const double rf = lhs[_lcHess.rf], rff = lhs[_lcHess.rff];
+    wH[o] = cp[0] + cp[1] * rf;
+    W.kap[(size_t)o] = cp[2] + (2.0 * cp[3] + cp[4] * rf) * rf + cp[1] * rff;
+    if (!R.call.conditional) continue;
+    for (int l = 0; l < d.q; ++l) {
+      lhs[p + l + 1] = W.a[(size_t)l * d.nobs + o];
+      lhs[p + d.q + l + 2] = rf * lhs[p + l + 1];
+    }
+    conditionalInnerScore(R.call.result, 0.0, lhs, cp, d.q);
+  }
+  d.quad(g, W.a.data(), wH, W.kap.data(), W.gw, W.aw, R.call.H);
+  return 1;
+}
+static int lcHessCb(rx_solving_options_ind *ind, int id, void *ctx) {
+  LcHessCall &call = *(LcHessCall *)ctx;
+  const LcHess &G = _lcHess;
+  static thread_local LcHessWork work;
+  LcHessWork &W = work;   // one look-up of the thread's own
+  return adjSeedGuard(id, 0, getSolvingOptions(rx)->neq, &call.ok, [&]() {
+    lcObsRows(ind, W.obsRow);
+    if (W.obsRow.empty()) { call.ok = 1; return 0; }
+    if (!lcHessRead(ind, call, W)) return 0;
+    const int m = (int)G.used.size(), vp = lcLanes(G.used, W.slot.data(), G.ncmt, G.oral, W.lane, W.th);
+    if (vp < 0) return 0;
+    W.H.resize((size_t)m * m); W.p.resize((size_t)m);
+    LcHessRun R = {call, W, {(int)W.obsRow.size(), op_focei.neta, m, vp, W.slot[(size_t)vp], W.f.data(), W.d.data(),
+                             W.d2.data()}};
+    lcAdjObsArgs a = {G.ncmt, G.oral, 1, W.th.data(), m, W.lane.data(), R.d.nobs, W.obsRow.data(), lcHessSeed, &R,
+                      W.H.data(), W.p.data(), 0, W.slot.data()};
+    call.ok = lcAdjObsFn(ind, &a);
+    call.why = a.why;
+    if (call.ok) R.d.sweep(W.H.data(), call.H);
+    return 0;
+  });
+}
+// arming on the main thread looks up what the threads arm
+void nmHess2LcFork() {
+  if (omp_in_parallel()) return;
+  nmLinCmtAdjSetThread((void *)lcHessCb, NULL);
+  nmLinCmtAdjSetThread(NULL, NULL);
+}
+static void lcHessSolve(LcHessCall &call) {
+  struct Arm {
+    explicit Arm(LcHessCall &c) { nmLinCmtAdjSetThread((void *)lcHessCb, &c); }
+    ~Arm() { nmLinCmtAdjSetThread(NULL, NULL); }
+  } arm(call);
+  odeSwapSolveInd(odeSlotHess2, call.id);
+}
+
 // THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at
 // (theta, ebes) with the user's solver, and between each forward solve and its backward sweep adjCb, which reads
 // the outputs, hands the engine its seed sets and takes the quadratures of every set.

@@ -15,11 +15,12 @@
 #' @param s pruned symengine env of the build
 #' @param eta eta symbol names (`ETA_<i>_`) of the directions
 #' @param sigTh theta numbers of the residual parameters
+#' @param muRef the thetas of the slots must be mu-referenced (the gradient; the inner Hessian reads the etas only)
 #' @return a reason (character) when the model is out of scope, else list(lines, cols) with `cols` the column
 #'   names (`slot`, `d`, `d2`: for the used slots k in `used`; `rf`, `rff`, `rfs`; `d` is slot-major then eta,
 #'   `d2` slot-major then the pair (i <= j) in column order), `used`, `nEta`
 #' @noRd
-.foceiLinCmtSlotLines <- function(ui, s, eta, sigTh = integer(0)) {
+.foceiLinCmtSlotLines <- function(ui, s, eta, sigTh = integer(0), muRef = TRUE) {
   if (!.foceiUsesLinCmt(ui) || !.foceiLinCmtHasSecondOrder()) {
     return("the installed rxode2lincmt has no second-order linCmt() reads")
   }
@@ -73,7 +74,7 @@
   .sl <- c(lapply(.used, function(k) .a[[8L + k]]), .dose$expr)
   .slTxt <- c(.txt[8L + .used], vapply(.dose$expr, .foceiEcSe, character(1)))
   .used <- c(.used, .dose$used)
-  .why <- .foceiLinCmtSlotMuRef(ui, .sl, seq_along(.sl), eta)
+  .why <- if (muRef) .foceiLinCmtSlotMuRef(ui, .sl, seq_along(.sl), eta)
   if (!is.null(.why)) {
     return(.why)
   }
@@ -218,10 +219,71 @@
 
 #' Does the inner problem differentiate every dose parameter of a `linCmt()` model?
 #'
-#' Not yet: see [.foceiLinCmtInnerDoseWhy()], which goes away with it.
+#' With the forward sensitivities of [.rxFoceiLinCmtDoseLanes()]; see [.foceiLinCmtInnerDoseWhy()].
 #' @return logical
 #' @noRd
-.foceiLinCmtInnerDoses <- function() FALSE
+.foceiLinCmtInnerDoses <- function() .rxFoceiLinCmtDoseLanes()
+
+#' The inner Hessian of a `linCmt()` model from the costate sweep: its model lines, or why not
+#'
+#' `log|H|` of a Laplace fit needs the second eta derivatives of the prediction in weighted sums over the observations
+#' only.  One solve for the value of `linCmt()` and one backward sweep over its tape give them, estimated `f()`,
+#' `alag()`, `rate()` and `dur()` included, for which the forward second-order reads have no value.
+#' @param ui rxode2 ui
+#' @param s pruned symengine env
+#' @return [.foceiLinCmtSlotLines()]'s list, or a reason (character)
+#' @noRd
+.foceiLinCmtHessLines <- function(ui, s = ui$loadPruneSens) {
+  .ok <- .foceiLinCmtAdjOk()
+  if (!isTRUE(.ok)) {
+    return(attr(.ok, "reason"))
+  }
+  if (!isTRUE(unname(.rxode2Optional()["linCmtAdjSetThread"]))) {
+    return("the installed rxode2 cannot sweep one solve of a subject loop")
+  }
+  if (identical(rxode2::rxGetControl(ui, "eventSens", "jump"), "fd")) {
+    return("eventSens = \"fd\"")
+  }
+  .eta <- paste0("ETA_", seq_len(max(0L, as.integer(ui$iniDf$neta1), na.rm = TRUE)), "_", recycle0 = TRUE)
+  .r <- tryCatch(.foceiLinCmtSlotLines(ui, s, .eta, muRef = FALSE), error = function(e) conditionMessage(e))
+  if (is.character(.r)) {
+    return(.r)
+  }
+  if (.foceiHasFixedStep(.r$lines)) {
+    return("a second derivative is a finite difference with a fixed step")
+  }
+  .r
+}
+
+#' Can a default Laplace fit of a `linCmt()` model take its inner Hessian from the costate sweep?
+#' @param ui rxode2 ui, with the constant covariates noted ([.foceiNoteConstCovs()])
+#' @param data the fit's data
+#' @return `NULL` or a reason (character)
+#' @noRd
+.foceiLinCmtHessWhy <- function(ui, data) {
+  .r <- .foceiLinCmtHessLines(ui)
+  if (is.character(.r)) {
+    return(.r)
+  }
+  .f <- .foceiAdjointFacts(ui, data)
+  .why <- .foceiLinCmtSsDoseWhy(ui, .f)
+  if (is.null(.why)) .foceiLinCmtInnerDoseWhy(ui, .f) else .why
+}
+
+#' The second-order inner model of the costate sweep: the slots' lines instead of the forward second derivatives
+#' @param ui rxode2 ui
+#' @param .s symengine env of the inner model
+#' @return `.s` with `..HdEta2` and `..hess2Lc`, or a reason (character)
+#' @noRd
+.foceiAddHdEta2Lc <- function(ui, .s) {
+  .r <- .foceiLinCmtHessLines(ui, .s)
+  if (is.character(.r)) {
+    return(.r)
+  }
+  .s$..HdEta2 <- .r$lines
+  .s$..hess2Lc <- c(.r$cols, .r[c("used", "nEta", "ncmt", "oral")])
+  .s
+}
 
 #' Why the inner problem cannot find the etas of a `linCmt()` model with an eta in a dose parameter
 #'
@@ -300,5 +362,5 @@
 #' @return the lines, with the first-order columns set to 0
 #' @noRd
 .foceiLinCmtZeroFirst <- function(lines) {
-  sub("^(rx_(f1|rvar1|rsig1)_[A-Za-z0-9_]+)=.*$", "\\1=0", lines)
+  sub("^(rx_(f1|rvar1|rsig1)_[A-Za-z0-9_]+|rx__sens_rx_(pred|r)__BY_ETA_[0-9]+___)=.*$", "\\1=0", lines)
 }

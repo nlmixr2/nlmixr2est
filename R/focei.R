@@ -4396,6 +4396,18 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   # them rxode2 silently drops those terms (#1103), so the inner Hessian stays
   # the Shi21 finite difference.  The sensitivity carry (3b.3) has no second
   # order yet, so a model with carry pairs keeps it either way (below).
+  .detFd <- isTRUE(rxode2::rxGetControl(x[[1]], "detHessFd", FALSE))
+  if (.detFd && .foceiUsesLinCmt(x[[1]])) {
+    # default Laplace: from the costate sweep where it serves the model
+    .r <- .foceiAddHdEta2Lc(x[[1]], .s)
+    if (is.environment(.r)) {
+      return(.r)
+    }
+    if (.foceiLinCmtNoSecondOrder(x[[1]]) || .foceiLinCmtModeledDoseTiming(x[[1]])) {
+      .foceiLlHess2Decline(x[[1]], .r, "Laplace")
+      return(.s)
+    }
+  }
   if (.foceiLinCmtKeepsFdHessian(x[[1]], .conditional)) {
     return(.s)
   }
@@ -4409,7 +4421,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     }
     return(.s)
   }
-  if (isTRUE(rxode2::rxGetControl(x[[1]], "detHessFd", FALSE))) {
+  if (.detFd) {
     # default Laplace: a model without the expansion keeps the finite-difference Hessian
     return(tryCatch(
       .foceiAddHdEta2(.s, conditional = TRUE, fallback = TRUE),
@@ -4684,6 +4696,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   # re-solves `..innerHess2` per subject at eta* for the exact Hessian.  NULL (no 2nd-order
   # model) unless `.foceiMaybeAddHdEta2` populated `..sens2`/`..HdEta2`.
   if (!is.null(.s$..HdEta2)) {
+    # the sweep fills the first-order columns itself
+    .z <- if (is.null(.s$..hess2Lc)) identity else .foceiLinCmtZeroFirst
     .s$..innerHess2 <- paste(
       c(
         .preLhs,
@@ -4700,9 +4714,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         .arEtaSens,
         attr(.s$..linCmtCarryPairs, "carryCovInterval")$copies,
         .prd,
-        .s$..HdEta,
+        .z(.s$..HdEta),
         .r,
-        .s$..REta,
+        .z(.s$..REta),
         .adjLhs,
         .s$..HdEta2,
         .s$..RdEta2,
@@ -5431,6 +5445,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   .ret <- list(
     inner = inner,
     innerHess2 = innerHess2,
+    innerHess2Lc = if (!is.null(innerHess2)) s$..hess2Lc,
     innerOeta = innerOeta,
     predOnly = .predOnly,
     extra.pars = s$..extraPars,
@@ -5898,6 +5913,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     # (the default Laplace route may leave the second-order model out, a requested conditional Hessian not)
     if (isTRUE(rxode2::rxGetControl(.ui, "detHessFd", FALSE))) "detHessFd",
     if (.rxFoceiLinCmtDoseLanes()) "linCmtDoseSens1",
+    if (.foceiUsesLinCmt(.ui) && isTRUE(unname(.rxode2Optional()["linCmtAdjSetThread"]))) "linCmtHessSweep1",
     .ui$predDfFocei$distribution,
     all(is.na(.iniDf$neta1)),
     .combSens,
@@ -7988,11 +8004,27 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     return(TRUE)
   }
   .nLin <- tryCatch(unname(rxode2::.rxLinNcmt(ui)["numLin"]), error = function(e) NA_integer_)
+  .foceiNoteConstCovs(ui, data)
+  if (is.null(.foceiLinCmtHessWhy(ui, data))) {
+    return(TRUE)
+  }
   !.foceiLinCmtNoSecondOrder(ui) &&
     !.foceiLinCmtModeledDoseTiming(ui) &&
     !is.na(.nLin) &&
     length(rxode2::rxModelVars(ui)$state) <= .nLin &&
     !.laplaceCovVaries(ui, data)
+}
+
+#' Is `fast = TRUE` going to be turned off for this `linCmt()` model?
+#' @param ui,control,data see `.laplaceGaussInScope()`
+#' @return logical
+#' @noRd
+.laplaceLinCmtFastOff <- function(ui, control, data = NULL) {
+  if (!.foceiUsesLinCmt(ui)) {
+    return(FALSE)
+  }
+  .foceiNoteConstCovs(ui, data)
+  .foceiLinCmtNoOuter(ui, control$adjointGrad)
 }
 
 #' Does a model covariate change within a subject of the data?
@@ -8069,7 +8101,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' @return logical
 #' @noRd
 .laplaceGaussInScope <- function(ui, control, data = NULL) {
-  !isTRUE(as.logical(control$fast)) &&
+  # (`fast` without an analytic outer gradient is turned off later: .foceiFamilyControl())
+  (!isTRUE(as.logical(control$fast)) || .laplaceLinCmtFastOff(ui, control, data)) &&
     all(ui$predDf$distribution == "norm") &&
     (!identical(control$propZero, "legacy") || all(grepl("add", as.character(ui$predDf$errType)))) &&
     identical(as.integer(control$nAGQ), 1L) &&

@@ -52,6 +52,10 @@ inline bool nmHess2Es = false;
 // snapshot the threads solve the second-order model under (odeSwap.cpp).  false when
 // the running rxode2 has no per-thread shape; the loop then stays serial.
 bool nmHess2EsFork();
+// Set (outside parallel regions) when the inner Hessian comes from rxode2lincmt's sweep of the solve: called on the
+// main thread before a subject loop forks, looks up what the threads arm (inner.cpp).
+inline bool nmHess2Lc = false;
+void nmHess2LcFork();
 
 static inline void nmRxThreadIdCheck(bool par) {
 #ifdef _OPENMP
@@ -101,6 +105,7 @@ static inline void nmForEachSubject(rx_solve *rxIn, int n, int cores, bool par,
                                     nmFlags flags, F&& body) {
   const bool mapIt = !(flags & nmNoMap);
   if (par && nmHess2Es) par = nmHess2EsFork();
+  if (par && nmHess2Lc) nmHess2LcFork();
   nmForEach<nmRxThreadScope>(n, cores, par, flags, [&](int pos) {
     nmRxThreadIdCheck(par);
     body(mapIt ? nmOrdId(rxIn, pos, n) - 1 : pos);
@@ -118,6 +123,7 @@ static inline void nmForEachSubject(rx_solve *rxIn, int n, int cores, bool par,
                                     nmFlags flags, F&& body, E&& onError) {
   const bool mapIt = !(flags & nmNoMap);
   if (par && nmHess2Es) par = nmHess2EsFork();
+  if (par && nmHess2Lc) nmHess2LcFork();
   nmForEach<nmRxThreadScope>(n, cores, par, flags,
                              [&](int pos) {
                                nmRxThreadIdCheck(par);
