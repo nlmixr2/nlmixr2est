@@ -139,14 +139,14 @@
 #' @param data the fit's data
 #' @return character, a subset of `"bolus"`, `"ss"` (a steady-state bolus),
 #'   `"inf"` (an infusion), `"evid2"` and `"other"` (steady-state infusion,
-#'   `ss = 2`, reset, replace, multiply)
+#'   `ss = 2`, reset, replace, multiply and every record not known here)
 #' @noRd
 .linCmtDoseKinds <- function(data) {
   .d <- .rxFoceiCarryPlainEvid(data)
   .d <- .d[.d$EVID != 0, ]
   .inf <- .d$RATE != 0
   .kind <- ifelse(.inf, "inf", ifelse(.d$SS == 1, "ss", "bolus"))
-  .kind[(.d$SS != 0 & .inf) | .d$SS == 2 | .d$EVID %in% 3:6] <- "other"
+  .kind[(.d$SS != 0 & .inf) | !(.d$SS %in% 0:1) | .d$EVID != 1] <- "other"
   .kind[.d$EVID == 2] <- "evid2"
   unique(.kind)
 }

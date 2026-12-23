@@ -301,6 +301,30 @@ nmTest({
     expect_equal(.l$fit$objf, .fit(.one, .d2, maxOuterIterations = 0L)$fit$objf, tolerance = 1e-6)
   })
 
+  test_that("steady state with an estimated lag and f(), and other classic ids, equal the ODE model", {
+    .m <- function(lin) {
+      eval(parse(
+        text = sub(" alag(depot)", " f(depot) <- exp(eta.cl)\n alag(depot)", deparse(.oral(lin)), fixed = TRUE)
+      ))
+    }
+    .id <- function(evid, ii) {
+      .d <- transform(.oralData[.oralData$EVID != 201, ], WT = 70, II = 0)
+      .first <- which(.d$TIME == 0)
+      .new <- .d[rep(.first, each = length(evid)), ]
+      .new$EVID <- evid
+      .new$II <- ii
+      .new$AMT[.new$EVID == 130] <- 0
+      .new$TIME[.new$EVID == 130] <- 16
+      .d <- rbind(.new, .d[-.first, ])
+      .d[order(.d$ID, .d$TIME), ]
+    }
+    for (.d in list(.id(c(109, 101), c(12, 0)), .id(111, 12), .id(c(101, 130), 0))) {
+      .l <- .fit(.m(TRUE), .d, maxOuterIterations = 0L)
+      expect_true(.l$asOde)
+      expect_equal(.l$fit$objf, .fit(.m(FALSE), .d, maxOuterIterations = 0L)$fit$objf, tolerance = 1e-5)
+    }
+  })
+
   test_that("a fit solved as ODEs reads the user's own compartment numbers", {
     .m <- function() {
       ini({
@@ -456,6 +480,17 @@ test_that("event data are read with missing and text event ids", {
   expect_equal(.rxFoceiCarryDoseRows(.d)$CMT, 2)
   expect_equal(.linCmtDoseKinds(.d), "inf")
   expect_null(.rxFoceiCarryDoseRows(.d[-1, ]))
+  # every classic code of rxode2 (EVID0_*), and an unknown one
+  .kind <- function(evid) {
+    .d$EVID[1] <- evid
+    .linCmtDoseKinds(.d)
+  }
+  expect_equal(vapply(c(101, 109, 110), .kind, ""), c("bolus", "ss", "ss"))
+  for (.e in c(102, 108, 111:113, 119, 120, 130, 140, 150, 160, 177, 10109, 10110, 40101, 50101, 3:7)) {
+    expect_equal(.kind(.e), "other", info = .e)
+  }
+  .d$EVID <- c(209, 201, 0)
+  expect_equal(.rxFoceiCarryDoseRows(.d)$CMT, c(2, 2))
 })
 
 test_that("the dosing parameters that need the ODEs are read from the model and the data", {

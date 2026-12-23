@@ -182,9 +182,9 @@
 #'
 #' A missing `EVID` is read as 1 where `AMT` is not 0.  A classic event id (100
 #' and up) is written as the columns it stands for: the compartment is in its
-#' hundreds, the last two digits are 1 (a dose), 10, 20 or 40 (steady state) and
-#' the ten thousands 1, 2 (an infusion), 6 to 9 (a modeled one), 4 (replace) or
-#' 5 (multiply).
+#' hundreds, the last two digits are 1 (a dose) or a steady state (9 to 13, 19,
+#' 20, 40) and the ten thousands 1, 2 (an infusion), 6 to 9 (a modeled one),
+#' 4 (replace) or 5 (multiply).  Every other id becomes `EVID` 7.
 #' @param data event data.frame
 #' @return data.frame; `RATE` is 1 for a classic infusion
 #' @noRd
@@ -208,8 +208,13 @@
     }
     .d$CMT[.cl] <- (.e[.cl] %/% 100) %% 100
     .rate[.cl] <- as.numeric(.how %in% c(1, 2, 6:9))
-    .ss[.cl] <- ifelse(.flag == 10, 1, ifelse(.flag %in% c(20, 40), 2, 0))
-    .e[.cl] <- ifelse(.how == 4, 5, ifelse(.how == 5, 6, ifelse(.flag %in% c(1, 10, 20, 40), 1, 0)))
+    # EVID0_* of rxode2: 9 is the steady state that goes with a lagged dose, 40 a constant infusion
+    .code <- match(.flag, c(1, 9, 10, 11:13, 19, 20, 40))
+    .ss[.cl] <- c(0, 1, 1, 3, 3, 3, 2, 2, 1)[.code]
+    .rate[.cl[.flag == 40]] <- 1
+    # the others change, stop or skip a dose; no code is read as "nothing there"
+    .e[.cl] <- ifelse(.how == 4, 5, ifelse(.how == 5, 6, ifelse(is.na(.code), 7, 1)))
+    .ss[is.na(.ss)] <- 0
   }
   .d$EVID <- .e
   .d$RATE <- .rate
