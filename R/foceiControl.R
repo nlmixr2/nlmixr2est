@@ -1527,8 +1527,9 @@
 #'   fixed; an estimated `f()` or `alag()`, with its own eta, is covered as well.
 #'   An eta in `rate()`, in `dur()` or in the `f()` of an infusion given by its
 #'   rate, and steady-state doses with `alag()` or an estimated dose parameter are
-#'   not covered.  A `linCmt()` parameter that changes within a subject, an initial
-#'   amount and a mix with ODEs are not covered.
+#'   not covered.  The residual error can have etas of its own (`cp ~ prop(sd)` with
+#'   `sd <- exp(tsd + eta.sd)`).  A `linCmt()` parameter that changes within a subject,
+#'   an initial amount and a mix with ODEs are not covered.
 #'   With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
 #'   formed the same way: the log-density is the model output, the adjoint
 #'   model carries one contracted second-order state per state (weighted by the

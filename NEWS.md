@@ -11,6 +11,8 @@
   An eta in `rate()` or `dur()`, or in the `f()` of an infusion given by its rate, is declined with a message until the
   inner problem has the right sensitivity to it; the sweep itself covers these too.  Steady-state doses with `alag()` or an estimated dose
   parameter are declined with a message, for FOCE as for FOCEI.
+- `adjointGrad = TRUE` on a `linCmt()` model now serves an eta in the residual error, such as `cp ~ prop(sd)` with
+  `sd <- exp(tsd + eta.sd)`, for FOCEI and FOCE; before, such a model kept the forward gradient (#2520).
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
