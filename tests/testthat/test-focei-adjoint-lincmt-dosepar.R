@@ -227,6 +227,8 @@ test_that("a replace or multiply record takes f() as the solve applies it, fixed
 test_that("an eta the inner problem has no linCmt() sensitivity to declines the sweep with a message", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  # as with an rxode2lincmt without the sensitivities to every dose parameter
+  local_mocked_bindings(.foceiLinCmtInnerDoses = function() FALSE)
   .why <- function(pars, doses) {
     .ui <- rxode2::rxode2(.dpModel(1L, 0L, pars))
     .foceiLinCmtInnerDoseWhy(.ui, .foceiAdjointFacts(.ui, .dpData(0L, doses)))
