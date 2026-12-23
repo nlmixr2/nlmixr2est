@@ -902,6 +902,30 @@
   modTxt
 }
 
+#' Zero initial values of the tangent states of the states with an assigned initial value
+#'
+#' A steady-state dose assigns the initial values again before its search, but only those written as an
+#' expression.  The tangents (`rx_as_<x>_<eta>`, and the second-order states `rx_sg_<x>`) of such a state
+#' start again with it: a tangent that is zero there needs its own line (`0*THETA_1_`, not a numeric 0).
+#' @param ic the initial-value lines of the base states
+#' @param base all base states
+#' @param st model states
+#' @return character, the lines to add
+#' @noRd
+.foceiAdjointIcZero <- function(ic, base, st) {
+  .lhs <- sub("^\\s*([A-Za-z0-9_.]+)\\(0\\).*$", "\\1", ic)
+  .rhs <- trimws(sub(";\\s*$", "", sub("^[^=]*=", "", ic)))
+  .x <- intersect(st, .lhs[is.na(suppressWarnings(as.numeric(.rhs)))])
+  .copy <- unlist(lapply(.x, function(.s) {
+    .b <- base[startsWith(base, paste0("rx_as_", .s, "_")) | base == paste0("rx_sg_", .s)]
+    # (`rx_as_r_c_ETA_1_` belongs to state `r_c`, not to `r`)
+    .long <- st[nchar(st) > nchar(.s) & startsWith(st, paste0(.s, "_"))]
+    .b[!vapply(.b, function(.n) any(startsWith(.n, paste0("rx_as_", .long, "_"))), logical(1))]
+  }))
+  .copy <- setdiff(.copy, .lhs)
+  if (length(.copy) == 0L) character(0) else paste0(.copy, "(0)=0*THETA_1_")
+}
+
 #' Replace the augmented model by its adjoint expansion
 #'
 #' Renames the eta-sensitivity states (`rx__sens_<x>_BY_<eta>__`) to base states `rx_as_<x>_<eta>`,
@@ -955,7 +979,7 @@
   # lambda(t0)' dX0/dtheta term
   .icState <- sub("^\\s*([A-Za-z0-9_.]+)\\(0\\).*$", "\\1", .lines)
   .isIcBase <- .isIc & .icState %in% .base
-  .rev <- c(.lines[.isOde], .lines[.isDose], .lines[.isIcBase])
+  .rev <- c(.lines[.isOde], .lines[.isDose], .lines[.isIcBase], .foceiAdjointIcZero(.lines[.isIcBase], .base, st))
   # an eta in a bioavailability or lag: the tangent states of the dosed compartments get the dose jump
   .tan <- function(.j, .k) {
     .n <- .ren[.sens(.j, .k)]
