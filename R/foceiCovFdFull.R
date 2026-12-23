@@ -200,7 +200,10 @@
   }
   .few <- if (is.matrix(S)) .covSFewSubjects(S) else ""
   if (nzchar(.few)) {
-    .shapes$s <- .shapes[["r,s"]] <- list(ok = FALSE, reason = paste0("is not PD: ", .few))
+    .shapes$s <- list(ok = FALSE, reason = paste0("is not PD: ", .few))
+    if (.shapes$r$ok) {
+      .shapes[["r,s"]] <- .shapes$s # an unusable R keeps its own reason
+    }
   }
   .shapes
 }
