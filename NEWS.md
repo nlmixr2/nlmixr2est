@@ -103,7 +103,7 @@
     - a `linCmt()` model with a covariate that changes within a subject
     - models with `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures
     - a fit that sets an option of the finite-difference Hessian (`hessianMethod`, `optimHessType`,
-      `hessEtaStepMin`, `shi21maxInner`, `shi21hMax`)
+      `hessEtaStepMin`, `shi21maxInner`)
 
 - The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
   models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
@@ -174,7 +174,7 @@
   the objective.  The set-up compiles one more model (2 to 6 seconds in the models tried).   Where the second-order model is not
   available (censored data, `nAGQ > 1`, mixtures, `tte()`, `lag()` of a calculated variable, `ar()`, `delay()`,
   `matExp()`) the fit says so and keeps the finite differences.  So does a fit that sets `hessianMethod` to a
-  quasi-Newton update, or `optimHessType`, `hessEtaStepMin`, `shi21maxInner` or `shi21hMax` to another value than
+  quasi-Newton update, or `optimHessType`, `hessEtaStepMin` or `shi21maxInner` to another value than
   the default: only that route reads them.  The reason is kept in `fit$env$declines$innerHessian`.
 - An `ll()` model that uses a function whose second derivative rxode2 does not know keeps the finite-difference inner
   Hessian, with a message, with and without `fast`.  Before, `fast = TRUE` put a difference with a fixed step in the

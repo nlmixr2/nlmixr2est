@@ -7817,7 +7817,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' @return the reason, or `NULL`
 #' @noRd
 .foceiFdHessOptionWhy <- function(control) {
-  .num <- c("hessEtaStepMin", "shi21maxInner", "shi21hMax")
+  # not shi21hMax: it also bounds the steps of the gradient differences
+  .num <- c("hessEtaStepMin", "shi21maxInner")
   .set <- c(
     if (isTRUE(control$hessianMethod > 1L)) "hessianMethod",
     if (isTRUE(control$optimHessType != 1L)) "optimHessType", # not "central"

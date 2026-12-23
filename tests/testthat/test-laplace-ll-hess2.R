@@ -348,7 +348,8 @@ nmTest({
 
   test_that("a second derivative rxode2 does not know in a dosing modifier declines", {
     skip_on_cran()
-    .end <- quote(ll(ev) ~ llikPois(DV, A + 0.1))
+    # the built-in endpoint: a hand-written llikPois() has exact second derivatives only with nlmixr2/rxode2#2931
+    .end <- list(quote(lam <- A + 0.1), quote(y ~ dpois(lam)))
     .cases <- list(
       list(quote(f(A) <- 2 * satHess2(a)), 0),
       list(quote(alag(A) <- satHess2(a)), 0),

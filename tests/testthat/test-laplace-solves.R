@@ -388,4 +388,25 @@ nmTest({
     expect_true(is.finite(.fit$objf))
     expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
   })
+
+  test_that("an option only the finite-difference Hessian reads keeps a default Laplace fit off the second-order route", {
+    .scope <- function(...) .laplaceGaussInScope(rxode2::rxode2(.pkMod), laplaceControl(...), .pkData())
+    expect_true(.scope())
+    expect_false(.scope(optimHessType = "forward"))
+    expect_false(.scope(shi21maxInner = 0L))
+    # shi21hMax also bounds the steps of the gradient differences
+    expect_true(.scope(shi21hMax = 4))
+  })
+
+  test_that("a linCmt() carry without second order: default Laplace declines, a conditional Hessian asked for stops", {
+    skip_on_cran()
+    .u <- rxode2::rxUiDecompress(rxode2::rxode2(.linMod))
+    .s <- new.env()
+    .s$..linCmtCarryPairs <- data.frame(fD = 1, lagD = NA) # a modeled f(): no second order
+    rxode2::rxAssignControlValue(.u, "detHessFd", TRUE)
+    expect_message(.r <- .foceiMaybeAddHdEta2Carry(.u, .s, TRUE), "finite differences")
+    expect_identical(.r, .s)
+    rxode2::rxAssignControlValue(.u, "detHessFd", FALSE)
+    expect_error(.foceiMaybeAddHdEta2Carry(.u, .s, TRUE), "does not support this sensitivity carry")
+  })
 })
