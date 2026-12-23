@@ -220,6 +220,7 @@
   search, the starting matrix now keeps the size of the curvature.  It had eigenvalues near 0, so the first
   step was very long and a subject could end at a wrong eta.  An oral and IV model with an eta on
   `alag(central)` had an objective of 5508 instead of -88 at the same parameters.
+  Such a Hessian is also no longer kept to start the searches of the finite-difference gradient and covariance.
 
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
