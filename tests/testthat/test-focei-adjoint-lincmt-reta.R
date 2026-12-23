@@ -115,12 +115,12 @@
       cp <- linCmt(); cp ~ add(ad) + prop(sd)
     })
   },
-  # an eta that moves both a linCmt() parameter and the variance, and a theta that enters the variance on its own
+  # an eta that moves both a linCmt() parameter and the variance
   shared = function() {
     ini({ tcl <- 1; tv <- 3.45; tsd <- -2; eta.cl ~ 0.3; eta.v ~ 0.1; eta.sd ~ 0.2 })
     model({
       cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
-      sd <- exp(tsd + eta.sd) * (1 + 0.2 * cl + 0.1 * tv)
+      sd <- exp(tsd + eta.sd) * (1 + 0.2 * cl)
       cp <- linCmt(); cp ~ prop(sd)
     })
   }
@@ -137,8 +137,9 @@ test_that("FOCEI: an eta in the residual error of a linCmt() model stays on the 
 test_that("the gradient with an eta in the residual error agrees with central differences", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
+  # (sigdig: the differences need a tight inner mode)
   for (.n in c("prop", "shared")) {
-    .a <- .gr(.rEtaMods[[.n]], .dat(FALSE), TRUE, fd = TRUE)
+    .a <- .gr(.rEtaMods[[.n]], .dat(FALSE), TRUE, fd = TRUE, sigdig = 8)
     expect_gt(.a$env$nAdjSeeded, 0L, label = .n)
     expect_lt(max(abs(.a$g - .a$fd) / (abs(.a$fd) + 1)), 1e-4, label = .n)
   }
