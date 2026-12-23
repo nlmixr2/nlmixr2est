@@ -305,7 +305,7 @@ nmTest({
       expect_setequal(as.character(.a$Endpoint), c("cp", "eff"))
     }
     # numbers: the translation would change them
-    .l <- .fit(.m, .d, maxOuterIterations = 0L)
+    .l <- .fit(.m, .d, calcTables = TRUE, maxOuterIterations = 0L)
     expect_false(.l$asOde)
     expect_true(any(grepl("name the compartments", .l$warn, fixed = TRUE)))
     .check(.l$fit)
@@ -314,8 +314,9 @@ nmTest({
     .n <- .d
     .n$CMT <- .n$cond
     .n$cond <- NULL
-    .l <- .fit(.m, .n, maxOuterIterations = 0L)
+    .l <- .fit(.m, .n, calcTables = TRUE, maxOuterIterations = 0L)
     expect_true(.l$asOde)
+    expect_setequal(as.character(as.data.frame(suppressWarnings(augPred(.l$fit)))$Endpoint), c("cp", "eff"))
     .p <- as.data.frame(predict(.l$fit, .n))$pred
     .k <- .n$CMT[.n$EVID == 0]
     expect_equal(.p[.k == "eff"], .p[.k == "cp"] + .l$fit$theta[["e0"]], tolerance = 1e-5)

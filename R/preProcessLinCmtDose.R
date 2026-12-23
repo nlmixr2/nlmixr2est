@@ -100,11 +100,22 @@
 #' installed rxode2 has its derivative and the model qualifies (one lag that is
 #' constant within a subject); such a lag needs no ODE form.
 #' @param ui rxode2 ui
+#' @param data the fit's data, for the covariates that are constant within a
+#'   subject, or `NULL` when the ui's control has them
 #' @return logical
 #' @noRd
-.linCmtDoseLagServed <- function(ui) {
+.linCmtDoseLagServed <- function(ui, data = NULL) {
   .served <- get0(".foceiLinCmtLagServed", mode = "function")
-  !is.null(.served) && isTRUE(.served(ui))
+  if (is.null(.served)) {
+    return(FALSE)
+  }
+  .note <- get0(".foceiNoteConstCovs", mode = "function")
+  if (!is.null(.note) && !is.null(data)) {
+    # a copy: the note is kept in the control of the ui
+    ui <- rxode2::rxUiDecompress(rxode2::rxUiCompress(ui))
+    .note(ui, data)
+  }
+  isTRUE(.served(ui))
 }
 
 #' Does this nlm-family fit use the model's theta gradient?
@@ -226,8 +237,8 @@
     # their ODE form has no gradient for the eta (yet)
     return(NULL)
   }
-  .served <- .linCmtDoseLagServed(ui)
-  .fast <- isTRUE(control$fast) && !.served && length(.par$inner) > 0L
+  .served <- .linCmtDoseLagServed(ui, data)
+  .fast <- isTRUE(control$fast) && !(.served && est %in% c("focei", "foce", "focep")) && length(.par$inner) > 0L
   .why <- lapply(stats::setNames(names(.dep), names(.dep)), function(.mod) {
     .theta <- intersect(.dep[[.mod]], .par$theta)
     .eta <- intersect(.dep[[.mod]], .par$eta)

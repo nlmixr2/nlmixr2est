@@ -2,7 +2,7 @@
 % Please edit documentation in R/preProcessLinCmtDose.R
 \name{.uiApplyOdeLinCmtDose}
 \alias{.uiApplyOdeLinCmtDose}
-\title{Solve a `linCmt()` model as ODEs when a dose has no `linCmt()` sensitivity}
+\title{Solve a `linCmt()` model as ODEs when its dose has no `linCmt()` sensitivity}
 \usage{
 .uiApplyOdeLinCmtDose(ui, est, data, control)
 }
@@ -18,15 +18,13 @@
 to be different for each type of estimation method}
 }
 \value{
-list with the translated ui and renumbered data, or `NULL` when
-  nothing to do
+list with the translated ui and data, or `NULL` when nothing to do
 }
 \description{
-The model keeps `linCmt()` only when every sensitivity to a parameter of
-`f()`, `alag()`, `rate()` or `dur()` that the estimation method uses is one
-`linCmt()` has for the doses in the data; otherwise the fit would go on
-with a sensitivity that is 0, wrong or `NA`.  The ODE translation has the
-exact event sensitivities (`eventSens = "jump"`).  The model keeps `linCmt()`
-in the FOCEi family with `eventSens = "fd"` and `fast = FALSE`, and with
-`linCmtSensCarry = "none"` where only the sensitivity carry is missing.
+Only where the `linCmt()` fit is known to be wrong: the estimation method
+uses the sensitivity to a parameter of `f()`, `alag()`, `rate()` or `dur()`,
+and `linCmt()` has none, or one that is wrong for the doses in the data.
+The ODE translation has the exact event sensitivities
+(`eventSens = "jump"`).  A model whose data name an endpoint by a number
+that the translation would change keeps `linCmt()`, with a warning.
 }
