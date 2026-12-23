@@ -53,4 +53,27 @@ nmTest({
     expect_identical(.an$covMethod, "r (analytic)")
     expect_equal(.an$cov, .osFit(.osData)$cov, tolerance = 1e-4)
   })
+  # S adds one outer product per subject, so 4 parameters need at least 4 of them
+  test_that("S from fewer subjects than parameters is declined with fast = TRUE too", {
+    for (.n in 1:2) {
+      .d <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID <= .n, ]
+      .why <- paste0("S not PD: ", .n, " subjects < 4 parameters")
+      for (.fast in c(TRUE, FALSE)) {
+        .fit <- function(covMethod) {
+          suppressWarnings(suppressMessages(nlmixr2(
+            .osMod,
+            .d,
+            "focei",
+            foceiControl(print = 0, calcTables = FALSE, covMethod = covMethod, fast = .fast)
+          )))
+        }
+        .s <- .fit("s")
+        expect_identical(.s$covMethod, "failed")
+        expect_identical(.s$env$covTried$outcome, .why)
+        .rs <- .fit("r,s")
+        expect_identical(.rs$covMethod, "r")
+        expect_identical(.rs$env$covTried$outcome, c(.why, "used"))
+      }
+    }
+  })
 })

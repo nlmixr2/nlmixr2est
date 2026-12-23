@@ -15996,7 +15996,11 @@ NumericMatrix foceiCalcCov(Environment e){
           }
           if (!sHasZero && e.exists("SHasZero")) sHasZero = as<bool>(e["SHasZero"]);
           if (e.exists("cholS")) {
-            isPd = foceiCovUsable(e, "S", as<arma::mat>(e["S0"]), sstr, checkSandwich);
+            // S adds one outer product per subject, so with fewer subjects than
+            // parameters it is singular, whatever its factorization makes of the noise
+            const arma::mat S0 = as<arma::mat>(e["S0"]);
+            isPd = (int)getRxNsub(rx) >= (int)S0.n_rows &&
+              foceiCovUsable(e, "S", S0, sstr, checkSandwich);
             if (!isPd){
               sState = 2;
               op_focei.cur += op_focei.npars*2;
