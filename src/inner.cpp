@@ -22260,6 +22260,8 @@ struct LhFirst {   // a solve of outerSolveFillOne that reads its subject back f
   bool on;                 // the model has dose parameters, and no other callback reads this solve
   int ok = 0;
   bool ran = false;
+  bool read(bool done) const { return on || done; }           // (a refusal is not read again from the solve)
+  bool good(bool fin) const { return fin && (!on || ok); }
   // the subject is read already: here, or by the caller's callback
   bool done(const std::vector<char> *pre, int id) const { return on ? ran : pre != nullptr && (*pre)[(size_t)id]; }
 };
@@ -22428,7 +22430,7 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     auto fillFromSolve = [&]() -> bool {
     return outerReadE(slot, rx, op, ind, _rxId, fns, C, neta, nobs, lhs, E, NULL, &neqGuard);
     };
-    bool fin = prefilled || first.on || fillFromSolve();
+    bool fin = first.read(prefilled) || fillFromSolve();
     // ---- rung 2b: a NON-FINITE read earns the same relaxation a failed solve gets -------
     //
     // rxode2's bad-solve test asks whether the INTEGRATION failed.  A solve can pass it and
@@ -22445,7 +22447,7 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     // subject that already reads finite.
     // a record with likelihood 0 is the data, not the solve: re-solving cannot help
     if (!fin && !E.fNegInf) fin = outerRescueNonFinite(slot, fns, op, ind, id, _rxId, fillFromSolve);
-    E.ok = fin && (!first.on || first.ok);
+    E.ok = first.good(fin);
     // Test hook: force this subject's augmented solve to count as failed, so the
     // per-subject fallback can be exercised deterministically.  It needs a hook because
     // NO model-level knob reaches this state: the augmented solve and the inner solve
