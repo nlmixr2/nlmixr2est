@@ -35,7 +35,7 @@
 #' @param engine the adjoint engine (see `.foceiAdjointEngineLacks`)
 #' @return named logical: `ss2`, `lagSs` (`lagSsInfOneStep` and `ss2LagOneStep` too on the one-step engines), `lagAddl`,
 #'   `rateDurSs` (`rateDurSsStiff` too on `ros4s` and `radauiia5s`), `etaDoseSs`, `etaRateDurSs`, `etaRateDurSs2`,
-#'   `ssInfusionThreads`, `tanJump`
+#'   `ssInfusionThreads`, `tanJump`, `tanJumpSs` (`tanJump` at steady state too: no dosed copies)
 #' @noRd
 .foceiAdjointDoseCaps <- function(engine = "liblsodaadj") {
   .k <- c(
@@ -50,7 +50,8 @@
     "rateDurSsStiff",
     "lagSsInfOneStep",
     "ss2LagOneStep",
-    "tanJump"
+    "tanJump",
+    "tanJumpSs"
   )
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
@@ -138,13 +139,12 @@
     }
     .f$ssClassic <- any(!is.na(.ev) & .ev > 100 & (.ev %% 100) %in% c(9, 10, 19, 20, 40))
   }
-  # the event jumps move the tangents, on every adjoint engine; not with steady-state doses, nor the second-order
-  # states of the Laplace model
+  # the event jumps move the tangents, on every adjoint engine; at a steady state with an rxode2 that has its interval in
+  # the same rule, and not the second-order states of the Laplace model
   .f$jump <- .foceiAdjointDoseCaps()[["tanJump"]] &&
     !is.na(.foceiAdjointEngine(.foceiAdjointSolver(ui))) &&
     isTRUE(.f$evPairs) &&
-    !isTRUE(.f$ss) &&
-    !isTRUE(.f$anySs) &&
+    (.foceiAdjointDoseCaps()[["tanJumpSs"]] || (!isTRUE(.f$ss) && !isTRUE(.f$anySs))) &&
     !.foceiLapAdjScope(ui)
   # without them such records are declined, even where rxode2's pair rows cross them for the sweep
   .f$evBad <- .f$evTan && !.f$jump
@@ -289,8 +289,8 @@
 #' How the tangent states of an eta in a dose modifier get their dose jump in data with steady-state doses
 #'
 #' Without steady-state doses the event jumps of `eventSens = "jump"` move the tangents, whatever the dose
-#' (`facts$jump`).  They do not cross a steady state yet: there the tangent states are dosed with copies
-#' (rxode2's `.rxAdjointDoseTangents()`), for the cases that the installed rxode2 reports in `.rxAdjointDoseFixes()`
+#' (`facts$jump`), and an rxode2 with `tanJumpSs` does so at a steady state too.  With an older one the tangent states
+#' are dosed with copies there (rxode2's `.rxAdjointDoseTangents()`), for the cases that the installed rxode2 reports in `.rxAdjointDoseFixes()`
 #' (`.foceiAdjointDoseCaps()`): `etaDoseSs` (an eta in `f()` / `alag()`, bolus records only) and `etaRateDurSs` (an
 #' eta in a modeled rate or duration, infusion records only; `etaRateDurSs2` for `SS = 2` doses), served only with
 #' `ssInfusionThreads` (before it the steady-state solve of such a model depended on the number of threads).
@@ -590,7 +590,7 @@
       .caps <- .foceiAdjointDoseCaps(x$engine)
       .ss <- isTRUE(x$facts$anySs) || isTRUE(x$facts$ss)
       .eta <- any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))
-      if (.ss && .eta && !.foceiAdjointServesEtaRateDurSs(.caps, x$facts)) {
+      if (.ss && .eta && !isTRUE(x$facts$jump) && !.foceiAdjointServesEtaRateDurSs(.caps, x$facts)) {
         "an eta in a modeled rate or duration with steady-state doses is not covered"
       } else if (.ss && !.caps[["rateDurSs"]]) {
         "a modeled rate or duration with steady-state doses is not covered"
@@ -1009,7 +1009,9 @@
   # a steady-state dose with a modeled rate() / dur(): rxode2 refuses a subject whose infusion is as long as the
   # interval (or longer), and the finite difference that takes over for a refused subject is not exact there
   .fa <- if (!is.null(ui)) rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
-  .ssMod <- (isTRUE(.fa$ss) || isTRUE(.fa$anySs)) && isTRUE(.fa$dose$infModel)
+  .ssMod <- (isTRUE(.fa$ss) || isTRUE(.fa$anySs)) &&
+    isTRUE(.fa$dose$infModel) &&
+    !.foceiAdjointDoseCaps()[["tanJumpSs"]]
   .lhs <- rxode2::rxModelVars(am$augMod)$lhs
   .cs <- rep(NA_integer_, length(.a$type))
   .cs[.a$type == 2L] <- match(.a$cs, .lhs)
