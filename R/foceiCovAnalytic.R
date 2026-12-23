@@ -3511,7 +3511,7 @@
   .bend <- .row(p - 2 * at + m)
   .slope <- pmax(.row(p - at), .row(at - m))
   # two jumps of opposite sign cancel in the bend, so a change too large for the step counts too
-  any((.bend > noise & .bend > 0.1 * .slope) | .slope > max(noise, 10 * h), na.rm = TRUE)
+  any((.bend > noise & .bend > 0.1 * .slope) | .slope > max(noise, 50 * h), na.rm = TRUE)
 }
 
 #' Each column's size, not below 1e-4 of the largest one, as a matrix like `at`

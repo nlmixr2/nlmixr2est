@@ -24279,10 +24279,10 @@ struct DiffSideScan {
 
 // Do the two points of a central rule disagree by more than a smooth curve can?  bend = |p - 2 at + m|,
 // slope = the larger of |p - at| and |at - m|, change = slope on the scale the curve is judged by.  Two
-// jumps of opposite sign cancel in bend, so a change that is too large for the step counts as well.
+// jumps of opposite sign cancel in bend, so a change above `most` counts as well.
 // `true` only costs the two points at the other step.
-static bool diffPairJump(double bend, double slope, double change, double h, double noise) {
-  return (bend > noise && bend > 0.1*slope) || change > std::max(noise,10*h);
+static bool diffPairJump(double bend, double slope, double change, double most, double noise) {
+  return (bend > noise && bend > 0.1*slope) || change > std::max(noise,most);
 }
 
 static void diffBetweenEvents(int id) {
@@ -24317,14 +24317,15 @@ static bool llHdiffSide(const arma::mat &at, const arma::mat &p, const arma::mat
   return side != DiffSide::both;
 }
 
-// diffPairJump() for a subject's block; an off-diagonal change is judged by its two diagonals
+// diffPairJump() for a subject's block; an off-diagonal change is judged by its two diagonals.  One
+// observation's jump is a small part of the sum, so less change is allowed than for one observation.
 static bool llHdiffPairJump(const arma::mat &at, const arma::mat &p, const arma::mat &m, double h, double noise) {
   const double largest = arma::abs(at).max();
   if (!(largest > 0)) return false;
   const arma::mat scale = arma::clamp(arma::abs(at),1e-4*largest,largest);
   const arma::mat slope = arma::max(arma::abs(p-at),arma::abs(at-m));
   const arma::vec d = arma::sqrt(arma::clamp(arma::abs(at.diag()),1e-4*largest,largest));
-  return diffPairJump(arma::abs((p-2*at+m)/scale).max(),(slope/scale).max(),(slope/(d*d.t())).max(),h,noise);
+  return diffPairJump(arma::abs((p-2*at+m)/scale).max(),(slope/scale).max(),(slope/(d*d.t())).max(),10*h,noise);
 }
 
 // Per-subject dH/dX for one outer direction by central difference of the inner Hessian.
@@ -24823,7 +24824,7 @@ static bool foceiHessianPairJump(const std::vector<std::vector<VaeOuterE>> &prob
     slope = arma::max(slope,arma::max(up,dn));
   }
   for (arma::uword o = 0; o < bend.n_elem; ++o)
-    if (diffPairJump(bend[o],slope[o],slope[o],h,noise)) return true;
+    if (diffPairJump(bend[o],slope[o],slope[o],50*h,noise)) return true;
   return false;
 }
 
