@@ -153,8 +153,9 @@
   }
   .isAssign <- function(e) is.call(e) && is.name(e[[1]]) && as.character(e[[1]]) %in% c("<-", "=")
   .isDdt <- function(e) is.call(e[[2]]) && identical(e[[2]][[1]], as.name("/"))
-  .from <- character(0) # variables defined from a history call
-  .uses <- function(e) .hist(e) || any(.names(e) %in% .from)
+  .st <- new.env(parent = emptyenv())
+  .st$from <- character(0) # variables defined from a history call
+  .uses <- function(e) .hist(e) || any(.names(e) %in% .st$from)
   # `taint`: inside an if/else whose condition reads a history call
   .walk <- function(e, taint = FALSE) {
     if (!is.call(e)) {
@@ -166,7 +167,7 @@
         return(.r)
       }
       if (.r && is.name(e[[2]])) {
-        .from <<- unique(c(.from, as.character(e[[2]])))
+        .st$from <- unique(c(.st$from, as.character(e[[2]])))
       }
       return(FALSE)
     }
