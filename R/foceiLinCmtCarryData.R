@@ -178,27 +178,50 @@
   .inf
 }
 
-#' Dose rows (EVID 1, 4 or classic; without EVID a nonzero AMT) of an event data.frame with upper-case names,
-#' or NULL when there is nothing to check
+#' Event data with upper-case names and `EVID`, `CMT`, `RATE` and `SS` columns
+#'
+#' A missing `EVID` is read as 1 where `AMT` is not 0.  A classic event id (100
+#' and up) is written as the columns it stands for: the compartment is in its
+#' hundreds, the last two digits are 1 (a dose), 10, 20 or 40 (steady state) and
+#' the ten thousands 1, 2 (an infusion), 6 to 9 (a modeled one), 4 (replace) or
+#' 5 (multiply).
+#' @param data event data.frame
+#' @return data.frame; `RATE` is 1 for a classic infusion
+#' @noRd
+.rxFoceiCarryPlainEvid <- function(data) {
+  .d <- as.data.frame(data)
+  names(.d) <- toupper(names(.d))
+  .num <- function(n) {
+    .v <- if (n %in% names(.d)) suppressWarnings(as.numeric(as.character(.d[[n]]))) else rep(0, nrow(.d))
+    .v[is.na(.v)] <- 0
+    .v
+  }
+  .e <- if ("EVID" %in% names(.d)) .num("EVID") else as.numeric(.num("AMT") != 0)
+  .rate <- ifelse(.num("RATE") == 0, .num("DUR"), .num("RATE"))
+  .ss <- .num("SS")
+  .cl <- which(.e >= 100)
+  if (length(.cl) > 0L) {
+    .how <- (.e[.cl] %/% 10000) %% 10
+    .flag <- .e[.cl] %% 100
+    if (!("CMT" %in% names(.d))) {
+      .d$CMT <- 1L
+    }
+    .d$CMT[.cl] <- (.e[.cl] %/% 100) %% 100
+    .rate[.cl] <- as.numeric(.how %in% c(1, 2, 6:9))
+    .ss[.cl] <- ifelse(.flag == 10, 1, ifelse(.flag %in% c(20, 40), 2, 0))
+    .e[.cl] <- ifelse(.how == 4, 5, ifelse(.how == 5, 6, ifelse(.flag %in% c(1, 10, 20, 40), 1, 0)))
+  }
+  .d$EVID <- .e
+  .d$RATE <- .rate
+  .d$SS <- .ss
+  .d
+}
+
+#' Dose rows (EVID 1/4) of an event data.frame, or NULL when there are none
 #' @noRd
 .rxFoceiCarryDoseRows <- function(data) {
-  .d <- data
-  names(.d) <- toupper(names(.d))
-  if (!("EVID" %in% names(.d))) {
-    if (!("AMT" %in% names(.d))) {
-      return(NULL)
-    }
-    .d[["EVID"]] <- as.integer(!is.na(.d[["AMT"]]) & .d[["AMT"]] != 0)
-  }
-  # a classic event id carries the compartment in its hundreds
-  .cl <- which(.d[["EVID"]] >= 100)
-  if (length(.cl) > 0L) {
-    if (!("CMT" %in% names(.d))) {
-      .d[["CMT"]] <- 1L
-    }
-    .d[["CMT"]][.cl] <- (.d[["EVID"]][.cl] %/% 100) %% 100
-  }
-  .dose <- .d[.d[["EVID"]] %in% c(1L, 4L) | .d[["EVID"]] >= 100, , drop = FALSE]
+  .d <- .rxFoceiCarryPlainEvid(data)
+  .dose <- .d[.d$EVID %in% c(1, 4), , drop = FALSE]
   if (nrow(.dose) == 0L) {
     return(NULL)
   }

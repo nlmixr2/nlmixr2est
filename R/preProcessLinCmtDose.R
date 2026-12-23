@@ -68,7 +68,7 @@
 
 #' Methods that move a theta without an eta along the theta-sensitivity model
 #' @noRd
-.linCmtDoseThetaFamily <- c("impmap", "imp", "its", "qrpem", "npag", "npb", "emvi", "fbvi")
+.linCmtDoseThetaFamily <- c("impmap", "imp", "its", "qrpem", "emvi", "fbvi", .npEstFamily)
 
 #' Estimated parameters whose dose sensitivity a method uses
 #'
@@ -87,8 +87,7 @@
     .theta <- .ini$name[match(.impmapEstTheta(ui)$struct, .ini$ntheta)]
   }
   # individual values are estimated for an eta with a fixed variance too
-  # the inner pass of vae, emvi and fbvi has no event sensitivities, so their ODE form would not have them either
-  .inner <- est %in% setdiff(.linCmtFoceiEstFamily, c("vae", "emvi", "fbvi"))
+  .inner <- est %in% .linCmtFoceiEstFamily
   .eta <- if (.inner) .ini$name[!is.na(.ini$neta1) & .ini$neta1 == .ini$neta2]
   .est <- !(.ini$fix %in% TRUE) & is.na(.ini$err)
   list(theta = .theta, eta = .eta, inner = if (.inner) .ini$name[.est])
@@ -102,11 +101,16 @@
 #' @param ui rxode2 ui
 #' @param data the fit's data, for the covariates that are constant within a
 #'   subject, or `NULL` when the ui's control has them
+#' @param est,control estimation method and its control list
 #' @return logical
 #' @noRd
-.linCmtDoseLagServed <- function(ui, data = NULL) {
+.linCmtDoseLagServed <- function(ui, data = NULL, est = "", control = list()) {
   .served <- get0(".foceiLinCmtLagServed", mode = "function")
-  if (is.null(.served)) {
+  # the inner model of a method that puts the thetas on it does not have the lag
+  .fused <- isTRUE(control$combSens) ||
+    est %in% .npEstFamily ||
+    (est %in% c("impmap", "imp", "its", "qrpem") && is.null(control$combSens) && !.impmapThetaSensDensityOk(ui))
+  if (is.null(.served) || .fused) {
     return(FALSE)
   }
   .note <- get0(".foceiNoteConstCovs", mode = "function")
@@ -132,38 +136,19 @@
 }
 
 #' The kinds of dose records in a data set
-#'
-#' From the `evid`, `rate`, `dur` and `ss` columns, or from the classic event
-#' ids (100 and up), which carry them in the id.
 #' @param data the fit's data
 #' @return character, a subset of `"bolus"`, `"ss"` (a steady-state bolus),
 #'   `"inf"` (an infusion), `"evid2"` and `"other"` (steady-state infusion,
 #'   `ss = 2`, reset, replace, multiply)
 #' @noRd
 .linCmtDoseKinds <- function(data) {
-  data <- as.data.frame(data)
-  names(data) <- tolower(names(data))
-  .col <- function(n) {
-    if (!(n %in% names(data))) {
-      return(rep(0, nrow(data)))
-    }
-    .v <- suppressWarnings(as.numeric(as.character(data[[n]])))
-    .v[is.na(.v)] <- 0
-    .v
-  }
-  .evid <- if ("evid" %in% names(data)) .col("evid") else as.numeric(.col("amt") != 0)
-  # classic: the last two digits are 1 (a dose), 10, 20 or 40 (steady state), the ten
-  # thousands 1, 2 (rate or duration in the data), 6 to 9 (modeled), 4, 5 (replace, multiply)
-  .cl <- .evid >= 100
-  .how <- ifelse(.cl, (.evid %/% 10000) %% 10, 0)
-  .ss <- ifelse(.cl, c(`10` = 1, `20` = 2, `40` = 2)[as.character(.evid %% 100)], .col("ss"))
-  .ss[is.na(.ss)] <- 0
-  .inf <- .col("rate") != 0 | .col("dur") != 0 | .how %in% c(1, 2, 6:9)
-  .kind <- ifelse(.inf, "inf", "bolus")
-  .kind[.ss == 1 & !.inf] <- "ss"
-  .kind[(.ss != 0 & .inf) | .ss == 2 | .how %in% 4:5 | .evid %in% 3:6] <- "other"
-  .kind[.evid == 2] <- "evid2"
-  unique(.kind[.evid %in% 1:6 | (.cl & .evid %% 100 %in% c(1, 10, 20, 40))])
+  .d <- .rxFoceiCarryPlainEvid(data)
+  .d <- .d[.d$EVID != 0, ]
+  .inf <- .d$RATE != 0
+  .kind <- ifelse(.inf, "inf", ifelse(.d$SS == 1, "ss", "bolus"))
+  .kind[(.d$SS != 0 & .inf) | .d$SS == 2 | .d$EVID %in% 3:6] <- "other"
+  .kind[.d$EVID == 2] <- "evid2"
+  unique(.kind)
 }
 
 #' Are the closed-form terms wrong for the etas of f() or alag()?
@@ -232,12 +217,7 @@
 .linCmtDoseNoSens <- function(ui, est, data, control = list()) {
   .dep <- .linCmtDoseDepends(ui)
   .par <- .linCmtDoseSensPars(ui, est, control)
-  .etas <- ui$iniDf$name[!is.na(ui$iniDf$neta1)]
-  if (est %in% c("emvi", "fbvi") && any(unlist(.dep) %in% .etas)) {
-    # their ODE form has no gradient for the eta (yet)
-    return(NULL)
-  }
-  .served <- .linCmtDoseLagServed(ui, data)
+  .served <- .linCmtDoseLagServed(ui, data, est, control)
   .fast <- isTRUE(control$fast) && !(.served && est %in% c("focei", "foce", "focep")) && length(.par$inner) > 0L
   .why <- lapply(stats::setNames(names(.dep), names(.dep)), function(.mod) {
     .theta <- intersect(.dep[[.mod]], .par$theta)
@@ -270,10 +250,58 @@
 #' @return logical
 #' @noRd
 .linCmtOdeSameCmt <- function(from, to, data = NULL) {
-  if (is.null(data)) {
-    return(nrow(from$predDf) == 1L || identical(from$predDf$cmt, to$predDf$cmt))
+  if (nrow(from$predDf) == 1L || identical(from$predDf$cmt, to$predDf$cmt)) {
+    return(TRUE)
   }
-  identical(.linCmtCarryRemapCmt(data, from, to), data)
+  .cmt <- data[[match("cmt", tolower(names(data)))[1]]]
+  !is.null(data) && (!is.numeric(.cmt) || identical(.linCmtCarryRemapCmt(data, from, to), data))
+}
+
+#' Note the user's compartment numbers in the ODE form of a `linCmt()` model
+#'
+#' The data of the fit name the compartments, but new data may number them.
+#' @param from,to the `linCmt()` ui and its ODE form
+#' @return `to`, with the names by number in `meta$linCmtCmt` when they differ
+#' @noRd
+.linCmtOdeKeepCmt <- function(from, to) {
+  if (.linCmtOdeSameCmt(from, to)) {
+    return(to)
+  }
+  .names <- .linCmtCarryCmtNames(from)
+  .env <- nlmixr2global$nlmixr2EstEnv
+  # fix() puts one of the stashed uis on the fit
+  for (.nm in c("uiUnfix", "nlmixrPureInputUi")) {
+    if (!is.null(.env[[.nm]])) {
+      assign("linCmtCmt", .names, envir = .env[[.nm]]$meta)
+    }
+  }
+  to <- rxode2::rxUiDecompress(to)
+  assign("linCmtCmt", .names, envir = to$meta)
+  to
+}
+
+#' Read new data by the user's own compartment numbers
+#' @param ui ui, perhaps with the note of `.linCmtOdeKeepCmt()`
+#' @param est,data method and its data
+#' @return list with the ui and the renumbered data, or `NULL`
+#' @noRd
+.linCmtOdeUserCmt <- function(ui, est, data) {
+  .names <- ui$meta$linCmtCmt
+  if (is.null(.names) || !is.data.frame(data)) {
+    return(NULL)
+  }
+  .new <- .linCmtRemapCmt(data, .names, .linCmtCarryCmtNames(ui))
+  if (identical(.new, data)) {
+    return(NULL)
+  }
+  # predict() and simulate() end in "rxSolve"
+  if (est == "rxSolve") {
+    return(list(ui = ui, data = .new))
+  }
+  if (!(est %in% .preProcessHooksSimulationEst)) {
+    stop("name the compartments in the data: their numbers changed when linCmt() was solved as ODEs", call. = FALSE)
+  }
+  NULL
 }
 
 #' The ui that gives the conditional residuals of a fit
@@ -314,6 +342,10 @@
 #' @return list with the translated ui and data, or `NULL` when nothing to do
 #' @export
 .uiApplyOdeLinCmtDose <- function(ui, est, data, control) {
+  .user <- .linCmtOdeUserCmt(ui, est, data)
+  if (!is.null(.user)) {
+    return(.user)
+  }
   if (!(est %in% .linCmtOdeEstFamily) || !is.data.frame(data)) {
     return(NULL)
   }
@@ -331,23 +363,24 @@
     return(NULL)
   }
   .what <- paste0(sub("^lag$", "alag", names(.why)), "() (", .why, ")", collapse = ", ")
+  .wrong <- paste0("WRONG estimates, they can stay at their start: no exact linCmt() sensitivity for ", .what)
   .ode <- try(rxode2::linToOde(ui), silent = TRUE)
   .ok <- !inherits(.ode, "try-error")
   if (.ok && !.linCmtOdeSameCmt(ui, .ode, data)) {
     warning(
-      "wrong linCmt() sensitivity for the estimated ",
-      .what,
-      "; name the compartments in the data (not numbers) to have it solved as ODEs",
+      .wrong,
+      "; name the compartments in the data instead of numbering them, then the model is solved as ODEs",
       call. = FALSE
     )
     return(NULL)
   }
   .ret <- if (.ok) .linCmtAsOde(ui, data)
   if (is.null(.ret)) {
-    warning("wrong linCmt() sensitivity for the estimated ", .what, ", and no ODE form", call. = FALSE)
+    warning(.wrong, "; write the model with d/dt()", call. = FALSE)
     return(NULL)
   }
   warning("linCmt() solved as ODEs: no exact linCmt() sensitivity for the estimated ", .what, call. = FALSE)
+  .ret$ui <- .linCmtOdeKeepCmt(ui, .ret$ui)
   .ret
 }
 

@@ -254,6 +254,53 @@ nmTest({
     expect_false(.fit(.oral(TRUE), .d, fast = TRUE, maxOuterIterations = 0L)$asOde)
   })
 
+  test_that("missing EVID on the observations is read as 0", {
+    .d <- .oralData[.oralData$EVID != 201, ]
+    .na <- transform(.d, EVID = ifelse(EVID == 0, NA, EVID))
+    .f <- function(data) .fit(.oral(TRUE), data, maxOuterIterations = 0L)$fit$objf
+    expect_equal(.f(.na), .f(.d), tolerance = 1e-8)
+  })
+
+  test_that("a bare linCmt() endpoint next to another one, and one endpoint by its number", {
+    .m <- function(ends, pd = "; pd.sd <- 0.4") {
+      eval(parse(
+        text = paste0(
+          "function() {\n ini({ tcl <- 0.5; tv <- 2; tq <- 0.3; tv2 <- 2.2; tka <- 0; tp <- 3.5; eta.cl ~ 0.06\n",
+          " eta.p ~ 0.09; add.sd <- 0.3",
+          pd,
+          " })\n model({ cl <- exp(tcl + eta.cl); v <- exp(tv)\n",
+          " q <- exp(tq); v2 <- exp(tv2); ka <- exp(tka); rate(depot) <- exp(tp + eta.p)\n ",
+          ends,
+          " })\n}"
+        )
+      ))
+    }
+    .tm <- c(1, 3, 6, 10)
+    .d <- do.call(
+      rbind,
+      lapply(1:4, function(i) {
+        rbind(
+          data.frame(ID = i, TIME = 0, AMT = 100, RATE = -1, EVID = 1, CMT = "depot", DV = NA),
+          data.frame(ID = i, TIME = .tm, AMT = 0, RATE = 0, EVID = 0, CMT = "rxLinCmt", DV = 4 + sin(i + .tm)),
+          data.frame(ID = i, TIME = .tm, AMT = 0, RATE = 0, EVID = 0, CMT = "eff", DV = 9 + sin(i + .tm))
+        )
+      })
+    )
+    .d <- .d[order(.d$ID, .d$TIME), ]
+    .two <- .fit(.m("linCmt() ~ add(add.sd)\n eff <- 5 + central / v\n eff ~ add(pd.sd)"), .d, maxOuterIterations = 0L)
+    expect_true(.two$asOde)
+    expect_gt(sd(.two$fit$eta$eta.p), 0)
+    # the number of the only endpoint does not matter
+    .d <- .d[.d$CMT != "eff", ]
+    .one <- .m("cp <- linCmt()\n cp ~ add(add.sd)", "")
+    .d$CMT <- ifelse(.d$EVID == 1, 1, 3)
+    .l <- .fit(.one, .d, maxOuterIterations = 0L)
+    expect_true(.l$asOde)
+    expect_gt(sd(.l$fit$eta$eta.p), 0)
+    .d2 <- transform(.d, CMT = ifelse(EVID == 1, 1, 2))
+    expect_equal(.l$fit$objf, .fit(.one, .d2, maxOuterIterations = 0L)$fit$objf, tolerance = 1e-6)
+  })
+
   test_that("a fit solved as ODEs reads the user's own compartment numbers", {
     .m <- function() {
       ini({
@@ -319,8 +366,96 @@ nmTest({
     expect_setequal(as.character(as.data.frame(suppressWarnings(augPred(.l$fit)))$Endpoint), c("cp", "eff"))
     .p <- as.data.frame(predict(.l$fit, .n))$pred
     .k <- .n$CMT[.n$EVID == 0]
+    # new data by the user's own numbers, also of the second endpoint alone
+    expect_equal(as.data.frame(predict(.l$fit, .d[, names(.n)]))$pred, .p, tolerance = 1e-8)
+    .second <- .d$CMT == 4 | .d$EVID == 1
+    expect_equal(as.data.frame(predict(.l$fit, .d[.second, names(.n)]))$pred, .p[.k == "eff"], tolerance = 1e-8)
+    expect_error(suppressMessages(nlmixr2(.l$fit$ui, .d[, names(.n)], "focei")), "name the compartments")
     expect_equal(.p[.k == "eff"], .p[.k == "cp"] + .l$fit$theta[["e0"]], tolerance = 1e-5)
   })
+})
+
+test_that("every estimation method has a verdict for a dosing parameter of linCmt()", {
+  .ui <- suppressMessages(rxode2::rxode2(function() {
+    ini({
+      tcl <- 0.5
+      tv <- 2
+      tka <- 0
+      tlag <- -1
+      trate <- 3
+      eta.cl ~ 0.1
+      eta.rate ~ 0.1
+      add.sd <- 0.3
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      ka <- exp(tka)
+      alag(depot) <- exp(tlag)
+      rate(depot) <- exp(trate + eta.rate)
+      cp <- linCmt()
+      cp ~ add(add.sd)
+    })
+  }))
+  .d <- data.frame(id = 1, time = 0:1, amt = c(1, 0), rate = c(-1, 0), evid = c(1, 0), cmt = c(1, 2))
+  .verdict <- function(est) {
+    if (!(est %in% .linCmtOdeEstFamily)) {
+      return("none")
+    }
+    paste(sort(names(.linCmtDoseNoSens(.ui, est, .d, list()))), collapse = " ")
+  }
+  .all <- sub(
+    "nlmixr2Est.",
+    "",
+    ls(asNamespace("nlmixr2est"), pattern = "^nlmixr2Est[.]", all.names = TRUE),
+    fixed = TRUE
+  )
+  .base <- c("focei", "foce", "focep", "laplace", "agq")
+  .fast <- c("foceif", "focef", "focepf", "flaplace", "fagq", "agqf")
+  .want <- c(
+    # an eta: no sensitivity to rate()
+    stats::setNames(
+      rep("rate", 38L),
+      c(
+        c(.base, paste0("m", .base), paste0("i", .base)),
+        c(.fast, paste0("m", .fast), paste0("i", .fast)),
+        c("afoceif", "fo", "foi", "posthoc", "vae")
+      )
+    ),
+    stieltjes = "rate",
+    # and a theta without an eta: the lag as well
+    stats::setNames(rep("lag rate", 8L), c("impmap", "imp", "its", "qrpem", "emvi", "fbvi", "npag", "npb")),
+    stats::setNames(rep("lag rate", 4L), c("mnpag", "inpag", "mnpb", "inpb")),
+    stats::setNames(
+      rep("lag rate", 9L),
+      c("nlm", "nlminb", "n1qn1", "lbfgsb3c", "nls", "trust", "bfgs", "cg", "lbfgsb")
+    ),
+    # no derivative used
+    stats::setNames(rep("", 7L), c("bobyqa", "newuoa", "uobyqa", "optim", "neldermead", "sann", "brent")),
+    # saem: in its Newton model; nlme: not covered; the others do not estimate
+    stats::setNames(
+      rep("none", 9L),
+      c("saem", "nlme", "default", "output", "rxSolve", "simulate", "simulation", "predict", "ipred")
+    )
+  )
+  # a new method needs a verdict here
+  expect_length(setdiff(.all, names(.want)), 0L)
+  for (.e in intersect(names(.want), .all)) {
+    expect_equal(.verdict(.e), .want[[.e]], info = .e)
+  }
+})
+
+test_that("event data are read with missing and text event ids", {
+  .d <- data.frame(ID = 1, TIME = 0:2, AMT = c(1, NA, NA), EVID = c(1, NA, NA), CMT = 1)
+  expect_equal(.linCmtDoseKinds(.d), "bolus")
+  expect_equal(nrow(.rxFoceiCarryDoseRows(.d)), 1L)
+  .d$EVID <- c("1", "0", "2")
+  expect_equal(.linCmtDoseKinds(.d), c("bolus", "evid2"))
+  expect_equal(nrow(.rxFoceiCarryDoseRows(.d)), 1L)
+  .d$EVID <- c(10201, 0, 0)
+  expect_equal(.rxFoceiCarryDoseRows(.d)$CMT, 2)
+  expect_equal(.linCmtDoseKinds(.d), "inf")
+  expect_null(.rxFoceiCarryDoseRows(.d[-1, ]))
 })
 
 test_that("the dosing parameters that need the ODEs are read from the model and the data", {
@@ -363,7 +498,7 @@ test_that("the dosing parameters that need the ODEs are read from the model and 
   }
   expect_null(.why(.lag, data = .inf))
   expect_null(.why("rate(central) <- exp(tp)"))
-  for (.e in c("saem", "vae", "emvi", "fbvi", "nlme")) {
+  for (.e in c("saem", "nlme")) {
     expect_null(.why("rate(central) <- y", .e))
   }
   expect_equal(.why("alag(central) <- exp(tp)", "npag"), "lag")

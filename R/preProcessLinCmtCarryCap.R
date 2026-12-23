@@ -104,11 +104,30 @@
 #' @author Matthew L. Fidler
 .linCmtCarryRemapCmt <- function(data, from, to) {
   .w <- which(tolower(names(data)) == "cmt")
+  if (length(.w) == 1L && !is.numeric(data[[.w]])) {
+    # a bare linCmt() endpoint gets another name
+    .c <- as.character(data[[.w]])
+    .k <- match(.c, from$predDf$cond)
+    .ok <- !is.na(.k) & !(.c %in% to$predDf$cond)
+    if (any(.ok)) {
+      .c[.ok] <- as.character(to$predDf$cond)[.k[.ok]]
+      data[[.w]] <- .c
+    }
+    return(data)
+  }
+  .linCmtRemapCmt(data, .linCmtCarryCmtNames(from), .linCmtCarryCmtNames(to))
+}
+
+#' Renumber a numeric `cmt` data column by the names of the compartments
+#' @param data the fit's data
+#' @param .from,.to names by compartment number, before and after
+#' @return `data` with its numeric `cmt` column renumbered
+#' @noRd
+.linCmtRemapCmt <- function(data, .from, .to) {
+  .w <- which(tolower(names(data)) == "cmt")
   if (length(.w) != 1L || !is.numeric(data[[.w]])) {
     return(data)
   }
-  .from <- .linCmtCarryCmtNames(from)
-  .to <- .linCmtCarryCmtNames(to)
   .c <- data[[.w]]
   .k <- abs(.c)
   .new <- match(.from[.k], .to)
