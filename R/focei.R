@@ -6979,13 +6979,17 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' @return for each of `lead`, its start row, `NA` when in doubt
 #' @noRd
 .infPairLeads <- function(et, lead, start, group, label, row) {
-  # the input row each record comes from; copies in several compartments share it
-  .link <- matrix(as.integer(attr(et, "rxDoseRow")), nrow = 2L)
-  .dose <- seq_along(group)
-  .dose[.link[1L, ]] <- .link[2L, ]
-  .dose <- ifelse(is.na(row[.dose]), -.dose, row[.dose])
-  .key <- paste(group, .dose)
-  .ret <- start[match(.key[lead], .key[start])]
+  # the input row each record comes from, by rxode2's links where it has none;
+  # copies in several compartments and addl repeats share it
+  .dose <- row
+  for (.a in c("rxDoseRow", "rxAddlCovDose")) {
+    .link <- matrix(as.integer(attr(et, .a)), nrow = 2L)
+    .link <- .link[, is.na(.dose[.link[1L, ]]), drop = FALSE]
+    .dose[.link[1L, ]] <- row[.link[2L, ]]
+  }
+  .key <- paste(group, et$TIME, .dose)
+  .known <- start[!is.na(.dose[start])]
+  .ret <- .known[match(.key[lead], .key[.known])]
   # no usable link: by time.  A start that is an input row of its own is a plain
   # infusion when rxode2 added another start there
   .key <- paste(group, et$TIME)

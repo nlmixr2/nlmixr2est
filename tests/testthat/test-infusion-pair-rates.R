@@ -257,6 +257,19 @@ nmTest({
     .apart(.dat(.ss, .inf(3, 30), .inf(4, 10)), .splitSim, .p[c("tcl", "tv", "eta.cl")])
   })
 
+  test_that("each addl repeat's lead records go with the repeat's own start", {
+    .p <- c(tcl = log(2), tv = log(20), tf = 0, eta.cl = 0, lagt = 0.5)
+    # repeats that keep their covariates carry the row number of their dose
+    .apart(.ssAddl, .sim, .p, addlDropSs = FALSE, addlKeepsCov = TRUE)
+    # two series of one rate and interval
+    .d <- .dat(.inf(0, 60, ii = 12, ss = 1), .inf(0, 30, ii = 12))
+    .d$ADDL <- ifelse(.d$EVID == 1, 2, 0)
+    .apart(.d, .sim, .p, addlDropSs = FALSE, addlKeepsCov = TRUE)
+    # rxode2 5.1.8 has no link from a repeat to its dose
+    skip_if_not(utils::packageVersion("rxode2") > "5.1.8")
+    .apart(.d, .sim, .p, addlDropSs = FALSE)
+  })
+
   test_that("copies of one steady-state dose keep a common rate", {
     # c2 has a recorded pair and central has none; rxode2 keeps the lagged copy
     # in c2 through the reset of the one in central by their equal rate
