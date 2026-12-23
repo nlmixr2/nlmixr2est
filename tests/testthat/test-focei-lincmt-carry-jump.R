@@ -135,7 +135,8 @@ test_that("f()+alag()+covariate gradients match FD for every eta; naive fails cl
   expect_lt(max(rC$err), 1e-6)
   rN <- .carryJumpFd(.carryModJump, .carryJumpPars, ev, carry = "none")
   expect_gt(rN$err[1], 1e-3)
-  expect_gt(rN$err[3], 1e-3)
+  # the lag's own read follows the covariate; -9 did not
+  if (.rxFoceiLinCmtDoseLanes()) expect_lt(rN$err[3], 1e-6) else expect_gt(rN$err[3], 1e-3)
   # locf and midpoint read each covariate over its interval, the lag's
   # kernel term included; with wt stepping at doses and between them
   evObs <- ev
