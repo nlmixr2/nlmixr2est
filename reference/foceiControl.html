@@ -89,6 +89,7 @@
 <span>  covFull <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  fast <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  sensPrune <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"nlmixr2est.sensPrune"</span>, <span class="va">fast</span><span class="op">)</span>,</span>
+<span>  outerShare <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  priorMethod <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"general"</span>, <span class="st">"nwpri"</span>, <span class="st">"tnpri"</span>, <span class="st">"none"</span><span class="op">)</span>,</span>
 <span>  fdOutlierZ <span class="op">=</span> <span class="fl">3.5</span>,</span>
 <span>  fdOutlierScale <span class="op">=</span> <span class="cn">TRUE</span>,</span>
@@ -459,7 +460,9 @@ finite-difference methods use R (the Hessian) and S (the sum of individual
 gradient cross-products at the empirical Bayes estimates): <code>"r,s"</code> sandwich
 (<code>solve(R)%*%S%*%solve(R)</code>), <code>"r"</code> Hessian-based
 (<code>solve(R)</code>), <code>"s"</code> cross-product-based (<code>solve(S)</code>), or
-<code>""</code> to skip the covariance step.  <code>"sa"</code> (SAEM Louis
+<code>""</code> to skip the covariance step.  When the model has priors and
+<code>covMethod</code> is not given, <code>"r"</code> is used: S has no prior term.
+<code>"sa"</code> (SAEM Louis
 stochastic-approximation FIM) and <code>"imp"</code> (importance-sampling
 Monte-Carlo observed information) are also accepted for any method; they
 are computed post-fit at the converged estimates by the decoupled
@@ -541,38 +544,38 @@ says "accepted"); otherwise they are measured as usual ("fell back").
 
 <dt id="arg-covgrad">covGrad<a class="anchor" aria-label="anchor" href="#arg-covgrad"></a></dt>
 <dd><p>follows <code>fast</code> (default: <code>TRUE</code> for
-<code>fast = TRUE</code>, <code>FALSE</code> otherwise); <code>TRUE</code> or <code>FALSE</code> given
-explicitly is kept.  On a <code>fast = TRUE</code> fit, the full
-covariance (<code>covFull = TRUE</code>) takes <code>S</code> from the exact
-per-subject scores of the analytic gradient and <code>R</code> (half the Hessian
-of the objective) from central differences of the exact analytic gradient
-(relative step <code>1e-4</code> at the predicted modes, <code>1e-3</code> where the
-modes are re-converged, see below): <code>2 * npar</code> gradients and one at the
-estimate (for the scores), instead of the objective's step search and
-<code>npar^2</code> stencil.  For FOCEI and FOCE the gradient at a perturbed
-parameter is taken at the individual modes predicted to first order from
-the estimate's (<code>d eta-hat / d theta</code> comes with the gradient), with no
-inner re-solve there; the predictor's error is even in the step and cancels in
-the central difference.  The covariance step's (tightened) ODE tolerance is
-used for these gradients.  The exact Laplace and AGQ, and a fit with no
-predictor, re-converge the modes at the perturbed points instead, with the
-relative step <code>1e-3</code> (the predicted-mode route
-also falls back to it when a perturbed point cannot be predicted).  It changes how <code>R</code> and
-<code>S</code> are computed, not which of them <code>covMethod</code> installs.
-<code>fit$env$covRGrad</code> is <code>TRUE</code> when it served.  A fit it does not
-cover (<code>fast = FALSE</code>, <code>covFull = FALSE</code>, a mixture, a prior or
-a penalty, a subject on the finite-difference gradient, or an asymmetric
-differenced Hessian) takes the usual finite-difference covariance; that is
-silent when <code>covGrad</code> was not given, and one message when
-<code>covGrad = TRUE</code> was.</p>
+    <code>fast = TRUE</code>, <code>FALSE</code> otherwise); <code>TRUE</code> or <code>FALSE</code> given
+    explicitly is kept.  On a <code>fast = TRUE</code> fit, the full
+    covariance (<code>covFull = TRUE</code>) takes <code>S</code> from the exact
+    per-subject scores of the analytic gradient and <code>R</code> (half the Hessian
+    of the objective) from central differences of the exact analytic gradient
+    (relative step <code>1e-4</code> at the predicted modes, <code>1e-3</code> where the
+    modes are re-converged, see below): <code>2 * npar</code> gradients and one at the
+    estimate (for the scores), instead of the objective's step search and
+    <code>npar^2</code> stencil.  For FOCEI and FOCE the gradient at a perturbed
+    parameter is taken at the individual modes predicted to first order from
+    the estimate's (<code>d eta-hat / d theta</code> comes with the gradient), with no
+    inner re-solve there; the predictor's error is even in the step and cancels in
+    the central difference.  The covariance step's (tightened) ODE tolerance is
+    used for these gradients.  The exact Laplace and AGQ, and a fit with no
+    predictor, re-converge the modes at the perturbed points instead, with the
+    relative step <code>1e-3</code> (the predicted-mode route
+    also falls back to it when a perturbed point cannot be predicted).  It changes how <code>R</code> and
+    <code>S</code> are computed, not which of them <code>covMethod</code> installs.
+    <code>fit$env$covRGrad</code> is <code>TRUE</code> when it served.  A fit it does not
+    cover (<code>fast = FALSE</code>, <code>covFull = FALSE</code>, a mixture, a prior or
+    a penalty, a subject on the finite-difference gradient, or an asymmetric
+    differenced Hessian) takes the usual finite-difference covariance; that is
+    silent when <code>covGrad</code> was not given, and one message when
+    <code>covGrad = TRUE</code> was.</p>
 <p>Singular or non-identifiable models: the exact <code>R</code> and <code>S</code> can
-differ from the stencil's where the objective is flat, so the covariance
-method that is installed (<code>covMethod = "r,s"</code> falls back to
-<code>"r"</code>, <code>"|r|"</code> and so on) or the standard errors can change.  A model
-with collinear parameters can get no standard errors at all, with a
-message that names the parameters.  The stencil can be the better route
-there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
-the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  <code>covGrad = FALSE</code> gives the previous covariance.</p></dd>
+    differ from the stencil's where the objective is flat, so the covariance
+    method that is installed (<code>covMethod = "r,s"</code> falls back to
+    <code>"r"</code>, <code>"|r|"</code> and so on) or the standard errors can change.  A model
+    with collinear parameters can get no standard errors at all, with a
+    message that names the parameters.  The stencil can be the better route
+    there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
+    the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  <code>covGrad = FALSE</code> gives the previous covariance.</p></dd>
 
 
 <dt id="arg-corwarn">corWarn<a class="anchor" aria-label="anchor" href="#arg-corwarn"></a></dt>
@@ -639,6 +642,14 @@ states), for example the depot's sensitivity to clearance.  The default is
 <code>matExp()</code>/<code>indLin()</code>, <code>linCmt()</code> and lag-variable models,
 data with replace/multiply events or a compartment turned off, and fits with a
 registered estimation interceptor, stay unpruned.</p></dd>
+
+
+<dt id="arg-outershare">outerShare<a class="anchor" aria-label="anchor" href="#arg-outershare"></a></dt>
+<dd><p>When <code>TRUE</code> (default), the outer model of the
+<code>fast=TRUE</code> gradient writes each repeated sub-expression once, which
+shortens the set-up of large models; the gradient is the same to round-off.
+It needs an rxode2 whose <code>.rxSens()</code> has <code>share=</code>, and has no
+effect with <code>adjointGrad=TRUE</code>.</p></dd>
 
 
 <dt id="arg-priormethod">priorMethod<a class="anchor" aria-label="anchor" href="#arg-priormethod"></a></dt>
@@ -1111,7 +1122,7 @@ curvature is unavailable.  <code>"trust"</code> is a trust-region Newton method
 <code>outerTrustHessian</code>; it is the default for fast FOCEi and FOCE (with
 the BFGS curvature unless <code>outerTrustHessian</code> says otherwise).  A parameter
 whose steps keep leaving the box is held on its bound.  Other optimizers
-can be added with <code><a href="foceiOuterOptRegister.html">foceiOuterOptRegister()</a></code>; <code>outerOpt</code> may also be
+can be added with [foceiOuterOptRegister()]; <code>outerOpt</code> may also be
 an optimizer function itself.</p></dd>
 
 
@@ -2145,7 +2156,8 @@ model when an uncensored observation is within `1e3 * atol` of zero.</p></dd>
 formed with rxode2's discrete adjoint instead of forward sensitivities in
 the structural parameters (`fast = TRUE` and `etaPolish = "none"` unless
 given; the default outer optimizer is then `"nlminb"`; `est = "afoceif"` is
-`est = "focei"` with this on).  The model is
+`est = "focei"` with this on, where a `fast` or `etaPolish` equal to its
+default also takes the adjoint default).  The model is
 solved once by liblsoda for the states and their random-effect sensitivities
 with the steps recorded; one backward sweep over exactly those steps (the
 reversal of the solver's own steps) gives the exact inner Hessian, the
@@ -2170,14 +2182,27 @@ the others keep the adjoint gradient (the fit starts again on the forward
 gradient when more than a quarter of the subjects are declined).  A subject
 whose reversal passes through steps past the stability limit of their
 formula is verified by rxode2's per-subject check (the reversed
-<code>d x / d eta</code> against the forward tangents of the same solve); one that
+`d x / d eta` against the forward tangents of the same solve); one that
 fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 tighter tolerance, and only one that still fails takes the finite
-difference.  <code>options(nlmixr2est.adjointCheck = FALSE)</code> leaves such
-subjects declined.  The objective is evaluated with the first-order mode correction (the
+difference.  The tolerance a subject needed is where its later gradients
+start.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
+subjects declined.
+With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
+formed the same way: the log-density is the model output, the adjoint
+model carries one contracted second-order state per state (weighted by the
+inverse of the inner Hessian the objective computed), and one solve and one
+sweep give the log-determinant derivative and the gradient of every
+structural parameter.  The per-subject reversal check, the tolerance ladder
+and the per-subject finite difference above are the same there.  Censored
+observations of a Gaussian endpoint are covered.  Censored `t` / `cauchy`
+or transformed endpoints, an eta in a modeled bioavailability, lag, rate
+or duration, steady-state doses the engine does not cross and `linCmt()`
+keep the forward gradient there.
+The objective is evaluated with the first-order mode correction (the
 Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 first-order error in the inner mode is cancelled with the multiplier of the
-last gradient call; <code>options(nlmixr2est.objLagrangian = FALSE)</code> turns it off).</p></dd>
+last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).</p></dd>
 
 </dl></div>
     <div class="section level2">
