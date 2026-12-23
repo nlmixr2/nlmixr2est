@@ -133,6 +133,11 @@
   "sensPruneDefault",
   # the value fast="auto" resolved to; a rebuild restores "auto" while fast still equals it
   "fastAuto",
+  # the routes that declined, route to reason (.foceiDecline(), R/foceiDecline.R): kept on the ui during
+  # set-up, so a control rebuilt from it (the refits) must accept it
+  "declines",
+  # the declines already said before a restart without adjointGrad (.foceiDeclinesReset())
+  "declinesSaid",
   # the built rx_prior_spec_t* external pointer
   # (.nlmixr2BuildPriorSpec(), R/priors.R); not a formal
   # argument, not deparseable/comparable, and rebuilt fresh

@@ -454,7 +454,9 @@ void restoreFromEnvironment(Environment e);
 // d.omegaInv: dOmega^-1/d(chol theta_k) from the _rxInv handle (the outer gradient uses src/omegaMap.cpp).
 #define getDOmegaInvL() (as<List>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "d.omegaInv", R_NilValue)))
 #define getOmegaTheta() as<NumericVector>(rxode2::rxSymInvCholEnvCalculate(_rxInv, "theta", R_NilValue));
-#define setOmegaTheta(x) rxode2::rxSymInvCholEnvCalculate(_rxInv, "theta", x)
+// bumped whenever the _rxInv environment's theta (and with it its cache) is replaced, or the handle is
+static unsigned _omegaEnvGen = 0;
+#define setOmegaTheta(x) (_omegaEnvGen++, rxode2::rxSymInvCholEnvCalculate(_rxInv, "theta", x))
 #define tbs(x) _powerD(x,    getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
 #define tbsL(x) _powerL(x,   getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
 #define tbsDL(x) _powerDL(x, getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind))
@@ -765,6 +767,8 @@ struct focei_options {
   // leg did not solve or only solved after loosening (gradDirectFdLegs).
   int nOuterFdFitTol = 0;
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
+  int etaPolishWhy = 0;        // first reason the in-inner eta polish declined (innerEtaPolishWhy), 0 none
+  int nEtaPolish = 0;          // objective evaluations the in-inner polish ran
   int adjRefusedSite = 0;      // the adjoint solve's decline site (a subject rxode2 refused at run time, ...)
   int adjRefusedSubjects = 0;  // the subjects it refused in that call
   int nLapHRecalc = 0;         // subjects whose inner Hessian the Laplace adjoint gradient had to compute itself
@@ -2813,11 +2817,8 @@ arma::mat grabRFmatFromInner(int id, bool predSolve) {
   // likInner0 solved under this slot's stride scope; read the buffer with the same one
   OdeSwapScope _neqScope(predSolve ? odeSlotPred : odeSlotInner, ind, op);
   OdeSwapCmtScope _cmtScope(predSolve ? odeSlotPred : odeSlotInner, op, ind);
-  if (predSolve) {
-    iniSubjectE(_rxId, 1, ind, op, rx, rxPred.update_inis);
-  } else {
-    iniSubjectE(_rxId, 1, ind, op, rx, rxInner.update_inis);
-  }
+  // the pred model's own set-up is the last one either way; predSolve already ran it
+  if (!predSolve) iniSubjectE(_rxId, 1, ind, op, rx, rxInner.update_inis);
   iniSubjectE(_rxId, 1, ind, op, rx, rxPred.update_inis);
   LhsWalk lhsWalk;
   for (int j = 0; j < getIndNallTimes(ind); ++j) {
@@ -5030,7 +5031,10 @@ static void lagCorrReset(int likId, int id) {
 // whether this evaluation takes the correction; if so lagLp is the inner score at eta, before the Hessian's finite
 // differences move lp
 static bool lagScoreTake(int likId, const focei_ind *fInd, arma::vec &lagLp) {
-  const bool lagUse = _lagMode > 0 && likId == 0 && _aqn <= 1 && op_focei.fo == 0 && op_focei.neta > 0;
+  // maxInnerIterations = 0 evaluates at the etas given: they are not a computed mode, so the first-order
+  // mode-error correction has nothing to remove (and its u'lp would move the objective off those etas)
+  const bool lagUse = _lagMode > 0 && likId == 0 && _aqn <= 1 && op_focei.fo == 0 && op_focei.neta > 0 &&
+    op_focei.maxInnerIterations > 0;
   if (lagUse) lagLp = arma::vec(fInd->lp, op_focei.neta);
   return lagUse;
 }
@@ -7700,6 +7704,43 @@ static void innerOptEtaStatsReset(bool doParallel) {
   }
 }
 
+// The Omega-derived matrices innerOpt() reads from the _rxInv environment (R calls), kept for the omega tail they
+// came from: innerOpt() runs several times per objective at one tail.  Valid while no setOmegaTheta() / handle
+// change happened since (_omegaEnvGen).  The eta-prior weight is applied after, to op_focei's copy.
+struct InnerOmegaMemo {
+  std::vector<double> key;
+  unsigned gen = 0;
+  bool ok = false, hasOmega = false;
+  arma::mat omegaInv, omega;
+  double logDet = 0.0;
+};
+static InnerOmegaMemo _innerOmegaMemo;
+
+static void innerOptOmegaRefresh() {
+  const bool trust = innerOptTrustFamily(op_focei.innerOpt);
+  InnerOmegaMemo &m = _innerOmegaMemo;
+  const double *tail = &op_focei.fullTheta[0] + op_focei.ntheta;
+  const size_t n = (size_t)op_focei.omegan;
+  const bool hit = m.ok && n > 0 && m.gen == _omegaEnvGen && m.key.size() == n && (!trust || m.hasOmega) &&
+    std::memcmp(m.key.data(), tail, sizeof(double) * n) == 0;
+  if (!hit) {
+    foceiOmegaEnvSyncFromTail(); // fast omega path leaves the env theta stale
+    m.omegaInv = getOmegaInv();
+    m.logDet = getOmegaDet();
+    m.hasOmega = trust;
+    // trust-region parscale needs Omega (not just its inverse) refreshed on the same cadence as omegaInv;
+    // getOmegaMat() is a real computation, so it stays gated for the other inner optimizers.
+    if (trust) m.omega = getOmegaMat();
+    m.key.assign(tail, tail + n);
+    m.gen = _omegaEnvGen;
+    m.ok = true;
+  }
+  op_focei.omegaInv = m.omegaInv;
+  op_focei.logDetOmegaInv5 = m.logDet;
+  foceiEtaPriorWApply();
+  if (trust) op_focei.omega = m.omega;
+}
+
 void innerOpt() {
   _foceiLik0Theta.clear();
   rx = getRxSolve_();
@@ -7710,20 +7751,7 @@ void innerOpt() {
   OdeSwapEsBatch esBatch(odeSlotInner);
   int cores = getOpCores(op);
   if (op_focei.neta > 0 && !op_focei.covFdDirect) {   // covFdDirect: keep the FD-perturbed Omega
-    foceiOmegaEnvSyncFromTail(); // fast omega path leaves the env theta stale
-    op_focei.omegaInv=getOmegaInv();
-    op_focei.logDetOmegaInv5 = getOmegaDet();
-    foceiEtaPriorWApply();
-    if (innerOptTrustFamily(op_focei.innerOpt)) {
-      // trust-region parscale needs Omega (not just its inverse) refreshed on
-      // the same cadence as omegaInv -- op_focei.omega is otherwise only kept
-      // current for est="fo" (foceiOmegaFromTheta only refreshes it on that
-      // branch). getOmegaMat() is a real computation, not free, so this stays
-      // gated: unconditionally refreshing it every outer iteration for EVERY
-      // fit (including the n1qn1 default) would pay that cost on the hot path
-      // for every innerOpt/est combination that never reads op_focei.omega.
-      op_focei.omega = getOmegaMat();
-    }
+    innerOptOmegaRefresh();
   }
   // Pre-draw per-subject ETA samples serially before the parallel for-loop so
   // workers only do memory access (no R API calls), making mceta safe under cores > 1.
@@ -8620,6 +8648,11 @@ int foceiCalcGradGet() {
 }
 
 // Was the outer optimizer just ended because its first gradient was not analytic?
+//[[Rcpp::export(".foceiEtaPolishWhy")]]
+int foceiEtaPolishWhyGet() {
+  return op_focei.nEtaPolish > 0 ? 0 : op_focei.etaPolishWhy;   // only a polish that never ran
+}
+
 //[[Rcpp::export(".foceiOuterDeclined")]]
 bool foceiOuterDeclinedGet() {
   return op_focei.outerDeclined != 0;
@@ -12097,6 +12130,9 @@ NumericVector foceiSetup_(const RObject &obj,
   op_focei.nEtaFdNoSlope.store(0, std::memory_order_relaxed);
   op_focei.nEtaHessFallback.store(0, std::memory_order_relaxed);
   op_focei.nInnerDropped.store(0, std::memory_order_relaxed);
+  // the polish diagnostics, for every method (imp, npag, ... never reach foceiOuter())
+  op_focei.etaPolishWhy = 0;
+  op_focei.nEtaPolish = 0;
   // Fallback 2 ("none") for a control list that predates/omits warm=: 0 ("save")
   // used to BE self-init because updateZm() was a no-op (#1043), so "none" is what
   // keeps such a list behaving the way it always did.
@@ -12152,6 +12188,7 @@ NumericVector foceiSetup_(const RObject &obj,
       stop(_("Omega isn't in the proper format"));
     } else {
       _rxInv = as<List>(rxInv);
+      _omegaEnvGen++;
     }
   }
   foceiOmegaMapSetup(foceiO);
@@ -14264,6 +14301,8 @@ Environment foceiOuter(Environment e){
   _lapFlat.clear();
   lapHArm();
   op_focei.adjRefusedSite=0;
+  op_focei.etaPolishWhy=0;
+  op_focei.nEtaPolish=0;
   op_focei.adjRefusedSubjects=0;
   op_focei.lapKink=0;
   op_focei.nLapHRecalc=0;
@@ -18239,6 +18278,7 @@ std::vector<int> impSetOmega(const arma::mat& Omega, const std::string& diagXfor
   foceiOmegaMapSet(Om, arma::ivec(), diagXform);
   _rxInv = as<List>(f(Rcpp::Named("mat") = omR,
                       Rcpp::Named("diag.xform") = diagXform));
+  _omegaEnvGen++;
   if (op_focei.fo == 1) {
     op_focei.omega = getOmegaMat();
   } else {
@@ -23022,29 +23062,50 @@ static bool innerPolishMatches(const std::vector<double> &thVals, const arma::ma
 // objective and the analytic gradient are then both taken at the same eta-hat, which is the
 // mode to ebeTol or to the solve's noise floor -- no gradient-side polish remains.  Only for
 // fits whose analytic gradient can use it; other routes keep the inner's etas.
-// Fit-level conditions for the in-inner polish (no solve needed to decide)
-static bool innerEtaPolishFitOk(const FoceiGradPooledSetup &G, bool isFoce) {
-  if (_etaPolish == 0 || op_focei.fast == 0 || !op_foceiFitEnvSet || !gradInnerScore) return false;
+// Why the in-inner polish did not apply (first reason of the fit; 0 = it applies), for fit$env$declines
+//   1 no inner score   2 external likelihood contribution or penalty
+//   3 no pooled setup, no etas, FO, mixture, no inner iterations or frozen ODE   4 FOCE+ (its own refinement)
+//   5 the ODE swap cannot pool   6 no outer lhs   7 lhs width / cube columns   8 censoring or limits
+static int innerEtaPolishWhy(int code) {
+  if (code > 0 && op_focei.etaPolishWhy == 0) op_focei.etaPolishWhy = code;
+  return code;
+}
+
+// The fit-level shape conditions of the polish: 0 ok, 3 not covered, 4 FOCE+
+static int innerEtaPolishShapeWhy(const FoceiGradPooledSetup &G, bool isFoce) {
+  if (!G.ok || inds_focei == NULL) return 3;
+  if (op_focei.neta <= 0 || G.neta != op_focei.neta || op_focei.fo) return 3;
+  if (op_focei.mixIdxN != 0 || op_focei.maxInnerIterations <= 0 || op_focei.freezeOde) return 3;
+  return (isFoce && G.foceType == 1) ? 4 : 0;   // foce+: the inner's own exact refinement
+}
+
+// Fit-level conditions for the in-inner polish (no solve needed to decide):
+// -1 not asked for, 0 ok, else the reason code
+static int innerEtaPolishFitWhy(const FoceiGradPooledSetup &G, bool isFoce) {
+  if (_etaPolish == 0 || op_focei.fast == 0) return -1;   // not asked for (it belongs to fast)
+  if (!op_foceiFitEnvSet || !gradInnerScore) return 1;
   // an external likelihood contribution or subject penalty moves the inner score in a way
   // the augmented model does not see (#1051): the analytic gradient declines, and so does this
-  if (nlmixrContribBreaksAnalyticGrad()) return false;
-  if (!G.ok || inds_focei == NULL) return false;
-  if (op_focei.neta <= 0 || G.neta != op_focei.neta || op_focei.fo) return false;
-  if (op_focei.mixIdxN != 0 || op_focei.maxInnerIterations <= 0 || op_focei.freezeOde) return false;
-  return !(isFoce && G.foceType == 1);   // foce+: the inner's own exact refinement
+  if (nlmixrContribBreaksAnalyticGrad()) return 2;
+  return innerEtaPolishShapeWhy(G, isFoce);
+}
+
+static bool innerEtaPolishFitOk(const FoceiGradPooledSetup &G, bool isFoce) {
+  if (_etaPolish == 0) return false;
+  return innerEtaPolishWhy(innerEtaPolishFitWhy(G, isFoce)) == 0;
 }
 
 // The solving options when the in-inner polish applies to this fit and point, else NULL
 static rx_solving_options *innerEtaPolishGate(const FoceiGradPooledSetup &G, bool isFoce) {
   if (!innerEtaPolishFitOk(G, isFoce)) return NULL;
-  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return NULL;
-  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) return NULL;
+  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) { innerEtaPolishWhy(5); return NULL; }
+  if (op_focei.vaeOuterNlhs <= 0 || rxVaeOuter.calc_lhs == NULL) { innerEtaPolishWhy(6); return NULL; }
   rx = getRxSolve_();
   if (rx == NULL) return NULL;
   rx_solving_options *op = getSolvingOptions(rx);
-  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op)) return NULL;
-  if (!outerColsWithin(G, odeSwapNlhs(odeSlotOuter))) return NULL;
-  if (G.isLL && (hasRxCens(rx) || hasRxLimit(rx))) return NULL;
+  if (!odeSwapCheckLhsWidth(odeSlotOuter, &rxVaeOuter, rx, op) ||
+      !outerColsWithin(G, odeSwapNlhs(odeSlotOuter))) { innerEtaPolishWhy(7); return NULL; }
+  if (G.isLL && (hasRxCens(rx) || hasRxLimit(rx))) { innerEtaPolishWhy(8); return NULL; }
   return op;
 }
 
@@ -23136,6 +23197,7 @@ static void innerEtaPolish() {
   const bool isFoce = !G.isLL && G.interaction == 0;
   rx_solving_options *op = innerEtaPolishGate(G, isFoce);
   if (op == NULL) return;
+  op_focei.nEtaPolish++;
   const int nsub = (int)getRxNsub(rx), neta = G.neta;
   const int cores = getOpCores(op);
   std::vector<double> thVals(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta);
