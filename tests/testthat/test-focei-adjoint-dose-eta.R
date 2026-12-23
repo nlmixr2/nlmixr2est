@@ -69,6 +69,7 @@ nmTest({
       calcTables = FALSE,
       fast = TRUE,
       adjointGrad = adj,
+      etaPolish = "none", # (as with adjointGrad = TRUE: the two fits then stop at the same modes)
       outerOpt = "nlminb",
       sigdig = sigdig,
       maxOuterIterations = it,
@@ -77,9 +78,9 @@ nmTest({
     )
   }
   .fit <- function(mod, dat, adj, ...) suppressMessages(suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(adj, ...))))
-  .check <- function(mod, dat, etaTol = 1e-6, ...) {
-    .f0 <- .fit(mod, dat, FALSE, ...)
-    .f1 <- .fit(mod, dat, TRUE, ...)
+  .check <- function(mod, dat, etaTol = 1e-6) {
+    .f0 <- .fit(mod, dat, FALSE)
+    .f1 <- .fit(mod, dat, TRUE)
     .g0 <- .foceiGradDirect(.f0)
     .g1 <- .foceiGradDirect(.f1)
     expect_false(is.null(.g1))
@@ -327,11 +328,10 @@ nmTest({
     .d$CMT[.d$EVID == 1L & .d$TIME == 12] <- "depot"
     .check(.mF, .d, etaTol = 1e-5)
     # an eta in rate() of a compartment the data gives a fixed rate: rate() is inert there
-    # (sigdig = 12: only the forward fit polishes its modes, the adjoint one stops where the inner optimizer does)
     .d <- .simMixed(.mR)
-    .check(.mR, .d, sigdig = 12)
-    .check(.mR, .d[!(.d$EVID == 1L & .d$CMT == "depot"), ], sigdig = 12)
-    .check(.mD, .simMixed(.mD), sigdig = 12)
+    .check(.mR, .d)
+    .check(.mR, .d[!(.d$EVID == 1L & .d$CMT == "depot"), ])
+    .check(.mD, .simMixed(.mD))
     # a fixed-rate infusion into depot next to the modeled rate into center, and the same kinds swapped
     .mR2 <- .pk(
       "rate(depot) <- exp(trd); rate(center) <- exp(trate + eta.r)",
