@@ -6950,10 +6950,14 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' to which start in the attribute `rxInfPair`.  `$dataSav` is translated again
 #' for every solve, from the records alone, and rxode2 then pairs equal rates
 #' first-in-first-out: with `f()` other than 1 the stops move to wrong times.
-#' Rates that differ in the last bits (`2^-46`, relative) keep each pair
-#' recognizable, whatever rows are dropped or reordered later.  The records of a
-#' lagged steady-state infusion before its start (attribute `rxDoseRow`) are
-#' found by the same rate, so they change with it.
+#' Rates that differ in the last bits keep each pair recognizable, whatever rows
+#' are dropped or reordered later.
+#'
+#' The records a lagged steady-state infusion has before its start (`EVID` ending
+#' in 08, 09, 12 or 19) are found by the same rate, so they change with it.  They are
+#' linked by the attribute `rxDoseRow`, or, for the copies of `splitInfusion()` and
+#' `addl` repeats that stay at steady state, by the time and rate of the start.
+#' Infusions of one rate where that leaves a record in doubt are not changed.
 #'
 #' @param et the data translated by `etTrans()`, with its attributes
 #' @return its `AMT`, with the rates of the recorded pairs made distinct
@@ -6966,15 +6970,41 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   # 1-based (start, stop) rows, 0 for a start without a stop
   .pair <- matrix(.pair, nrow = 2L)
+  .start <- .pair[1L, ]
+  # the infusions of one subject, compartment, kind and rate
+  .rate <- match(abs(.amt), unique(abs(.amt)))
+  .group <- paste(et$ID, et$EVID %/% 100, .rate)
   # 1-based (record, record of the dose row it comes from) rows
   .link <- matrix(as.integer(attr(et, "rxDoseRow")), nrow = 2L)
   .dose <- seq_along(.amt)
   .dose[.link[1L, ]] <- .link[2L, ]
-  .key <- paste(.dose, et$CMT, abs(.amt))
-  .which <- match(.key, .key[.pair[1L, ]], nomatch = 0L)
+  # the pair of each record: starts and stops, then the leads of the starts
+  .which <- rep(NA_integer_, length(.amt))
+  .which[.start] <- seq_along(.start)
   .has <- .pair[2L, ] > 0L
   .which[.pair[2L, .has]] <- which(.has)
-  .amt * (1 + .which * 2^-46)
+  .lead <- which(et$EVID > 100 & et$EVID %% 100 %in% c(8, 9, 12, 19) & .group %in% .group[.start])
+  .key <- paste(.group, .dose)
+  .which[.lead] <- match(.key[.lead], .key[.start])
+  .left <- .lead[is.na(.which[.lead])]
+  .key <- paste(.group, et$TIME)
+  .which[.left] <- match(.key[.left], .key[.start])
+  # in doubt: no start, or more than one, at the time of the lead
+  .twice <- .key[.start][duplicated(.key[.start])]
+  .skip <- .group[.left][is.na(.which[.left]) | .key[.left] %in% .twice]
+  # two steady-state doses at one time and rate: rxode2 cannot tell them apart
+  # (nlmixr2/rxode2#2619)
+  .ss <- .lead[et$EVID[.lead] %% 100 != 8]
+  .skip <- c(.skip, .group[.ss][duplicated(.key[.ss])])
+  .which[.group %in% .skip] <- NA_integer_
+  # numbered within the group, on a grid that lets the rates add up to exactly 0
+  # again after the last stop
+  .nr <- stats::ave(seq_along(.start), .group[.start], FUN = seq_along) - 1
+  .rows <- which(!is.na(.which))
+  .old <- abs(.amt[.rows])
+  .unit <- 2^(floor(log2(.old)) - 44)
+  .amt[.rows] <- sign(.amt[.rows]) * (round(.old / .unit) + .nr[.which[.rows]]) * .unit
+  .amt
 }
 
 #' This function process the data for use in focei

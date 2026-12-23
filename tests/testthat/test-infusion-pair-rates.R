@@ -147,9 +147,81 @@ nmTest({
     .r <- .a$new[which(abs(.a$new) > 0)]
     # every start has exactly one stop of its rate
     expect_equal(sort(.r[.r > 0]), sort(-.r[.r < 0]), tolerance = 0)
-    expect_equal(length(unique(abs(.r))), 6L)
+    expect_equal(length(unique(abs(.r))), 2L)
     # infusions that do not overlap are left alone
     .a <- .amt(.dat(.inf(0, 30), .inf(12, 30)), .sim)
     expect_identical(.a$new, .a$old)
+  })
+
+  # steady-state doses that repeat (addl), each longer than its interval
+  .ssAddl <- .dat(.inf(0, 200, ii = 12, ss = 1))
+  .ssAddl$ADDL <- ifelse(.ssAddl$EVID == 1, 2, 0)
+  # splitInfusion(): a lagged copy in each of two compartments
+  .splitSim <- rxode2::rxode2({
+    splitInfusion(central, central, c2)
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv)
+    d/dt(central) <- -cl / v * central
+    d/dt(c2) <- -0.2 * c2
+    alag(central) <- 0.5
+    alag(c2) <- 0.5
+    cp <- (central + c2) / v
+  })
+
+  # the data prepared for a fit, solved as a fit solves it, against the original
+  .checkData <- function(sim, dat, addlDropSs = TRUE) {
+    .et <- suppressWarnings(rxode2::etTrans(
+      dat,
+      sim,
+      addCmt = TRUE,
+      dropUnits = TRUE,
+      allTimeVar = TRUE,
+      addlDropSs = addlDropSs
+    ))
+    expect_false(is.null(attr(.et, "rxInfPair")))
+    .d <- as.data.frame(.et)
+    .d$AMT <- .infPairRates(.et)
+    expect_false(identical(.d$AMT, .et$AMT))
+    # every record before a lagged steady-state start has the rate of a start
+    .lead <- which(.d$EVID > 100 & .d$EVID %% 100 %in% c(8, 9, 12, 19))
+    .key <- function(i) paste(.d$ID, .d$TIME, .d$EVID %/% 100, match(abs(.d$AMT), unique(abs(.d$AMT))))[i]
+    expect_true(length(.lead) > 0L)
+    expect_true(all(.key(.lead) %in% .key(which(.d$EVID %% 100 == 1 & .d$AMT > 0))))
+    .p <- c(tcl = log(2), tv = log(20), tf = 0, eta.cl = 0, lagt = 0.5)
+    .cp <- function(x) {
+      suppressWarnings(rxode2::rxSolve(sim, .p, x, returnType = "data.frame", addlDropSs = addlDropSs))$cp
+    }
+    expect_equal(.cp(.d), .cp(dat), tolerance = 1e-5)
+  }
+
+  test_that("lagged steady-state doses whose addl repeats stay at steady state", {
+    .checkData(.sim, .ssAddl, addlDropSs = FALSE)
+    .ctl <- foceiControl(
+      maxOuterIterations = 0,
+      print = 0,
+      covMethod = "",
+      rxControl = rxode2::rxControl(addlDropSs = FALSE)
+    )
+    .f <- suppressMessages(suppressWarnings(nlmixr2(.lag, .ssAddl, "focei", control = .ctl)))
+    .p <- data.frame(id = 1:3, as.list(.f$theta), tf = 0, eta.cl = 0, lagt = 0.5)
+    .s <- suppressWarnings(rxode2::rxSolve(.sim, .p, .ssAddl, returnType = "data.frame", addlDropSs = FALSE))
+    expect_equal(as.data.frame(.f)$PRED, .s$cp, tolerance = 1e-4)
+  })
+
+  test_that("splitInfusion() copies of a lagged steady-state dose", {
+    .checkData(.splitSim, .nestedSs)
+    .checkData(.splitSim, .ssAddl)
+  })
+
+  test_that("the rates add up to exactly 0 after the last stop", {
+    .d <- .nested
+    .d$RATE <- .d$RATE / 3
+    .et <- rxode2::etTrans(.d, .sim, addCmt = TRUE, dropUnits = TRUE, allTimeVar = TRUE)
+    .amt <- .infPairRates(.et)
+    for (.i in 1:3) {
+      expect_identical(Reduce(`+`, .amt[.et$ID == .i & .et$EVID > 100], 0), 0)
+    }
+    # numbered within the subject: the same rates for each
+    expect_identical(.amt[.et$ID == 1], .amt[.et$ID == 3])
   })
 })
