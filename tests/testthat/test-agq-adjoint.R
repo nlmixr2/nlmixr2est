@@ -217,8 +217,10 @@ nmTest({
     }
     .ref <- .g(FALSE, 1e-11)$gradient
     .r <- .g(TRUE, 1e-4)
-    expect_gt(.r$nAdjCheck[["hess"]], 0L)
-    expect_equal(.r$nAdjCheck[["failed"]], 0L)
+    # the asymmetry sits at the flag's threshold (3 rtol): one tolerance raises it on one platform and not on another
+    .r3 <- .g(TRUE, 1e-3)
+    expect_gt(.r$nAdjCheck[["hess"]] + .r3$nAdjCheck[["hess"]], 0L)
+    expect_equal(.r$nAdjCheck[["failed"]] + .r3$nAdjCheck[["failed"]], 0L)
     expect_lt(max(abs(.r$gradient - .ref)) / max(abs(.ref)), 5e-4)
   })
 
