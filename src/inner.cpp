@@ -19989,6 +19989,10 @@ RObject vaeInnerUpdatePar_(NumericVector thFull, RObject omega) {
   return R_NilValue;
 }
 
+// The states per record in vaeFreezeBuild()'s frozen solves (-1: the pool's), set there
+// once.  The frozen evaluations read ind->solve at this width.
+static int gVaeFreezeNeq = -1;
+
 // Per-id inner objective (and optional gradient) at the supplied etas, parallel
 // over ids. id in [0, nSub) are the physical subjects; for mixtures the caller
 // passes nSub*nMix rows (id = component*nSub + subject) and combines.  The
@@ -20046,6 +20050,10 @@ static void vaeInnerLikCore(const arma::mat& etaMat, int cores, bool grad, bool 
       int id = base + m * nsub;
       std::vector<double> eta(neta);
       for (int j = 0; j < neta; ++j) eta[j] = etaMat(id, j);
+      // likInner0() sets no width when the states are frozen
+      rx_solving_options_ind *indF = getSolvingOptionsInd(rx, getRxId(id));
+      const int neqSaved = getIndNeqOverride(indF);
+      if (op_focei.freezeOde) setIndNeqOverride(indF, gVaeFreezeNeq);
       if (grad) {
         std::vector<double> g(neta);
         lpInner(&eta[0], &g[0], id);
@@ -20080,6 +20088,7 @@ static void vaeInnerLikCore(const arma::mat& etaMat, int cores, bool grad, bool 
         // ELS residual step needs (f, r) per observation, not f alone.
         if (pr != NULL) (*pr)[id].assign(rf.colptr(1), rf.colptr(1) + rf.n_rows);
       }
+      setIndNeqOverride(indF, neqSaved);
     });
   }
   if (doParallel) {
@@ -31793,6 +31802,13 @@ static void vaeFreezeBuild(const arma::mat& etaEval, int cores) {
   op_focei.freezeOde = false;
   arma::vec obj; arma::mat lp; std::vector<std::vector<double> > pf;
   vaeInnerLikCore(etaEval, cores, false, false, obj, lp, pf, false);
+  {
+    // the width those solves wrote at: the same scope under the same event shape
+    OdeSwapEsBatch innerEvents(odeSlotInner);
+    rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(0));
+    OdeSwapScope width(odeSlotInner, ind, op);
+    gVaeFreezeNeq = getIndNeqOverride(ind);
+  }
   gVaeFreezeCache.assign((size_t)nid, std::vector<double>());
   for (int id = 0; id < nid; ++id) {
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
