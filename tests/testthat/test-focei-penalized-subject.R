@@ -99,8 +99,11 @@ nmTest({
         print = 0,
         covMethod = "",
         maxOuterIterations = 0L,
+        maxInnerIterations = 300L,
+        fast = TRUE,
+        etaPolish = "none",
         sigdig = 3,
-        rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-5, rtol = 1e-5, maxsteps = 42L)
+        rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-5, rtol = 1e-5, maxsteps = 42L, cores = 1L)
       )
     )))
     .bad <- .f$env$etaFailSubj
