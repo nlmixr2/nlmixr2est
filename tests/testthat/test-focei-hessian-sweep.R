@@ -1158,8 +1158,9 @@ nmTest({
       expect_identical(.f$env$optReturn$hessianEvaluations, 0L)
       expect_equal(.f$objf, .fit(model = .m, sweep = FALSE)$objf)
     }
-    # a fit the sweep serves reads its exact Hessian
-    .served <- .fit()
+    # a fit the sweep serves keeps BFGS by default, and reads the exact Hessian when the option asks
+    expect_identical(.fit()$env$optReturn$hessianEvaluations, 0L)
+    .served <- .fit(sweep = TRUE)
     expect_gt(.served$env$optReturn$hessianEvaluations, 0L)
     expect_false(isTRUE(.served$env$optReturn$hessianFallback))
   })

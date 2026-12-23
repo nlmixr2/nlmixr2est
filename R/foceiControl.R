@@ -444,12 +444,10 @@
 #'     \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 #'     \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 #'     \code{foceif}) default this to \code{TRUE}.  With the default
-#'     \code{outerOpt="trust"} the curvature (\code{outerTrustHessian="auto"}) is the exact outer Hessian from one
-#'     backward sweep when the installed \pkg{rxode2} has it and the fit is one it serves, else the damped-BFGS
-#'     update; \code{options(nlmixr2est.outerHessianSweep=FALSE)} keeps the BFGS update.  A curvature or optimizer
-#'     asked for by name (\code{"analytic"}, \code{"hybrid"}, a custom \code{outerOpt} function) does not use the
-#'     sweep unless that option is set to \code{TRUE}.
-#'     \code{outerTrustHessian="analytic"} is the exact Hessian, and \code{"hybrid"} reseeds BFGS from it.
+#'     \code{outerOpt="trust"} the curvature (\code{outerTrustHessian="auto"}) is the damped-BFGS update;
+#'     \code{options(nlmixr2est.outerHessianSweep=TRUE)} makes it the exact outer Hessian from one backward sweep
+#'     on a fit the sweep serves.  The exact outer Hessian is
+#'     \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
 #' @param sensPrune When \code{TRUE}, the inner and outer
 #'   sensitivity models leave out structurally zero sensitivity states (zero
 #'   initial value, no direct parameter term and depending only on other zero
@@ -777,9 +775,9 @@
 #' @param outerTrustHessian Curvature source for \code{outerOpt="trust"} or \code{"nlminb"}.
 #'   For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
 #'   curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
-#'   For \code{"trust"}, \code{"auto"} (default) is the exact Hessian from one backward sweep
-#'   when the installed \pkg{rxode2} has it and the fit is one it serves (unless
-#'   \code{options(nlmixr2est.outerHessianSweep=FALSE)}), else \code{"bfgs"}.  \code{"hybrid"} is the
+#'   For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}, which reached
+#'   the exact-Hessian optimum in less time (with \code{options(nlmixr2est.outerHessianSweep=TRUE)}
+#'   it is the exact Hessian from one backward sweep on a fit the sweep serves).  \code{"hybrid"} is the
 #'   damped-BFGS update reseeded from the analytical outer Hessian on its first
 #'   curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 #'   uses the analytical outer Hessian at every iteration.  Both require

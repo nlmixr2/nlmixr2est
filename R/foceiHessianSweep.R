@@ -589,8 +589,8 @@
     rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, data))
     .serves <- .foceiHessianSweepServes(ui)
   }
-  # trust's "auto" reads the exact Hessian only on a fit the sweep serves (.trustOuterMethod())
-  rxode2::rxAssignControlValue(ui, "outerAutoExact", .serves)
+  # trust's "auto" reads the exact Hessian only on request, on a fit the sweep serves (.trustOuterMethod())
+  rxode2::rxAssignControlValue(ui, "outerAutoExact", .serves && .foceiSweepExplicit())
   invisible(NULL)
 }
 

@@ -1092,7 +1092,7 @@
   if (identical(est, "laplace") && is.numeric(.cm) && !identical(as.integer(.cm), 0L)) {
     # the exact Laplace covariance is the Laplace sweep Hessian (not in this build): the
     # exact-gradient recompute is slower than the stencil here, so the stencil stays
-    return("Laplace has no exact route in this build (the Laplace sweep Hessian serves it)")
+    return("Laplace has no exact route in this build")
   }
   if (!is.numeric(.cm) || identical(as.integer(.cm), 0L) || identical(control$covType, "analytic")) {
     return("")

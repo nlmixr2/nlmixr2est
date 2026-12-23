@@ -987,10 +987,10 @@ is.latex <- function() {
   .ret
 }
 
-#' Does `outerTrustHessian = "auto"` read the exact outer Hessian?
+#' May the model of an `outerTrustHessian = "auto"` fit carry the exact outer Hessian?
 #'
-#' Only when the sweep Hessian is on (the default, unless `options(nlmixr2est.outerHessianSweep = FALSE)`) and
-#' serves the fit: the exact Hessian is then cheap (one reverse sweep); otherwise the BFGS update.
+#' When the sweep Hessian is on (the default, unless `options(nlmixr2est.outerHessianSweep = FALSE)`); the
+#' covariance step reads it.  The optimizer reads it only with that option set to `TRUE` (`.trustOuterMethod()`).
 #' @return logical(1)
 #' @noRd
 .foceiOuterAutoExact <- function() {
@@ -1020,11 +1020,11 @@ is.latex <- function() {
     if (.method %in% c("analytic", "hybrid", "auto")) .method <- "bfgs"
   } else if (.method == "auto") {
     # BFGS reached the exact-Hessian optimum in less time than the hybrid; the one-sweep exact Hessian
-    # (an opt-in option) is cheap, so it serves every iteration
-    # (a fit records whether the sweep serves it; a fit the sweep declines keeps BFGS)
+    # is cheap, so with the option set it serves every iteration
+    # (a fit records whether it does; a fit the sweep declines keeps BFGS)
     .exact <- control$outerAutoExact
     if (is.null(.exact)) {
-      .exact <- .foceiOuterAutoExact()
+      .exact <- .foceiSweepExplicit()
     }
     .method <- if (isTRUE(.exact)) "analytic" else "bfgs"
   }

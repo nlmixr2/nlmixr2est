@@ -410,6 +410,70 @@ test_that("setCov() on an exact covariance takes the exact route again", {
   expect_equal(sqrt(diag(f$cov)), sqrt(diag(d$cov)), tolerance = 1e-6)
 })
 
+test_that("setCov() on an AGQ or Laplace exact-default fit takes that fit's covariance route", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  one.cmt <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .rx <- rxode2::rxControl(cores = 1L)
+  for (.est in c("agq", "laplace")) {
+    .ctl <- if (.est == "agq") agqControl else laplaceControl
+    .fit <- function(cov) {
+      suppressWarnings(suppressMessages(nlmixr2(
+        one.cmt,
+        nlmixr2data::theo_sd,
+        .est,
+        .ctl(print = 0L, rxControl = .rx, covMethod = cov)
+      )))
+    }
+    f <- .fit("r")
+    d <- .fit("r,s")
+    suppressMessages(setCov(f, "r,s (full)"))
+    # a Laplace fit keeps the stencil, whose refit at the estimates agrees to a few percent with the in-fit step
+    expect_equal(sqrt(diag(f$cov)), sqrt(diag(d$cov)), tolerance = if (.est == "agq") 1e-6 else 0.05, info = .est)
+  }
+  # the exact recompute of an AGQ fit gets the fit's own settings
+  .f <- suppressWarnings(suppressMessages(nlmixr2(
+    one.cmt,
+    nlmixr2data::theo_sd,
+    "agq",
+    agqControl(print = 0L, nAGQ = 3, rxControl = .rx)
+  )))
+  .seen <- new.env(parent = emptyenv())
+  testthat::local_mocked_bindings(.foceiExactCovRecompute = function(fit, est, control) {
+    .seen$control <- control
+    NULL
+  })
+  .setCovExact(.f, .f$env, "r,s", TRUE)
+  expect_equal(.seen$control$nAGQ, 3)
+  expect_identical(.seen$control$rxControl$cores, 1L)
+})
+
+test_that("covExact: the Laplace decline names no route that this build does not have", {
+  expect_identical(
+    .foceiExactCovControlSkip("laplace", laplaceControl()),
+    "Laplace has no exact route in this build"
+  )
+})
+
 test_that("a direct nlmixr2Est() call keeps its in-fit covariance step", {
   .ctl <- foceiControl()
   expect_identical(.foceiExactCovDefer(.ctl, "foceiControl"), .ctl)
