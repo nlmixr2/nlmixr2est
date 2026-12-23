@@ -157,6 +157,13 @@ nmTest({
         .avg <- .mp[[1]][, .i1] * .w[, 1] + .mp[[2]][, .i1] * .w[, 2]
         expect_equal(.avg, .fit$env$saem$mpost_phi[, .i1], tolerance = 1e-8)
         expect_equal(rowSums(.w), rep(1, nrow(.w)), tolerance = 1e-8)
+        # the responsibilities follow the assignment, and a subject classified
+        # with certainty keeps its posterior mean under its own component
+        .a <- .fit$env$saem$mixWeights
+        expect_gt(cor(.w[, 1], .a[, 1]), 0.9)
+        .sure <- which(.w[, 1] > 0.999)
+        expect_gt(length(.sure), 5L)
+        expect_equal(.mp[[1]][.sure, .i1], .fit$env$saem$mpost_phi[.sure, .i1], tolerance = 1e-3)
       }
       # each subject linearized under its own component: close to the FIM SEs
       expect_equal(unname(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"]), c(0.057, 0.049), tolerance = 0.1, label = .m)
