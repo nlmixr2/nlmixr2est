@@ -291,6 +291,25 @@ nmTest({
     .apart(.d, .copySim, NULL, ssAtDoseTime = FALSE)
   })
 
+  test_that("steady-state doses given together in two compartments share a rate", {
+    .twoSim <- rxode2::rxode2({
+      d/dt(central) <- -0.1 * central
+      d/dt(c2) <- -0.2 * c2
+      alag(central) <- 0.5
+      alag(c2) <- 1
+      cp <- central + 3 * c2
+    })
+    # equal rate and interval, different durations
+    .d <- .dat(.inf(0, 60), .inf(1, 20), .inf(8, 60, ii = 12, ss = 1), .inf(8, 30, ii = 12, ss = 1))
+    .d$CMT <- ifelse(.d$EVID == 1 & !(.d$SS == 1 & .d$AMT == 60), "c2", "central")
+    .r <- .prep(.d, .twoSim, ssAtDoseTime = FALSE)
+    expect_false(identical(.r$d$AMT, .r$et$AMT))
+    .cp <- function(x) {
+      suppressWarnings(rxode2::rxSolve(.twoSim, x, returnType = "data.frame", ssAtDoseTime = FALSE))$cp
+    }
+    expect_equal(.cp(.r$d), .cp(.d), tolerance = 1e-5)
+  })
+
   test_that("the rates add up to exactly 0 after the last stop", {
     .d <- .nested
     .d$RATE <- .d$RATE / 3

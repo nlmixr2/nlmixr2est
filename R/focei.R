@@ -6969,6 +6969,28 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .ret
 }
 
+#' What tells infusions of one rate and start time apart: their stop
+#'
+#' rxode2 lets steady-state doses given together share a reset only when their
+#' rates and intervals are equal, however long each lasts, so one in each
+#' compartment keeps a common rate.
+#'
+#' @param et translated data
+#' @param start rows of the infusion starts
+#' @param stop stop time of each of `start`
+#' @param same subject, kind and rate of each row
+#' @return `stop`, or the interval of steady-state doses that share a rate
+#' @noRd
+.infPairUntil <- function(et, start, stop, same) {
+  .ss <- et$EVID[start] %% 100 != 1
+  .dose <- paste(same[start], et$TIME[start], et$II[start])
+  .cmt <- paste(.dose, et$EVID[start])
+  # two in one compartment need their own stops
+  .twice <- .dose[.ss][duplicated(.cmt[.ss])]
+  .share <- .ss & !(.dose %in% .twice)
+  ifelse(.share, paste("ii", et$II[start]), stop)
+}
+
 #' The start of each record a lagged steady-state infusion has before it
 #'
 #' @param et translated data
@@ -7066,7 +7088,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # infusions of one rate, start and stop are alike
   .time <- match(et$TIME, unique(et$TIME))
   .label <- rep(NA_character_, length(.amt))
-  .label[.start] <- paste(.same[.start], .time[.start], c(0L, .time)[.end + 1L])
+  .until <- .infPairUntil(et, .start, c(0L, .time)[.end + 1L], .same)
+  .label[.start] <- paste(.same[.start], .time[.start], .until)
   .has <- which(.end > 0L)
   .label[.end[.has]] <- .label[.start[.has]]
   .from <- .infPairLeads(et, .lead, .start, paste(et$ID, et$EVID %/% 100, .rate), .label, row)
