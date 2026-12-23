@@ -365,6 +365,22 @@ static void adjZeroR(arma::mat& seed, const arma::uvec& rows, int q, bool all) {
     for (int l = 0; l < q; l++) seed(o, 2 + q + l) = 0.0;
   }
 }
+// Gauss-Jordan on w = [A | I] (q rows, 2q columns) in place: w becomes [I | A^-1]; false on a tiny pivot
+static bool adjGaussJordan(double w[12][24], int q, double big) {
+  for (int k = 0; k < q; k++) {
+    int r = k;
+    for (int i = k + 1; i < q; i++) if (std::fabs(w[i][k]) > std::fabs(w[r][k])) r = i;
+    if (!(std::fabs(w[r][k]) > 1e-12 * big)) return false;
+    if (r != k) for (int j = 0; j < 2 * q; j++) std::swap(w[k][j], w[r][j]);
+    const double d = 1.0 / w[k][k];
+    for (int j = k; j < 2 * q; j++) w[k][j] *= d;
+    for (int i = 0; i < q; i++) {
+      const double f = w[i][k];
+      if (i != k) for (int j = k; j < 2 * q; j++) w[i][j] -= f * w[k][j];
+    }
+  }
+  return true;
+}
 // X = A^-1 of a small matrix by Gauss-Jordan elimination with row pivoting, without the LAPACK call (its set-up costs
 // more than the elimination at the sizes of an eta block); a large or nearly singular one goes to arma::inv
 static bool adjInv(arma::mat& X, const arma::mat& A) {
@@ -376,18 +392,7 @@ static bool adjInv(arma::mat& X, const arma::mat& A) {
       w[i][j] = A.at(i, j); w[i][q + j] = i == j ? 1.0 : 0.0;
       big = std::max(big, std::fabs(w[i][j]));
     }
-  for (int k = 0; k < q; k++) {
-    int r = k;
-    for (int i = k + 1; i < q; i++) if (std::fabs(w[i][k]) > std::fabs(w[r][k])) r = i;
-    if (!(std::fabs(w[r][k]) > 1e-12 * big)) return arma::inv(X, A) && X.is_finite();
-    if (r != k) for (int j = 0; j < 2 * q; j++) std::swap(w[k][j], w[r][j]);
-    const double d = 1.0 / w[k][k];
-    for (int j = k; j < 2 * q; j++) w[k][j] *= d;
-    for (int i = 0; i < q; i++) {
-      const double f = w[i][k];
-      if (i != k) for (int j = k; j < 2 * q; j++) w[i][j] -= f * w[k][j];
-    }
-  }
+  if (!adjGaussJordan(w, q, big)) return arma::inv(X, A) && X.is_finite();
   X.set_size(q, q);
   for (int i = 0; i < q; i++) for (int j = 0; j < q; j++) X.at(i, j) = w[i][q + j];
   return X.is_finite();
@@ -428,6 +433,20 @@ static void adjHt(const arma::mat& a, const arma::mat& aR, const arma::vec& dff,
       if (l != m) Ht.at(m, l) += v;
     }
   }
+}
+// the row-l seeds of the inner score G through the R and dR/deta outputs (one set of the rows form)
+static mat adjLdRowSeeds(const FoceiAdj& K, const arma::mat& a, const arma::mat& aR, int l,
+                         const arma::uvec& floored, bool foce, bool live) {
+  const int n = (int)a.n_rows, q = (int)a.n_cols;
+  mat S(n, 2 + 2 * q, fill::zeros);
+  S.col(0) = K.rff % a.col(l) + K.rfR % aR.col(l);
+  S.col(1) = K.rfR % a.col(l) + K.rRR % aR.col(l);
+  S.col(2 + l) = K.rf;
+  // foce+: the inner score keeps R live but has no dR/deta term (the truncated score), so its row
+  // reads R through rho_f alone; the frozen R of "nonmem" reads nothing of R
+  if (!live) S.col(2 + q + l) = K.rR;
+  adjZeroR(S, floored, q, foce && !live);
+  return S;
 }
 bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arma::ivec& censv,
                 const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
@@ -475,17 +494,7 @@ bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
     return K.seedLd.is_finite() && K.seedA.is_finite();
   }
   K.seedS.zeros(n, 2 + 2 * q, q);
-  for (int l = 0; l < q; l++) {
-    mat S(n, 2 + 2 * q, fill::zeros);
-    S.col(0) = K.rff % a.col(l) + K.rfR % aR.col(l);
-    S.col(1) = K.rfR % a.col(l) + K.rRR % aR.col(l);
-    S.col(2 + l) = K.rf;
-    // foce+: the inner score keeps R live but has no dR/deta term (the truncated score), so its row
-    // reads R through rho_f alone; the frozen R of "nonmem" reads nothing of R
-    if (!live) S.col(2 + q + l) = K.rR;
-    adjZeroR(S, floored, q, foce && !live);
-    K.seedS.slice(l) = S;
-  }
+  for (int l = 0; l < q; l++) K.seedS.slice(l) = adjLdRowSeeds(K, a, aR, l, floored, foce, live);
   return K.seedLd.is_finite() && K.seedA.is_finite() && K.seedS.is_finite();
 }
 

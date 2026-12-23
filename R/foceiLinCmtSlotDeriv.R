@@ -16,8 +16,8 @@
 #' @param eta eta symbol names (`ETA_<i>_`) of the directions
 #' @param sigTh theta numbers of the residual parameters
 #' @return a reason (character) when the model is out of scope, else list(lines, cols) with `cols` the column
-#'   names (`slot`, `d`, `d2`: for the used slots k in `used`; `rf`, `rff`, `rfs`; `d` is slot-major then eta, `d2` slot-major
-#'   then the pair (i <= j) in column order), `used`, `nEta`
+#'   names (`slot`, `d`, `d2`: for the used slots k in `used`; `rf`, `rff`, `rfs`; `d` is slot-major then eta,
+#'   `d2` slot-major then the pair (i <= j) in column order), `used`, `nEta`
 #' @noRd
 .foceiLinCmtSlotScope <- function(ui, s, eta) {
   if (!.foceiUsesLinCmt(ui) || !.foceiLinCmtHasSecondOrder()) {
