@@ -10063,7 +10063,9 @@ static void loadGradPooledSetupLs(List st, FoceiGradPooledSetup &G) {
   G.lsKap = as<int>(st["lsKap"]);
   G.lsType = _ivFrom(st["lsType"]); G.lsSrc = _ivFrom(st["lsSrc"]); G.lsScale = _ivFrom(st["lsScale"]);
   if (st.containsElementNamed("lsCens")) { G.lsCens = as<int>(st["lsCens"]); G.lsCt = as<int>(st["lsCt"]); }
-  G.lsOn = G.lsKap >= 0 && (int)G.lsType.size() == G.nth && G.hsDim[3] == 0 &&
+  // (a dosing modifier that reads a direction, hsDim[3] 2 or 3, is covered like FOCEi's: the sweep set-up builds its
+  // companion only when rxode2 forms those terms)
+  G.lsOn = G.lsKap >= 0 && (int)G.lsType.size() == G.nth &&
     G.hsDim[2] == (G.lsCens >= 0 && G.lsCt >= 0 ? 3 * G.neta + 6 : G.neta + 2);
 }
 // The sweep Hessian's companion model (hsTrans), when rxode2 has the engine entry points

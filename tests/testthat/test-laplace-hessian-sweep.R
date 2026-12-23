@@ -146,33 +146,92 @@ nmTest({
     expect_null(.off$n)
   })
 
-  test_that("Laplace sweep Hessian: a bolus with an estimated bioavailability f(depot) is declined, not answered with a wrong matrix", {
+  test_that("Laplace sweep Hessian: an estimated f(), rate() or dur() on a bolus is served exactly, an eta in them is declined", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
-    one <- function() {
-      ini({
-        tka <- 0.45
-        tcl <- 1
-        tv <- 3.45
-        tf <- 0.5
-        eta.cl ~ 0.3
-        eta.v ~ 0.1
-        add.sd <- 0.7
-      })
-      model({
-        ka <- exp(tka)
-        cl <- exp(tcl + eta.cl)
-        v <- exp(tv + eta.v)
-        d/dt(depot) <- -ka * depot
-        f(depot) <- 1 / (1 + exp(-tf))
-        d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v
-        cp ~ add(add.sd)
-      })
+    mk <- function(dose, ini) {
+      eval(parse(
+        text = sprintf(
+          "function() {
+            ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; %s eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+            model({
+              ka <- exp(tka)
+              cl <- exp(tcl + eta.cl)
+              v <- exp(tv + eta.v)
+              d/dt(depot) <- -ka * depot
+              %s
+              d/dt(center) <- ka * depot - cl / v * center
+              cp <- center / v
+              cp ~ add(add.sd)
+            })
+          }",
+          ini,
+          dose
+        )
+      ))
     }
-    # (the Laplace sweep model has no event sensitivities: f(depot) is declined, never answered with the wrong
-    # dose-jump derivative that the FOCEi separate sweep once had; test-focei-sweep-cpp-findings.R covers FOCEi)
+    .dat <- function(rate) {
+      .d <- nlmixr2data::theo_sd
+      if (!is.na(rate)) {
+        .d$RATE <- ifelse(.d$EVID > 0, rate, 0)
+      }
+      .d
+    }
+    # (the Hessian solves the contracted model whose states carry the dose-modifier tangents: x, sigma, then each
+    # direction's tangents of both; the tf / tr / tl row is a dose-jump term, never a zero row)
+    for (.c in list(
+      list("f(depot) <- 1 / (1 + exp(-tf))", "tf <- 0.5;", NA_real_, 4L, TRUE),
+      list("rate(depot) <- exp(tr)", "tr <- 3;", -1, 4L, FALSE),
+      list("dur(depot) <- exp(tl)", "tl <- -1;", -2, 4L, FALSE)
+    )) {
+      .r <- .lapSweepProbe(mk(.c[[1]], .c[[2]]), .dat(.c[[3]]), adj = TRUE)
+      expect_gte(.r$n, 1L)
+      expect_true(is.matrix(.r$h))
+      expect_lt(.rel(.r$h, .r$fd), 1e-4)
+      # f: the dose row is the largest of its kind (theo_sd, 2 etas: 44.3 of a matrix maximum of 717, row error 5e-6
+      # relative to FD).  rate / dur: theo_sd's dose records (EVID 101) leave rate() and dur() inert, the objective is
+      # the plain model's (227.207) and the row is exactly 0 against an FD row of 2.6e-8 (its noise): the sweep must
+      # agree with FD there (row error below 1e-6 of the matrix maximum), not be large
+      if (.c[[5]]) {
+        expect_gt(max(abs(.r$h[.c[[4]], ])), 1)
+      } else {
+        expect_lt(max(abs(.r$h[.c[[4]], ] - .r$fd[.c[[4]], ])), 1e-6 * max(abs(.r$h)))
+      }
+    }
+    # an ACTIVE modeled rate (RATE = -1) / duration (RATE = -2) on a theta: the stop time of the infusion moves with
+    # the theta, so the sweep needs the theta-direction tangents of every state it reads (not only the eta ones);
+    # the Hessian is served (never status -4) and its dose row agrees with finite differences of the gradient
+    for (.c in list(
+      list("rate(depot) <- exp(tr)", "tr <- 3;", -1),
+      list("dur(depot) <- exp(tl)", "tl <- -1;", -2)
+    )) {
+      .d <- .dat(.c[[3]])
+      .d$EVID[.d$EVID > 0] <- 1L
+      .d <- .d[.d$ID %in% 1:2, ]
+      .r <- .lapSweepProbe(mk(.c[[1]], .c[[2]]), .d, adj = TRUE)
+      expect_true(is.matrix(.r$h), info = .c[[1]])
+      expect_gte(.r$n, 1L)
+      expect_lt(.rel(.r$h, .r$fd), 1e-6)
+      expect_gt(max(abs(.r$h[4L, ])), 1)
+    }
+    # a modifier that also reads a covariate which varies within the subject: the adjoint gradient declines it, and the
+    # forward gradient has no kernel for an estimated dose modifier, so there is no matrix (never a wrong one)
+    .d <- nlmixr2data::theo_md
+    .d <- .d[.d$ID %in% 1:4, ]
+    .d$WT <- .d$WT * (1 + 0.004 * .d$TIME)
+    .r <- .lapSweepProbe(mk("f(depot) <- exp(tf) * WT / 70", "tf <- -0.2;"), .d, adj = TRUE, ref = "none")
+    expect_true(is.character(.r$h))
+    expect_null(.r$n)
+    # steady-state infusions: declined with the reason
+    .d <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID %in% 1:2, ]
+    .ss <- transform(.d, EVID = ifelse(EVID > 0, 1L, 0L), RATE = ifelse(EVID > 0, -2, 0))
+    .ss$SS <- ifelse(.ss$EVID > 0, 1L, 0L)
+    .ss$II <- ifelse(.ss$EVID > 0, 24, 0)
+    .r <- .lapSweepProbe(mk("dur(depot) <- exp(tl)", "tl <- -1;"), .ss, ref = "none")
+    expect_true(is.character(.r$h))
+    expect_match(.r$why, "steady-state")
+    # an eta in the dose modifier stays declined, never answered with a wrong matrix
     for (.adj in c(FALSE, TRUE)) {
-      .r <- .lapSweepProbe(one, nlmixr2data::theo_sd, adj = .adj)
+      .r <- .lapSweepProbe(mk("f(depot) <- exp(tf + 0.2 * eta.cl)", "tf <- 0.1;"), nlmixr2data::theo_sd, adj = .adj)
       expect_true(is.character(.r$h))
       expect_null(.r$n)
     }

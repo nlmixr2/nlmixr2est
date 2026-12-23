@@ -186,6 +186,8 @@
 #'   multiplied states, or `NA` (not known)
 #' @param extra further base states after z (the Laplace sweep's contracted states sigma)
 #' @param outs the seeded outputs (`NULL`: f, R and their eta derivatives)
+#' @param extraTan the tangents of the further states along the etas are z members too (zero equations: nothing
+#'   in z or the outputs reads them), laid out after each eta's tangents of the base states
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
 .foceiHessianSweepBody <- function(
@@ -197,7 +199,8 @@
   sigTh,
   doses = NA_character_,
   extra = character(0),
-  outs = NULL
+  outs = NULL,
+  extraTan = FALSE
 ) {
   # a theta-dependent extended mu-referenced scale adds (dc/dtheta) df/deta to the theta-theta block,
   # which the scaled sweep directions do not carry: the C++ sweep adds it from `curv`
@@ -208,17 +211,26 @@
   .lines <- strsplit(.foceiUnbracket(modTxt), "\n", fixed = TRUE)[[1]]
   .eta <- mfDirs[startsWith(mfDirs, "ETA_")]
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
-  .zn <- c(st, unlist(lapply(.eta, function(.e) .sens(st, .e))), extra)
-  .ren <- stats::setNames(c(st, unlist(lapply(.eta, function(.e) paste0("rx_as_", st, "_", .e))), extra), .zn)
+  .tanN <- function(.e) if (extraTan) c(.sens(st, .e), .sens(extra, .e)) else .sens(st, .e)
+  .zn <- c(if (extraTan) c(st, extra) else st, unlist(lapply(.eta, .tanN)), if (!extraTan) extra)
+  .rn <- function(.e) paste0("rx_as_", c(st, if (extraTan) extra), "_", .e)
+  .ren <- stats::setNames(
+    c(if (extraTan) c(st, extra) else st, unlist(lapply(.eta, .rn)), if (!extraTan) extra),
+    .zn
+  )
   .state <- function(.re) ifelse(grepl(.re, .lines), sub(.re, "\\1", .lines), "")
   .ode <- .state("^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$")
   .ic <- .state("^\\s*([A-Za-z0-9_.]+)\\(0\\)\\s*=.*$")
   .isDose <- grepl("^\\s*(f|alag|lag|rate|dur)\\(", .lines)
   # z: the states present (a pruned tangent has none), in the solve's order
-  .zx <- c(rep(st, 1L + length(.eta)), extra)[.zn %in% .ode]
-  .ze <- c(rep("", length(st)), rep(.eta, each = length(st)), rep("", length(extra)))[.zn %in% .ode]
+  .nb <- length(st) + if (extraTan) length(extra) else 0L
+  .zx <- c(rep(c(st, if (extraTan) extra), 1L + length(.eta)), if (!extraTan) extra)[.zn %in% .ode]
+  .ze <- c(rep("", .nb), rep(.eta, each = .nb), if (!extraTan) rep("", length(extra)))[.zn %in% .ode]
   .zn <- .zn[.zn %in% .ode]
-  .rev <- c(.lines[.ode %in% .zn], .lines[.isDose], .lines[.ic %in% .zn])
+  # the eta tangents of the further states: zero equations (kept as z members so the layout is dense)
+  .dum <- if (extraTan) unlist(lapply(.eta, function(.e) .sens(extra, .e))) else character(0)
+  .lines[.ode %in% .dum] <- sprintf("d/dt(%s)=0", .ode[.ode %in% .dum])
+  .rev <- c(.lines[.ode %in% .zn], .lines[.isDose], .lines[.ic %in% setdiff(.zn, .dum)])
   .outRhs <- function(.nm) {
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines, value = TRUE)
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
@@ -298,6 +310,10 @@
       }
     )),
     z = .zn,
+    # the zero equations (the further states' eta tangents): the tangent of such a state along any direction is the
+    # state itself, so a modeled dose time that moves with a theta finds every tangent it reads.  (In the solve the
+    # state holds sigma's eta tangent, not zero; nothing reads it here, its costate is zero.)
+    zdum = .zn %in% .dum,
     zx = .zx,
     ze = .ze,
     mfDirs = mfDirs,
@@ -343,7 +359,11 @@
         .m <- match(c(.sens(.x, .dn, .e), .sens(.x, .e, .dn)), .fst)
         .m[!is.na(.m)][1]
       }
-      if (!is.na(.t)) .tan[.d, .c] <- .t - 1L
+      if (!is.na(.t)) {
+        .tan[.d, .c] <- .t - 1L
+      } else if (isTRUE(.h$zdum[.c])) {
+        .tan[.d, .c] <- .c - 1L
+      }
     }
   }
   list(
