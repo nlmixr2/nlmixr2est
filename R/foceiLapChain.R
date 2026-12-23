@@ -203,6 +203,15 @@
   .eq[!duplicated(vapply(.eq, symengine::get_str, ""))]
 }
 
+# the step functions a log-density can carry (the zero residual-variance guard of #1625 is an ifelse() of them)
+.foceiLapEvalFuns <- list(
+  pi = pi,
+  rxLeq = function(a, b) as.numeric(a <= b),
+  rxLt = function(a, b) as.numeric(a < b),
+  rxGeq = function(a, b) as.numeric(a >= b),
+  rxGt = function(a, b) as.numeric(a > b)
+)
+
 #' Does `G` read the state `s` only through the product `s * prod(hid)`?
 #'
 #' The second level replaces `s` by `u / a`.  That is only safe when every `a` that `G` reads comes with `s`
@@ -224,7 +233,7 @@
       gsub(" [+-] *[0-9.e+-]+\\*im", "", symengine::get_str(symengine::expand(.e)))
     })
     tryCatch(
-      suppressWarnings(as.numeric(eval(parse(text = .t), list(pi = pi), baseenv()))),
+      suppressWarnings(as.numeric(eval(parse(text = .t), .foceiLapEvalFuns, baseenv()))),
       error = function(.x) NA_real_
     )
   }
