@@ -7924,6 +7924,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .optimHess <- FALSE
   }
   .control$needOptimHess <- .optimHess
+  # a linCmt() lag with a covariate stays analytic only when the data keeps it constant (.foceiLinCmtLag())
+  if (isTRUE(.control$fast) && .foceiUsesLinCmt(.ui)) {
+    .foceiNoteConstCovs(.ui, env$data)
+  }
   if (.control$needOptimHess) {
     .control$interaction <- 0L
     # innerOpt="auto" resolves to n1qn1 here, which cannot honor a quasi-Newton
@@ -7973,10 +7977,6 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # linCmt() has no symbolic state sensitivities, so the augmented `..outer` model
   # cannot be built -- downgrade fast once here (plain focei gradient) instead of
   # re-attempting the symengine build on every outer-gradient call.
-  # (a lag with a covariate stays only when the data keeps it constant)
-  if (isTRUE(.control$fast) && .foceiUsesLinCmt(.ui)) {
-    .foceiNoteConstCovs(.ui, env$data)
-  }
   if (isTRUE(.control$fast) && .foceiLinCmtNoOuter(.ui, .control$adjointGrad)) {
     .why <- .foceiLinCmtTimingWhy(.ui)
     .minfo(

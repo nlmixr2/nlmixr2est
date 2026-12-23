@@ -347,9 +347,9 @@ nmTest({
     )
   }
 
-  .covFit <- function(lag, data, ..., est = "focei", control = foceiControl) {
+  .covFit <- function(lag, data, ..., mod = .covMod(lag), est = "focei", control = foceiControl) {
     suppressWarnings(suppressMessages(nlmixr2(
-      .covMod(lag),
+      mod,
       data,
       est = est,
       control = control(
@@ -387,6 +387,49 @@ nmTest({
     expect_match(.lag("cl <- cl * exp(tlag); alag(depot) <- exp(eta.lag) * WT", eta = "; eta.lag ~ 0.1")$why, "'WT'")
     expect_match(.lag("alag(depot) <- exp(tlag); alag(central) <- 0.1")$why, "both")
     expect_null(.lag("alag(central) <- exp(tlag)")$why)
+  })
+
+  test_that("an eta with a fixed variance still moves the lag, rate or duration", {
+    .fixed <- function(m) rxode2::ini(rxode2::rxode2(m), tlag = fix(-0.8), eta.lag = fix(0.05))
+    .eta <- "; eta.lag ~ 0.05"
+    for (.fn in c("rate", "dur")) {
+      .m <- .fixed(.covMod(paste0(.fn, "(depot) <- exp(tlag + eta.lag)"), .eta))
+      expect_match(.foceiLinCmtTimingWhy(.m), "rate or duration")
+    }
+    skip_if_not(.foceiLinCmtHasLagChain(), "rxode2 without the linCmt() lag derivative")
+    .lag <- "alag(depot) <- exp(tlag + eta.lag)"
+    expect_true(.foceiLinCmtLagServed(.fixed(.covMod(.lag, .eta))))
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
+    .d <- .covData(FALSE)
+    .obj <- function(m, est, control) {
+      suppressWarnings(suppressMessages(nlmixr2(
+        m,
+        .d,
+        est,
+        control(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          maxOuterIterations = 0L,
+          rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, cores = 1L)
+        )
+      )))
+    }
+    # also with a constant covariate on the lag, which laplace has to know of before it decides on fast
+    for (.l in c(.lag, paste(.lag, "* (WT / 70)"))) {
+      .m <- .fixed(.covMod(.l, .eta))
+      .lin <- .obj(.m, "laplace", laplaceControl)
+      expect_true(.lin$control$fast)
+      expect_equal(.lin$objf, .obj(rxode2::linToOde(.m), "laplace", laplaceControl)$objf, tolerance = 1e-4)
+    }
+    .f <- .covFit(NULL, .d, mod = .fixed(.covMod(.lag, .eta)))
+    expect_true(isTRUE(.f$control$fast))
+    .r <- nlmixr2ObjGrad(.f, theta = .f$theta, omega = .f$omega, scale = "untransformed")
+    .fd <- .cd(.f, .f$theta, .f$omega)
+    .n <- c("tcl", "tv", "tka", "add.sd")
+    expect_lt(max(abs(unname(.r$gradient[.n]) - unname(.fd$theta[.n])) / pmax(abs(unname(.fd$theta[.n])), 1)), 1e-4)
   })
 
   test_that("an estimated linCmt() lag that changes within a subject declines the analytic gradient", {
@@ -432,7 +475,14 @@ nmTest({
     expect_true(.lagReads(.saemModelText(list(.ui), sensPars = c("tka", "tlag"))))
     expect_null(.saemModelText(list(.tv), sensPars = c("tka", "tlag")))
     expect_true(.lagReads(rxUiGet.impmapThetaSens(list(.ui))$thetaSens))
-    expect_null(rxUiGet.impmapThetaSens(list(.tv)))
+    # a lag without a derivative does not cost the other thetas theirs
+    .tvSens <- rxUiGet.impmapThetaSens(list(.tv))$thetaSens
+    expect_false(.lagReads(.tvSens))
+    expect_match(.tvSens, "rx__sens_rx_pred__BY_THETA_3___", fixed = TRUE)
+    expect_warning(.impmapWarnLinCmtLag(.tv, 0:4, combSens = FALSE), "'tlag' is not moved")
+    expect_silent(.impmapWarnLinCmtLag(.ui, 0:4, combSens = FALSE))
+    .dur <- rxode2::rxode2(.covMod("alag(depot) <- 0.2; dur(depot) <- exp(tlag)"))
+    expect_warning(.impmapWarnLinCmtLag(.dur, 0:4, combSens = FALSE), "'tlag' is not moved")
     .s <- suppressMessages(.nlmFamilyThetaS(list(.ui), "nlm"))
     expect_true(grepl("tlag|THETA_4_", paste(.s$rx_pred_)))
   })
