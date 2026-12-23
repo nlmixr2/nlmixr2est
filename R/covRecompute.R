@@ -79,6 +79,9 @@
   # the nested re-fit resets mu-referencing global state; save + restore
   .savedMuRef <- .muRefTrans$cur
   on.exit(.muRefTrans$cur <- .savedMuRef, add = TRUE)
+  # nlmixr2() looks up user functions (backTransform("fun")) where the fit was called from
+  .envir <- nlmixr2global$nlmixrEvalEnv$envir
+  on.exit(nlmixr2global$nlmixrEvalEnv$envir <- .envir, add = TRUE)
   # fixed-parameter re-fit of an already-accepted model: bypass the prior gate
   # (#938) -- .covRecomputeFo forces est="focei", which declares no prior
   # support, and the try() below would otherwise silently return NULL for a
@@ -92,7 +95,7 @@
           est = est,
           control = control,
           likPenalty = .likPenaltyRefitSpecs(fit),
-          envir = nlmixr2global$nlmixrEvalEnv$envir
+          envir = .envir
         )
       )
     )),
