@@ -160,13 +160,11 @@
     if (!is.na(pairs$lagD[w])) {
       .terms <- c(
         .terms,
-        paste0(
-          "rx_lcCarryKP",
-          .r,
-          "_*",
-          .lg,
-          "*(rx_lcCarryDel_-rx_lcCarryDelP_)"
-        )
+        if (.rxFoceiLinCmtCarrySsLagOn(cx)) {
+          paste0(.lg, "*(rx_lcCarryKPd", .r, "_*rx_lcCarryDel_-rx_lcCarryKP", .r, "_*rx_lcCarryDelP_)")
+        } else {
+          paste0("rx_lcCarryKP", .r, "_*", .lg, "*(rx_lcCarryDel_-rx_lcCarryDelP_)")
+        }
       )
     }
     .z7[3] <- paste(.terms, collapse = "+") # -7's added value rides in the p2 slot

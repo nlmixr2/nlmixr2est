@@ -212,7 +212,7 @@
   approximate etas and objective (for example 417.27 where the ODE model gives 417.37), without a
   message.  The FOCEi, importance sampling and nlm record walks left out the hidden record rxode2
   puts at the dose's own time, where the covariate changes.  `lag()` of a calculated variable
-  missed it too.
+  missed it too.  A lagged `ss = 2` dose is exact now too.
 
 - `linCmt()` models with a time-varying covariate and steady-state doses (`fast = TRUE`):
   - Records coded with classic event ids (for example `EVID = 110`) had a silently wrong outer
