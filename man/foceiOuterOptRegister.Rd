@@ -13,32 +13,32 @@ foceiOuterOptRegister(
 )
 }
 \arguments{
-\item{name}{the name passed to `foceiControl(outerOpt = )`}
+\item{name}{the name passed to \code{foceiControl(outerOpt = )}}
 
-\item{fun}{the optimizer: `function(par, fn, gr, lower, upper, control, ...)`
-minimizing `fn` from `par` within the bounds, returning a list with the
-final parameters `x` and, optionally, `convergence` (0 for success) and
-`message`.  `control` is the `foceiControl()` list; its `hessian`
+\item{fun}{the optimizer: \verb{function(par, fn, gr, lower, upper, control, ...)}
+minimizing \code{fn} from \code{par} within the bounds, returning a list with the
+final parameters \code{x} and, optionally, \code{convergence} (0 for success) and
+\code{message}.  \code{control} is the \code{foceiControl()} list; its \code{hessian}
 function stops with an error for a registered optimizer, since the
 second-order outer sensitivities are not built for it.}
 
-\item{gradient}{`TRUE` when `fun` uses `gr`.  A derivative-free optimizer
-turns `fast = TRUE` off (the analytic gradient would be unused), and with
-`fast = TRUE` a gradient-based optimizer is replaced by
-`foceiControl(outerOptFallback = )` when the first gradient is not analytic.}
+\item{gradient}{\code{TRUE} when \code{fun} uses \code{gr}.  A derivative-free optimizer
+turns \code{fast = TRUE} off (the analytic gradient would be unused), and with
+\code{fast = TRUE} a gradient-based optimizer is replaced by
+\code{foceiControl(outerOptFallback = )} when the first gradient is not analytic.}
 
-\item{bounded}{`FALSE` when `fun` ignores `lower`/`upper`; bounded
+\item{bounded}{\code{FALSE} when \code{fun} ignores \code{lower}/\code{upper}; bounded
 parameters are then transformed to an unbounded scale before the fit, as
-for `"newuoa"`, and `fun` cannot be an `outerOptFallback`}
+for \code{"newuoa"}, and \code{fun} cannot be an \code{outerOptFallback}}
 
-\item{requires}{packages `fun` needs; checked when the control is built}
+\item{requires}{packages \code{fun} needs; checked when the control is built}
 }
 \value{
 the names of the registered outer optimizers, invisibly
 }
 \description{
-Makes `name` available as `foceiControl(outerOpt = name)` (and to every
-estimation method built on `foceiControl()`).
+Makes \code{name} available as \code{foceiControl(outerOpt = name)} (and to every
+estimation method built on \code{foceiControl()}).
 }
 \examples{
 

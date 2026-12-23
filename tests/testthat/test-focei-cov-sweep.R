@@ -112,11 +112,18 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.covSweepOk())
     for (.foce in c("nonmem", "foce+")) {
-      .sw <- .covSweepFit(TRUE, covMethod = "r,s", interaction = FALSE, foce = .foce)
-      .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, interaction = FALSE, foce = .foce)
+      .sw <- .covSweepFit(TRUE, covMethod = "r,s", interaction = FALSE, foce = .foce, rxControl = .tight)
+      .gr <- .covSweepFit(
+        FALSE,
+        covMethod = "r,s",
+        covGrad = TRUE,
+        interaction = FALSE,
+        foce = .foce,
+        rxControl = .tight
+      )
       expect_true(isTRUE(.sw$env$covRSweep), info = .foce)
       expect_identical(.sw$env$covRSource, "sweep", info = .foce)
-      .sw <- .covSweepAt(.gr, interaction = FALSE, foce = .foce)
+      .sw <- .covSweepAt(.gr, interaction = FALSE, foce = .foce, rxControl = .tight)
       expect_true(isTRUE(.sw$env$covRSweep), info = .foce)
       .expectSameR(.sw, .gr, info = .foce)
       expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-4, info = .foce)
