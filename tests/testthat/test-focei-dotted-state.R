@@ -18,6 +18,7 @@ nmTest({
           v <- exp(tv + eta.v)
           d/dt(depot) <- -ka * depot
           d/dt(%1$s) <- ka * depot - cl / v * %1$s
+          %1$s(0) <- 0.01 * exp(eta.v)
           cp <- %1$s / v
           %2$s
         })
@@ -47,7 +48,7 @@ nmTest({
     .f <- .same(
       "cp ~ add(sd)",
       "focei",
-      foceiControl(print = 0, maxOuterIterations = 3, fast = TRUE, covMethod = "analytic")
+      foceiControl(print = 0, maxOuterIterations = 8, fast = TRUE, covMethod = "analytic")
     )
     expect_match(.f$env$covMethod, "analytic")
   })
