@@ -3129,8 +3129,11 @@ foceiControl <- function(
   } else if (isFALSE(object$covGradDefault)) {
     .w <- union(.w, which(names(.ret) == "covGrad"))
   }
+  # as covGrad: a defaulted dropZeroSens is re-read from the option, an explicit one is kept
   if (isTRUE(object$dropZeroSensDefault)) {
     .w <- setdiff(.w, which(names(.ret) == "dropZeroSens"))
+  } else if (isFALSE(object$dropZeroSensDefault)) {
+    .w <- union(.w, which(names(.ret) == "dropZeroSens"))
   }
   # print is kept only as iterPrintControl, which is otherwise internal
   if (!identical(object$iterPrintControl, .ret$iterPrintControl)) {
