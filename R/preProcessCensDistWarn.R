@@ -67,7 +67,21 @@ NULL
     "mfoce",
     "mfocep",
     "mlaplace",
-    "magq"
+    "magq",
+    # the thin delegates (R/foceiFast.R) run their base method's kernel
+    "foceif",
+    "afoceif",
+    "focef",
+    "focepf",
+    "ifoceif",
+    "ifocef",
+    "ifocepf",
+    "mfoceif",
+    "mfocef",
+    "mfocepf",
+    "agqf",
+    "iagqf",
+    "magqf"
   )
   .safe <- if (isTRUE(est %in% c(.nlmFamily, .foceiFamily))) {
     c("norm", "dnorm", "t", "cauchy")
