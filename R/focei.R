@@ -8087,6 +8087,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .ssNoGrad <- .ss && !.rxFoceiLinCmtCarrySsCapable()
     rxode2::rxAssignControlValue(ui, "foceiLinCmtSsNoGrad", .ssNoGrad)
     rxode2::rxAssignControlValue(ui, "foceiLinCmtSs", .ss)
+    .noF <- if (.ss) .rxFoceiLinCmtNoFSs2(ui, env$data)
+    if (!is.null(.noF)) {
+      # said again where the fit stops (every subject failed)
+      warning(.noF, ": linCmt() carry gradient off for this fit", call. = FALSE)
+    }
     if (!identical(rxode2::rxGetControl(ui, "linCmtSensCarry", "auto"), "auto")) {
       return(invisible(NULL))
     }
@@ -8268,7 +8273,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
   }
   if (inherits(.ret0, "try-error")) {
-    stop("Could not fit data\n  ", attr(.ret0, "condition")$message, call. = FALSE)
+    .noF <- tryCatch(.rxFoceiLinCmtNoFSs2(ui, env$data), error = function(e) NULL)
+    stop(
+      "Could not fit data\n  ",
+      attr(.ret0, "condition")$message,
+      if (!is.null(.noF)) paste0("\n  ", .noF, "; write the model as ODEs (rxode2::linToOde())"),
+      call. = FALSE
+    )
   }
   # the probe's re-fit fills its own environment; finish that one
   .env <- .ret0

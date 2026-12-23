@@ -214,6 +214,11 @@
   puts at the dose's own time, where the covariate changes.  `lag()` of a calculated variable
   missed it too.  A lagged `ss = 2` dose is exact now too.
 
+- `est = "laplace"` stops, as `est = "focei"` does, when no subject's likelihood has an eta derivative.  A `linCmt()`
+  model with an eta in `f()` and an `ss = 2` dose returned an objective without meaning (for example 1140.74 where the
+  ODE model gives 581.87), without a message.  Both now say that `linCmt()` has no sensitivity to `f()` for such a dose
+  and name the ODE form.
+
 - `linCmt()` models with a time-varying covariate and steady-state doses (`fast = TRUE`):
   - Records coded with classic event ids (for example `EVID = 110`) had a silently wrong outer
     gradient.  It now matches finite differences.

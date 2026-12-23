@@ -4260,6 +4260,12 @@ double likInner0(double *eta, int id) {
         // print(wrap(etam));
         // Finalize eq. #12
         lp = -(lp - curOmegaInv() * etam);
+        // A finite prediction without an eta derivative (linCmt() where it has
+        // none): FOCEi's Hessian fails the subject, but a Laplace fit would keep
+        // its etas at 0 and return an objective that means nothing
+        if (op_focei.needOptimHess && !densityOnly && !lp.is_finite()) {
+          return likInner0Fail(fInd);
+        }
         // Partially finalize #10
         fInd->llik = -trace(fInd->llik - 0.5*(etam.t() * curOmegaInv() * etam));
         if (fInd->nNonNormal && op_focei.adjLik) {

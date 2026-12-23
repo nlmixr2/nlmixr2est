@@ -302,3 +302,81 @@ test_that("laplace, fast = TRUE, steady-state doses and a changing covariate: th
   }
   expect_true(TRUE)
 })
+
+test_that("an eta in f() with an ss = 2 dose: focei and laplace stop and say why, or fit as the ODE model", {
+  skip_on_cran()
+  mod <- function(lin) {
+    eval(parse(
+      text = paste(
+        "function() {",
+        "  ini({ tcl <- -0.1; tv <- 2.3; tf <- -0.2; eta.cl ~ 0.1; eta.f ~ 0.06; add.sd <- 0.7 })",
+        "  model({",
+        "    cl <- exp(tcl + eta.cl)",
+        "    v <- exp(tv)",
+        if (lin) "    cp <- linCmt()" else "    d/dt(central) <- -cl / v * central\n    cp <- central / v",
+        "    f(central) <- exp(tf + eta.f)",
+        "    cp ~ add(add.sd)",
+        "  })",
+        "}",
+        sep = "\n"
+      )
+    ))
+  }
+  tobs <- c(1, 3, 5, 7.3, 9, 13, 16, 24)
+  d <- do.call(
+    rbind,
+    lapply(1:3, function(i) {
+      data.frame(
+        id = i,
+        time = c(0, 6, tobs),
+        evid = c(1, 1, 0 * tobs),
+        amt = c(60, 100, 0 * tobs),
+        ii = c(0, 12, 0 * tobs),
+        ss = c(0, 2, 0 * tobs),
+        dv = c(0, 0, 8 * exp(-0.08 * tobs) * (1 + 0.05 * i))
+      )
+    })
+  )
+  d <- d[order(d$id, d$time), ]
+  cls <- d[, names(d) != "ss"]
+  cls$evid <- ifelse(d$evid == 0, 0, c(101, 110, 120)[d$ss + 1])
+  fit <- function(lin, data, est, fast = FALSE) {
+    ctl <- if (est == "laplace") nlmixr2est::laplaceControl else nlmixr2est::foceiControl
+    suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
+      mod(lin),
+      data,
+      est = est,
+      control = ctl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = fast,
+        sigdig = 6,
+        maxOuterIterations = 0L,
+        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, ssAtol = 1e-10, ssRtol = 1e-10, maxSS = 5000L)
+      )
+    )))
+  }
+  cases <- list(
+    list("focei", d, FALSE),
+    list("laplace", d, FALSE),
+    list("laplace", d, TRUE),
+    list("laplace", cls, FALSE)
+  )
+  for (case in cases) {
+    f <- try(fit(TRUE, case[[2]], case[[1]], case[[3]]), silent = TRUE)
+    if (inherits(f, "try-error")) {
+      expect_match(conditionMessage(attr(f, "condition")), "no sensitivity to f() with an ss=2 dose", fixed = TRUE)
+    } else {
+      # an rxode2lincmt that has the sensitivity, or the ODE form used instead
+      expect_equal(f$objective, fit(FALSE, d, case[[1]], case[[3]])$objective, tolerance = 1e-4)
+    }
+  }
+  # a replacing steady state is served
+  d$ss[d$ss == 2] <- 1
+  expect_equal(
+    fit(TRUE, d, "laplace")$objective,
+    fit(FALSE, d, "laplace")$objective,
+    tolerance = 1e-4
+  )
+})

@@ -77,6 +77,23 @@
     ("evid" %in% .n && any(.num("evid") >= 100 & .num("evid") %% 100 %in% c(19, 20), na.rm = TRUE))
 }
 
+#' Why linCmt() has no eta derivative for this model and data, or NULL
+#'
+#' rxode2lincmt's f() sensitivity is NA for a regimen with an added steady
+#' state (ss = 2), so a fit with an eta in f() cannot start.
+#' @noRd
+.rxFoceiLinCmtNoFSs2 <- function(ui, data) {
+  if (!.foceiUsesLinCmt(ui) || !.rxFoceiLinCmtHasSs2(data)) {
+    return(NULL)
+  }
+  .s <- ui$foceiEtaS
+  .f <- ls(envir = .s, pattern = "^rx_f_.+_$", all.names = TRUE)
+  .eta <- vapply(.f, function(n) any(startsWith(.rxFoceiCarryFreeSyms(get(n, envir = .s)), "ETA_")), logical(1))
+  if (any(.eta)) {
+    "linCmt() has no sensitivity to f() with an ss=2 dose"
+  }
+}
+
 #' Can the carry follow the data's steady-state records with the loaded
 #' rxode2 and rxode2lincmt?
 #' @noRd
