@@ -10249,7 +10249,8 @@ static void analyticOuterGradWarnDecline() {
   if (op_focei.outerWatch && !op_focei.outerSeenGrad &&
       !declineIsTransient(op_focei.firstDeclineSite)) return;
   op_focei.warnedAnalyticFallback = 1;
-  const std::string why = foceiHessianWhy.empty() ? "" : " (" + foceiHessianWhy + ")";
+  static std::string why;   // static: with options(warn = 2) the warning does not return
+  why = foceiHessianWhy.empty() ? "" : " (" + foceiHessianWhy + ")";
   Rf_warning("analytic outer gradient declined%s; used finite differences", why.c_str());
 }
 
@@ -10317,6 +10318,7 @@ void numericGrad(double *theta, double *g){
   op_focei.reducedTol2=0;
   op_focei.curGill=0;
   op_focei.curAnalytic=0;
+  foceiHessianWhy.clear();
   if (op_focei.outerDeclined) throw nmOuterDeclined();
   if (analyticOuterGrad(theta, g)) {
     if (op_focei.outerWatch) op_focei.outerSeenGrad = 1;
@@ -10427,7 +10429,9 @@ void numericGrad(double *theta, double *g){
     op_focei.calcGrad=0;
     op_focei.curGill=2;
     op_focei.slow = finalSlow;
-  } else if ((op_focei.repeatGill == 1 || op_focei.nF == 1) && op_focei.gillK > 0) {
+  } else if ((op_focei.repeatGill == 1 || op_focei.nF == 1) && op_focei.gillK > 0 && foceiHessianWhy.empty()) {
+    // (not when an observation lies between two moving events: the objective's curvature jumps there, which
+    // misleads the step search; the fixed step below is used, as with gillK = 0)
     clock_t t = clock() - op_focei.t0;
     int finalSlow = (op_focei.scale.every == 1) &&
       ((double)t)/CLOCKS_PER_SEC >= op_focei.gradProgressOfvTime;
@@ -24258,20 +24262,27 @@ static bool llGradFdThetas(const LlGradCtx &c, int p, std::vector<double> &thp,
 enum class DiffSide { central, up, down, both };
 
 // Which side of the centre an observation's differences may use, from all its second derivatives
-// together.  Without a jump the second differences of the two sides agree to a factor 1 + O(h); a jump
-// on one side makes that side's larger by the jump.  The element with the largest disagreement decides
+// together.  With u and d the second differences of the two sides, a smooth curve has u = d (up to a
+// factor 1 + O(h)) and u + d = half the second difference over both sides.  Jumps at one or both
+// sides, of whatever size and place, violate one of the two; `off` is the larger violation.  A
+// jump makes its own side's second difference larger.  The element with the largest violation decides
 // for the whole observation: its other elements may only change slope there, which is too small to
 // tell the sides apart.  `both`: the smaller second difference holds a jump too.
 struct DiffSideScan {
-  double apart = 0, size = 0, up = 0, down = 0;
+  double off = 0, size = 0, up = 0, down = 0;
+  double apart = 0;   // the largest |u - d|, which does not depend on the centre
   void add(double at, double p, double m, double p2, double m2, double scale) {
     const double u = (p-2*p2+at)/scale, d = (m-2*m2+at)/scale;
+    const double v = std::max(std::fabs(u-d),std::fabs(u+d-(p-2*at+m)/(2*scale)));
+    apart = std::max(apart,std::fabs(u-d));
     size = std::max(size,std::max(std::fabs(u),std::fabs(d)));
-    if (std::fabs(u-d) <= apart) return;
-    apart = std::fabs(u-d); up = std::fabs(u); down = std::fabs(d);
+    if (v <= off) return;
+    off = v; up = std::fabs(u); down = std::fabs(d);
   }
+  // May there be a jump, asked with a centre from a looser solve?
+  bool ask(double noise, double loose) const { return apart > noise || off > loose; }
   DiffSide side(double noise) const {
-    if (apart <= noise || apart <= 0.1*size) return DiffSide::central;
+    if (off <= noise || off <= 0.1*size) return DiffSide::central;
     if (std::min(up,down) > std::max(noise,0.01*std::max(up,down))) return DiffSide::both;
     return up < down ? DiffSide::up : DiffSide::down;
   }
@@ -24347,7 +24358,11 @@ static bool llHdiffFill(bool useHess2, const LlGradCtx &c, const std::vector<dou
   // these solves run at the fit's tolerance
   const double noise = diffFitNoise(1e3);
   bool four = kk >= 0 && std::fabs(c.thVals[(size_t)kk]) >= 4.0 * hFD;
-  for (size_t i = 0; !four && i < (size_t)c.nsub; ++i) four = llHdiffPairJump(Hc[i], Hp[i], Hm[i], hFD, noise);
+  for (size_t i = 0; !four && i < (size_t)c.nsub; ++i) {
+    // the etas move by hFD times d eta / d parameter
+    const double h = std::max(hFD, arma::abs(ebP.row(i) - c.ebes.row(i)).max());
+    four = llHdiffPairJump(Hc[i], Hp[i], Hm[i], h, noise);
+  }
   dH.assign((size_t)c.nsub, arma::mat());
   if (!four) {
     for (size_t i = 0; i < (size_t)c.nsub; ++i) dH[i] = (Hp[i] - Hm[i]) / (2.0 * hFD);
@@ -24849,6 +24864,7 @@ struct FoceiHessianDiff {
   Solve &solve;
   bool foce;                                       // R is frozen: only A is differenced
   double noise;                                    // relative noise of the solves
+  double loose;                                    // the same for `base`, the fit's own solve
   std::vector<VaeOuterE> centre;                   // eta-hat at the probes' tolerance, solved when needed
   std::vector<std::vector<VaeOuterE>> probe;       // +h, -h, +h/2, -h/2
   std::vector<std::vector<DiffSide>> side;         // [subject][observation]
@@ -24868,14 +24884,12 @@ struct FoceiHessianDiff {
   }
   // the centre comes from the fit's own solve here
   bool pairJump(double h) const {
-    const double loose = std::max(noise,diffFitNoise(100));
     for (size_t id = 0; id < base.size(); ++id)
       if (foceiHessianPairJump(probe,base[id],id,false,h,loose) ||
           (!foce && foceiHessianPairJump(probe,base[id],id,true,h,loose))) return true;
     return false;
   }
-  // The sides of every observation with `at` as the centre; true when one may hold a jump (this does not
-  // depend on the centre, so the caller's looser one will do to ask).
+  // The sides of every observation with `at` as the centre; true when one may hold a jump
   bool scan(const std::vector<VaeOuterE> &at) {
     bool any = false;
     bothId = -1;
@@ -24886,7 +24900,7 @@ struct FoceiHessianDiff {
       if (!foce) foceiHessianScanAdd(probe,at[id],id,true,rows);
       for (const auto &row : rows) {
         side[id].push_back(row.side(noise));
-        any = any || row.apart > noise;
+        any = any || row.ask(noise,loose);
         if (side[id].back() == DiffSide::both && bothId < 0) bothId = (int)id;
       }
     }
@@ -24944,7 +24958,8 @@ static bool foceiHessianThirdAttempt(double tol, double step, const arma::mat &e
     if (!foce) thirdR[id].zeros(base[id].nobs,ne,nd*nd);
   }
   OdeSolveTolGuard tolerance(tol);
-  FoceiHessianDiff<Solve> diff{etaAt,base,solve,foce,std::max(1e-7,1e3*tol)};
+  const double noise = std::max(1e-7,1e3*tol);
+  FoceiHessianDiff<Solve> diff{etaAt,base,solve,foce,noise,std::max(noise,diffFitNoise(100))};
   for (int l = 0; l < ne; ++l) {
     double h = step*std::max(1.0,arma::abs(etaAt.col(l)).max());
     if (!diff.column(l,h,points)) return false;

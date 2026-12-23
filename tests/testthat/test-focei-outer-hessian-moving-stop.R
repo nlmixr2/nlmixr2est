@@ -83,6 +83,8 @@ test_that("an observation between two moving stops takes a smaller step or says 
   skip_on_cran()
   h <- movingStopHessians(2.0003, doses = c(0, 6e-4))
   expect_equal(h[[1]], h[[2]], tolerance = 1e-4)
+  h <- movingStopHessians(2.0005, doses = c(0, 2e-3))
+  expect_equal(h[[1]], h[[2]], tolerance = 1e-4)
   h <- movingStopHessians(2.000001, doses = c(0, 2e-6), steps = 1e-3)
   expect_match(h[[1]], "between two event times")
 })
@@ -218,9 +220,12 @@ movingStopTwo <- function(t, starts, amt) {
 
 test_that("a gradient sees equal jumps on both sides of an observation", {
   skip_on_cran()
-  data <- movingStopTwo(c(0.5, 1, 1.5, 2.0003, 3, 4, 6, 8, 11), c(0, 6e-4), 50)
-  g <- movingStopGradient(movingStopModel, detHessian = "conditional", data = data)
-  expect_equal(g$analytic, g$difference, tolerance = 1e-3)
+  # in the middle, and with one stop inside and one outside half the step
+  for (d in list(c(2.0003, 6e-4), c(2.0005, 2e-3))) {
+    data <- movingStopTwo(c(0.5, 1, 1.5, d[1], 3, 4, 6, 8, 11), c(0, d[2]), 50)
+    g <- movingStopGradient(movingStopModel, detHessian = "conditional", data = data)
+    expect_equal(g$analytic, g$difference, tolerance = 1e-3, info = paste("observation at", d[1]))
+  }
 })
 
 test_that("an ll() gradient between two moving stops is by differences and names the subject", {
@@ -232,6 +237,13 @@ test_that("an ll() gradient between two moving stops is by differences and names
   expect_match(g$warned, "observation of subject 1 lies between", all = FALSE)
   # -86.7 with both observations farther from the stops, -964 with the jumps in the difference
   expect_equal(g$analytic[2], -86.7, tolerance = 0.05)
+  # the other two were 0.011 and 0.008, or 3 and 452, by the step search
+  expect_equal(g$analytic[c(1, 3)], c(-0.0029, -0.0059), tolerance = 0.1)
+  # one stop inside and one outside half the step
+  data <- movingStopTwo(c(0.5, 1, 1.5, 2.0001, 3, 4, 6, 8, 11), c(0, 4e-4), 50)
+  g <- movingStopGradient(movingStopLl, data = data, analytic = FALSE)
+  expect_match(g$warned, "observation of subject 1 lies between", all = FALSE)
+  expect_equal(g$analytic[1:3], g$difference[1:3], tolerance = 0.01)
 })
 
 test_that("the analytic covariance sees an observation between two moving stops", {

@@ -519,6 +519,17 @@ nmTest({
     # equal jumps on both sides cancel in p - 2 at + m
     .equal <- function(x) matrix(1 + x + 0.2 * (x > 1e-4) - 0.2 * (x < -1e-4), 1)
     expect_true(.foceiAnalyticPairJump(.equal(0), .equal(1e-3), .equal(-1e-3), 1e-3, 1e-7))
+    # one or two jumps of any relative size, at, near and far from the centre: right or refused
+    for (.b in c(1, 0.95, 0.5, 0, -0.5, -1)) {
+      for (.up in c(1e-7, 2e-4, 7e-4, 2)) {
+        for (.dn in c(1e-7, 2e-4, 7e-4, 2)) {
+          .two <- function(x) matrix(exp(x) + 0.2 * (x > .up) + 0.2 * .b * (x < -.dn), 1)
+          .w <- lapply(c(0, 1e-3, -1e-3, 5e-4, -5e-4), .two)
+          .e <- .foceiAnalyticSideDiff(.w[[1]], .w[[2]], .w[[3]], .w[[4]], .w[[5]], 1e-3, 1e-7)
+          expect_true(is.null(.e) || abs(.e - 1) < 1e-4, info = paste(.b, .up, .dn))
+        }
+      }
+    }
     # a non-finite value is left for the caller to name
     .na <- .one[[2]]
     .na[1, 1] <- NA

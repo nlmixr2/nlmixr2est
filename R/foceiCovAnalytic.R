@@ -3534,13 +3534,15 @@
   .s <- .foceiAnalyticColScale(at)
   .u <- (p - 2 * p2 + at) / .s
   .d <- (m - 2 * m2 + at) / .s
-  .k <- cbind(seq_len(nrow(at)), max.col(abs(.u - .d), ties.method = "first"))
-  .apart <- abs(.u - .d)[.k]
+  # what a smooth curve has as 0: jumps violate one of the two
+  .v <- pmax(abs(.u - .d), abs(.u + .d - (p - 2 * at + m) / (2 * .s)))
+  .k <- cbind(seq_len(nrow(at)), max.col(.v, ties.method = "first"))
+  .off <- .v[.k]
   .size <- apply(pmax(abs(.u), abs(.d)), 1L, max)
   .up <- abs(.u[.k])
   .dn <- abs(.d[.k])
   # a non-finite row is no jump: the caller names it
-  .jump <- (.apart > noise & .apart > 0.1 * .size) %in% TRUE
+  .jump <- (.off > noise & .off > 0.1 * .size) %in% TRUE
   if (any(.jump & pmin(.up, .dn) > pmax(noise, 0.01 * pmax(.up, .dn)))) {
     return(NULL)
   }
