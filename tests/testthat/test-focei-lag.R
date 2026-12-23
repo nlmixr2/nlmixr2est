@@ -601,7 +601,7 @@ nmTest({
     }
   })
 
-  test_that("an ODE reading a variable reassigned through its own diff() is refused by FOCEi (#2284)", {
+  test_that("an ODE reading a variable reassigned through its own diff() is fit by FOCEi (#2284, #2309)", {
     .diffMod <- function() {
       ini({
         tka <- 0.45
@@ -625,7 +625,8 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    expect_error(rxode2::rxode2(.diffMod)$foceiEnv, "lag\\(\\) of a variable")
+    # FOCEi now differentiates an ODE reading a lag()ged calculated variable (#2309)
+    .odeLagFd(.diffMod)
     # and one reading the diff() snapshot before the reassignment
     .snapMod <- function() {
       ini({
@@ -650,7 +651,7 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    expect_error(rxode2::rxode2(.snapMod)$foceiEnv, "lag\\(\\) of a variable")
+    .odeLagFd(.snapMod)
   })
 
   test_that("the saem tte() model defines a diff() snapshot before the ODE reading it (#2284)", {
