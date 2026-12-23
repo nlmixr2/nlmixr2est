@@ -67,7 +67,9 @@ nmTest({
     expect_equal(lag$theta, col$theta, tolerance = tolerance)
     expect_equal(lag$omega, col$omega, tolerance = tolerance)
     expect_equal(lag$objf, col$objf, tolerance = tolerance)
-    expect_equal(lag$IPRED, col$IPRED, tolerance = tolerance)
+    # observations only: rxSolve()'s own EVID 2 output row lags to itself
+    .w <- !is.na(col$DV)
+    expect_equal(lag$IPRED[.w], col$IPRED[.w], tolerance = tolerance)
   }
 
   .expectLagIsColumn <- function(data, ..., est = "saem", tolerance = 1e-5) {

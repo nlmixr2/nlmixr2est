@@ -2999,8 +2999,8 @@ public:
       if (doParam[j] == 1) setIndParPtr(ind, (int)j, phi(k++));
     }
     if (!modeRowSolveInd(i, op, ind)) return false;
-    double *lhs = getIndLhs(ind);
     iniSubjectE(i, 1, ind, op, _rx, saem_inis);
+    double *lhs = getIndLhs(ind);
     LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
@@ -8675,8 +8675,10 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
   const bool hasCens = hasRxCens(_rx), hasLimit = hasRxLimit(_rx);
   for (int id = 0; id < _Nnlmixr2; ++id) {
     rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, id);
-    double *lhs = getIndLhs(ind);
     iniSubjectE(id, 1, ind, op, _rx, saem_inis);
+    // after iniSubjectE(), which moves the subject to this thread's lhs row:
+    // lag() of a calculated variable reads the previous record there
+    double *lhs = getIndLhs(ind);
     LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
       if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
