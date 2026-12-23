@@ -331,7 +331,7 @@ extern "C" {
     // remove with test-dependency-workarounds.R's slot-146 block
     {"peerSolvable", 146, "rxPeerSolvable", (DL_FUNC *) &nmPeerSolvable},
     {"linCmtAdjSet", 149, "rxode2LinCmtAdjArm", (DL_FUNC *) &nmLinCmtAdjSet},
-    {"linCmtAdjSetThread", 153, "rxode2LinCmtAdjArmThread", (DL_FUNC *) &nmLinCmtAdjSetThread},
+    {"linCmtAdjSetThread", 154, "rxode2LinCmtAdjArmThread", (DL_FUNC *) &nmLinCmtAdjSetThread},
   };
   static const int rxode2OptionalN =
     (int)(sizeof(rxode2OptionalSlots) / sizeof(rxode2OptionalSlots[0]));
