@@ -24914,8 +24914,11 @@ struct FoceiHessianDiff {
       if (!probes(l,h,0,(size_t)points)) return false;
       if (points == 2 && !pairJump(h)) return true;
       if (points == 2 && !probes(l,h,2,4)) return false;
-      if (centre.empty() && !scan(base)) return true;
       if (centre.empty()) {
+        if (!scan(base)) {   // no jump: the sides found with the looser centre mean nothing
+          for (auto &one : side) std::fill(one.begin(),one.end(),DiffSide::central);
+          return true;
+        }
         centre.assign(base.size(),VaeOuterE());
         if (!solve(etaAt,centre)) return false;
       }
