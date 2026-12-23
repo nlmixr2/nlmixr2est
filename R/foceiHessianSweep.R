@@ -568,8 +568,8 @@
 
 #' What the fit's doses are, for a sweep model whose dosing modifiers read a direction
 #' @param ui model UI holding the fit's control (the data facts of a trust fit that asks for the sweep)
-#' @return letters `m` (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), `x` (`ssOther`),
-#'   `b` (`ssBolus`), then
+#' @return letters `m` (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions),
+#'   `x` (`ssOther`), `b` (`ssBolus`), then
 #'   `;` and the multiplied states when they are known; `NA` when
 #'   the data facts are not known or the installed rxode2's pair rows do not cross event records
 #' @noRd
