@@ -543,3 +543,32 @@ test_that("the dosing parameters that need the ODEs are read from the model and 
   expect_null(.why("alag(central) <- exp(tp)", "optim"))
   expect_equal(.why("alag(central) <- exp(tp)", "optim", method = "BFGS"), "lag")
 })
+
+test_that("every linCmt() translation to ODEs notes the user's compartment numbers", {
+  .ui <- suppressMessages(rxode2::rxode2(function() {
+    ini({
+      tcl <- 0.5
+      tv <- 2
+      tq <- 0.3
+      tv2 <- 2.2
+      eta.cl ~ 0.1
+      add.sd <- 0.3
+      pd.sd <- 0.4
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      q <- exp(tq)
+      v2 <- exp(tv2)
+      cp <- linCmt()
+      eff <- 5 + cp
+      cp ~ add(add.sd)
+      eff ~ add(pd.sd)
+    })
+  }))
+  # .linCmtAsOde() is also the route of the carry cap (.uiApplyOdeLinCmtCarryCap())
+  .r <- .linCmtAsOde(.ui, data.frame(cmt = c(1, 2, 3)))
+  # central, endpoints 2 and 3; the ODE form has peripheral1 as 2
+  expect_equal(.r$data$cmt, c(1, 3, 4))
+  expect_equal(.r$ui$meta$linCmtCmt, c("central", "(endpoint 1)", "(endpoint 2)"))
+})
