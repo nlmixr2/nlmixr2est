@@ -3524,7 +3524,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   # turning into a difference with a fixed step inside the exact Hessian; a conditional Hessian the user asked
   # for has no such fallback
   .unknown <- if (fallback) "error" else "forward"
-  .toRx <- function(.l) rxode2::rxFromSE(.l, unknownDerivatives = .unknown)
+  # symengine folds an overflowing coefficient to infinity, which rxFromSE() writes as
+  # `inf.0`, a parameter name to the model parser.  Written as `Inf` the value reaches the
+  # solve, where a Hessian that is not finite is judged (calcEtaHessianModel()).
+  .toRx <- function(.l) gsub("\\binf\\.0\\b", "Inf", rxode2::rxFromSE(.l, unknownDerivatives = .unknown))
   # eta directions are always model directions, so the aug-model .g1/.g2 direction guards
   # are unconditionally true here.
   .g1 <- function(.ex, .p) {
