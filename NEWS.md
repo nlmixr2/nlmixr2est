@@ -208,6 +208,9 @@
 
 ## Bug fixes
 
+- A bounded optimizer step with exactly one parameter searched its whole range without looking at the start, and
+  could end far away at a worse value.  `est = "vae"` with one theta without an eta and the default
+  `nonMuTheta = "regress"` could give a wrong estimate of that theta.  The search now starts from the current value.
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong

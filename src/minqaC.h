@@ -301,7 +301,8 @@ static inline double min1D(const std::function<double(double)> &f, double x0,
 // C++ port of .boundedResidOpt()
 //
 // Infinite bounds are widened to a finite box around the start and the
-// start is nudged inside it; bobyqa for n >= 2, bounded Brent for n == 1.
+// start is nudged inside it; bobyqa for n >= 2.  For n == 1 the minimum is
+// bracketed from the start and refined with Brent, never ending above the start.
 // @param n dimension
 // @param par start
 // @param lower lower bounds (may be infinite)
@@ -325,9 +326,22 @@ static inline minqaCRes boundedResidOptC(int n, const double *par,
   }
   if (n == 1) {
     minqaCRes out;
-    double x = brentFmin(lo[0], hi[0],
-                         [&](double v) { return fn(&v); },
-                         std::pow(DBL_EPSILON, 0.25));
+    const double tol = std::pow(DBL_EPSILON, 0.25);
+    auto fin = [&](double v) {
+      if (v < lo[0] || v > hi[0]) return DBL_MAX;
+      double r = fn(&v);
+      return std::isfinite(r) ? r : DBL_MAX;
+    };
+    const double f0 = fin(p[0]);
+    double a = lo[0], b = hi[0];
+    // search the valley the start is in; the whole box only when the start is unusable
+    if (f0 < DBL_MAX) {
+      bracketMin1D(fin, p[0], std::max(0.1 * std::fabs(p[0]), 0.1), a, b);
+      a = std::max(a, lo[0]);
+      b = std::min(b, hi[0]);
+    }
+    double x = brentFmin(a, b, fin, tol);
+    if (fin(x) > f0) x = p[0];
     out.x.assign(1, x);
     out.value = fn(&x);
     out.convergence = 0;
