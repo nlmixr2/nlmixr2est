@@ -1123,6 +1123,7 @@ struct focei_options {
   // second-order reads that a lag, modeled rate/duration or replace/multiply
   // record leaves NA -- and so use the finite difference
   std::atomic<int> nEtaHessFallback{0};
+  std::atomic<int> nEtaHessLinCmt{0};   // inner Hessians from rxode2lincmt's sweep
   std::atomic<int> etaHessWhy{0};   // rxode2lincmt's reason, when its sweep refused one
   // Inner solves where a failed attempt's candidate was dropped from the
   // selection because a succeeded one was available.  This is the count that
@@ -4473,6 +4474,7 @@ static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
       if (call.why != 0) op_focei.etaHessWhy.store(call.why, std::memory_order_relaxed);
       return false;
     }
+    op_focei.nEtaHessLinCmt.fetch_add(1, std::memory_order_relaxed);
     return etaHessClose(H, ne) && (!conditional || result.isFinite());
   }
   odeSwapSolveInd(odeSlotHess2, _rxId);
@@ -12202,6 +12204,7 @@ NumericVector foceiSetup_(const RObject &obj,
   op_focei.nEtaFdNoSlope.store(0, std::memory_order_relaxed);
   op_focei.nEtaHessFallback.store(0, std::memory_order_relaxed);
   op_focei.etaHessWhy.store(0, std::memory_order_relaxed);
+  op_focei.nEtaHessLinCmt.store(0, std::memory_order_relaxed);
   op_focei.nInnerDropped.store(0, std::memory_order_relaxed);
   // the polish diagnostics, for every method (imp, npag, ... never reach foceiOuter())
   op_focei.etaPolishWhy = 0;
@@ -17688,6 +17691,7 @@ void foceiFinalizeTables(Environment e){
         // succeeded one was available.
         _["dropped"] = op_focei.nInnerDropped.load(std::memory_order_relaxed));
       e["nConditionalInnerHessian"] = op_focei.nConditionalInnerHessian.load(std::memory_order_relaxed);
+      e["nEtaHessLinCmt"] = op_focei.nEtaHessLinCmt.load(std::memory_order_relaxed);
       if (op_focei.warm == 0) {
         // warm="save" reuse (#1043): "reused" counts inner solves entered with the
         // previous solve's curvature, "selfInit" the ones whose saved curvature was
@@ -25421,6 +25425,23 @@ static int lcHessSeed(void *ctx, const double *g, double *wH, double *) {
   d.quad(g, W.a.data(), wH, W.kap.data(), W.gw, W.aw, R.call.H);
   return 1;
 }
+// The lanes without those no eta moves (the volume stays: C = A / v); their number, vp the volume's new place
+static int lcHessLanes(LcHessWork &W, int &vp) {
+  const size_t q = (size_t)op_focei.neta, n2 = q * (q + 1) / 2;
+  size_t m = 0;
+  auto moves = [](const double *x, size_t n) { return std::any_of(x, x + n, [](double u) { return u != 0.0; }); };
+  for (size_t s = 0; s < W.lane.size(); ++s) {
+    const bool vol = (int)s == vp;
+    if (!vol && !moves(&W.d[s * q], q) && !moves(&W.d2[s * n2], n2)) continue;
+    if (vol) vp = (int)m;
+    W.lane[m] = W.lane[s]; W.slot[m] = W.slot[s];
+    std::copy_n(&W.d[s * q], q, &W.d[m * q]);
+    std::copy_n(&W.d2[s * n2], n2, &W.d2[m * n2]);
+    ++m;
+  }
+  W.lane.resize(m);
+  return (int)m;
+}
 static int lcHessCb(rx_solving_options_ind *ind, int id, void *ctx) {
   LcHessCall &call = *(LcHessCall *)ctx;
   const LcHess &G = _lcHess;
@@ -25430,8 +25451,9 @@ static int lcHessCb(rx_solving_options_ind *ind, int id, void *ctx) {
     lcObsRows(ind, W.obsRow);
     if (W.obsRow.empty()) { call.ok = 1; return 0; }
     if (!lcHessRead(ind, call, W)) return 0;
-    const int m = (int)G.used.size(), vp = lcLanes(G.used, W.slot.data(), G.ncmt, G.oral, W.lane, W.th);
+    int vp = lcLanes(G.used, W.slot.data(), G.ncmt, G.oral, W.lane, W.th);
     if (vp < 0) return 0;
+    const int m = lcHessLanes(W, vp);
     W.H.resize((size_t)m * m); W.p.resize((size_t)m);
     LcHessRun R = {call, W, {(int)W.obsRow.size(), op_focei.neta, m, vp, W.slot[(size_t)vp], W.f.data(), W.d.data(),
                              W.d2.data()}};
