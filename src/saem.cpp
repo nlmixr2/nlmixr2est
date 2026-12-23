@@ -927,6 +927,33 @@ extern t_calc_lhs saem_lhs;
 extern t_update_inis saem_inis;
 extern arma::ivec _saemGenCensIx;
 
+// saem model's lhs column of rx_pred_; a lag()ged calculated variable is an
+// output ahead of it (see setupRx())
+static int _saemPredIx = 0;
+// a solved model reads lag(), diff(), ... of a calculated variable
+static bool _saemLhsHist = false;
+
+// One record of a subject's post-solve walk
+//
+// Observations are always evaluated.  The other records rxSolve() evaluates
+// are, too, when the model reads a calculated variable of an earlier record.
+// @param ind the subject's solving options
+// @param j record index
+// @param w the walk's state
+// @param calc called with the record's time; runs its calc_lhs
+// @return true for an observation
+// @noRd
+template <class F>
+static inline bool saemWalkRecord(rx_solving_options_ind *ind, int j, LhsWalk &w, F calc) {
+  setIndIdx(ind, j);
+  int kk = getIndIx(ind, j);
+  int evid = getIndEvid(ind, kk);
+  if (evid != 0 && !(_saemLhsHist && lhsWalkOnly(evid))) return false;
+  lhsWalkRecord(ind, j, w);
+  calc(getTime(kk, ind));
+  return evid == 0;
+}
+
 // Log-likelihood of one general-likelihood observation, censoring included
 //
 // A censored (or M2) observation of a normal, t or Cauchy endpoint is scored
@@ -2023,12 +2050,9 @@ public:
     double pred = 0.0;
     LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
-      setIndIdx(ind, j);
-      int kk = getIndIx(ind, j);
-      if (getIndEvid(ind, kk) != 0) continue;
-      double curT = getTime(kk, ind);
-      lhsWalkRecord(ind, j, lhsWalk);
-      odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
+      if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
+            odeLhs(rxPred, i, t, getOpIndSolve(op, ind, j), lhs);
+          })) continue;
       pred += lhs[_saemPhi1PredOffset];
     }
     return pred;
@@ -2051,12 +2075,9 @@ public:
     double *lhs = neqGuard.lhs();
     LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
-      setIndIdx(ind, j);
-      int kk = getIndIx(ind, j);
-      if (getIndEvid(ind, kk) != 0) continue;
-      double curT = getTime(kk, ind);
-      lhsWalkRecord(ind, j, lhsWalk);
-      odeLhs(rxHess2, i, curT, getOpIndSolve(op, ind, j), lhs);
+      if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
+            odeLhs(rxHess2, i, t, getOpIndSolve(op, ind, j), lhs);
+          })) continue;
       rowPred += lhs[_saemPhi1H2PredOffset];
       int r = 0;
       for (int jc = 0; jc < nphi1; ++jc)
@@ -2905,11 +2926,10 @@ public:
     double *lhs = neqGuard.lhs();
     LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
-      setIndIdx(ind, j);
+      if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
+            odeLhs(rxPred, i, t, getOpIndSolve(op, ind, j), lhs);
+          })) continue;
       int kk = getIndIx(ind, j);
-      if (getIndEvid(ind, kk) != 0) continue;
-      lhsWalkRecord(ind, j, lhsWalk);
-      odeLhs(rxPred, i, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       // FOCEi's log-density leaves out the transform's log-Jacobian, as in
       // saemReadRowsPooled()
       double cur = lhs[_saemPhi1PredOffset] +
@@ -2983,17 +3003,14 @@ public:
     iniSubjectE(i, 1, ind, op, _rx, saem_inis);
     LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
-      setIndIdx(ind, j);
-      int kk = getIndIx(ind, getIndIdx(ind));
-      double curT = getTime(kk, ind);
-      if (getIndEvid(ind, kk) == 0) {
-        lhsWalkRecord(ind, j, lhsWalk);
-        saem_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
-        double ll = saemGenLikCens(lhs, hasRxCens(_rx) ? getIndCens(ind, kk) : 0.0,
-                                   hasRxLimit(_rx) ? getIndLimit(ind, kk) : R_NegInf,
-                                   lhs[0]);
-        modeRowPush(ind, kk, ll, f, cens, lim);
-      }
+      if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
+            saem_lhs(i, t, getOpIndSolve(op, ind, j), lhs);
+          })) continue;
+      int kk = getIndIx(ind, j);
+      double ll = saemGenLikCens(lhs, hasRxCens(_rx) ? getIndCens(ind, kk) : 0.0,
+                                 hasRxLimit(_rx) ? getIndLimit(ind, kk) : R_NegInf,
+                                 lhs[_saemPredIx]);
+      modeRowPush(ind, kk, ll, f, cens, lim);
     }
     return true;
   }
@@ -8507,12 +8524,10 @@ static void saemReadRowsPooled(mat &g, int &elt, bool &hasNan, int nInd) {
     double *lhs = neqGuard.lhs();
     LhsWalk lhsWalk;
     for (int j = 0; j < nAll; ++j) {
-      setIndIdx(ind, j);
+      if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
+            odeLhs(rxPred, i, t, getOpIndSolve(op, ind, j), lhs);
+          })) continue;
       int kk = getIndIx(ind, j);
-      if (getIndEvid(ind, kk) != 0) continue;
-      double curT = getTime(kk, ind);
-      lhsWalkRecord(ind, j, lhsWalk);
-      odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
       double cur = lhs[_saemPhi1PredOffset];
       // The pooled pred model is FOCEi's, whose log-density leaves the transform's
       // log-Jacobian to tbsLik; saem scores this row directly, so add it here.
@@ -8664,13 +8679,10 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
     iniSubjectE(id, 1, ind, op, _rx, saem_inis);
     LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
-      setIndIdx(ind, j);
-      int kk = getIndIx(ind, getIndIdx(ind));
-      int evid = getIndEvid(ind, kk);
-      // Only observations are read; dose rows feed nothing downstream.
-      if (evid != 0) continue;
-      lhsWalkRecord(ind, j, lhsWalk);
-      saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
+      if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
+            saem_lhs(id, t, getOpIndSolve(op, ind, j), lhs);
+          })) continue;
+      int kk = getIndIx(ind, j);
       const double cens = hasCens ? getIndCens(ind, kk) : 0.0;
       const double limit = hasLimit ? getIndLimit(ind, kk) : R_NegInf;
       const uword nSens = _saemPhi0SensIx.n_elem;
@@ -8684,7 +8696,7 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
         }
         _saemPhi0SensG(elt, c) = d;
       }
-      double cur = saemGenLikCens(lhs, cens, limit, lhs[0]);
+      double cur = saemGenLikCens(lhs, cens, limit, lhs[_saemPredIx]);
       if (std::isnan(cur)) {
         cur = 1.0e99;
         hasNan = true;
@@ -8868,6 +8880,13 @@ void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
   RObject obj = opt[".rx"];
   List mv = _rxode2_rxModelVars_(obj);
   parNames = mv[RxMv_params];
+  // a user-written model without rx_pred_ predicts with its first output
+  CharacterVector lhsNames = mv[RxMv_lhs];
+  _saemPredIx = 0;
+  for (int k = 0; k < lhsNames.size(); ++k) {
+    if (lhsNames[k] == "rx_pred_") _saemPredIx = k;
+  }
+  _saemLhsHist = saemOptHas(opt, "saemLhsHist") && as<bool>(opt["saemLhsHist"]);
 
   // Phase 4 (SAEM general-likelihood theta plan): a general-lik fit whose
   // saemPhi1TargetMap resolved (R/saemPhi1Inner.R) attaches saemPhi1Pred

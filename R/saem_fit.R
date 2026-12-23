@@ -487,6 +487,11 @@
   .pars <- setNames(rep(1.1, length(.pars)), .pars)
   .pars <- .pars[!(names(.pars) %in% inPars)]
   opt$.rx <- .rx
+  opt$saemLhsHist <- any(vapply(
+    list(.rx, model$saemPhi1Pred, model$saemPhi1Hess2),
+    .saemReadsLhsHist,
+    logical(1)
+  ))
   opt$.pars <- .pars
   # Phase 4 (SAEM general-likelihood theta plan): the phi1-inner exact-Hessian
   # model and its pred-only FD-fallback peer, when this is a general-lik fit --
