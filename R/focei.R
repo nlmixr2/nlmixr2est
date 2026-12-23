@@ -5915,6 +5915,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     if (isTRUE(rxode2::rxGetControl(.ui, "detHessFd", FALSE))) "detHessFd",
     if (.rxFoceiLinCmtDoseLanes()) "linCmtDoseSens1",
     if (.foceiUsesLinCmt(.ui) && isTRUE(unname(.rxode2Optional()["linCmtAdjSetThread"]))) "linCmtHessSweep1",
+    if (.rxFoceiLinCmtDoseDirs()) "linCmtDoseDirs1",
     .ui$predDfFocei$distribution,
     all(is.na(.iniDf$neta1)),
     .combSens,
