@@ -3290,7 +3290,7 @@
       .hsWhy <- NULL
       .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepServes(ui)) {
         if (identical(.foceiHessianSweepCurv(.covMap, .fDirs), NA)) {
-          .hsWhy <- "a theta-dependent extended mu-referenced scale is not covered by the sweep"
+          .hsWhy <- "an extended mu-referenced scale that reads a theta and a covariate is not covered by the sweep"
         }
         tryCatch(
           .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
