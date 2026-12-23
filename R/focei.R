@@ -7433,6 +7433,47 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
 }
 
+#' Warn about subjects whose solve failed at the final estimates
+#'
+#' `penalSubj` have no likelihood after the retries, and the objective has the
+#' `badSolveObjfAdj` constant in their place.  The inner search of `etaFailSubj`
+#' failed, so they are evaluated at eta = 0.  The warnings go to `$runInfo`.
+#'
+#' @param .ret focei environment; both hold 1-based subject numbers
+#' @param .idLvl subject ids of the fit's data
+#' @return nothing
+#' @noRd
+.foceiSayFailedSubj <- function(.ret, .idLvl) {
+  .say <- function(var, before, after) {
+    if (!exists(var, envir = .ret, inherits = FALSE)) {
+      return(invisible())
+    }
+    .bad <- get(var, envir = .ret)
+    if (length(.bad) == 0L) {
+      return(invisible())
+    }
+    .id <- if (length(.idLvl) >= max(.bad)) .idLvl[.bad] else .bad
+    if (length(.id) > 10L) {
+      .id <- c(.id[1:10], "...")
+    }
+    warning(
+      before,
+      length(.bad),
+      " subject(s) at the final estimates (ID ",
+      paste(.id, collapse = ", "),
+      "); ",
+      after,
+      call. = FALSE
+    )
+  }
+  .say(
+    "penalSubj",
+    "could not solve ",
+    "the objective has the 'badSolveObjfAdj' constant for them instead of their likelihood"
+  )
+  .say("etaFailSubj", "the inner problem failed for ", "their etas are 0 and the objective is evaluated there")
+}
+
 #' Is this error the freezeFlatTheta restart signal?
 #'
 #' @param e condition
@@ -8414,6 +8455,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .nlmixr2FitUpdateParams(.ret)
     .ret$IDlabel <- rxode2::.getLastIdLvl()
     .idLvl <- if (exists("idLvl", envir = .ret)) .ret$idLvl else character(0)
+    .foceiSayFailedSubj(.ret, .idLvl)
     if (exists("tolFactor", envir = .ret)) {
       .tf <- .ret$tolFactor
       if (length(.tf) == length(.idLvl)) {

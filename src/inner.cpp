@@ -1787,6 +1787,7 @@ struct focei_ind {
   int parWarnBadHess=0;  // deferred "non-positive definite Hessian" warning
   int parErrorNoEta=0;   // deferred "could not find best eta" error
   int parWarnBadSolve=0; // deferred "bad solve during optimization" warning
+  int innerFail=0; // the last inner search failed: eta was put to 0 without optimizing
   double curF;
   double curT;
   double *curS;
@@ -7474,6 +7475,7 @@ static inline int didInnerResetFail(focei_ind *indF, int& id) {
 
 static inline void resetToZeroWithoutOpt(focei_ind *indF, int& id) {
   // Just use ETA=0
+  indF->innerFail = 1;
   std::fill(&indF->eta[0], &indF->eta[0] + op_focei.neta, 0.0);
   if (!innerEval(id)) {
     indF->lik[0] = NA_REAL;
@@ -7490,6 +7492,8 @@ static inline void innerOptId(int id) {
   indF->parWarnBadHess = 0;
   indF->parErrorNoEta = 0;
   indF->parWarnBadSolve = 0;
+  // a scoring pass (maxInnerIterations = 0) searches nothing and keeps the verdict
+  if (op_focei.maxInnerIterations > 0) indF->innerFail = 0;
   if (!innerOpt1(id, 0)) {
     // First try resetting ETA
     if (didInnerResetFail(indF, id)) {
@@ -13715,6 +13719,28 @@ static double foceiEbeRestart(double *x, double fmin, const std::vector<double> 
   return ret;
 }
 
+// Says in e["penalSubj"] which subjects (1-based) have the badSolveObjfAdj constant in the
+// last objective (no component with a finite likelihood), and in e["etaFailSubj"] which of
+// the others are evaluated at eta = 0 because their inner search failed
+static void foceiSetFailedSubj(Environment &e) {
+  const int nsub = (int)getRxNsub(rx), nMix = (int)op_focei.mixIdxN + 1;
+  std::vector<int> pen, eta0;
+  for (int i = 0; i < nsub; ++i) {
+    bool finite = false, failed = false;
+    for (int m = 0; m < nMix; ++m) {
+      focei_ind *fInd = &(inds_focei[i + m*nsub]);
+      finite = finite || R_FINITE(fInd->lik[0]);
+      failed = failed || (fInd->innerFail == 1 &&
+                          std::all_of(fInd->eta, fInd->eta + op_focei.neta,
+                                      [](double v) { return v == 0.0; }));
+    }
+    if (!finite) pen.push_back(i + 1);
+    else if (failed) eta0.push_back(i + 1);
+  }
+  e["penalSubj"] = wrap(pen);
+  e["etaFailSubj"] = wrap(eta0);
+}
+
 void foceiOuterFinal(double *x, Environment e){
   // reset the optimal step size to have reproducible likelihoods with
   // generalized log-likelihood focei
@@ -13743,6 +13769,7 @@ void foceiOuterFinal(double *x, Environment e){
   fmin = foceiFinalBestEta(x, fmin);
   _finalObfCalc = false;
   fmin = foceiEbeCheck(e, x, fmin);
+  foceiSetFailedSubj(e);
   // Natural-scale final objective for the worse-than-initial guard; the same
   // un-scaling nlmixr2EnvSetup() applies before reporting.
   op_focei.finalOfv = op_focei.scaleObjective ?
