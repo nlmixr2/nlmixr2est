@@ -47,6 +47,12 @@
   )))
 }
 
+# the model f with one more line before cp
+.dpLine <- function(f, line) {
+  .t <- sub("cp <- ", paste0(line, "\ncp <- "), paste(deparse(body(f)), collapse = "\n"), fixed = TRUE)
+  eval(str2lang(paste0("function() ", .t)))
+}
+
 # doses: list(time, amount, compartment, rate)
 .dpData <- function(oral, doses, n = 2L) {
   set.seed(7)
@@ -181,10 +187,6 @@ test_that("a replace or multiply record takes f() as the solve applies it, fixed
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
   # no f(central), a fixed one, one that changes with time (both held by the solve's amounts), an estimated one
-  .fix <- function(f, line) {
-    .t <- sub("cp <- ", paste0(line, "\ncp <- "), paste(deparse(body(f)), collapse = "\n"), fixed = TRUE)
-    eval(str2lang(paste0("function() ", .t)))
-  }
   .half <- "f(central) <- 0.5"
   .move <- "f(central) <- 0.5 + 0.02 * t"
   for (.s in list(c(1, 0, 1), c(2, 1, 2), c(3, 0, 1))) {
@@ -193,7 +195,7 @@ test_that("a replace or multiply record takes f() as the solve applies it, fixed
       .par <- if (.f == "est") c(f = "central") else character(0)
       .m <- lapply(c(FALSE, TRUE), function(ode) {
         .x <- .dpModel(.s[1], .s[2], .par, ode = ode)
-        if (.f %in% c("none", "est")) .x else .fix(.x, .f)
+        if (.f %in% c("none", "est")) .x else .dpLine(.x, .f)
       })
       # 5: replace, 6: multiply; the last one is tied with a dose, and an observation at its time follows it
       for (.e in list(c(5, 30), c(6, 0.4), c(6, 0.4, 60))) {
@@ -239,4 +241,56 @@ test_that("an eta the inner problem has no linCmt() sensitivity to declines the 
   expect_null(.why(c(rate = "central"), .bolus))
   .a <- .dpGrad(.dpModel(1L, 0L, c(rate = "central")), .dpData(0L, list(c(0, 100, 1, -1))), TRUE)
   expect_true(.a$declined)
+})
+
+test_that("a fixed f() that reads the dose history is taken as the solve applied it to a multiply record", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  # an observation at the time of the record, and a dose after it, which moves the history on
+  .d <- .dpData(1L, list(c(0, 100, 1, 0), c(12, 60, 2, 0)))
+  .d <- rbind(data.frame(ID = 1:2, TIME = 6, EVID = 6, AMT = 0.4, CMT = 2, RATE = 0, DV = NA), .d)
+  .d <- .d[order(.d$ID, .d$TIME), ]
+  for (.f in c("1 / (1 + 0.3 * dosenum())", "0.5 + 0.1 * podo0(central) / 100", "0.5 + 0.01 * tad()")) {
+    .m <- lapply(c(FALSE, TRUE), function(ode) {
+      .dpLine(.dpModel(1L, 1L, character(0), ode = ode), paste("f(central) <-", .f))
+    })
+    .eta <- .dpGrad(.m[[2]], .d, FALSE)$eta
+    .o <- .dpGrad(.m[[2]], .d, FALSE, eta = .eta)
+    .a <- .dpGrad(.m[[1]], .d, TRUE, eta = .eta)
+    expect_gt(.a$n, 0L, label = .f)
+    expect_lt(max(abs(.a$g - .o$g) / (abs(.o$g) + 1)), 1e-8, label = .f)
+  }
+})
+
+test_that("steady-state doses with a lag decline with a message, also with FOCE", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  .d <- .dpData(1L, list(c(0, 100, 1, 0)))
+  .d$SS <- as.integer(.d$EVID == 1)
+  .d$II <- 12 * .d$SS
+  .m <- .dpModel(1L, 1L, character(0))
+  .lag <- .dpLine(.m, "alag(depot) <- 0.5")
+  for (.est in c("focei", "foce")) {
+    expect_true(.dpGrad(.lag, .d, TRUE, est = .est)$declined, label = .est)
+    expect_gt(.dpGrad(.m, .d, TRUE, est = .est)$n, 0L, label = .est)
+  }
+})
+
+test_that("a fixed f() with a bolus at the time of a steady-state dose", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  .m <- lapply(c(FALSE, TRUE), function(ode) {
+    .dpLine(.dpModel(1L, 0L, character(0), ode = ode), "f(central) <- 0.5")
+  })
+  # an observation at the time of both, and 80 beside the steady-state dose of 100
+  .d <- .dpData(0L, list(c(0, 100, 1, 0), c(12, 100, 1, 0), c(12, 80, 1, 0)))
+  for (.ss in 1:2) {
+    .d$SS <- ifelse(.d$TIME == 12 & .d$AMT == 100, .ss, 0)
+    .d$II <- ifelse(.d$SS > 0, 12, 0)
+    .eta <- .dpGrad(.m[[2]], .d, FALSE)$eta
+    .o <- .dpGrad(.m[[2]], .d, FALSE, eta = .eta)
+    .a <- .dpGrad(.m[[1]], .d, TRUE, eta = .eta)
+    expect_gt(.a$n, 0L, label = paste("ss", .ss))
+    expect_lt(max(abs(.a$g - .o$g) / (abs(.o$g) + 1)), 1e-8, label = paste("ss", .ss))
+  }
 })

@@ -9,7 +9,8 @@
   lag).  It needs an rxode2 and an rxode2lincmt with the costate sweep.
 - `adjointGrad = TRUE` on a `linCmt()` model now serves an estimated `f()` and `alag()` (without steady-state doses).
   An eta in `rate()` or `dur()`, or in the `f()` of an infusion given by its rate, is declined with a message until the
-  inner problem has the right sensitivity to it; the sweep itself covers these too.
+  inner problem has the right sensitivity to it; the sweep itself covers these too.  Steady-state doses with `alag()` or an estimated dose
+  parameter are declined with a message, for FOCE as for FOCEI.
 
 - A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
   `fit$env$declines`.

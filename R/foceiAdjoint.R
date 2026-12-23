@@ -547,7 +547,8 @@
         } else if (length(x$dir$lamNames)) {
           "a linCmt() model with an estimated boxCox/yeoJohnson lambda is not covered"
         } else {
-          .foceiLinCmtInnerDoseWhy(x$ui, x$facts)
+          .ss <- .foceiLinCmtSsDoseWhy(x$ui, x$facts)
+          if (is.null(.ss)) .foceiLinCmtInnerDoseWhy(x$ui, x$facts) else .ss
         }
       }
     },
