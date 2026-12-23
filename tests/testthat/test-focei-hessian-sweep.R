@@ -704,8 +704,8 @@ nmTest({
     })
     skip_if(!isTRUE(.f$env$nAdjSeeded > 0L), "the adjoint was not seeded (rxode2 without the matching slots)")
     expect_match(.msg, "analytical outer Hessian unavailable (status -4): ", fixed = TRUE)
-    # (this callback names the scope; the missing rows are named only by the covariance step's own refusal)
-    expect_match(.msg, "outside the analytic Hessian's scope", fixed = TRUE)
+    # the callback names the scope, or the missing second-order rows (with #2201)
+    expect_match(.msg, "outside the analytic Hessian's scope|f2empty")
   })
 
   .refusingCtl <- function(method, env) {
