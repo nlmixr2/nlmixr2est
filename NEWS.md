@@ -247,6 +247,12 @@
   changes over time: the one `linCmt()` call, written once per endpoint, was taken
   for several, so the sensitivity was not carried from record to record.
 
+- With several endpoints, `est = "nlminb"` could return the initial estimates: its
+  objective, which comes from the prediction model, was 0 because that model read
+  the endpoint (`CMT`) column in the numbering of the sensitivity model.  The
+  gradient of a finite-differenced `f()`, `alag()`, `rate()` or `dur()` parameter
+  (`eventSens = "fd"`) was 0 for the same reason.
+
 - The warning that a mixed `linCmt()` + ODE model is solved as ODEs no longer says this is slower: in timed
   FOCEi and Laplace fits the ODE form was the faster one.  Estimates and objective are unchanged.
 
