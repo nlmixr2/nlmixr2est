@@ -517,8 +517,8 @@ nmTest({
     .one <- lapply(.v, function(.x) .x[1, , drop = FALSE])
     expect_false(.foceiAnalyticPairJump(.one[[1]], .one[[2]], .one[[3]], .h, 1e-7))
     # equal jumps on both sides cancel in p - 2 at + m
-    .equal <- function(x) matrix(1 + x + 0.2 * (x > 1e-3) - 0.2 * (x < -1e-3), 1)
-    expect_true(.foceiAnalyticPairJump(.equal(0), .equal(.h), .equal(-.h), .h, 1e-7))
+    .equal <- function(x) matrix(1 + x + 0.2 * (x > 1e-4) - 0.2 * (x < -1e-4), 1)
+    expect_true(.foceiAnalyticPairJump(.equal(0), .equal(1e-3), .equal(-1e-3), 1e-3, 1e-7))
     # a non-finite value is left for the caller to name
     .na <- .one[[2]]
     .na[1, 1] <- NA
