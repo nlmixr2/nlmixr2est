@@ -25351,7 +25351,7 @@ static int adjCbLin(rx_solving_options_ind *ind, int cSub, void *ctx) {
   const AdjCtx &X = *(const AdjCtx *)ctx;
   return adjSeedGuard(cSub, 0, X.op->neq, &(*X.ok)[(size_t)cSub], [&]() { return adjCbLinRun(ind, cSub, X); });
 }
-// ---- the exact inner Hessian of a linCmt() model from the same sweep -------------------------------------------------
+// ---- the exact inner Hessian of a linCmt() model from the same sweep ------------------------------------------------
 // The second-order inner model holds f, R(f), the slots with their first and second eta derivatives, dR/df and d2R/df2
 // (R/foceiLinCmtSlotDeriv.R) and is solved for the value of linCmt() only; with the partials cp of -log L in (f, R)
 //   d2(-log L)/deta_l deta_j = sum_o kap a_l a_j + w C_lj,   w = cp_f + cp_R R',
@@ -25482,7 +25482,7 @@ static int lcHessCb(rx_solving_options_ind *ind, int id, void *ctx) {
     if (vp < 0) return 0;
     const int m = lcHessLanes(W, vp);
     W.H.resize((size_t)m * m); W.p.resize((size_t)m);
-    LcHessRun R = {call, W, {(int)W.obsRow.size(), op_focei.neta, m, vp, W.slot[(size_t)vp], W.f.data(), W.d.data(),
+    LcHessRun R = {call, W, {(int)W.obsRow.size(), (int)op_focei.neta, m, vp, W.slot[(size_t)vp], W.f.data(), W.d.data(),
                              W.d2.data()}};
     lcAdjObsArgs a = {G.ncmt, G.oral, 1, W.th.data(), m, W.lane.data(), R.d.nobs, W.obsRow.data(), lcHessSeed, &R,
                       W.H.data(), W.p.data(), 0, W.slot.data()};
