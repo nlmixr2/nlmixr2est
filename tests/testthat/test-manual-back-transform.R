@@ -346,3 +346,37 @@ nmTest({
     expect_equal(unname(f$parFixedDf["tka", "Back-transformed"]), 100 * unname(f$parFixedDf["tka", "Estimate"]))
   })
 })
+
+nmTest({
+  test_that("the pinned refit of setCov(\"sa\")/(\"imp\") finds a locally defined back-transform", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    t100 <- function(x) 100 * x
+    one.cmt <- function() {
+      ini({
+        tka <- 0.45
+        backTransform("t100")
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    ctl <- foceiControl(print = 0L, covMethod = "", rxControl = rxode2::rxControl(cores = 1L))
+    f <- suppressWarnings(suppressMessages(nlmixr2(one.cmt, nlmixr2data::theo_sd, "focei", ctl)))
+    ctl$maxOuterIterations <- 0L
+    r <- .nativePinnedRefit(f, "focei", ctl)
+    expect_equal(unname(r$parFixedDf["tka", "Back-transformed"]), 100 * unname(r$parFixedDf["tka", "Estimate"]))
+  })
+})
