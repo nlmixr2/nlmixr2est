@@ -95,8 +95,9 @@ nmTest({
     .skipAdj()
     # the second-order quadratures of a stiff mode can be wrong where the first-order check passes (one subject's Hessian
     # off-diagonal 25.7 against 2.33 at rtol 1e-5 on an earlier layout of this model; at rtol 6e-6 the gradient was
-    # 3.8e-4 off); the asymmetry of H flags it.  With rxode2 db7ebd32b this model no longer produces such a subject (no
-    # subject flagged at rtol 3e-5 to 3e-6, gradient 1e-5 off a 1e-11 solve), so only the accuracy is asserted
+    # 3.8e-4 off); the asymmetry of H flags it.  Which tolerance produces such a subject depends on rxode2's steps (at
+    # rtol 1e-5 one does with 6c0fa5a7f, none with db7ebd32b; the first test above covers it: 4e-2 off unflagged), so
+    # only the accuracy is asserted here
     .f <- .fitMsg(.ctl(TRUE, iter = 3L))$fit
     .ui <- .uiPinTheta(.f$ui, .f)
     .rc <- rxode2::rxControl(method = "liblsoda", atol = 6e-6, rtol = 6e-6, cores = 1L)
