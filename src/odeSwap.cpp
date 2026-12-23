@@ -30,6 +30,12 @@ struct OdeModelReg {
   rx_peer_fns peer;
   // the model's splitBolus() targets (peer.splitBolus points here)
   std::vector<int> splitBolus;
+#ifdef NLMIXR2EST_PEER_STATE
+  // the model's state names (peer.state points here): its own forward-sensitivity layout in a solve on a pool another
+  // model sized, whichever model that is
+  std::vector<std::string> stateNames;
+  std::vector<const char *> statePtrs;
+#endif
 #endif
   bool peerOk = false;
   const char *name = NULL;
@@ -103,6 +109,10 @@ struct OdeModelReg {
   int scCores = 0;
   std::vector<double> scD;
   std::vector<int> scI;
+  // odeSwapPeerOk()'s last answer and the installed model/width it was for
+  int peerAns = -1;
+  std::string peerMod;
+  int peerNeq = -1;
 };
 
 static OdeModelReg _odeReg[odeSlotN];
@@ -136,22 +146,30 @@ static bool _odePlanStale = true;
 static SEXP _odeModels = R_NilValue;
 // per-slot rxModelVars(obj)$trans, preserved with the model (see esDims)
 static SEXP _odeTrans = R_NilValue;
+// per-slot rxModelVars(obj), for rxode2's rxPeerSolvable() (odeSwapPeerOk)
+static SEXP _odeMv = R_NilValue;
 // how the batches installed a shape: from the registry (C) or through R
 static long _odeEsInstallC = 0, _odeEsInstallR = 0;
 
+// a preserved per-slot list, made on first use
+static void odeSwapSlotListInit(SEXP *lst) {
+  if (*lst != R_NilValue) return;
+  SEXP v = PROTECT(Rf_allocVector(VECSXP, odeSlotN));
+  R_PreserveObject(v);
+  UNPROTECT(1);
+  *lst = v;
+}
+
 static void odeSwapModelsInit() {
-  if (_odeModels == R_NilValue) {
-    SEXP v = PROTECT(Rf_allocVector(VECSXP, odeSlotN));
-    R_PreserveObject(v);
-    UNPROTECT(1);
-    _odeModels = v;
-  }
-  if (_odeTrans == R_NilValue) {
-    SEXP t = PROTECT(Rf_allocVector(VECSXP, odeSlotN));
-    R_PreserveObject(t);
-    UNPROTECT(1);
-    _odeTrans = t;
-  }
+  odeSwapSlotListInit(&_odeModels);
+  odeSwapSlotListInit(&_odeTrans);
+  odeSwapSlotListInit(&_odeMv);
+}
+
+static void odeSwapSlotListFree(SEXP *lst) {
+  if (*lst == R_NilValue) return;
+  R_ReleaseObject(*lst);
+  *lst = R_NilValue;
 }
 
 static inline bool odeSlotOk(int slot) { return slot >= 0 && slot < odeSlotN; }
@@ -305,6 +323,7 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   odeSwapModelsInit();
   SET_VECTOR_ELT(_odeModels, slot, obj);
   SET_VECTOR_ELT(_odeTrans, slot, mv.containsElementNamed("trans") ? as<SEXP>(mv["trans"]) : R_NilValue);
+  SET_VECTOR_ELT(_odeMv, slot, as<SEXP>(mv));
   _odePlanStale = true;
   return true;
 }
@@ -399,6 +418,21 @@ static void odeSwapRegisterPeerSplit(OdeModelReg &r, const List &mv) {
   r.peer.splitBolus = r.splitBolus.empty() ? NULL : r.splitBolus.data();
   r.peer.splitBolusN = (int)r.splitBolus.size();
 }
+
+#ifdef NLMIXR2EST_PEER_STATE
+// the model's states by name: liblsoda's chord matrix of a peer is built from its own layout.  Without them the peer
+// that is the installed model solves with that layout and another one with the dense matrix, so the same model gave
+// different step sequences (objective differences at the solver tolerance) depending on which model sized the pool.
+static void odeSwapRegisterPeerState(OdeModelReg &r, const List &mv) {
+  CharacterVector st = as<CharacterVector>(mv["state"]);
+  r.stateNames.resize((size_t)st.size());
+  r.statePtrs.resize((size_t)st.size());
+  for (int i = 0; i < st.size(); ++i) r.stateNames[(size_t)i] = as<std::string>(st[i]);
+  for (size_t i = 0; i < r.stateNames.size(); ++i) r.statePtrs[i] = r.stateNames[i].c_str();
+  r.peer.state = r.statePtrs.empty() ? NULL : r.statePtrs.data();
+  r.peer.nState = (int)r.statePtrs.size();
+}
+#endif
 #endif
 
 #ifdef RXODE2_SUBJCONST_API
@@ -430,6 +464,9 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
 #ifdef RXODE2_PEER_SOLVE_SLOT
   odeSwapRegisterPeer(_odeReg[slot], as<SEXP>(mv["trans"]), fns);
   odeSwapRegisterPeerSplit(_odeReg[slot], mv);
+#ifdef NLMIXR2EST_PEER_STATE
+  odeSwapRegisterPeerState(_odeReg[slot], mv);
+#endif
 #endif
   odeSwapCheckInnerFamilyLayouts();
   for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) _odeReg[slot].adjLay[i] = -1;
@@ -625,27 +662,27 @@ void odeSwapClear(int slot) {
   m.scEnable = NULL;
 #endif
   m.scD.clear(); m.scI.clear();
+  m.peerAns = -1; m.peerMod.clear(); m.peerNeq = -1;
   _odeScGen[slot].store(-1);
   m.lhsNames.clear();
   m.parNames.clear();
   // the adjoint layout and the model facts of an earlier fit do not stay with a cleared slot
   m.parRead.clear(); m.nTan = 0; m.hasAdj = false;
+#ifdef NLMIXR2EST_PEER_STATE
+  m.stateNames.clear(); m.statePtrs.clear();
+#endif
   for (int i = 0; i < ODESWAP_ADJ_LAY_N; ++i) m.adjLay[i] = -1;
   if (_odeModels != R_NilValue) SET_VECTOR_ELT(_odeModels, slot, R_NilValue);
   if (_odeTrans != R_NilValue) SET_VECTOR_ELT(_odeTrans, slot, R_NilValue);
+  if (_odeMv != R_NilValue) SET_VECTOR_ELT(_odeMv, slot, R_NilValue);
   _odePlanStale = true;
 }
 
 void odeSwapClearAll() {
   for (int s = 0; s < odeSlotN; ++s) odeSwapClear(s);
-  if (_odeModels != R_NilValue) {
-    R_ReleaseObject(_odeModels);
-    _odeModels = R_NilValue;
-  }
-  if (_odeTrans != R_NilValue) {
-    R_ReleaseObject(_odeTrans);
-    _odeTrans = R_NilValue;
-  }
+  odeSwapSlotListFree(&_odeModels);
+  odeSwapSlotListFree(&_odeTrans);
+  odeSwapSlotListFree(&_odeMv);
   _odePlan = OdePoolPlan();
   _odePlanStale = true;
 }
@@ -1139,6 +1176,33 @@ static bool odeSwapLhsFits(rx_solving_options *op, int nlhs) {
   return getOpNlhs(op) >= nlhs || odeSwapPlan().scratchNlhs >= nlhs;
 }
 
+static std::atomic<long> _odePeerAskedN(0), _odePeerRefusedN(0);
+long odeSwapPeerAskedN() { return _odePeerAskedN.load(std::memory_order_relaxed); }
+long odeSwapPeerRefusedN() { return _odePeerRefusedN.load(std::memory_order_relaxed); }
+
+// rxode2's rxPeerSolvable() on the live solve: a peer solved through ind_solve()
+// uses the installed model's linCmt() storage, so a different linCmt() layout
+// would be solved wrong without an error (rxode2#2300).  A yes depends only on
+// the installed model and its width, so it is kept for them; a no (also given
+// when no solve is set up) is asked again.  Serial only (reads R objects); true
+// with an rxode2 that lacks the query.
+bool odeSwapPeerOk(int slot) {
+  if (nmPeerSolvable == NULL || !odeSwapLoaded(slot) || _odeMv == R_NilValue) return true;
+  SEXP mv = VECTOR_ELT(_odeMv, slot);
+  if (Rf_isNull(mv)) return true;
+  rx_solve *rx = getRxSolve_();
+  if (rx == NULL || rx->op == NULL) return false;
+  OdeModelReg &m = _odeReg[slot];
+  int neq = getOpNeq(rx->op);
+  if (m.peerAns == 1 && m.peerNeq == neq && m.peerMod == rx->op->modNamePtr) return true;
+  _odePeerAskedN.fetch_add(1, std::memory_order_relaxed);
+  m.peerAns = nmPeerSolvable(mv, m.neq) != 0 ? 1 : 0;
+  m.peerMod = rx->op->modNamePtr;
+  m.peerNeq = neq;
+  if (m.peerAns == 0) _odePeerRefusedN.fetch_add(1, std::memory_order_relaxed);
+  return m.peerAns == 1;
+}
+
 int odeSwapCanPool(int slot) {
   if (!odeSwapLoaded(slot) || _odeReg[slot].fns == NULL ||
       _odeReg[slot].fns->calc_lhs == NULL) return odeDenyNotLoaded;
@@ -1162,6 +1226,7 @@ int odeSwapCanPool(int slot) {
   if (_op == NULL ||
       getOpNeq(_op) < _odeReg[slot].neq ||
       (!odeSwapLhsFits(_op, _odeReg[slot].nlhs) && _odeReg[slot].nPriv == 0)) return odeDenyPoolNotSized;
+  if (!odeSwapPeerOk(slot)) return odeDenyPeerLayout;
   return odeDenyNone;
 }
 
@@ -1641,7 +1706,7 @@ List odeSwapInfo_() {
   const OdePoolPlan &p = odeSwapPlan();
   CharacterVector nm(odeSlotN);
   IntegerVector neq(odeSlotN), nlhs(odeSlotN), npars(odeSlotN), deny(odeSlotN),
-    esActive(odeSlotN), ndiff(odeSlotN);
+    esActive(odeSlotN), ndiff(odeSlotN), peerNState(odeSlotN, NA_INTEGER);
   LogicalVector loaded(odeSlotN), sizesPool(odeSlotN), parLayoutOk(odeSlotN),
     ndiffSet(odeSlotN);
   rx_solve *_rxl = getRxSolve_();
@@ -1657,13 +1722,18 @@ List odeSwapInfo_() {
     esActive[s] = _odeReg[s].esActive;
     ndiff[s] = _odeReg[s].ndiff;
     ndiffSet[s] = _odeReg[s].ndiffSet;
+#ifdef NLMIXR2EST_PEER_STATE
+    // NA: this rxode2 takes no peer state names
+    peerNState[s] = _odeReg[s].peer.nState;
+#endif
   }
   List models = List::create(_["slot"] = seq_len(odeSlotN) - 1, _["name"] = nm,
                              _["neq"] = neq, _["nlhs"] = nlhs, _["npars"] = npars,
                              _["loaded"] = loaded, _["sizesPool"] = sizesPool,
                              _["parLayoutOk"] = parLayoutOk,
                              _["deny"] = deny, _["esActive"] = esActive,
-                             _["ndiff"] = ndiff, _["ndiffSet"] = ndiffSet);
+                             _["ndiff"] = ndiff, _["ndiffSet"] = ndiffSet,
+                             _["peerNState"] = peerNState);
   models.attr("class") = "data.frame";
   models.attr("row.names") = IntegerVector::create(NA_INTEGER, -odeSlotN);
   // op->neq / op->nlhs are only meaningful once a solve pool exists.
@@ -1718,5 +1788,7 @@ List odeSwapInfo_() {
     _["likDensityOnlyN"] = (double)likDensityOnlyN(),
     _["likTrialRelaxN"] = (double)likTrialRelaxN(),
     _["likTrialScopeN"] = (double)likTrialScopeN(),
-    _["tablePoolSolveN"] = (double)tablePoolSolveN());
+    _["tablePoolSolveN"] = (double)tablePoolSolveN(),
+    _["peerAskedN"] = (double)odeSwapPeerAskedN(),
+    _["peerRefusedN"] = (double)odeSwapPeerRefusedN());
 }

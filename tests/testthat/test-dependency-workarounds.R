@@ -272,7 +272,9 @@ test_that("the carry-cap probe gives 8 when rxode2's count fails or is no count"
   "and this block; if no entry is left, also the rest of the rxode2Optional machinery:",
   "src/rxode2Optional.h (and its entry in src/Makevars.in HEADERS), iniRxode2Optional() and rxode2Optional() in src/inner.cpp,",
   "their registration in src/init.c, .rxode2Optional() in R/zzz.R (and its uses in",
-  "R/tablePool.R, R/foceiHessianSweep.R, R/foceiAdjoint.R and test-table-pool.R, test-focei-adjoint-check.R, test-agq-adjoint-ll.R, test-focei-adjoint-check-seeds.R, test-laplace-adjoint.R, test-agq-adjoint.R, test-focei-adjoint-refusal.R) and its tests in test-lhs-walk-newind.R"
+  "R/tablePool.R, R/foceiHessianSweep.R, R/foceiAdjoint.R and test-table-pool.R, test-focei-adjoint-check.R, test-agq-adjoint-ll.R,",
+  "test-focei-adjoint-check-seeds.R, test-laplace-adjoint.R, test-agq-adjoint.R, test-focei-adjoint-refusal.R,",
+  "test-odeswap-peer-solvable.R) and its tests in test-lhs-walk-newind.R"
 )
 
 # The slot-104 block's warning for the installed rxode2
@@ -402,6 +404,41 @@ test_that("slot-123 work-around: warns only for a release with the adjoint entri
   expect_match(.depSlot123Warning(present = TRUE), "rxode2 5.1.9 is a release after 5.1.8.9000", fixed = TRUE)
   local_mocked_bindings(.rxode2Version = .depVersionDev)
   expect_null(.depSlot123Warning(present = TRUE))
+})
+
+.depSlot146Remove <- paste(
+  "rxode2's rxPeerSolvable() (slot 146): remove nmPeerSolvable from src/rxode2Optional.h",
+  "and its peerSolvable row of rxode2OptionalSlots in src/inner.cpp; call rxPeerSolvable()",
+  "without the NULL check in odeSwapPeerOk() (src/odeSwap.cpp); the skip in",
+  "test-odeswap-peer-solvable.R; the peerSolvable row in test-lhs-walk-newind.R; and this block"
+)
+
+# The slot-146 block's warning for the installed rxode2
+.depSlot146Warning <- function(present = .rxode2Optional()[["peerSolvable"]]) {
+  .depWorkaroundWarning(.rxode2Version(), "5.1.8.9000", .depSlot146Remove, present = present)
+}
+
+.depBlocks$slot146 <- list(
+  remove = .depSlot146Remove,
+  anchor = "odeSwap.cpp",
+  symbols = c("nmPeerSolvable", "peerSolvable")
+)
+
+test_that("slot-146 work-around: warns only for a release with rxPeerSolvable()", {
+  local_mocked_bindings(.rxode2Version = .depVersion519)
+  expect_null(.depSlot146Warning(present = FALSE))
+  expect_match(.depSlot146Warning(present = TRUE), "rxode2 5.1.9 is a release after 5.1.8.9000", fixed = TRUE)
+  local_mocked_bindings(.rxode2Version = .depVersionDev)
+  expect_null(.depSlot146Warning(present = TRUE))
+})
+
+test_that("slot-146 work-around: rxode2's rxPeerSolvable()", {
+  skip_on_cran()
+  .w <- .depSlot146Warning()
+  if (!is.null(.w)) {
+    warning(.w, call. = FALSE)
+  }
+  succeed()
 })
 
 # after every block has added its row

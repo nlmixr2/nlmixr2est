@@ -118,6 +118,38 @@ nmTest({
     .expectAdjIsFwd(.g)
   })
 
+  # nonlinear elimination and a prediction reading two states, both with tangents: the W-contraction's state-Hessian
+  # (Q) terms, off-diagonal included
+  test_that("the Laplace adjoint gradient is the forward one with nonlinear elimination and a two-state prediction", {
+    .skipAdj()
+    .mmMod <- function() {
+      ini({
+        tka <- 0.45
+        tvm <- 2.3
+        tkm <- 1.5
+        tv <- 3.45
+        eta.ka ~ 0.2
+        eta.vm ~ 0.2
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        vm <- exp(tvm + eta.vm)
+        km <- exp(tkm)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - vm * center / (km * v + center)
+        cp <- center / (v + 0.05 * depot)
+        cp ~ add(add.sd)
+      })
+    }
+    .th <- nlmixr2data::theo_sd
+    .th <- .th[.th$ID <= 6, ]
+    .g <- .grads(.mmMod, .th)
+    .expectAdjIsFwd(.g)
+  })
+
   # rxode2's sensitivity fingerprint (rx__sensEvFp__) belongs to the first-order layout: the augmented model must not
   # carry it, or rxode2 refuses the adjoint states and the fit silently falls back to the forward route
   test_that("the Laplace adjoint model is served (nAdjSeeded > 0), not refused by the sensitivity fingerprint", {
