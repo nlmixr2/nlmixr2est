@@ -84,7 +84,7 @@
       }
       # adjointGrad whose model declined at build time: the forward model runs, said once
       if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(am$adj) && is.environment(e)) {
-        .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy)
+        .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy, ui)
         .foceiAdjointUndo(ui)
       }
       .cols <- tryCatch(.vaeOuterCols(am), error = function(.) NULL)
@@ -170,7 +170,14 @@
         integer(0)
       })
       # adjointGrad: the engine's columns and companion
-      .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am, ui)
+      .adjList <- if (!is.null(am$adj)) {
+        .a <- .foceiAdjointSetup(am, ui)
+        if (!is.null(.a) && !is.null(am$adj$lap)) {
+          c(.a, list(lapKap = am$adj$lap$kap, lapCens = am$adj$lap$cens))
+        } else {
+          .a
+        }
+      }
       c(
         list(
           cols = .cols,
@@ -799,20 +806,52 @@
         caller,
         ui$lstExpr,
         ui$iniDf,
-        ui$control,
+        .foceiOuterDirsControl(ui),
         ui$boundedTransforms,
         ui$predDfFocei$distribution,
         nlmixr2global$rxPredLlik,
-        nlmixr2global$rxLlikExplicit,
-        nlmixr2global$rxArNorm,
-        nlmixr2global$rxCensNuFix,
-        nlmixr2global$rxSafeLogDomain,
+        isTRUE(nlmixr2global$rxLlikExplicit),
+        isTRUE(nlmixr2global$rxCensNuFix),
+        isTRUE(nlmixr2global$rxSafeLogDomain),
         .hasRxSens()
       )),
       error = function(e) NULL
     )
   }
   .nmSessionMemo("outerDirsCache", .key, 16L, function() .foceiOuterDirsBuild(ui, caller))
+}
+
+#' The controls the direction set reads, for the cache key of `.foceiOuterDirs()`
+#'
+#' The set-up writes bookkeeping into the control between the calls (the adjoint facts and flags, the
+#' mu-reference groups, the data counts, the `linCmt()` carry, `etaPolish`, and the solver settings other than
+#' the ones read below).  None of them reaches the direction set, which reads `fo`, `addProp`, the outer
+#' optimizer and Hessian options, `nAGQ`, and the `rxControl` method and covariate interpolation: keying on them
+#' rebuilt the set once per set-up step.  The `rxArNorm` switch is left out of the key too: it only shapes the
+#' `ar()` lines of the inner model, and an `ar()` model declines on `rxHasAr()` of the ui.
+#' @noRd
+.foceiOuterDirsControl <- function(ui) {
+  .c <- ui$control
+  if (!is.list(.c) && !is.environment(.c)) {
+    return(.c)
+  }
+  .c <- as.list(.c)
+  .rx <- .c$rxControl
+  .drop <- c(
+    "adjointGrad",
+    "adjointPassed",
+    "adjointDataFacts",
+    "etaPolish",
+    "foceiLinCmtCarryN",
+    "predNeq",
+    "nfixed",
+    "nomega",
+    "neta",
+    "ntheta",
+    "rxControl"
+  )
+  .c <- .c[!(names(.c) %in% .drop | startsWith(names(.c), "foceiMu"))]
+  c(.c, list(rxMethod = .rx$method, rxCovsInterpolation = .rx$covsInterpolation))
 }
 
 #' The direction set of `.foceiOuterDirs()`, computed
@@ -1004,10 +1043,14 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .dirLL <- if (.foceiLLGradInScope(.ui, .caller)) .dir
   .third <- !is.null(.dirLL)
   # adjointGrad: eta directions only, the rest by the adjoint; a decline keeps the forward model, said once
-  .adj <- if (is.null(.dirLL)) .foceiAdjointSplit(.ui, .dir)
+  .adj <- .foceiAdjointSplit(.ui, .dir)
   .why <- .foceiAdjointWhy$split
   if (!is.null(.adj)) {
-    .am <- .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj)
+    .am <- if (is.null(.dirLL)) {
+      .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj)
+    } else {
+      .foceiLapAugModel(.ui, .dir, .adj)
+    }
     if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am))) {
       return(.am)
     }
@@ -1033,7 +1076,8 @@ rxUiGet.foceiOuter <- function(x, ...) {
     } else {
       paste0(
         "its model did not build (a dosing modifier that reads a direction together with steady-state doses, ",
-        "ss = 2 doses, multiply records or equations that read time; or the model's tangent states are not closed)"
+        "ss = 2 doses, multiply records on a compartment whose F or lag reads one, or equations that read time; ",
+        "or the model's tangent states are not closed)"
       )
     }
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
