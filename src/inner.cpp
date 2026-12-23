@@ -25332,6 +25332,22 @@ static int adjCbLin(rx_solving_options_ind *ind, int cSub, void *ctx) {
 // (theta, ebes) with the user's solver, and between each forward solve and its backward sweep adjCb, which reads
 // the outputs, hands the engine its seed sets and takes the quadratures of every set.
 // 0, or the decline site (a subject rxode2 refused is counted in adjRefusedSubjects).
+// the pure linCmt() route: the forward outer model solved with the tape on, swept by adjCbLin
+static void adjSolveLc(AdjCtx &X, const std::vector<double> &thVals, const arma::mat &ebes, int cores, int nsub,
+                       int neta) {
+  const FoceiGradPooledSetup &G = *X.G;
+  // (the model's first-order columns are 0, so the rows are solved for their amounts only)
+  lcAdjObsLayoutCheck();
+  lcAdjValueFn = (lcAdjValue_t)R_GetCCallable("rxode2lincmt", "linCmtAdjValueOnly");
+  struct LcReg { ~LcReg() { nmLinCmtAdjSet(NULL, NULL); lcAdjValueFn(0); } } lcReg;
+  lcAdjObsFn = (lcAdjObs_t)R_GetCCallable("rxode2lincmt", "linCmtAdjObs");   // here: the main thread
+  nmLinCmtAdjSet((void *)adjCbLin, &X);
+  lcAdjValueFn(1);
+  outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, X.op, nsub, neta, *X.Es, -1, X.pre);
+  int nOk = 0;
+  for (int i = 0; i < nsub; ++i) { if ((*X.ok)[(size_t)i]) nOk++; else (*X.Es)[(size_t)i].ok = false; }
+  op_focei.adjRefusedSubjects = nsub - nOk;
+}
 static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
                     std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S, const AdjMode &mode) {
@@ -25347,18 +25363,8 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
       if (nmAdjCheckSet != NULL) nmAdjCheckSet(NULL, NULL, 0, 0);
     }
   } reg;
-  if (G.lcOn) {   // pure linCmt(): the forward outer model is solved with the tape on, adjCbLin sweeps it
-    // (the model's first-order columns are 0, so the rows are solved for their amounts only)
-    lcAdjObsLayoutCheck();
-    lcAdjValueFn = (lcAdjValue_t)R_GetCCallable("rxode2lincmt", "linCmtAdjValueOnly");
-    struct LcReg { ~LcReg() { nmLinCmtAdjSet(NULL, NULL); lcAdjValueFn(0); } } lcReg;
-    lcAdjObsFn = (lcAdjObs_t)R_GetCCallable("rxode2lincmt", "linCmtAdjObs");   // here: the main thread
-    nmLinCmtAdjSet((void *)adjCbLin, &X);
-    lcAdjValueFn(1);
-    outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre);
-    int nOk = 0;
-    for (int i = 0; i < nsub; ++i) { if (ok[(size_t)i]) nOk++; else Es[(size_t)i].ok = false; }
-    op_focei.adjRefusedSubjects = nsub - nOk;
+  if (G.lcOn) {
+    adjSolveLc(X, thVals, ebes, cores, nsub, neta);
     return 0;
   }
   arma::mat W;   // adjLap: the weights of the contracted model, private parameters of each subject's solve
