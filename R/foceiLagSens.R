@@ -122,6 +122,8 @@
   .defRhs <- sub("^[^=]*=", "", .defs)
   .vars <- unique(.defVar)
   .sym <- function(x) symengine::S(x)
+  # a name, not a text to parse: `S()` stops at a dot (a state `cen.tral`)
+  .nm <- function(x) symengine::Symbol(x)
   .exprs <- lapply(exprs[vapply(exprs, exists, logical(1), envir = s)], get, envir = s)
   .rhsSE <- lapply(.defRhs, function(x) .sym(rxode2::rxToSE(x)))
   # history calls of a lagged variable, taken from the symengine trees: a
@@ -165,23 +167,23 @@
   )
   .subsHist <- function(e) {
     for (j in seq_along(.histSE)) {
-      e <- symengine::subs(e, .histSE[[j]], .sym(paste0("rx_hist_", j, "_")))
+      e <- symengine::subs(e, .histSE[[j]], .nm(paste0("rx_hist_", j, "_")))
     }
     e
   }
   .chain <- function(e, p, lagOnly = FALSE) {
     .ret <- symengine::S(0)
     if (!lagOnly) {
-      .ret <- symengine::D(e, .sym(p))
+      .ret <- symengine::D(e, .nm(p))
       for (.st in if (p %in% statePars) stateVars) {
-        .ret <- .ret + symengine::D(e, .sym(.st)) * .sym(paste0("rx__sens_", .st, "_BY_", p, "__"))
+        .ret <- .ret + symengine::D(e, .nm(.st)) * .nm(paste0("rx__sens_", .st, "_BY_", p, "__"))
       }
     }
     for (i in seq_along(.vars)) {
-      .ret <- .ret + symengine::D(e, .sym(.vars[i])) * .sym(.lsens(i, p))
+      .ret <- .ret + symengine::D(e, .nm(.vars[i])) * .nm(.lsens(i, p))
     }
     for (j in seq_along(.histSE)) {
-      .ret <- .ret + symengine::D(e, .sym(paste0("rx_hist_", j, "_"))) * .sym(paste0("rx_hsens_", j, "_"))
+      .ret <- .ret + symengine::D(e, .nm(paste0("rx_hist_", j, "_"))) * .nm(paste0("rx_hsens_", j, "_"))
     }
     .ret
   }

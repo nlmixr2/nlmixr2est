@@ -155,11 +155,11 @@
   if (length(.s) != 1L) {
     return(NULL)
   }
-  .a <- symengine::D(f, symengine::S(.s))
+  .a <- symengine::D(f, symengine::Symbol(.s))
   if (any(sy(.a) %in% states) || identical(symengine::get_str(.a), "0")) {
     return(NULL)
   }
-  if (!identical(symengine::get_str(symengine::expand(f - .a * symengine::S(.s))), "0")) {
+  if (!identical(symengine::get_str(symengine::expand(f - .a * symengine::Symbol(.s))), "0")) {
     return(NULL)
   }
   # the factors of a are hidden behind symbols while s is replaced, so that a * (u / a)
@@ -177,7 +177,7 @@
   for (.i in seq_along(.fa)) {
     .ah <- symengine::subs(.ah, .fa[[.i]], symengine::S(.hid[.i]))
   }
-  G <- symengine::subs(G, symengine::S(.s), symengine::S(sym) / .ah)
+  G <- symengine::subs(G, symengine::Symbol(.s), symengine::S(sym) / .ah)
   for (.i in seq_along(.fa)) {
     G <- symengine::subs(G, symengine::S(.hid[.i]), .fa[[.i]])
   }
@@ -226,7 +226,7 @@
 .foceiLapScaleInv <- function(G, s, hid) {
   .ev <- function(.e, .v) {
     for (.n in names(.v)) {
-      .e <- symengine::subs(.e, symengine::S(.n), symengine::S(.v[[.n]]))
+      .e <- symengine::subs(.e, symengine::Symbol(.n), symengine::S(.v[[.n]]))
     }
     # a negative base to a real power leaves a rounding-size imaginary part (evalf then refuses)
     .t <- tryCatch(symengine::get_str(symengine::evalf(.e)), error = function(.x) {
@@ -251,7 +251,7 @@
       }
       .e0 <- .ev(.g, .v)
       for (.h in hid) {
-        .g1 <- symengine::subs(.g, symengine::S(s), symengine::S(s) / symengine::S(1.7))
+        .g1 <- symengine::subs(.g, symengine::Symbol(s), symengine::Symbol(s) / symengine::S(1.7))
         .g1 <- symengine::subs(.g1, symengine::S(.h), symengine::S(.h) * symengine::S(1.7))
         .e1 <- .ev(.g1, .v)
         if (is.na(.e0) || is.na(.e1) || abs(.e1 - .e0) > 1e-8 * (1 + abs(.e0))) {
