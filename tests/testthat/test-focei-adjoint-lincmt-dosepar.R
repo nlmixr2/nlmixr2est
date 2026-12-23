@@ -106,7 +106,7 @@
     eta = as.matrix(.fit$eta[, -1]),
     n = .fit$env$nAdjSeeded,
     newton = .fit$env$nNewtonFail[["maxit"]],
-    declined = any(grepl("declin|does not apply|not covered", .msg))
+    declined = any(grepl("declin|does not apply|not covered|fitting as with adjointGrad", .msg))
   )
 }
 
