@@ -2736,7 +2736,8 @@
                 cmts = .foceiEndpointCmts(ui)
               ),
               ui,
-              .s
+              .s,
+              c(.st, dirs)
             )
             for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
               .m <- .covMap[[.cd]]
@@ -3007,6 +3008,10 @@
         .lp <- .foceiLapPartials(.lapU, if (is.null(.P3)) 2L else 3L, .toRx)
         .lapCols <- .foceiLapCols(.nA, dirs, .ne, .P2, .P3, sub("=.*$", "", .lapL), names(.lp), .triv)
         .lapCols$cens <- .lapU$syms[.lapU$cens]
+        if (length(.lapU$censAux)) {
+          .lapL <- c(.lapL, paste0(names(.lapU$censAux), "=", vapply(.lapU$censAux, .toRx, character(1))))
+          .lapCols$censAux <- names(.lapU$censAux)
+        }
         .lapL <- c(.lapL, paste0(names(.lp), "=", .lp))
         # the first derivative of the log-density is the same chain: sum_k G_k u_k,p (a covariate direction
         # keeps its scaled line)
@@ -3353,6 +3358,11 @@
       # precomputes solve-output column names/index maps; `cores` carries the fit's rxControl thread
       # count so the batched solves run parallel; `key` seeds the per-fit event-table reuse cache.
       .augMod <- local({
+        # the sweep model compiles at -O1: gcc -O3 takes much longer on it and the solve is as fast
+        if (!is.null(.hs)) {
+          .oO <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+          on.exit(options(.oO))
+        }
         # joined here so a failed background build takes this tryCatch's fallback
         .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
       })

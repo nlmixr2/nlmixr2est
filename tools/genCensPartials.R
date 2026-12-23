@@ -159,5 +159,7 @@ wl(B$M33)
 wl("    }")
 wl("  }")
 wl("}")
+# (the fourth order, censNormalPartials4, is written by hand in src/censEst.h: the closed forms divide by the fourth
+# power of a tail probability and subtract CDFs that round to 1; it is a series in log space and is not generated)
 close(con)
 cat("wrote", length(readLines("censPartials_gen.c")), "lines\n")

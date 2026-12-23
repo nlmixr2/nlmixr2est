@@ -504,6 +504,108 @@ static inline void censNormalPartials(double cens, double limDv, double lim,
     }
   }
 }
+// The fourth order of the same rho(f, r): out[0..4] = rho_ffff, rho_fffr, rho_ffrr, rho_frrr, rho_rrrr (the second
+// derivative of the Laplace log-determinant's seeds).  Written by hand, NOT generated: the generated closed forms
+// divide by the fourth power of a tail probability (underflow).
+// Here rho is a truncated Taylor series in (df, dr) of total degree 4 pushed through the scalar functions
+//   A(z) = -log Phi(z)      A' = -L, L = phi/Phi (the inverse Mills ratio, from log phi - log Phi: no under-flow)
+// so that every coefficient is a ratio of densities to probabilities computed in log space.  M2 and M3 only: an M4
+// row is censTaylorPartials4's.
+struct CensJet4 {
+  double c[5][5];
+  CensJet4() { for (int i = 0; i < 5; ++i) for (int j = 0; j < 5; ++j) c[i][j] = 0.0; }
+};
+static inline CensJet4 censJetConst(double v) { CensJet4 s; s.c[0][0] = v; return s; }
+static inline CensJet4 censJetVar(double v, int which) {
+  CensJet4 s;
+  s.c[0][0] = v;
+  if (which == 0) s.c[1][0] = 1.0; else s.c[0][1] = 1.0;
+  return s;
+}
+static inline CensJet4 censJetAdd(const CensJet4 &a, const CensJet4 &b, double sb = 1.0) {
+  CensJet4 s;
+  for (int i = 0; i < 5; ++i) for (int j = 0; i + j < 5; ++j) s.c[i][j] = a.c[i][j] + sb * b.c[i][j];
+  return s;
+}
+static inline CensJet4 censJetScale(const CensJet4 &a, double k) {
+  CensJet4 s;
+  for (int i = 0; i < 5; ++i) for (int j = 0; i + j < 5; ++j) s.c[i][j] = k * a.c[i][j];
+  return s;
+}
+static inline CensJet4 censJetMul(const CensJet4 &a, const CensJet4 &b) {
+  CensJet4 s;
+  for (int i = 0; i < 5; ++i) for (int j = 0; i + j < 5; ++j) {
+    if (a.c[i][j] == 0.0) continue;
+    for (int k = 0; i + k < 5; ++k) for (int l = 0; i + j + k + l < 5; ++l) s.c[i + k][j + l] += a.c[i][j] * b.c[k][l];
+  }
+  return s;
+}
+// h(s) from h's derivatives at s's constant term: sum_k h[k] / k! (s - s0)^k, k = 0..4
+static inline CensJet4 censJetCompose(const CensJet4 &s, const double *h) {
+  CensJet4 d = s, p = censJetConst(1.0), out;
+  d.c[0][0] = 0.0;
+  double fact = 1.0;
+  for (int k = 0; k < 5; ++k) {
+    if (k > 0) { p = censJetMul(p, d); fact *= k; }
+    out = censJetAdd(out, p, h[k] / fact);
+  }
+  return out;
+}
+// derivatives 0..4 of A(z) = -log Phi(z); L = phi/Phi and L' = -L (z + L)
+static inline void censDerivA(double z, double *h) {
+  const double lp = Rf_pnorm5(z, 0.0, 1.0, 1, 1);
+  const double L = exp(Rf_dnorm4(z, 0.0, 1.0, 1) - lp);
+  const double L1 = -L * (z + L);
+  const double L2 = -L1 * z - L - 2.0 * L * L1;
+  const double L3 = -L2 * z - 2.0 * L1 - 2.0 * L1 * L1 - 2.0 * L * L2;
+  h[0] = -lp; h[1] = -L; h[2] = -L1; h[3] = -L2; h[4] = -L3;
+}
+// the argument series of the Phi terms: (x - f - df) / sqrt(r + dr), times `sgn`
+static inline CensJet4 censArgJet(double x, const CensJet4 &fS, const CensJet4 &ir, double sgn) {
+  return censJetScale(censJetMul(censJetAdd(censJetConst(x), fS, -1.0), ir), sgn);
+}
+// M2: the density term plus log Phi(+-(lim - f)/sd)
+static inline CensJet4 censRho4M2(double dv, double lim, double r, const CensJet4 &fS, const CensJet4 &rr,
+                                  const CensJet4 &ir) {
+  const CensJet4 t = censJetAdd(censJetConst(dv), fS, -1.0);
+  const double hi[5] = {1.0 / r, -1.0 / (r * r), 2.0 / (r * r * r), -6.0 / (r * r * r * r), 24.0 / (r * r * r * r * r)};
+  const double hl[5] = {log(r), 1.0 / r, -1.0 / (r * r), 2.0 / (r * r * r), -6.0 / (r * r * r * r)};
+  CensJet4 rho = censJetAdd(censJetScale(censJetMul(censJetMul(t, t), censJetCompose(rr, hi)), 0.5),
+                            censJetScale(censJetCompose(rr, hl), 0.5));
+  // lim <= dv: Phi((f - lim)/sd), else Phi((lim - f)/sd)
+  const CensJet4 w = censArgJet(lim, fS, ir, lim <= dv ? -1.0 : 1.0);
+  double hA[5];
+  censDerivA(w.c[0][0], hA);
+  for (int k = 0; k < 5; ++k) hA[k] = -hA[k];   // log Phi = -A
+  return censJetAdd(rho, censJetCompose(w, hA));
+}
+static inline void censNormalPartials4(double cens, double limDv, double lim, double f, double r, double* out) {
+  const int hasFin = (R_FINITE(lim) && !ISNA(lim));
+  for (int k = 0; k < 5; ++k) out[k] = R_NaN;
+  if (!(r > 0.0) || !R_FINITE(r) || !R_FINITE(f)) return;
+  const CensJet4 rr = censJetVar(r, 1);
+  const double sr = sqrt(r), r2 = r * r;
+  // 1/sqrt(r + dr) and the shifted prediction f + df
+  const double hs[5] = {1.0 / sr, -0.5 / (sr * r), 0.75 / (sr * r2), -1.875 / (sr * r2 * r), 6.5625 / (sr * r2 * r2)};
+  const CensJet4 ir = censJetCompose(rr, hs);
+  const CensJet4 fS = censJetAdd(censJetConst(f), censJetVar(0.0, 0));
+  CensJet4 rho;
+  if (cens == 0.0 && hasFin) {
+    rho = censRho4M2(limDv, lim, r, fS, rr, ir);
+  } else if (hasFin) {
+    return;                               // M4: censTaylorPartials4 (censTaylor.h)
+  } else {                                // M3: -log Phi(cens (dv - f)/sd)
+    const CensJet4 a = censArgJet(limDv, fS, ir, cens);
+    double hA[5];
+    censDerivA(a.c[0][0], hA);
+    rho = censJetCompose(a, hA);
+  }
+  out[0] = 24.0 * rho.c[4][0];
+  out[1] = 6.0 * rho.c[3][1];
+  out[2] = 4.0 * rho.c[2][2];
+  out[3] = 6.0 * rho.c[1][3];
+  out[4] = 24.0 * rho.c[0][4];
+}
 
 // Partials of the SAME rho = -logLik-per-obs w.r.t. the observed value dv and the
 // LIMIT, given rho_f (censNormalPartials' out[0]).  Needed when the transformed DV

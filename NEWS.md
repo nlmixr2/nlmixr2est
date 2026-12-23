@@ -19,6 +19,14 @@
   for `nlminb` with `outerTrustHessian = "analytic"` (#2177).  It differentiates the outer
   gradient through the regression M-step that profiles the mu thetas out.
 
+- `est = "laplace"` (and `ll()` models) with `options(nlmixr2est.outerHessianSweep = TRUE)` now get the exact outer
+  Hessian (the observed information of the full Laplace objective, omega block included) from one seeded reverse
+  sweep over the solves, as `est = "focei"` already did: `outerOpt = "trust"` with `outerTrustHessian = "analytic"`
+  uses it, and so does the covariance step (R and S).  A model the sweep does not cover says why at set-up and keeps
+  the finite-difference Hessian.  The objective and the gradient are unchanged.  Censored Gaussian observations
+  (M2 / M3 / M4) are covered with the forward gradient as well as with `adjointGrad = TRUE`, and so are censored
+  observations of transformed Gaussian (`lnorm`, `boxCox`, ... with a fixed lambda), `t()` and `cauchy()`
+  endpoints (#1871).
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
   rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
   installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic
@@ -72,6 +80,12 @@
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
 
+- The censored `fast = TRUE` gradient also covers `t()` / `cauchy()`
+  endpoints with a fixed df and transformed endpoints (`lnorm`, `boxCox`,
+  `yeoJohnson`, `logitNorm`, `probitNorm`, ...) with a fixed lambda, alone or
+  mixed with Gaussian endpoints, and models that mix these with other `ll()`
+  endpoints (`pois()`, ...), whose censored rows stay uncensored as in the
+  objective (#1911).
 - AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).
@@ -295,6 +309,8 @@
   the `LIMIT`) the log-likelihood was a floor of about -700 instead of a value near 0; with both near 0 the
   derivatives were 0, so the row did not move the etas or the parameters.  The same applies to `t()` and
   `cauchy()` endpoints (#2338).
+- The Laplace sweep Hessian and the `ll()` / Laplace gradient take the same exact M4 form for transformed, `t()`
+  and `cauchy()` endpoints, instead of a constant when the two cdfs are indistinguishable (#2338).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
