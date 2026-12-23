@@ -108,10 +108,28 @@
   # even where rxode2's pair rows cross them for the sweep
   if (!is.null(.rd) && "EVID" %in% names(.rd)) {
     .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
+    .f$reset <- any(.ev %in% c(3, 4))
     .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
     if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evBad <- TRUE
   }
   .f
+}
+
+#' `rate()` and `dur()` on one compartment with modeled-duration doses
+#'
+#' rxode2 writes one derivative block per compartment and takes `rate()` when both are declared; a
+#' modeled-duration (`RATE = -2`) record needs `dur()`.
+#' @param dose dosing-modifier lines
+#' @param facts `.foceiAdjointFacts()`
+#' @return the reason this is not covered, or `NULL`
+#' @noRd
+.foceiAdjointRateDurBoth <- function(dose, facts) {
+  .cmt <- function(.fn) sub("^[^(]*\\(\\s*([^) ]*).*$", "\\1", grep(paste0("^\\s*", .fn, "\\("), dose, value = TRUE))
+  .both <- intersect(.cmt("rate"), .cmt("dur"))
+  .by <- facts$doseCmt[intersect(c(.both, ".unknown"), names(facts$doseCmt))]
+  if (length(.both) && any(vapply(.by, function(.k) isTRUE(.k$infModelDur), logical(1)))) {
+    "rate() and dur() on one compartment with modeled-duration doses is not covered"
+  }
 }
 
 #' The dose kinds of the data
@@ -506,6 +524,10 @@
       }
     },
     rateDur = function(x) {
+      .why <- if (!isTRUE(x$facts$jump)) .foceiAdjointRateDurBoth(x$dose, x$facts)
+      if (!is.null(.why)) {
+        return(.why)
+      }
       .d <- x$dose[grepl("^\\s*(rate|dur)\\(", x$dose)]
       if (!length(.d) || !isTRUE(x$facts$anyInf)) {
         return(NULL)
@@ -665,10 +687,11 @@
     return(paste0(.r$why, " (an eta in a bioavailability or lag)"))
   }
   .r <- .foceiAdjointTangentConst(.r, dose, .kind, facts$dose)
-  if (is.character(.r) || .foceiAdjointDoseTested(.r, dose, facts)) {
+  if (is.character(.r)) {
     return(.r)
   }
-  "this combination of an eta with other dosing modifiers in one compartment is not covered"
+  .why <- .foceiAdjointDoseUntested(.r, dose, facts)
+  if (is.null(.why)) .r else .why
 }
 
 #' The combinations of dosing modifiers of one compartment whose tangent jumps are checked against the forward gradient
@@ -693,6 +716,7 @@
     "lag=e dur=x",
     "lag=e rate=n",
     "lag=e rate=x",
+    # (an eta only in rate() / dur() writes no tangent line for boluses: reached with steady state only)
     "rate=e",
     "dur=e"
   ),
@@ -757,15 +781,17 @@
   paste(c(paste0(.mod, "=", .state)[.i], if (.same) "same"), collapse = " ")
 }
 
-#' Is the compartment the tangent states jump for on the list of checked combinations?
+#' Why the compartment the tangent states jump for is not on the list of checked combinations
+#'
+#' A reset (`EVID` 3 or 4) is not on it either for an eta in `f()` or `alag()` of a compartment with infusions.
 #' @param jump `.rxAdjointDoseTangents()` result
 #' @param dose dosing-modifier lines
 #' @param facts `.foceiAdjointFacts()`
-#' @return logical
+#' @return the reason, naming the compartment and its combination, or `NULL` when it is checked
 #' @noRd
-.foceiAdjointDoseTested <- function(jump, dose, facts) {
+.foceiAdjointDoseUntested <- function(jump, dose, facts) {
   if (!length(jump$lines)) {
-    return(TRUE)
+    return(NULL)
   }
   # the split directive's first argument is the compartment
   .cmt <- trimws(sub("^[^(]*\\(([^,]*),.*$", "\\1", jump$lines[1L]))
@@ -782,7 +808,21 @@
     modDur = "infModelDur"
   )
   .has <- vapply(.kinds, function(.n) any(vapply(.by, function(.k) isTRUE(.k[[.n]]), logical(1))), logical(1))
-  all(vapply(names(.kinds)[.has], function(.k) .sig %in% .foceiAdjointDoseList[[.k]], logical(1)))
+  .has <- names(.kinds)[.has]
+  .label <- c(
+    bolus = "bolus",
+    dataDur = "data DUR",
+    fixRate = "fixed RATE",
+    modRate = "modeled rate",
+    modDur = "modeled duration"
+  )
+  .what <- sprintf("compartment %s (%s; %s doses)", .cmt, .sig, paste(.label[.has], collapse = ", "))
+  if (isTRUE(facts$reset) && grepl("(f|lag)=e", .sig) && any(.has != "bolus")) {
+    return(paste("an infusion with a reset (EVID 3 or 4) into", .what, "is not covered"))
+  }
+  if (!all(vapply(.has, function(.k) .sig %in% .foceiAdjointDoseList[[.k]], logical(1)))) {
+    paste("this combination of dosing modifiers in", .what, "is not covered")
+  }
 }
 
 #' Give each tangent copy the constant lag and duration of the dose it differentiates
