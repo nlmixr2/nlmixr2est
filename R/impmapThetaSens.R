@@ -118,6 +118,7 @@
 rxUiGet.impmapThetaSens <- function(x, ...) {
   .ui <- x[[1]]
   .idx <- .impmapEstTheta(.ui)
+  # (a linCmt() lag without a derivative has a column of zeros: .impmapWarnLinCmtLag())
   if (length(.idx$all) == 0L) {
     return(NULL)
   }
@@ -125,9 +126,9 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
   # log-density, as the fused (combSens) inner model emits it; the plain build
   # gives f there, so those thetas never moved (#1713).
   .s <- if (.impmapThetaSensLlik(.ui)) {
-    .foceiWithLlik(rxUiGet.loadPruneSens(x, ...))
+    .foceiWithLlik(.foceiLoadPruneSens(x, linCmtLag = TRUE))
   } else {
-    rxUiGet.loadPruneSens(x, ...)
+    .foceiLoadPruneSens(x, linCmtLag = TRUE)
   }
   if (!exists("..maxTheta", .s)) {
     return(NULL)

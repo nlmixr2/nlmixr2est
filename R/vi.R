@@ -31,6 +31,11 @@
     indTolRelax = control$indTolRelax,
     stickyRecalcN = control$stickyRecalcN
   )
+  .ui$control <- .fc
+  .foceiNoteConstCovs(.ui, data)
+  .fc <- .ui$control
+  .thetaSensIdx <- as.integer(.impmapEstTheta(.ui)$all - 1L)
+  .impmapWarnLinCmtLag(.ui, .thetaSensIdx, combSens = FALSE)
   ## 0-based non-mu theta indices with d(f)/d(theta) & d(V)/d(theta) outputs; the
   ## theta-sensitivity model (built in .foceiOptEnvLik for est="advi") supplies
   ## the columns and foceiSetup_ records their lhs offsets in op_focei.
@@ -40,7 +45,7 @@
     .fc,
     "advi",
     etaMat,
-    extra = list(impThetaSensIdx = as.integer(.impmapEstTheta(.ui)$all - 1L))
+    extra = list(impThetaSensIdx = .thetaSensIdx)
   )
   ## declared population omega structure: installs the off-diagonal mask so the
   ## ELBO/gradient entry points see it without going through adviOptimize_
