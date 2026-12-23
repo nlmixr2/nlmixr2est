@@ -149,7 +149,7 @@
 .foceiLinCmtDoseSlots <- function(s, eta, ncmt, oral, tv) {
   .v <- .foceiAnalyticDoseVars(s)
   .e <- lapply(.v, function(.n) symengine::S(get(.n, envir = s)))
-  .vars <- lapply(.e, function(.x) all.names(str2lang(.foceiEcSe(.x))))
+  .vars <- .foceiLinCmtDoseReads(s)
   if (!any(grepl("^(THETA|ETA)($|_|\\[)", unlist(.vars)))) {
     return(list(used = integer(0), expr = list()))
   }
@@ -163,6 +163,34 @@
   }
   .kind <- c(f = 0L, lag = 1L, alag = 1L, rate = 2L, dur = 3L)[.m[, 2L]]
   list(used = unname(8L + 4L * (.cmt - 1L) + .kind), expr = .e)
+}
+
+#' The names each dose parameter of a `linCmt()` model reads
+#' @param s pruned symengine env of the build
+#' @return named list (`rx_f_central_`, ...) of character vectors
+#' @noRd
+.foceiLinCmtDoseReads <- function(s) {
+  .v <- .foceiAnalyticDoseVars(s)
+  stats::setNames(lapply(.v, function(.n) all.names(str2lang(.foceiEcSe(symengine::S(get(.n, envir = s)))))), .v)
+}
+
+#' Why steady-state doses keep a `linCmt()` model with dose parameters from the costate sweep
+#'
+#' The sweep refuses a steady-state record with a lag, or next to an estimated dose parameter, subject by subject.
+#' Declined from the data instead, so that FOCE, whose eta = 0 solve would fail first, says why too.
+#' @param ui rxode2 ui
+#' @param facts `.foceiAdjointFacts()`
+#' @return `NULL` or a reason (character)
+#' @noRd
+.foceiLinCmtSsDoseWhy <- function(ui, facts) {
+  if (!isTRUE(facts$anySs) || !.foceiLinCmtDoseModeled(ui, c("f", "alag", "lag", "rate", "dur"))) {
+    return(NULL)
+  }
+  .v <- .foceiLinCmtDoseReads(ui$loadPruneSens)
+  if (any(grepl("^rx_a?lag_", names(.v))) || any(grepl("^(THETA|ETA)($|_|\\[)", unlist(.v)))) {
+    return("steady-state doses with alag() or an estimated f(), rate() or dur() of a linCmt() model are not covered")
+  }
+  NULL
 }
 
 #' Does the inner problem differentiate every dose parameter of a `linCmt()` model?
@@ -185,13 +213,8 @@
   if (.foceiLinCmtInnerDoses() || !.foceiLinCmtDoseModeled(ui, c("f", "rate", "dur"))) {
     return(NULL)
   }
-  .s <- ui$loadPruneSens
-  .v <- .foceiAnalyticDoseVars(.s)
-  .v <- .v[vapply(
-    .v,
-    function(.n) any(grepl("^ETA($|_)", all.vars(str2lang(.foceiEcSe(symengine::S(get(.n, envir = .s))))))),
-    logical(1)
-  )]
+  .v <- .foceiLinCmtDoseReads(ui$loadPruneSens)
+  .v <- names(.v)[vapply(.v, function(.n) any(grepl("^ETA($|_)", .n)), logical(1))]
   # the dose kinds each parameter is wrong for
   .bad <- list(f = c("infFixed", "infModelRate"), rate = "infModelRate", dur = "infModelDur")
   for (.n in names(.bad)) {

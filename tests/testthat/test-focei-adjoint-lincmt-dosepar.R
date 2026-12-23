@@ -240,3 +240,41 @@ test_that("an eta the inner problem has no linCmt() sensitivity to declines the 
   .a <- .dpGrad(.dpModel(1L, 0L, c(rate = "central")), .dpData(0L, list(c(0, 100, 1, -1))), TRUE)
   expect_true(.a$declined)
 })
+
+test_that("a fixed f() that reads the dose history is taken as the solve applied it to a multiply record", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  .txt <- function(f, line) {
+    .t <- sub("cp <- ", paste0(line, "\ncp <- "), paste(deparse(body(f)), collapse = "\n"), fixed = TRUE)
+    eval(str2lang(paste0("function() ", .t)))
+  }
+  # an observation at the time of the record, and a dose after it, which moves the history on
+  .d <- .dpData(1L, list(c(0, 100, 1, 0), c(12, 60, 2, 0)))
+  .d <- rbind(data.frame(ID = 1:2, TIME = 6, EVID = 6, AMT = 0.4, CMT = 2, RATE = 0, DV = NA), .d)
+  .d <- .d[order(.d$ID, .d$TIME), ]
+  for (.f in c("1 / (1 + 0.3 * dosenum())", "0.5 + 0.1 * podo0(central) / 100", "0.5 + 0.01 * tad()")) {
+    .m <- lapply(c(FALSE, TRUE), function(ode) {
+      .txt(.dpModel(1L, 1L, character(0), ode = ode), paste("f(central) <-", .f))
+    })
+    .eta <- .dpGrad(.m[[2]], .d, FALSE)$eta
+    .o <- .dpGrad(.m[[2]], .d, FALSE, eta = .eta)
+    .a <- .dpGrad(.m[[1]], .d, TRUE, eta = .eta)
+    expect_gt(.a$n, 0L, label = .f)
+    expect_lt(max(abs(.a$g - .o$g) / (abs(.o$g) + 1)), 1e-8, label = .f)
+  }
+})
+
+test_that("steady-state doses with a lag decline with a message, also with FOCE", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  .d <- .dpData(1L, list(c(0, 100, 1, 0)))
+  .d$SS <- as.integer(.d$EVID == 1)
+  .d$II <- 12 * .d$SS
+  .m <- .dpModel(1L, 1L, character(0))
+  .t <- sub("cp <- ", "alag(depot) <- 0.5\ncp <- ", paste(deparse(body(.m)), collapse = "\n"), fixed = TRUE)
+  .lag <- eval(str2lang(paste0("function() ", .t)))
+  for (.est in c("focei", "foce")) {
+    expect_true(.dpGrad(.lag, .d, TRUE, est = .est)$declined, label = .est)
+    expect_gt(.dpGrad(.m, .d, TRUE, est = .est)$n, 0L, label = .est)
+  }
+})
