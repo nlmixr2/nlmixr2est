@@ -384,7 +384,7 @@ nmTest({
     expect_match(.lag("w <- WT / 70; l <- exp(tlag) * w; alag(depot) <- l")$why, "'WT'")
     expect_match(.lag("if (WT > 70) { l <- exp(tlag) } else { l <- 0.2 }; alag(depot) <- l")$why, "'WT'")
     expect_match(.lag("alag(depot) <- exp(tlag) * (1 + (t > 5))")$why, "'t'")
-    expect_match(.lag("alag(depot) <- exp(eta.lag) * WT", eta = "; eta.lag ~ 0.1")$why, "'WT'")
+    expect_match(.lag("cl <- cl * exp(tlag); alag(depot) <- exp(eta.lag) * WT", eta = "; eta.lag ~ 0.1")$why, "'WT'")
     expect_match(.lag("alag(depot) <- exp(tlag); alag(central) <- 0.1")$why, "both")
     expect_null(.lag("alag(central) <- exp(tlag)")$why)
   })
