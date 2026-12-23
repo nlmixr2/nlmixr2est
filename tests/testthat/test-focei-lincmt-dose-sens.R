@@ -16,27 +16,43 @@ nmTest({
       "  cp ~ add(add.sd)\n })\n}"
     )))
   }
-  .doseData <- function(rate, ss) {
-    .t <- c(0.4, 1, 1.9, 3, 4.6, 6.3, 7.9, 10)
+  # simulated from the ODE model with fixed individual effects; no observation is at the end of an infusion, where the
+  # derivative in f() has a kink
+  .doseData <- function(par, rate, ss) {
+    .t <- c(0.4, 1.3, 1.9, 3, 4.6, 6.3, 7.9, 10)
+    # an ss = 2 dose is added to what an ordinary dose left
+    .dose <- if (ss == 2) {
+      data.frame(TIME = c(0, 2), AMT = c(50, 100), RATE = rate, II = c(0, 6), SS = c(0, 2))
+    } else {
+      data.frame(TIME = 0, AMT = 100, RATE = rate, II = 6 * ss, SS = ss)
+    }
+    .m <- .doseModel(FALSE, par)
     .d <- do.call(
       rbind,
       lapply(1:4, function(i) {
-        rbind(
-          data.frame(ID = i, TIME = 0, AMT = 100, RATE = rate, II = 6 * ss, SS = ss, EVID = 1, DV = NA),
-          data.frame(
-            ID = i,
-            TIME = .t,
-            AMT = 0,
-            RATE = 0,
-            II = 0,
-            SS = 0,
-            EVID = 0,
-            DV = 18 * exp(-0.14 * .t) * (1 + 0.1 * sin(3 * i + .t))
-          )
+        .di <- rbind(
+          data.frame(ID = i, .dose, EVID = 1, DV = NA),
+          data.frame(ID = i, TIME = .t, AMT = 0, RATE = 0, II = 0, SS = 0, EVID = 0, DV = 0)
         )
+        .di$CMT <- "central"
+        .di <- .di[order(.di$TIME), ]
+        .eta <- stats::setNames(
+          c(0.3, -0.2, 0.15, -0.25)[(i + seq_len(length(par) + 1L)) %% 4 + 1],
+          paste0("eta.", c("cl", par))
+        )
+        .p <- c(tcl = -1, tv = 1, .eta)
+        .s <- rxode2::rxSolve(
+          rxode2::rxode2(.m)$simulationModel,
+          c(.p, add.sd = 0, rxerr.cp = 0),
+          .di,
+          returnType = "data.frame",
+          addDosing = FALSE,
+          cores = 1L
+        )
+        .di$DV[.di$EVID == 0] <- .s$cp + 0.3 * sin(3 * i + .t)
+        .di
       })
     )
-    .d$CMT <- "central"
     .d
   }
   .doseFit <- function(lin, par, data) {
@@ -63,11 +79,13 @@ nmTest({
       "f() of an infusion by rate" = list("f", 35, 0),
       "steady state, rate()" = list("rate", -1, 1),
       "steady state, alag() of an infusion" = list("lag", 35, 1),
-      "steady state, f() of an infusion by rate" = list("f", 35, 1)
+      "steady state, f() of an infusion by rate" = list("f", 35, 1),
+      "ss = 2, f() of a bolus" = list("f", 0, 2),
+      "ss = 2, f() of an infusion by rate" = list("f", 35, 2)
     )
     for (.n in names(.cases)) {
       .c <- .cases[[.n]]
-      .d <- .doseData(.c[[2]], .c[[3]])
+      .d <- .doseData(.c[[1]], .c[[2]], .c[[3]])
       .l <- .doseFit(TRUE, .c[[1]], .d)
       .o <- .doseFit(FALSE, .c[[1]], .d)
       expect_equal(.l$objf, .o$objf, tolerance = 1e-6, label = .n)
