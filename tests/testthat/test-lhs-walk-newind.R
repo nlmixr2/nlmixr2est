@@ -79,7 +79,7 @@ test_that(".rxode2Optional() reports each entry from rxode2's pointer table", {
     adjCheckStat = list(139L, "rxode2AdjCheckStat"),
     peerSolvable = list(146L, "rxPeerSolvable"),
     linCmtAdjSet = list(149L, "rxode2LinCmtAdjArm"),
-    linCmtAdjSetThread = list(153L, "rxode2LinCmtAdjArmThread")
+    linCmtAdjSetThread = list(154L, "rxode2LinCmtAdjArmThread")
   )
   .in <- function(p) {
     vapply(.slots, function(s) length(p) > s[[1]] && names(p)[s[[1]] + 1L] == s[[2]], logical(1))
