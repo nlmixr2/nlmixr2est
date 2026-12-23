@@ -55,7 +55,7 @@ nmTest({
     dat$DV[dat$EVID == 0L] <- round(.s$sim, 4)
     dat
   }
-  .fit <- function(mod, dat, adj, cores = 1L) {
+  .fit <- function(mod, dat, adj, cores = 1L, method = "liblsoda", tol = 1e-12) {
     .msg <- character(0)
     .f <- withCallingHandlers(
       suppressWarnings(nlmixr2(
@@ -73,7 +73,13 @@ nmTest({
           sigdig = 8,
           maxOuterIterations = 0L,
           maxInnerIterations = 500L,
-          rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, maxsteps = 500000L, cores = cores)
+          rxControl = rxode2::rxControl(
+            method = method,
+            atol = tol,
+            rtol = tol,
+            maxsteps = 5000000L,
+            cores = cores
+          )
         )
       )),
       message = function(m) {
@@ -185,63 +191,34 @@ nmTest({
     }
   })
 
-  test_that("a lag reading the time since or of a dose is declined and named", {
+  test_that("a lag or a bioavailability reading the time, a covariate or the dose history", {
     .skip()
-    for (.h in c("tad0()", "tlast0()")) {
-      .m <- .mod(paste0("alag(center) <- exp(tlag + eta.lag + 0.002 * ", .h, ")"))
-      .r <- .fit(.m, .sim(.mod(.mL), .dat(.bolus, .late)), TRUE)
-      expect_match(.r$msg, "a lag reading the time since or of a dose", fixed = TRUE, all = FALSE)
-      expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    .d <- .dat(.bolus, .late)
+    for (.h in c("tad0()", "tlast0()", "dose0()", "dosenum()", "t")) {
+      .served(.mod(paste0("alag(center) <- exp(tlag + eta.lag + 0.002 * ", .h, ")")), .d, fd = "tlag")
     }
+    .served(.mod("f(center) <- exp(tx + eta.x + 0.05 * tad0())", .mL), .d, fd = c("tx", "tlag"))
+    .d <- .dat(.bolus, .rate)
+    .d$WT <- 60 + 5 * .d$ID + 3 * .d$TIME
+    .served(.mod("f(center) <- exp(tx + eta.x) * (WT / 70)^0.7", .mL), .d, fd = c("tx", "tlag"))
   })
 
-  test_that("a lag reading dose0() or dosenum() is served", {
-    .skip()
-    for (.h in c("dose0()", "dosenum()")) {
-      .served(.mod(paste0("alag(center) <- exp(tlag + eta.lag + 0.002 * ", .h, ")")), .dat(.bolus, .late), fd = "tlag")
-    }
-  })
-
-  test_that("a modifier reading tad0() with an eta in a lag is declined and named", {
-    .skip()
-    .m <- .mod(
-      "f(center) <- exp(tx + eta.x + 0.05 * tad0())\n alag(center) <- exp(tlag + eta.lag)"
-    )
-    .r <- .fit(.m, .sim(.mod(.mL), .dat(.bolus, .late)), TRUE)
-    expect_match(.r$msg, "reading tad0() or tafd0(), with an eta in a lag", fixed = TRUE, all = FALSE)
-    expect_equal(.r$fit$env$nAdjSeeded, 0L)
-  })
-
-  test_that("the expansion is told which covariates change in time", {
-    .skip()
-    expect_equal(
-      .foceiAdjointTimeCovs(list(tv = "WT"), function(object, calcSens, timeCovs = NULL) NULL),
-      list(timeCovs = "WT")
-    )
-    expect_equal(.foceiAdjointTimeCovs(list(tv = "WT"), function(object, calcSens) NULL), list())
-    skip_if_not("timeCovs" %in% names(formals(rxode2::.rxAdjointExpand)), "this rxode2 has no timeCovs")
-    # a covariate that is constant in every subject gets no time terms in the generated model
-    .m <- .mod("alag(depot) <- exp(-1.5)\n f(depot) <- (WT / 70)^0.1")
-    .dt <- .dat(.rec(0, 100, "depot"), .rec(6, 60, "depot"))
-    .dt$WT <- 60 + 5 * .dt$ID
-    .r <- .fit(.m, .sim(.m, .dt), TRUE)
-    expect_gt(.r$fit$env$nAdjSeeded, 0L)
-    .lhs <- rxode2::rxModelVars(rxUiGet.foceiOuter(list(.r$fit$ui))$augMod)$lhs
-    expect_length(grep("^rx__adjTime_", .lhs), 0L)
-  })
-
-  # the sweep of another solver does not transpose the jumps, so its model keeps the dosed copies
-  test_that("the event jumps are used with liblsoda only", {
+  test_that("every adjoint engine moves the tangent states with the event jumps", {
     .skip()
     .m <- rxode2::rxUiDecompress(suppressMessages(rxode2::rxode2(.mod(.mL))))
-    .dt <- .dat(.bolus, .late)
-    for (.method in c("liblsoda", "dop853")) {
+    for (.method in c(names(.foceiAdjointEngines), "lsoda")) {
       rxode2::rxAssignControlValue(.m, "rxControl", rxode2::rxControl(method = .method))
-      expect_equal(isTRUE(.foceiAdjointFacts(.m, .dt)$jump), .method == "liblsoda")
+      expect_equal(isTRUE(.foceiAdjointFacts(.m, .dat(.bolus, .late))$jump), .method != "lsoda")
+    }
+    for (.method in c("dop853", "ros4", "radauiia5")) {
+      .t <- if (.method == "ros4") 1e-9 else 1e-10
+      .served(.mod(.mF, .mL), .dat(.bolus, .rec(1, 50, rate = 35), .dur), method = .method, tol = .t)
+      .served(.mod(.mF, .mL, .mR), .dat(.rec(0, 100, rate = -1), .late), method = .method, tol = .t)
+      .served(.mod(.mF, .mL), .dat(.bolus, .rec(3.5, 40, evid = 5L), .late), method = .method, tol = .t)
     }
   })
 
-  test_that("steady-state data keep the dosed copies and rate() beside dur() is served or named", {
+  test_that("steady-state data keep the dosed copies and rate() beside dur() is served", {
     .skip()
     .d <- .dat(.bolus, .late)
     .w <- .d$ID == 2 & .d$TIME == 0
@@ -250,11 +227,6 @@ nmTest({
     .served(.mod(.mF), .d)
     .m <- .mod(.mR, .mD)
     .d <- .sim(.m, .dat(.rec(0, 100, rate = -1), .rec(6, 60, rate = -2)))
-    if (.foceiAdjointDoseCaps()[["tanJumpRateDur"]]) {
-      .served(.m, .d)
-    }
-    withr::local_options(nlmixr2est.adjointDoseCaps = c(tanJumpRateDur = FALSE))
-    .r <- .fit(.m, .d, TRUE)
-    expect_match(.r$msg, "rate() and dur() on one compartment", fixed = TRUE, all = FALSE)
+    .served(.m, .d)
   })
 })

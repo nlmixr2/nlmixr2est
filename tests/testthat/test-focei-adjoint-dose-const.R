@@ -89,25 +89,17 @@ nmTest({
   test_that("an eta in f() of a modeled-duration infusion with a constant duration or lag", {
     .skipDisc()
     skip_if_not(
-      .foceiAdjointDoseCaps()[["etaFRateDur"]],
-      "this rxode2 does not serve an eta in f() of such an infusion"
+      .foceiAdjointDoseCaps()[["tanJump"]],
+      "this rxode2 does not jump the adjoint's tangent states"
     )
     .same(.mk("f(depot) <- fe; dur(depot) <- 2"), .theo(-2))
     .same(.mk("f(depot) <- fe; dur(depot) <- 2; alag(depot) <- 0.5"), .theo(-2))
     .same(.mk("f(depot) <- fe; dur(depot) <- exp(tka); alag(depot) <- 0.5"), .theo(-2))
   })
 
-  test_that("an eta in f() of a fixed-rate infusion with a constant lag is declined and named", {
-    # the dosed copies of the tangent states, which an rxode2 with `tanJump` needs for steady state only
-    withr::local_options(nlmixr2est.adjointDoseCaps = c(tanJump = FALSE))
+  test_that("an eta in f() of a fixed-rate infusion with a constant lag", {
     .skipDisc()
-    skip_if_not(.foceiAdjointDoseCaps()[["etaFixedRateF"]], "this rxode2 declines it before the lag is read")
-    .r <- .fit(.mk("f(depot) <- fe; alag(depot) <- 0.5"), .theo(150), TRUE)
-    expect_true(any(grepl(
-      "an eta in the bioavailability of a lagged infusion without a modeled duration is not covered",
-      .r$msg,
-      fixed = TRUE
-    )))
-    expect_false(isTRUE(.r$fit$control$adjointGrad))
+    skip_if_not(.foceiAdjointDoseCaps()[["tanJump"]], "this rxode2 does not jump the adjoint's tangent states")
+    .same(.mk("f(depot) <- fe; alag(depot) <- 0.5"), .theo(150))
   })
 })

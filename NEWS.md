@@ -2,12 +2,11 @@
 
 ## New features
 
-- `adjointGrad = TRUE` serves every dosing record without steady state with an rxode2 whose event jumps move the
-  tangent states of the adjoint model: boluses and infusions of any kind together, an eta in `f()`, `alag()`, `rate()`
-  or `dur()` in any combination, replace, multiply, compartment-off and EVID 7 records, and several endpoints.  Before,
-  such fits used the forward gradient.  Still on the forward gradient: a lag reading the time since or of a dose, a
-  modifier reading `tad0()` or `tafd0()` with an eta in a lag, and an eta in the lag of an infusion into a compartment
-  that is switched off while it has inflow (declined by rxode2 at run time).
+- `adjointGrad = TRUE` serves every dosing record without steady state, with `"liblsoda"`, `"dop853"`, `"ros4"` and
+  `"radauiia5"`: boluses and infusions of any kind together, an eta in `f()`, `alag()`, `rate()` or `dur()` in any
+  combination, modifiers that read time, a covariate or the dose history, replace, multiply, compartment-off and EVID 7
+  records, and several endpoints.  Before, such fits used the forward gradient.  It needs an rxode2 whose event jumps
+  move the tangent states of the adjoint model; with an older one an eta in a dosing modifier uses the forward gradient.
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.

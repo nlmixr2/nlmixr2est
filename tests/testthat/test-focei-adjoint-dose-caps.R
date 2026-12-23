@@ -1,6 +1,5 @@
 nmTest({
-  # adjointGrad = TRUE with an eta in f() or alag() of an infusion, behind the capability names rxode2's
-  # .rxAdjointDoseFixes() reports (etaFixedRateF, etaFRateDur, etaLagInf).  Each served case: the adjoint gradient equals
+  # adjointGrad = TRUE with an eta in f() or alag() of an infusion.  Each served case: the adjoint gradient equals
   # the forward analytic one (solver 1e-10, sigdig 12) with the adjoint model the pool and as a peer of the exact-Hessian
   # pool (innerHessian = "conditional"), 1 and 4 threads identical, and the forward gradient equals Richardson differences
   # of the re-converged objective.  An eta in the lag of an infusion and an eta in f() next to another in the rate or duration are served
@@ -10,6 +9,7 @@ nmTest({
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
     skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
     skip_if_not(!is.null(.nmRxFun(".rxAdjointDoseTangents")), "this rxode2 does not jump the tangents at a dose")
+    skip_if_not(.foceiAdjointDoseCaps()[["tanJump"]], "this rxode2 does not jump the adjoint's tangent states")
     .h <- system.file("include", "rxode2ptr.h", package = "rxode2")
     skip_if_not(
       nzchar(.h) && any(grepl("ind_solve_peer", readLines(.h, warn = FALSE), fixed = TRUE)),
@@ -145,19 +145,17 @@ nmTest({
   .cases <- function() {
     .eF <- paste0(.e0, "; eta.f ~ 0.1")
     list(
-      fixF = list(.mod("f(center) <- exp(tf + eta.f)", c(tf = -0.2), .eF), .ev(rate = 40), "tf", "etaFixedRateF"),
-      fixDurF = list(.mod("f(center) <- exp(tf + eta.f)", c(tf = -0.2), .eF), .ev(dur = 2), "tf", NULL),
+      fixF = list(.mod("f(center) <- exp(tf + eta.f)", c(tf = -0.2), .eF), .ev(rate = 40), "tf"),
+      fixDurF = list(.mod("f(center) <- exp(tf + eta.f)", c(tf = -0.2), .eF), .ev(dur = 2), "tf"),
       mRateF = list(
         .mod("f(center) <- exp(tf + eta.f); rate(center) <- exp(trate)", c(tf = -0.2, trate = log(40)), .eF),
         .ev(rate = -1),
-        "tf",
-        "etaFRateDur"
+        "tf"
       ),
       mDurF = list(
         .mod("f(center) <- exp(tf + eta.f); dur(center) <- exp(tdur)", c(tf = -0.2, tdur = -2), .eF),
         .ev(rate = -2),
-        "tf",
-        "etaFRateDur"
+        "tf"
       )
     )
   }
@@ -165,9 +163,6 @@ nmTest({
   test_that("an eta in f() of a fixed-rate, fixed-duration, modeled-rate and modeled-duration infusion, the adjoint model the pool", {
     .skipDisc()
     for (.c in .cases()) {
-      if (!is.null(.c[[4]])) {
-        skip_if_not(.foceiAdjointDoseCaps()[[.c[[4]]]], "this rxode2 does not report the capability")
-      }
       .served(.c[[1]], .sim(.c[[1]], .c[[2]]), "focei", .c[[3]])
     }
   })
@@ -175,17 +170,12 @@ nmTest({
   test_that("the same, the adjoint model a peer of the exact-Hessian pool", {
     .skipDisc()
     for (.c in .cases()) {
-      if (!is.null(.c[[4]])) {
-        skip_if_not(.foceiAdjointDoseCaps()[[.c[[4]]]], "this rxode2 does not report the capability")
-      }
       .served(.c[[1]], .sim(.c[[1]], .c[[2]]), "conditional", .c[[3]])
     }
   })
 
   test_that("an eta in f() and another in the rate or duration of an infusion, the adjoint model the pool and a peer", {
     .skipDisc()
-    skip_if_not(.foceiAdjointDoseCaps()[["etaFRateDur"]], "this rxode2 does not report the capability")
-    skip_if_not(.foceiAdjointDoseCaps()[["etaFRateDurTied"]], "this rxode2 does not report the capability")
     .mS <- .mod(
       "f(center) <- exp(tf + eta.f); rate(center) <- exp(trate + eta.r)",
       c(tf = -0.2, trate = log(40)),
@@ -198,8 +188,6 @@ nmTest({
 
   test_that("an eta in the lag of a fixed infusion, the adjoint model the pool and a peer", {
     .skipDisc()
-    skip_if_not(.foceiAdjointDoseCaps()[["etaLagInf"]], "this rxode2 does not report the capability")
-    skip_if_not(.foceiAdjointDoseCaps()[["etaLagInfRetrans"]], "this rxode2 does not report the capability")
     .mL <- .mod("alag(center) <- exp(tlag + eta.lag)", c(tlag = -1), paste0(.e0, "; eta.lag ~ 0.1"))
     for (.e in list(.ev(dur = 2), .ev(rate = 40, ii = 8, addl = 1))) {
       .d <- .sim(.mL, .e)
@@ -208,16 +196,8 @@ nmTest({
     }
   })
 
-  test_that("a lag with an eta and a modeled rate, and a steady-state infusion with an eta in f(), stay declined and named", {
+  test_that("a steady-state infusion with an eta in f() stays declined and named", {
     .skipDisc()
-    # the dosed copies of the tangent states, which an rxode2 with `tanJump` needs for steady state only
-    withr::local_options(nlmixr2est.adjointDoseCaps = c(tanJump = FALSE))
-    .mL <- .mod(
-      "alag(center) <- exp(tlag + eta.lag); rate(center) <- exp(trate)",
-      c(tlag = -1, trate = log(40)),
-      paste0(.e0, "; eta.lag ~ 0.1")
-    )
-    .declined(.mL, .sim(.mL, .ev(rate = -1)), "a lag with a modeled rate or duration of an infusion is not covered")
     .mF <- .mod("f(center) <- exp(tf + eta.f)", c(tf = -0.2), paste0(.e0, "; eta.f ~ 0.1"))
     .declined(
       .mF,
@@ -294,60 +274,27 @@ nmTest({
   })
 
   test_that("an older rxode2 (no capability) declines each of these cases, from the dose lines and the data", {
-    .k <- function(dose, d, ss = FALSE, hess = "focei") {
+    .k <- function(dose, d, ss = TRUE, hess = "focei") {
       .foceiAdjointDoseKind(list(dose = d, ss = ss, anySs = ss, hess = hess), dose)
     }
     .none <- function(...) {
-      c(
-        etaDoseSs = FALSE,
-        etaLagInf = FALSE,
-        etaFixedRateF = FALSE,
-        etaFRateDur = FALSE,
-        etaRateDurSs = FALSE,
-        etaRateDurSs2 = FALSE,
-        ssInfusionThreads = FALSE,
-        etaLagInfRetrans = FALSE,
-        etaFRateDurTied = FALSE
-      )
+      c(etaDoseSs = FALSE, etaRateDurSs = FALSE, etaRateDurSs2 = FALSE, ssInfusionThreads = FALSE)
     }
-    .all <- function(...) {
-      c(
-        etaDoseSs = TRUE,
-        etaLagInf = TRUE,
-        etaFixedRateF = TRUE,
-        etaFRateDur = TRUE,
-        etaRateDurSs = TRUE,
-        etaRateDurSs2 = TRUE,
-        ssInfusionThreads = TRUE,
-        etaLagInfRetrans = TRUE,
-        etaFRateDurTied = TRUE
-      )
-    }
+    .all <- function(...) !.none()
     .fix <- list(bolus = FALSE, infDur = FALSE, infRate = TRUE, infFixed = TRUE, infModel = FALSE)
     .mod1 <- list(bolus = FALSE, infDur = FALSE, infRate = TRUE, infFixed = FALSE, infModel = TRUE)
     .dur <- list(bolus = FALSE, infDur = TRUE, infRate = FALSE, infFixed = FALSE, infModel = FALSE)
+    .bol <- list(bolus = TRUE, infDur = FALSE, infRate = FALSE, infFixed = FALSE, infModel = FALSE)
     .fF <- "f(center) <- exp(tf + ETA[3])"
-    .lg <- "alag(center) <- exp(tl + ETA[3])"
-    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = .none)
-    expect_match(.k(.fF, .fix), "fixed-rate infusion is not covered")
-    expect_match(
-      .k(c(.fF, "rate(center) <- exp(a)"), .mod1),
-      "modeled-rate or modeled-duration infusion is not covered"
-    )
-    expect_match(.k(.lg, .dur), "lag of an infusion is not covered")
-    expect_identical(.k(.fF, .dur), "infusion")
+    .fR <- "rate(center) <- exp(a + ETA[3])"
+    # without steady-state doses the event jumps move the tangents: no copies
     testthat::local_mocked_bindings(.foceiAdjointDoseCaps = .all)
-    expect_identical(.k(.fF, .fix), "infusion")
-    expect_identical(.k(c(.fF, "rate(center) <- exp(a)"), .mod1), "infusion")
-    expect_identical(.k(.lg, .dur), "infusion")
-    expect_identical(.k(c(.fF, "rate(center) <- exp(a + ETA[4])"), .mod1), "infusion")
-    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = function(...) {
-      .a <- .all()
-      .a[c("etaLagInfRetrans", "etaFRateDurTied")] <- FALSE
-      .a
-    })
-    expect_match(.k(.lg, .dur), "lag of an infusion is not covered")
-    expect_match(.k(c(.fF, "rate(center) <- exp(a + ETA[4])"), .mod1), "bioavailability and another")
+    for (.d in list(.fix, .mod1, .dur, .bol)) {
+      expect_match(.k(.fF, .d, ss = FALSE), "needs an rxode2 whose event jumps move the tangent states")
+    }
+    expect_identical(.k(.fF, .bol), "bolus")
+    testthat::local_mocked_bindings(.foceiAdjointDoseCaps = .none)
+    expect_match(.k(.fF, .bol), "steady-state dose with an eta")
     testthat::local_mocked_bindings(.foceiAdjointDoseCaps = .all)
     expect_match(.k(.fF, .fix, ss = TRUE), "steady-state dose with an eta")
     expect_identical(.k("rate(center) <- exp(a + ETA[3])", .mod1, ss = TRUE), "infusion")
@@ -382,7 +329,7 @@ nmTest({
     })
     expect_identical(.kk(), "infusion")
     expect_match(.kk(anySs2 = TRUE), "modeled rate or duration with steady-state doses is not covered")
-    expect_match(.k(.fF, modifyList(.fix, list(bolus = TRUE))), "both bolus and infusion")
+    expect_match(.k(.fR, modifyList(.mod1, list(bolus = TRUE))), "both bolus and infusion")
     # rate() / dur() with an eta is inert for a fixed-rate or data-duration infusion
     .why <- "modeled rate or duration with a fixed rate or duration in the data"
     expect_match(.k("rate(center) <- exp(a + ETA[3])", .fix), .why)
@@ -390,7 +337,8 @@ nmTest({
     expect_match(.k("rate(center) <- exp(a + ETA[3])", .dur), .why)
     expect_match(.k("dur(center) <- exp(a + ETA[3])", .fix), .why)
     expect_match(.k(c(.fF, "rate(center) <- exp(a + ETA[4])"), .fix), .why)
-    expect_identical(.k("rate(center) <- exp(a + ETA[3])", .mod1), "infusion")
+    # and for boluses
+    expect_identical(.k(.fR, .bol), "bolus")
   })
 
   test_that("an explicit nlmixr2est.adjointDoseCaps value overrides what rxode2 reports", {
@@ -465,7 +413,7 @@ nmTest({
     expect_false(.ci$bolus)
   })
 
-  test_that("the dose kinds are read over the compartment of the eta, the whole data's with steady state", {
+  test_that("the dose kinds are read over the compartment of the eta", {
     .st <- c("depot", "center")
     .d <- data.frame(
       ID = 1,
@@ -494,7 +442,7 @@ nmTest({
     .dc$CMT <- NULL
     .dc$RATE <- NULL
     expect_identical(.foceiAdjointDoseKindsByCmt(.dc, .st)[c("depot", "center")], .by[c("depot", "center")])
-    .facts <- function(d, ss = FALSE) {
+    .facts <- function(d, ss = TRUE) {
       list(
         dose = .foceiAdjointDoseKinds(d),
         doseCmt = .foceiAdjointDoseKindsByCmt(d, .st),
@@ -504,26 +452,22 @@ nmTest({
       )
     }
     .fD <- "f(depot) <- 1 / (1 + exp(-(tf + ETA[3])))"
-    expect_identical(.foceiAdjointDoseKind(.facts(.d), .fD), "bolus")
+    expect_false(.foceiAdjointDoseKindsActive(.facts(.d), .fD)$infRate)
     .dm <- .d
     .dm$RATE[2] <- -1
-    expect_identical(.foceiAdjointDoseKind(.facts(.dm), "rate(center) <- exp(a + ETA[3])"), "infusion")
+    expect_false(.foceiAdjointDoseKindsActive(.facts(.dm), "rate(center) <- exp(a + ETA[3])")$bolus)
     # a dose with no compartment counts for every compartment
     .du <- .dm
     .du$CMT[1] <- NA
-    expect_match(.foceiAdjointDoseKind(.facts(.du), "rate(center) <- exp(a + ETA[3])"), "not covered")
-    # an infusion into the compartment of the eta next to a bolus there: declined
-    .db <- rbind(.d, transform(.d[2, ], CMT = "depot"))
-    expect_match(.foceiAdjointDoseKind(.facts(.db), .fD), "both bolus and infusion")
-    # steady state anywhere: the whole data's kinds
-    expect_match(.foceiAdjointDoseKind(.facts(.d, ss = TRUE), .fD), "steady-state dose with an eta")
+    expect_true(.foceiAdjointDoseKindsActive(.facts(.du), "rate(center) <- exp(a + ETA[3])")$bolus)
+    # the copies' own kind is the whole data's
+    expect_match(.foceiAdjointDoseKind(.facts(.d), .fD), "steady-state dose with an eta")
     # rate() / dur() is inert for a record that uses the other modeled one
     .mis <- "an eta in rate() with modeled-duration doses, or in dur() with modeled-rate doses"
     expect_match(.foceiAdjointDoseKind(.facts(.dm), "dur(center) <- exp(a + ETA[3])"), .mis, fixed = TRUE)
     .dd <- .dm
     .dd$RATE[2] <- -2
     expect_match(.foceiAdjointDoseKind(.facts(.dd), "rate(center) <- exp(a + ETA[3])"), .mis, fixed = TRUE)
-    expect_identical(.foceiAdjointDoseKind(.facts(.dd), "dur(center) <- exp(a + ETA[3])"), "infusion")
     # classic EVIDs into center (compartment 2): a fixed rate, a modeled duration
     .dcl <- function(evid) {
       data.frame(ID = 1, TIME = c(0, 12, 13), EVID = c(101, evid, 0), AMT = c(100, 50, 0), DV = c(NA, NA, 1))
@@ -533,8 +477,7 @@ nmTest({
       "with a fixed rate or duration in the data"
     )
     expect_match(.foceiAdjointDoseKind(.facts(.dcl(80201)), "rate(center) <- exp(a + ETA[3])"), .mis, fixed = TRUE)
-    expect_identical(.foceiAdjointDoseKind(.facts(.dcl(90201)), "rate(center) <- exp(a + ETA[3])"), "infusion")
-    # whether rate() is inert is read over the eta's compartment with steady state too: a fixed rate elsewhere
+    # a fixed rate elsewhere does not make it inert
     .dx <- rbind(.dm, transform(.d[2, ], CMT = "depot", TIME = 20))
     .why <- "with a fixed rate or duration in the data"
     expect_false(grepl(.why, .foceiAdjointDoseKind(.facts(.dx, ss = TRUE), "rate(center) <- exp(a + ETA[3])")))
