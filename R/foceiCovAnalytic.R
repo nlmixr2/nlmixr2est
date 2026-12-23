@@ -3277,6 +3277,11 @@
         ),
         collapse = "\n"
       )
+      # shared text writes `pi` as M_PI (.nlmixr2estRxode2()); the reverse routes read this text before that
+      if (.shr) {
+        .modTxt <- .nlmixr2estModelPi(.modTxt)
+        .dose <- vapply(.dose, .nlmixr2estModelPi, character(1))
+      }
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
       .hsWhy <- NULL
@@ -3304,8 +3309,9 @@
       # Optimize common subexpressions exactly once: the augmented text is built from
       # symengine (no rx_expr_ temporaries), and re-optimizing optimized text can
       # make old and new temporaries collide.  rxOptExpr() chunks large models.
+      # Shared text needs no pass, but its adjoint expansion does: the reverse lines are not shared.
       .cores <- .optExprCores(ui)
-      if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE)) && !.shr) {
+      if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE)) && (!.shr || !is.null(.adj))) {
         .modTxt <- tryCatch(
           rxode2::rxOptExpr(.modTxt, "FOCEi outer gradient model", parallel = .cores),
           error = function(e) .modTxt
