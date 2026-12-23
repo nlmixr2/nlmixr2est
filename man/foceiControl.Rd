@@ -48,6 +48,7 @@ foceiControl(
   covFull = TRUE,
   fast = FALSE,
   sensPrune = getOption("nlmixr2est.sensPrune", fast),
+  outerShare = TRUE,
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"),
   fdOutlierZ = 3.5,
   fdOutlierScale = TRUE,
@@ -369,7 +370,9 @@ finite-difference methods use R (the Hessian) and S (the sum of individual
 gradient cross-products at the empirical Bayes estimates): \code{"r,s"} sandwich
 (\code{solve(R)\%*\%S\%*\%solve(R)}), \code{"r"} Hessian-based
 (\code{solve(R)}), \code{"s"} cross-product-based (\code{solve(S)}), or
-\code{""} to skip the covariance step.  \code{"sa"} (SAEM Louis
+\code{""} to skip the covariance step.  When the model has priors and
+\code{covMethod} is not given, \code{"r"} is used: S has no prior term.
+\code{"sa"} (SAEM Louis
 stochastic-approximation FIM) and \code{"imp"} (importance-sampling
 Monte-Carlo observed information) are also accepted for any method; they
 are computed post-fit at the converged estimates by the decoupled
@@ -437,39 +440,39 @@ says "accepted"); otherwise they are measured as usual ("fell back").
 \code{FALSE} (default) always measures them.}
 
 \item{covGrad}{follows \code{fast} (default: \code{TRUE} for
-\code{fast = TRUE}, \code{FALSE} otherwise); \code{TRUE} or \code{FALSE} given
-explicitly is kept.  On a \code{fast = TRUE} fit, the full
-covariance (\code{covFull = TRUE}) takes \code{S} from the exact
-per-subject scores of the analytic gradient and \code{R} (half the Hessian
-of the objective) from central differences of the exact analytic gradient
-(relative step \code{1e-4} at the predicted modes, \code{1e-3} where the
-modes are re-converged, see below): \code{2 * npar} gradients and one at the
-estimate (for the scores), instead of the objective's step search and
-\code{npar^2} stencil.  For FOCEI and FOCE the gradient at a perturbed
-parameter is taken at the individual modes predicted to first order from
-the estimate's (\code{d eta-hat / d theta} comes with the gradient), with no
-inner re-solve there; the predictor's error is even in the step and cancels in
-the central difference.  The covariance step's (tightened) ODE tolerance is
-used for these gradients.  The exact Laplace and AGQ, and a fit with no
-predictor, re-converge the modes at the perturbed points instead, with the
-relative step \code{1e-3} (the predicted-mode route
-also falls back to it when a perturbed point cannot be predicted).  It changes how \code{R} and
-\code{S} are computed, not which of them \code{covMethod} installs.
-\code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
-cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
-a penalty, a subject on the finite-difference gradient, or an asymmetric
-differenced Hessian) takes the usual finite-difference covariance; that is
-silent when \code{covGrad} was not given, and one message when
-\code{covGrad = TRUE} was.
+    \code{fast = TRUE}, \code{FALSE} otherwise); \code{TRUE} or \code{FALSE} given
+    explicitly is kept.  On a \code{fast = TRUE} fit, the full
+    covariance (\code{covFull = TRUE}) takes \code{S} from the exact
+    per-subject scores of the analytic gradient and \code{R} (half the Hessian
+    of the objective) from central differences of the exact analytic gradient
+    (relative step \code{1e-4} at the predicted modes, \code{1e-3} where the
+    modes are re-converged, see below): \code{2 * npar} gradients and one at the
+    estimate (for the scores), instead of the objective's step search and
+    \code{npar^2} stencil.  For FOCEI and FOCE the gradient at a perturbed
+    parameter is taken at the individual modes predicted to first order from
+    the estimate's (\code{d eta-hat / d theta} comes with the gradient), with no
+    inner re-solve there; the predictor's error is even in the step and cancels in
+    the central difference.  The covariance step's (tightened) ODE tolerance is
+    used for these gradients.  The exact Laplace and AGQ, and a fit with no
+    predictor, re-converge the modes at the perturbed points instead, with the
+    relative step \code{1e-3} (the predicted-mode route
+    also falls back to it when a perturbed point cannot be predicted).  It changes how \code{R} and
+    \code{S} are computed, not which of them \code{covMethod} installs.
+    \code{fit$env$covRGrad} is \code{TRUE} when it served.  A fit it does not
+    cover (\code{fast = FALSE}, \code{covFull = FALSE}, a mixture, a prior or
+    a penalty, a subject on the finite-difference gradient, or an asymmetric
+    differenced Hessian) takes the usual finite-difference covariance; that is
+    silent when \code{covGrad} was not given, and one message when
+    \code{covGrad = TRUE} was.
 
-Singular or non-identifiable models: the exact \code{R} and \code{S} can
-differ from the stencil's where the objective is flat, so the covariance
-method that is installed (\code{covMethod = "r,s"} falls back to
-\code{"r"}, \code{"|r|"} and so on) or the standard errors can change.  A model
-with collinear parameters can get no standard errors at all, with a
-message that names the parameters.  The stencil can be the better route
-there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
-the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  \code{covGrad = FALSE} gives the previous covariance.}
+    Singular or non-identifiable models: the exact \code{R} and \code{S} can
+    differ from the stencil's where the objective is flat, so the covariance
+    method that is installed (\code{covMethod = "r,s"} falls back to
+    \code{"r"}, \code{"|r|"} and so on) or the standard errors can change.  A model
+    with collinear parameters can get no standard errors at all, with a
+    message that names the parameters.  The stencil can be the better route
+    there: a Poisson Laplace fit gave standard errors of 0.18 / 0.23 / 0.04 with
+    the stencil and 5.3 / 5.3 / 1.05 with the exact gradient.  \code{covGrad = FALSE} gives the previous covariance.}
 
 \item{corWarn}{warn when two estimates' correlation is at least this in
 absolute value after the covariance step; \code{NA} or \code{Inf} turns
@@ -528,6 +531,12 @@ states), for example the depot's sensitivity to clearance.  The default is
 \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
 data with replace/multiply events or a compartment turned off, and fits with a
 registered estimation interceptor, stay unpruned.}
+
+\item{outerShare}{When \code{TRUE} (default), the outer model of the
+\code{fast=TRUE} gradient writes each repeated sub-expression once, which
+shortens the set-up of large models; the gradient is the same to round-off.
+It needs an rxode2 whose \code{.rxSens()} has \code{share=}, and has no
+effect with \code{adjointGrad=TRUE}.}
 
 \item{priorMethod}{Which of the shared prior kernel's three omega
     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
@@ -910,7 +919,7 @@ curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 \code{outerTrustHessian}; it is the default for fast FOCEi and FOCE (with
 the BFGS curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 whose steps keep leaving the box is held on its bound.  Other optimizers
-can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
+can be added with [foceiOuterOptRegister()]; \code{outerOpt} may also be
 an optimizer function itself.}
 
 \item{outerOptFallback}{Bounded derivative-free outer optimizer (a registered name)
