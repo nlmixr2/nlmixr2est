@@ -1204,10 +1204,16 @@ vcov.nlmixr2FitCoreSilent <- vcov.nlmixr2FitCore
     .iniDf$est[.iniDf$name == .n] <- .thetas[.n]
   }
   # A method that does not use the bounds of a mixture proportion can end
-  # outside them, and then the next evaluation of the model is refused
-  .w <- which(.iniDf$name %in% tryCatch(.ui$mixProbs, error = function(e) character(0)))
-  .iniDf$lower[.w] <- pmin(.iniDf$lower[.w], .iniDf$est[.w], na.rm = TRUE)
-  .iniDf$upper[.w] <- pmax(.iniDf$upper[.w], .iniDf$est[.w], na.rm = TRUE)
+  # outside them.  Such bounds were never applied, so the fit keeps the range
+  # of a probability; widening them to the estimate would report it at a bound.
+  # The margin leaves an applied bound that rounding steps over as it is.
+  .w <- which(
+    .iniDf$name %in%
+      tryCatch(.ui$mixProbs, error = function(e) character(0)) &
+      (.iniDf$est < .iniDf$lower - 1e-8 | .iniDf$est > .iniDf$upper + 1e-8)
+  )
+  .iniDf$lower[.w] <- 0
+  .iniDf$upper[.w] <- 1
   # the omega rows are rebuilt from the estimated matrix
   .omega <- x$omega
   if (is.null(.omega)) {

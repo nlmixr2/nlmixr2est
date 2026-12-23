@@ -47,7 +47,7 @@ nmTest({
     expect_silent(.foceiMixBounds(ui, c("p1", "p2"), c(0, 0), c(1, 1)))
     expect_warning(.foceiMixBounds(ui, c("p1", "p2"), c(0.1, 0), c(1, 1)), "two components")
   })
-  test_that("bounds of a mixture proportion that are not used warn and are widened", {
+  test_that("bounds of a mixture proportion that are not used warn and are dropped", {
     skip_on_cran()
     mod <- function() {
       ini({
@@ -84,8 +84,10 @@ nmTest({
       # the case under test: the estimate ends outside the bounds
       expect_true(p1 < 0.495 || p1 > 0.505, info = est)
       row <- fit$ui$iniDf[which(fit$ui$iniDf$name == "p1"), ]
-      expect_true(row$lower <= p1 && p1 <= row$upper, info = est)
-      # lotri refused the model ("estimate and bounds need to be re-ordered")
+      expect_equal(c(row$lower, row$upper), c(0, 1), info = est)
+      # a bound that was never applied is not one the estimate ended at
+      expect_false(any(grepl("estimate at its bound", c(w, fit$runInfo))), info = est)
+      # the fit can be evaluated again
       expect_error(suppressMessages(suppressWarnings(setOfv(fit, "focei"))), NA)
     }
   })

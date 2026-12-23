@@ -212,8 +212,8 @@
   `p1` inside [0.5, 0.731] without saying so; the fit ended "Boundary issue" with no covariance.  With
   two components the bounds are now on the probability.  `saem` no longer errors on a bounded proportion.
   `saem`, `imp`, `impmap`, `its`, `qrpem`, `npag`, `npb` and `vae` set the proportion themselves: they
-  now warn that narrower bounds are not used.  Bounds that were not used and do not hold the estimate are
-  widened on the fit, so that it can be evaluated again.
+  now warn that narrower bounds are not used.  When the estimate ends
+  outside bounds that were not used, the fit shows the bounds [0, 1] instead.
 
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
