@@ -16613,14 +16613,43 @@ static bool foceiFdFullGradStep(const FdFullCtx &c, const std::vector<int> &row,
   x[k] += d;
   return foceiFdFullGradAt(c, row, x, g, &sub);
 }
+// May a subject's gradient jump between the two points (diffPairJump)?  Rows are subjects.
+static bool foceiFdFullSubJump(const arma::mat &centre, const arma::mat &p, const arma::mat &m,
+                               const arma::rowvec &scale, double most, double noise) {
+  for (arma::uword i = 0; i < centre.n_rows; ++i) {
+    const arma::rowvec up = (p.row(i) - centre.row(i)) / scale, dn = (centre.row(i) - m.row(i)) / scale;
+    if (diffPairJump(arma::abs(up - dn).max(), std::max(arma::abs(up).max(), arma::abs(dn).max()), most, noise))
+      return true;
+  }
+  return false;
+}
+// What the one-sided rules add to the central column, one side per subject as for ll(); false when both
+// sides of a subject hold a jump
+static bool foceiFdFullSideFix(const arma::mat &centre, const arma::mat &p, const arma::mat &m, const arma::mat &p2,
+                               const arma::mat &m2, const arma::rowvec &scale, double h, double noise,
+                               arma::vec &fix) {
+  fix.zeros(centre.n_cols);
+  for (arma::uword i = 0; i < centre.n_rows; ++i) {
+    DiffSideScan scan;
+    for (arma::uword j = 0; j < centre.n_cols; ++j)
+      scan.add(centre(i, j), p(i, j), m(i, j), p2(i, j), m2(i, j), scale[j]);
+    const DiffSide one = scan.side(noise);
+    if (one == DiffSide::both) return false;
+    if (one == DiffSide::central) continue;
+    for (arma::uword j = 0; j < centre.n_cols; ++j)
+      fix[j] += diffSideRule(one, centre(i, j), p(i, j), m(i, j), p2(i, j), m2(i, j), h) -
+        (p(i, j) - m(i, j)) / (2.0 * h);
+  }
+  return true;
+}
 // Column k of H where the two points of a subject's gradient lie on different sides of an event that
-// moves past an observation (DiffSide): the side without the jump, one side per subject as for ll().
-// Other subjects keep the central difference.  false: a solve failed, or both sides hold a jump.
+// moves past an observation (DiffSide): the side without the jump.  Other subjects keep the central
+// difference.  false: a solve failed, or both sides hold a jump.
 static bool foceiFdFullGradSides(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
                                  bool pred, int k, double &h, const arma::mat &ebes0, const arma::cube &etaP0,
                                  arma::mat &centre, arma::vec &col) {
   const double noise = diffFitNoise(1e3), size = std::max(std::fabs(x0[k]), foceiFdFullStepFloor(c, k));
-  arma::vec g;
+  arma::vec g, fix;
   for (int attempt = 0; attempt < 2; ++attempt, h /= 16) {
     arma::mat p, m, p2, m2;
     if (!foceiFdFullGradStep(c, row, x0, pred, k, h, ebes0, etaP0, g, p)) return false;
@@ -16630,29 +16659,10 @@ static bool foceiFdFullGradSides(const FdFullCtx &c, const std::vector<int> &row
     if (centre.is_empty() && !foceiFdFullGradStep(c, row, x0, pred, k, 0.0, ebes0, etaP0, g, centre)) return false;
     arma::rowvec scale = arma::max(arma::abs(centre), 0);
     scale = arma::clamp(scale, std::max(1e-4 * scale.max(), DBL_MIN), DBL_MAX);
-    bool jump = false;
-    for (arma::uword i = 0; i < centre.n_rows && !jump; ++i) {
-      const arma::rowvec up = (p.row(i) - centre.row(i)) / scale, dn = (centre.row(i) - m.row(i)) / scale;
-      jump = diffPairJump(arma::abs(up - dn).max(), std::max(arma::abs(up).max(), arma::abs(dn).max()),
-                          50 * h / size, noise);
-    }
-    if (!jump) return true;
+    if (!foceiFdFullSubJump(centre, p, m, scale, 50 * h / size, noise)) return true;
     if (!foceiFdFullGradStep(c, row, x0, pred, k, h / 2, ebes0, etaP0, g, p2) ||
         !foceiFdFullGradStep(c, row, x0, pred, k, -h / 2, ebes0, etaP0, g, m2)) return false;
-    bool both = false;
-    arma::vec fix(col.n_elem, arma::fill::zeros);
-    for (arma::uword i = 0; i < centre.n_rows && !both; ++i) {
-      DiffSideScan scan;
-      for (arma::uword j = 0; j < centre.n_cols; ++j)
-        scan.add(centre(i, j), p(i, j), m(i, j), p2(i, j), m2(i, j), scale[j]);
-      const DiffSide one = scan.side(noise);
-      both = one == DiffSide::both;
-      if (one == DiffSide::central || both) continue;
-      for (arma::uword j = 0; j < centre.n_cols; ++j)
-        fix[j] += diffSideRule(one, centre(i, j), p(i, j), m(i, j), p2(i, j), m2(i, j), h) -
-          (p(i, j) - m(i, j)) / (2.0 * h);
-    }
-    if (!both) {
+    if (foceiFdFullSideFix(centre, p, m, p2, m2, scale, h, noise, fix)) {
       col += fix;
       return true;
     }
