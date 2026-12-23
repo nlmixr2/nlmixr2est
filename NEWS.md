@@ -208,6 +208,10 @@
 
 ## Bug fixes
 
+- The published FOCEi objective of `est = "imp"`, `"impmap"`, `"qrpem"` and `"its"` fits, and `setOfv(fit, "imp")`, are
+  evaluated with the fit's own `rxControl()`, `addProp` and `propZero`.  They used the defaults, so a fit with
+  `rxControl(covsInterpolation = "nocb")` reported the objective of a `locf` solve.  Estimates are unchanged.
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
