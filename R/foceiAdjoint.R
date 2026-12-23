@@ -42,7 +42,7 @@
         # every dosing record is left to the sweep, so an older kernel without event rows is not enough
         .caps <- get0(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
         is.function(.caps) &&
-          "adjEvents" %in% .caps() &&
+          all(c("adjEvents", "adjApplied") %in% .caps()) &&
           all(vapply(
             c("linCmtAdjTape", "linCmtAdjObs", "linCmtAdjObsLayout", "linCmtAdjValueOnly"),
             function(.n) isTRUE(.Call(`_nlmixr2est_lincmtEntry`, .n, PACKAGE = "nlmixr2est")),
@@ -59,7 +59,8 @@
     FALSE,
     reason = paste0(
       "the installed rxode2lincmt has no linCmt() costate entry points ",
-      "(it needs the costate sweep with dosing records, rxode2lincmt PR 60)"
+      "(it needs the capabilities \"adjEvents\" and \"adjApplied\": a costate sweep that applies f() to a record ",
+      "as the solve does, rxode2lincmt PR 60)"
     )
   )
 }
@@ -188,9 +189,13 @@
   }
   .f$addl <- is.null(.rd) ||
     ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
-  .f$dose <- .foceiAdjointDoseKinds(data)
+  # the kinds of dose are read from the translated records, never from the data's own spellings
+  .et <- .foceiAdjointRecords(ui, data)
+  .f$dose <- .foceiAdjointDoseKinds(.et)
   .f$states <- tryCatch(rxode2::rxModelVars(ui)$state, error = function(e) character(0))
-  .f$doseCmt <- .foceiAdjointDoseKindsByCmt(data, .f$states)
+  .f$doseCmt <- .foceiAdjointDoseKindsByCmt(.et, .f$states)
+  .f$anySs <- isTRUE(.f$anySs) || .f$dose$ss
+  .f$anySs2 <- isTRUE(.f$anySs2) || .f$dose$ss2
   .f$nEndpoints <- tryCatch(nrow(ui$predDf), error = function(e) NA_integer_)
   # M2/M4 bounds (a finite LIMIT on an observation, whatever its CENS), which an estimated lambda also moves
   .f$limit <- !is.null(.rd) &&
@@ -206,17 +211,42 @@
   .f
 }
 
-#' The dose kinds of the data
+#' The dosing records the solve sees
 #'
-#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`); `infRate`: infusions of a
-#' fixed (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the
-#' translated start and stop of a split record do not pair again when the pooled solve translates them once more).
+#' `etTrans()` of the data's dosing columns with the model that splits the doses (`splitBolus()` and the like), as
+#' `.foceiPreProcessData()` translates them: every record is a classic `EVID`, however the data spelled it.
+#' @param ui model UI
 #' @param data the fit's data
-#' @return list(bolus, infDur, infRate, infFixed, infModel, infModelRate, infModelDur)
+#' @return data frame, or `NULL` when the data cannot be translated
 #' @noRd
-.foceiAdjointDoseKinds <- function(data) {
+.foceiAdjointRecords <- function(ui, data) {
   .rd <- .foceiEventFrame(data)
   if (is.null(.rd)) {
+    return(NULL)
+  }
+  .cols <- c("ID", "TIME", "EVID", "AMT", "II", "SS", "ADDL", "RATE", "DUR", "CMT", "DVID", "DV", "MDV")
+  tryCatch(
+    {
+      .norm <- if (.foceiDataUsesMvL(ui)) ui$mvL$model["normModel"] else ui$mv0$model["normModel"]
+      .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(.norm, .foceiToCmtLinesAndDvid(ui), NULL))
+      suppressMessages(suppressWarnings(as.data.frame(
+        rxode2::etTrans(.rd[, intersect(.cols, names(.rd)), drop = FALSE], .mod, dropUnits = TRUE)
+      )))
+    },
+    error = function(e) NULL
+  )
+}
+
+#' The dose kinds of the translated records
+#'
+#' `bolus`: bolus records; `infDur`: infusions of a data duration; `infRate`: infusions of a fixed rate or of a
+#' modeled rate or duration (the translated start and stop of a split record do not pair again when the pooled solve
+#' translates them once more); `ss`, `ss2`: steady-state doses, and those that add to the state.
+#' @param rd translated records ([.foceiAdjointRecords()]); `NULL` counts as every kind
+#' @return list(bolus, infDur, infRate, infFixed, infModel, infModelRate, infModelDur, ss, ss2)
+#' @noRd
+.foceiAdjointDoseKinds <- function(rd) {
+  if (is.null(rd)) {
     return(list(
       bolus = TRUE,
       infDur = TRUE,
@@ -224,40 +254,34 @@
       infFixed = TRUE,
       infModel = TRUE,
       infModelRate = TRUE,
-      infModelDur = TRUE
+      infModelDur = TRUE,
+      ss = FALSE,
+      ss2 = FALSE
     ))
   }
-  .col <- function(.n) if (.n %in% names(.rd)) suppressWarnings(as.numeric(.rd[[.n]])) else rep(0, nrow(.rd))
-  .evid <- .col("EVID")
-  .rate <- .col("RATE")
-  .rate[is.na(.rate)] <- 0
-  .ss <- .col("SS")
-  # (a steady-state constant infusion: AMT = 0 with a rate)
-  .dose <- !is.na(.evid) &
-    (.evid == 1 | .evid == 4 | .evid > 100) &
-    (.col("AMT") != 0 | (.rate > 0 & !is.na(.ss) & .ss == 1))
-  .dur <- .col("DUR")
-  .dur[is.na(.dur)] <- 0
-  # classic EVIDs (> 100) carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
-  # and a steady-state constant infusion (last two digits 40) its rate in AMT
-  .cls <- .dose & .evid > 100
-  .whI <- ifelse(.cls, (.evid %/% 10000) %% 10, 0)
-  .wh0 <- ifelse(.cls, .evid %% 100, 0)
-  .cFixed <- .cls & (.whI == 1 | .wh0 == 40)
-  .cDur <- .cls & .whI == 2
-  .cModel <- .cls & .whI %in% 6:9
-  # (9 / 7 start and stop a modeled rate, 8 / 6 a modeled duration)
-  .cModelRate <- .cls & .whI %in% c(7, 9)
-  .cModelDur <- .cls & .whI %in% c(6, 8)
-  .plain <- !(.cFixed | .cDur | .cModel)
+  names(rd) <- toupper(names(rd))
+  .evid <- suppressWarnings(as.numeric(rd[["EVID"]]))
+  .amt <- suppressWarnings(as.numeric(rd[["AMT"]]))
+  # (dosing records are the classic EVIDs, > 100: the 10000s digit is the infusion kind (1 rate, 2 duration, 6-9
+  # modeled), the last two digits the steady state; a steady-state constant infusion (40) has its rate in AMT)
+  .dose <- !is.na(.evid) & .evid > 100 & !is.na(.amt) & .amt != 0
+  .whI <- ifelse(.dose, (.evid %/% 10000) %% 10, 0)
+  .wh0 <- ifelse(.dose, .evid %% 100, 0)
+  .fixed <- .whI == 1 | .wh0 %in% c(13, 40)
+  .dur <- .whI == 2
+  .model <- .whI %in% 6:9
   list(
-    bolus = any(.dose & .plain & .rate == 0 & .dur <= 0),
-    infDur = any(.cDur | (.dose & .plain & .rate == 0 & .dur > 0)),
-    infRate = any(.cFixed | .cModel | (.dose & (.rate > 0 | .rate < 0))),
-    infFixed = any(.cFixed | (.dose & .rate > 0)),
-    infModel = any(.cModel | (.dose & .rate < 0)),
-    infModelRate = any(.cModelRate | (.dose & .rate == -1)),
-    infModelDur = any(.cModelDur | (.dose & .rate == -2))
+    bolus = any(.dose & !(.fixed | .dur | .model)),
+    infDur = any(.dur),
+    infRate = any(.fixed | .model),
+    infFixed = any(.fixed),
+    infModel = any(.model),
+    # (9 / 7 start and stop a modeled rate, 8 / 6 a modeled duration)
+    infModelRate = any(.whI %in% c(7, 9)),
+    infModelDur = any(.whI %in% c(6, 8)),
+    # (11, 12, 13 are how SS = 3 is written)
+    ss = any(.wh0 %in% c(9, 10, 11, 12, 13, 19, 20, 40)),
+    ss2 = any(.wh0 %in% c(19, 20))
   )
 }
 
@@ -290,15 +314,16 @@
 #' `.foceiAdjointDoseKinds()` of the dose records into each compartment (`CMT`, or the digits of a classic `EVID`);
 #' records whose compartment cannot be named (no `CMT`, an unknown number) are under `.unknown` and count for every
 #' compartment.
-#' @param data the fit's data
+#' @param rd translated records ([.foceiAdjointRecords()])
 #' @param states the model's states, in compartment-number order
 #' @return named list, or `NULL` when the data cannot be read
 #' @noRd
-.foceiAdjointDoseKindsByCmt <- function(data, states) {
-  .rd <- .foceiEventFrame(data)
-  if (is.null(.rd)) {
+.foceiAdjointDoseKindsByCmt <- function(rd, states) {
+  if (is.null(rd)) {
     return(NULL)
   }
+  .rd <- rd
+  names(.rd) <- toupper(names(.rd))
   .cmt <- .foceiAdjointRecordCmt(.rd, states)
   .cmt[is.na(.cmt)] <- ".unknown"
   lapply(split(seq_len(nrow(.rd)), factor(.cmt, levels = unique(.cmt))), function(.i) {
