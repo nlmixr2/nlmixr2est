@@ -773,7 +773,7 @@ struct focei_options {
   int nOuterFdFitTol = 0;
   int nAdjSolve = 0;           // adjoint solves entered (a trust fit on the sweep Hessian enters none)
   int nAdjSeeded = 0;          // gradients the adjoint route served (adjointGrad = TRUE)
-  int nAdjBlock = 0;           // adjoint solves that declared the blocks of the base states to rxode2's sweep
+  int nAdjBlock = 0;           // adjoint solves and Hessian sweeps that declared the base states' blocks to rxode2
   int nShareGrad = 0, nShareHess = 0;   // trust points whose gradient / Hessian used the one shared sweep solve
   int etaPolishWhy = 0;        // first reason the in-inner eta polish declined (innerEtaPolishWhy), 0 none
   int nEtaPolish = 0;          // objective evaluations the in-inner polish ran
@@ -34528,6 +34528,7 @@ static bool hsCorrectionPop(const FoceiGradPooledSetup &g, int id, const std::ve
 static void hsPairSetBlocks(const FoceiGradPooledSetup &g, int nz) {
   if (nmAdjXComb == NULL || nz <= 0 || g.hsBlk.empty() || g.hsBlk.size() % (size_t)nz != 0) return;
   nmAdjPairSet(g.hsBlk.data(), NULL, NULL, (int)(g.hsBlk.size() / (size_t)nz), nz, nz, 0, g.hsDim[2], 3);
+  op_focei.nAdjBlock++;
 }
 static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vector<double> &theta,
                                    const arma::mat &eta, int cores, std::vector<VaeOuterE> &base,
