@@ -97,6 +97,8 @@ nmTest({
     )
   }
 
+  # the reason of the ODE form left, by the installed rxode2lincmt
+  .dirs <- .rxFoceiLinCmtDoseDirs()
   .cases <- data.frame(
     par = c("rate", "rate", "dur", "dur", "f", "f", "alag"),
     rate = c(-1, -1, -2, -2, 20, 20, 20),
@@ -108,7 +110,8 @@ nmTest({
       .d <- .data(.c$par, .c$rate, .c$ss)
       .l <- .fit(.mod(TRUE, .c$par), .d, maxOuterIterations = 0L)
       .o <- .fit(.mod(FALSE, .c$par), .d, maxOuterIterations = 0L)
-      expect_true(.l$asOde)
+      # a lagged infusion at steady state has no linCmt() sensitivity
+      expect_equal(.l$asOde, !.dirs || .c$par == "alag")
       expect_gt(sd(.o$fit$eta$eta.p), 0.05)
       expect_equal(.l$fit$eta$eta.p, .o$fit$eta$eta.p, tolerance = 1e-3)
       expect_equal(.l$fit$objf, .o$fit$objf, tolerance = 1e-5)
@@ -151,7 +154,7 @@ nmTest({
     }
     .l <- .fit(.fixed(TRUE), .d, maxOuterIterations = 0L)
     .o <- .fit(.fixed(FALSE), .d, maxOuterIterations = 0L)
-    expect_true(.l$asOde)
+    expect_equal(.l$asOde, !.dirs)
     expect_gt(sd(.l$fit$eta$eta.p), 0.05)
     expect_equal(.l$fit$objf, .o$fit$objf, tolerance = 1e-5)
   })
@@ -247,7 +250,7 @@ nmTest({
   test_that("fast = TRUE with doses into both compartments equals the ODE model", {
     .d <- transform(.oralData, WT = 60 + 3 * ID)
     .l <- .fit(.oral(TRUE), .d, fast = TRUE)
-    expect_true(.l$asOde)
+    expect_equal(.l$asOde, !.dirs)
     expect_equal(.l$fit$objf, .fit(.oral(FALSE), .d, fast = TRUE)$fit$objf, tolerance = 1e-4)
     # all doses into the compartment with the lag: linCmt() is right
     .d <- .d[.d$EVID != 201, ]
@@ -262,6 +265,7 @@ nmTest({
   })
 
   test_that("a bare linCmt() endpoint next to another one, and one endpoint by its number", {
+    local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() FALSE)
     .m <- function(ends, pd = "; pd.sd <- 0.4") {
       eval(parse(
         text = paste0(
@@ -320,12 +324,13 @@ nmTest({
     }
     for (.d in list(.id(c(109, 101), c(12, 0)), .id(111, 12), .id(c(101, 130), 0))) {
       .l <- .fit(.m(TRUE), .d, maxOuterIterations = 0L)
-      expect_true(.l$asOde)
+      expect_equal(.l$asOde, !.dirs || !(109 %in% .d$EVID))
       expect_equal(.l$fit$objf, .fit(.m(FALSE), .d, maxOuterIterations = 0L)$fit$objf, tolerance = 1e-5)
     }
   })
 
   test_that("a fit solved as ODEs reads the user's own compartment numbers", {
+    local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() FALSE)
     .m <- function() {
       ini({
         tcl <- 0.5
@@ -400,6 +405,7 @@ nmTest({
 })
 
 test_that("every estimation method has a verdict for a dosing parameter of linCmt()", {
+  local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() FALSE)
   .ui <- suppressMessages(rxode2::rxode2(function() {
     ini({
       tcl <- 0.5
@@ -494,6 +500,7 @@ test_that("event data are read with missing and text event ids", {
 })
 
 test_that("the dosing parameters that need the ODEs are read from the model and the data", {
+  local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() FALSE)
   .ui <- function(...) {
     .m <- c(...)
     suppressMessages(rxode2::rxode2(eval(parse(
@@ -575,4 +582,52 @@ test_that("every linCmt() translation to ODEs notes the user's compartment numbe
   expect_equal(.linCmtOdeUserCmt(.r$ui, "rxSolve", data.frame(cmt = c(1, 2, 3)))$data$cmt, c(1, 3, 4))
   expect_null(.linCmtOdeUserCmt(.r$ui, "rxSolve", .r$data))
   expect_null(.linCmtOdeUserCmt(.r$ui, "focei", .r$data))
+})
+
+test_that("a kernel with every dose derivative keeps linCmt(), except for the rows it has none for", {
+  local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() TRUE)
+  .ui <- function(par, cov = "") {
+    suppressMessages(rxode2::rxode2(eval(parse(
+      text = paste0(
+        "function() {\n ini({ tcl <- -0.5; tp <- 0.1; eta.cl ~ 0.1; eta.p ~ 0.1; add.sd <- 0.4 })\n",
+        " model({ cl <- exp(tcl + eta.cl", if (cov == "cl") " + 0.75 * log(WT / 70)", "); v <- 4\n ",
+        par, "(central) <- exp(tp + eta.p", if (cov == "p") " + 0.2 * log(WT / 70)", ")\n",
+        " cp <- linCmt(cl, v); cp ~ add(add.sd) })\n}"
+      )
+    ))))
+  }
+  .d <- function(rate = 0, ss = 0, evid = 1, wt = c(70, 70, 70)) {
+    data.frame(
+      id = 1,
+      time = c(0, 1, 2),
+      amt = c(1, 0, 0),
+      rate = c(rate, 0, 0),
+      ii = c(12 * (ss > 0), 0, 0),
+      ss = c(ss, 0, 0),
+      evid = c(evid, 0, 0),
+      cmt = 1,
+      WT = wt
+    )
+  }
+  .ode <- function(ui, data) length(.linCmtDoseNoSens(ui, "focei", data)) > 0L
+  .tv <- c(70, 75, 80)
+  .rate <- c(f = 2, alag = 2, rate = -1, dur = -2)
+  for (.p in names(.rate)) {
+    .u <- .ui(.p)
+    expect_false(.ode(.u, .d(.rate[[.p]])), info = .p)
+    expect_equal(.ode(.u, .d(.rate[[.p]], 1)), .p == "alag", info = .p)
+    expect_true(.ode(.u, .d(.rate[[.p]], 2)), info = .p)
+    expect_true(.ode(.u, .d(.rate[[.p]], evid = 4)), info = .p)
+    # a covariate that nothing of the linCmt() call reads does not matter; one of the clearance only f() can take
+    expect_false(.ode(.u, .d(.rate[[.p]], wt = .tv)), info = .p)
+    expect_equal(.ode(.ui(.p, "cl"), .d(.rate[[.p]], wt = .tv)), .p != "f", info = .p)
+    expect_false(.ode(.ui(.p, "cl"), .d(.rate[[.p]])), info = .p)
+    expect_true(.ode(.ui(.p, "p"), .d(.rate[[.p]], wt = .tv)), info = .p)
+  }
+  expect_false(.ode(.ui("f", "p"), .d(wt = .tv)))
+  expect_true(.ode(.ui("f", "cl"), .d(ss = 1, wt = .tv)))
+  for (.p in c("f", "alag")) {
+    expect_false(.ode(.ui(.p), .d(ss = 1)))
+    expect_false(.ode(.ui(.p), .d(ss = 2)))
+  }
 })
