@@ -7213,7 +7213,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     return(FALSE)
   }
   .map <- get(".rxEventSensMap", .ns)(model)
-  !is.null(.map) && isTRUE(as.logical(get(".rxEventSensStateLag", .ns)(model, .map)))
+  if (length(.map$lagCmt) == 0L) {
+    return(FALSE)
+  }
+  # without the linCmt() carry's own lines: symengine cannot load its reads, and no alag() uses them
+  .lines <- strsplit(rxode2::rxNorm(model), "\n", fixed = TRUE)[[1]]
+  .lines <- .lines[!startsWith(.lines, "rx_lcCarry")]
+  isTRUE(as.logical(get(".rxEventSensStateLag", .ns)(paste(.lines, collapse = "\n"), .map)))
 }
 
 #' Background model compiles during a fit's setup (rxode2's `.rxCompileAsyncBegin()`)
