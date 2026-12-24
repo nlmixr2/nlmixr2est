@@ -2,9 +2,9 @@
 
 ## New features
 
-- `adjointGrad = TRUE` (FOCE/FOCEi, `liblsoda`) compiles one model for the inner solves and the gradient, and the
-  gradient replays the last inner solve's recorded steps instead of solving each subject again.  Needs an rxode2 with
-  `rxode2AdjKeepCtl`; `options(nlmixr2est.adjKeepLast = FALSE)` solves again, with the same gradient.
+- The FOCE/FOCEi `adjointGrad = TRUE` gradient (`liblsoda`) replays the last inner solve's recorded steps instead of
+  solving each subject again.  Needs an rxode2 with `rxode2AdjKeepCtl`; `options(nlmixr2est.adjKeepLast = FALSE)` solves
+  again, with the same gradient.
 
 - With an rxode2 that has the one-pass adjoint sweep (`rxode2AdjXComb`), the FOCEi adjoint gradient
   (`adjointGrad = TRUE`, the Laplace one included) and the one-sweep outer Hessian declare which states of their models repeat the layout
