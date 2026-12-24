@@ -29,18 +29,11 @@
   }
   .txt <- vapply(seq_along(.a), function(i) .foceiEcSe(.a[[i]]), character(1))
   .const <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
-  # (rxS(pkTime = TRUE) loads a PK-type `t` as rx_time_pk; the time and dose-time functions are calls)
-  .tvSyms <- c(setdiff(ui$allCovs, .const), "t", "time", .rxFoceiCarryTimeSyms, "newind", "NEWIND", "rxFlag")
-  # the dose-history functions rxode2 itself treats as time-varying (tad(), tafd0(), tlast0(), dose0(), ...)
-  .tvFns <- c(
-    get0(".rxToSEDualVarFunction", envir = asNamespace("rxode2"), inherits = FALSE),
-    c("tad", "tafd", "tlast", "tfirst", "dosenum", "podo", "dose", "tad0", "tad1", "mtime")
-  )
-  .vars <- lapply(9:15, function(k) all.names(str2lang(.txt[k])))
-  if (any(vapply(.vars, function(.v) any(.v %in% c(.tvSyms, .tvFns)), logical(1)))) {
+  .tv <- setdiff(ui$allCovs, .const)
+  if (any(vapply(9:15, function(k) .foceiVaries(str2lang(.txt[k]), .tv), logical(1)))) {
     return("a time-varying linCmt() parameter")
   }
-  .dose <- .foceiLinCmtDoseSlots(s, eta, as.integer(.txt[4]), as.integer(.txt[5]), c(.tvSyms, .tvFns))
+  .dose <- .foceiLinCmtDoseSlots(s, eta, as.integer(.txt[4]), as.integer(.txt[5]), .tv)
   if (is.character(.dose)) {
     return(.dose)
   }
@@ -161,7 +154,7 @@
 #' @param s pruned symengine env of the build
 #' @param eta eta symbol names (`ETA_<i>_`)
 #' @param ncmt,oral the `linCmt()` call's compartments and depot (0/1)
-#' @param tv symbols and functions that change with time
+#' @param tv covariates that vary within a subject
 #' @return a reason (character) or list(used, expr): the slot numbers and expressions
 #' @noRd
 .foceiLinCmtDoseSlots <- function(s, eta, ncmt, oral, tv) {
@@ -169,7 +162,8 @@
   .e <- lapply(.v, function(.n) symengine::S(get(.n, envir = s)))
   .vars <- .foceiLinCmtDoseReads(s)
   # the amounts move with the etas, fixed or estimated: a dose parameter that reads one has a derivative of its own
-  .amt <- vapply(.e, function(.x) .foceiLinCmtReadsAmount(str2lang(.foceiEcSe(.x)), tv), logical(1))
+  .fns <- sub("()", "", .foceiVaryNames(), fixed = TRUE)
+  .amt <- vapply(.e, function(.x) .foceiLinCmtReadsAmount(str2lang(.foceiEcSe(.x)), .fns), logical(1))
   if (any(.amt)) {
     .n <- sub("^rx_(.+?)_(.+)_$", "\\1(\\2)", .v[.amt][1L], perl = TRUE)
     return(paste0(sub("^lag", "alag", .n), " reads a linCmt() amount"))
@@ -177,7 +171,7 @@
   if (!any(grepl("^(THETA|ETA)($|_|\\[)", unlist(.vars)))) {
     return(list(used = integer(0), expr = list()))
   }
-  if (any(unlist(.vars) %in% tv)) {
+  if (any(unlist(.vars) %in% .foceiVaryNames(tv))) {
     return("a time-varying f(), alag(), rate() or dur()")
   }
   .m <- do.call(rbind, regmatches(.v, regexec("^rx_(f|lag|alag|rate|dur)_(.+)_$", .v)))
@@ -195,7 +189,7 @@
 #' @noRd
 .foceiLinCmtDoseReads <- function(s) {
   .v <- .foceiAnalyticDoseVars(s)
-  stats::setNames(lapply(.v, function(.n) all.names(str2lang(.foceiEcSe(symengine::S(get(.n, envir = s)))))), .v)
+  stats::setNames(lapply(.v, function(.n) .foceiExprNames(str2lang(.foceiEcSe(symengine::S(get(.n, envir = s)))))), .v)
 }
 
 #' Does an expression read an amount of the `linCmt()` compartments?

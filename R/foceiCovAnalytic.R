@@ -3460,6 +3460,8 @@
         cores = .cores,
         key = .key,
         minimal = minimal,
+        # the sensitivity columns are 0 here ([.foceiLinCmtZeroFirst()])
+        fromTape = .tape || !is.null(.lcs),
         adj = .adj,
         hs = .hs,
         hsWhy = .hsWhy
@@ -4920,6 +4922,9 @@
 #' @noRd
 .foceiAnalyticRxSolve <- function(aug, params, ev, tol) {
   .foceiAnalyticNote(NULL)
+  if (isTRUE(aug$fromTape)) {
+    return(.foceiAnalyticNote("the linCmt() sensitivities come from the fit's own solve only"))
+  }
   .esKeep <- .foceiEsShapeSave()
   on.exit(.foceiEsShapeRestore(.esKeep), add = TRUE)
   # DDE: force pure dop853 (dense, no Jacobian).  Its 8th-order dense history reproduces the

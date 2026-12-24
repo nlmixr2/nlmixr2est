@@ -4874,6 +4874,7 @@ static void detHessFdSetup(Environment e) {
     decline(e, contrib ? "a likelihood contributor" : "an eta without analytic sensitivities");
   }
   op_focei.conditionalHess2Offset = op_focei.predHess2Offset = -1;
+  lcHessSetup(List());
 }
 
 // The Laplace adjoint gradient keeps the inner Hessian of the exact model (the one it would otherwise compute itself).
@@ -25607,6 +25608,7 @@ static bool lcHessOn() { return _lcHess.on; }
 static void lcHessSetup(List lc) {
   _lcHess = LcHess();
   nmHess2Lc = false;
+  if (nmLinCmtAdjSetThread != NULL) nmLinCmtAdjSetThread(NULL, NULL);   // (an R error skips ~LcThreadArm())
   if (lc.size() == 0 || nmLinCmtAdjSetThread == NULL || lcAdjObsLayoutInstalled() != lcAdjObsLayout) return;
   LcHess h;
   bool ok = true;
