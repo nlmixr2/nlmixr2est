@@ -24584,7 +24584,8 @@ static void lapAgqNodeTake(const std::vector<int> &nodeChk, const std::vector<Va
   }
 }
 // The nodes on the outer model as well: its flags into `now`, and, when a subject needs the check, its pieces of those
-// subjects into Ek / Sk (unless the constant observations moved: the nodes are then solved again).  0 or the decline site.
+// subjects into Ek / Sk (unless the constant observations moved: the nodes are then solved again).  0 or the decline
+// site.
 static int lapAgqNodeOuterTake(LapAgqW &W, AgqNodeSel &N, const arma::mat &etaK, const AdjMode &nodeMode, bool check,
                                const std::vector<int> &nodeChk, std::vector<VaeOuterE> &Ek, std::vector<AdjSub> &Sk,
                                LapNodeFlat &now) {
