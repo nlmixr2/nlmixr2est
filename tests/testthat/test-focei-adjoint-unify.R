@@ -1,6 +1,6 @@
 nmTest({
   # An adjointGrad FOCE/FOCEi fit compiles ONE model for the inner solves and the gradient's recorded solve: the
-  # adjoint model carries the inner model's outputs as aliases.  The fit equals the fit with two models.
+  # adjoint model carries the inner model's statements.  The fit equals the fit with two models.
   .skipAdj <- function() {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
@@ -74,14 +74,110 @@ nmTest({
       expect_equal(unname(.a), unname(.b), tolerance = 1e-6)
     })
   }
-  test_that("a conditional inner Hessian reads the second-order model's own layout (objective as with two models)", {
+  for (.opt in list(
+    list(innerHessian = "conditional"),
+    list(fast = TRUE, outerOpt = "trust", detHessian = "conditional"),
+    list(fast = TRUE, outerOpt = "trust", innerHessian = "conditional", detHessian = "conditional")
+  )) {
+    local({
+      .o <- .opt
+      test_that(
+        paste0(
+          "a conditional Hessian (",
+          paste(setdiff(names(.o), c("fast", "outerOpt")), collapse = " + "),
+          ") gives the objective of two models"
+        ),
+        {
+          .skipAdj()
+          # (the unified model once gave an objective of 1869 against 52.57, and 273.49 against 105.43: the conditional
+          # partials read the second-order model's columns at the inner model's offset)
+          .on <- do.call(.fit, c(list(TRUE, TRUE), .o))
+          .off <- do.call(.fit, c(list(FALSE, TRUE), .o))
+          # (a conditional determinant Hessian is not covered by the adjoint: two models there, and the objective is the same)
+          if (is.null(.o$detHessian)) {
+            expect_identical(.dll(.on$env$foceiModel$inner), .dll(.on$env$foceiModel$outer))
+          } else {
+            # the decline is real: no adjoint seeding, and the inner and outer models stay two (the guard holds)
+            expect_false(isTRUE(.on$env$nAdjSeeded > 0L))
+            expect_false(identical(.dll(.on$env$foceiModel$inner), .dll(.on$env$foceiModel$outer)))
+          }
+          expect_equal(.on$objf, .off$objf, tolerance = 1e-10)
+          expect_equal(unname(.on$theta), unname(.off$theta), tolerance = 1e-6)
+        }
+      )
+    })
+  }
+  test_that("trust with the sweep Hessian derives no adjoint model and is the fit of adjointGrad = FALSE", {
     .skipAdj()
-    # (the unified model once gave an objective of 1869 against 52.57: the conditional partials read the wrong columns)
-    .on <- .fit(TRUE, TRUE, innerHessian = "conditional")
-    .off <- .fit(FALSE, TRUE, innerHessian = "conditional")
-    expect_identical(.dll(.on$env$foceiModel$inner), .dll(.on$env$foceiModel$outer))
-    expect_equal(.on$objf, .off$objf, tolerance = 1e-10)
-    expect_equal(unname(.on$theta), unname(.off$theta), tolerance = 1e-6)
+    .msg <- character()
+    .run <- function(adj, ...) {
+      .d <- nlmixr2data::theo_sd
+      .d$EVID[.d$EVID == 101] <- 1L
+      withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          .mod(),
+          .d,
+          "focei",
+          foceiControl(
+            print = 0L,
+            covMethod = "r",
+            calcTables = FALSE,
+            fast = TRUE,
+            adjointGrad = adj,
+            outerOpt = "trust",
+            outerTrustHessian = "analytic",
+            maxOuterIterations = 12L,
+            sigdig = 6,
+            ...
+          )
+        )),
+        message = function(m) {
+          .msg <<- c(.msg, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+    }
+    withr::local_options(list(nlmixr2est.outerHessianSweep = TRUE))
+    .calls <- 0L
+    local_mocked_bindings(
+      .foceiAdjointBody = function(...) {
+        .calls <<- .calls + 1L
+        NULL
+      }
+    )
+    .on <- .run(TRUE)
+    expect_identical(.calls, 0L)
+    expect_false(any(grepl("adjoint", .msg, ignore.case = TRUE)))
+    expect_true(all(unlist(.on$env$nAdjSolve) == 0))
+    .off <- .run(FALSE)
+    # no adjoint is run, so the flag keeps the default polish and the fit is the one without it
+    expect_identical(.on$env$control$etaPolish, .off$env$control$etaPolish)
+    expect_identical(.on$env$control$etaPolish, "newton")
+    expect_identical(.on$objf, .off$objf)
+    expect_identical(.on$theta, .off$theta)
+    expect_identical(.on$eta, .off$eta)
+    expect_identical(.on$cov, .off$cov)
+    # an etaPolish the caller passed stays
+    expect_identical(.run(TRUE, etaPolish = "none")$env$control$etaPolish, "none")
+  })
+  test_that("an adjointGrad fit is told once that the exact Hessian was refused, also with outerTrustHessian auto", {
+    .control <- function(adj) {
+      list(
+        fast = TRUE,
+        adjointGrad = adj,
+        outerTrustHessian = "auto",
+        hessian = function(x, relStep) stop("one subject refused")
+      )
+    }
+    .curve <- function(adj) {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+        .c <- .trustOuterCurvature(.control(adj), function(x) 0, function(x) c(0, 0), 1e-4, c(-1, -1), c(1, 1))
+        .c$hessian(c(0, 0), c(0, 0))
+        .c$hessian(c(0.1, 0.1), c(0.1, 0.1))
+      })
+    }
+    expect_length(testthat::capture_warnings(.curve(TRUE)), 1L)
+    expect_length(testthat::capture_warnings(.curve(FALSE)), 0L)
   })
   test_that("an eta in a dosing modifier gives no missing-sensitivity warning with the one model", {
     .skipAdj()
@@ -152,17 +248,17 @@ nmTest({
     expect_true(.hit)
     expect_null(nlmixr2global$foceiUnifyInner)
   })
+  test_that("a model with more outputs than the adjoint model's aliases keeps two models", {
+    .skipAdj()
+    # (a censored endpoint's inner model has outputs the adjoint model does not carry)
+    .inner <- rxode2::rxModelVars("rx_pred_=1;rx_pred_f_=1;rx_r_=1")
+    expect_null(.foceiUnifyBody(.inner, "rx_predf_=1", "param(a);rx_predf_=1;rx_rvarf_=1"))
+  })
   test_that("the unified model serves the inner solves only with the inner outputs in one run, in order", {
     .inner <- rxode2::rxModelVars("param(a);rx_pred_=a;rx_r_=a")
     expect_true(.foceiUnifyLhsOk("param(a);rx_predf_=a;rx_pred_=a;rx_r_=a", .inner))
     expect_false(.foceiUnifyLhsOk("param(a);rx_r_=a;rx_pred_=a", .inner))
     expect_false(.foceiUnifyLhsOk("param(a);rx_pred_=a;rx_predf_=a;rx_r_=a", .inner))
     expect_false(.foceiUnifyLhsOk("param(a);rx_pred_=a", .inner))
-  })
-  test_that("a model with more outputs than the adjoint model's aliases keeps two models", {
-    .skipAdj()
-    # (a censored endpoint's inner model has outputs the adjoint model does not carry)
-    .inner <- rxode2::rxModelVars("rx_pred_=1;rx_pred_f_=1;rx_r_=1")
-    expect_null(.foceiUnifyAliases(.inner, "param(a);rx_predf_=1;rx_rvarf_=1"))
   })
 })

@@ -1263,7 +1263,7 @@
       }
       # its pooled solve integrates the registered outer model, an adjoint expansion in an
       # adjointGrad fit, with a different column layout
-      if (!is.null(tryCatch(e$model$outerMeta$adj, error = function(err) NULL))) {
+      if (!is.null(tryCatch(e$model$outerMeta[["adj"]], error = function(err) NULL))) {
         return(.foceiAnalyticFallback("the adjoint gradient"))
       }
       # bounded thetas are estimated on a transformed scale and the pre-final Jacobian
@@ -2404,12 +2404,6 @@
       logical(1)
     ))
 }
-#' @param order sensitivity tier: 2 (default) emits the 1st and 2nd-order chains; 1 emits
-#'   the 1st-order chain only, for a consumer needing just a/aR (the AGQ quadrature nodes
-#'   never read A/AR/RsigDir).  With `order = 1` the reader zero-fills A/AR naturally:
-#'   `P2`/`P2r` are empty, so `cols$f2`/`cols$rvar2` are `character(0)` and the A/AR fill
-#'   loops never execute.
-#' @noRd
 #' The estimated boxCox/yeoJohnson lambdas, by theta number
 #'
 #' In the order the gradient setup appends their directions (`lamDir`).  Not filtered by the
@@ -2474,8 +2468,8 @@
           collapse = ","
         )
       },
-      if (isTRUE(third) && .foceiLapCensOn(ui)) "|cens",
-      if (!is.null(adj) && !is.null(unify)) paste0("|unify,", paste(unify$lhs, collapse = ","))
+      if (!is.null(adj) && !is.null(unify)) paste0("|unify,", paste(unify$lhs, collapse = ",")),
+      if (isTRUE(third) && .foceiLapCensOn(ui)) "|cens"
     ),
     error = function(e) NULL
   )
@@ -3289,8 +3283,8 @@
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
       .hsWhy <- NULL
       .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
-        if (.foceiHessianSweepScaleCurv(.covMap, .fDirs)) {
-          .hsWhy <- "a theta-dependent extended mu-referenced scale is not covered by the sweep"
+        if (identical(.foceiHessianSweepCurv(.covMap, .fDirs), NA)) {
+          .hsWhy <- "an extended mu-referenced scale that reads a theta and a covariate is not covered by the sweep"
         }
         tryCatch(
           .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
@@ -3353,12 +3347,12 @@
       .cmtPre <- .addPreModelLines(.cmtPre, ui$interpLinesStr, .mtime)
       .epi <- .foceiToCmtLinesAndDvid(ui)
       .head <- c(.param, .cmtPre, .modTxt)
-      # the inner model's outputs as aliases of the adjoint model's: one compiled model serves both
+      # the inner model's own statements in the adjoint model: one compiled model serves both
       .unified <- FALSE
       if (!is.null(adj) && !is.null(unify)) {
-        .al <- .foceiUnifyAliases(unify, paste(c(.head, .epi), collapse = "\n"))
-        if (!is.null(.al)) {
-          .head <- c(.head, .al)
+        .body <- .foceiUnifyBody(unify, .modTxt, paste(c(.head, .epi), collapse = "\n"))
+        if (!is.null(.body)) {
+          .head <- c(.param, .cmtPre, .body)
           .unified <- TRUE
         }
       }
@@ -3410,8 +3404,8 @@
         minimal = minimal,
         adj = .adj,
         hs = .hs,
-        hsWhy = .hsWhy,
-        innerUnified = .unified
+        innerUnified = .unified,
+        hsWhy = .hsWhy
       )
     },
     error = function(e) .foceiAnalyticNote(conditionMessage(e))

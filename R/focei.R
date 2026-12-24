@@ -1062,7 +1062,8 @@ is.latex <- function() {
     tryCatch(control$hessian(x, relStep = relStep), error = function(e) {
       .state$fallback <- TRUE
       .state$method <- "bfgs"
-      if (!.quiet) {
+      # (an adjointGrad fit is told whatever "auto" chose: it loses the exact Hessian for the rest of the fit)
+      if (!.quiet || isTRUE(control$adjointGrad)) {
         warning(sprintf("%s; trust continues with BFGS for the rest of the fit", conditionMessage(e)), call. = FALSE)
       }
       NULL
@@ -1252,6 +1253,11 @@ is.latex <- function() {
     if (!.snap && !is.null(.inc) && .v >= .inc$value) {
       # cannot be accepted: value only
       return(list(value = .v, gradient = .inc$gm, hessian = .inc$hm))
+    }
+    if (identical(curvature$method, "analytic")) {
+      # the gradient and the sweep Hessian of this point share one forward solve
+      foceiGradShareSweep(TRUE)
+      on.exit(foceiGradShareSweep(FALSE), add = TRUE)
     }
     .g <- .trustOuterGuard(gr(x), state)
     if (length(.g) != .n || !all(is.finite(.g))) {
@@ -4622,8 +4628,8 @@ attr(rxUiGet.getEBEEnv, "rstudio") <- emptyenv()
 #'
 #' An `adjointGrad` FOCE/FOCEi fit solves the same first-order system (the states and their eta tangents) twice: the
 #' inner model for the objective, and the adjoint model for the gradient's recorded forward solve.  With this on the
-#' inner model is not compiled alone: the adjoint model carries the inner model's outputs as aliases
-#' (`.foceiUnifyAliases()`) and is registered in both slots.
+#' inner model is not compiled alone: the adjoint model carries the inner model's statements
+#' (`.foceiUnifyBody()`) and is registered in both slots.
 #' @param ui model UI
 #' @param eventSens event-sensitivity mode the inner model is built with
 #' @return `TRUE` when the inner model is built after the adjoint model
@@ -4632,7 +4638,6 @@ attr(rxUiGet.getEBEEnv, "rstudio") <- emptyenv()
   isTRUE(getOption("nlmixr2est.adjointUnifyInner", TRUE)) &&
     identical(eventSens, "jump") &&
     isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
-    !.foceiLapAdjScope(ui) &&
     isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))
 }
 
@@ -4979,7 +4984,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     .toRx(s$..inner, "compiling inner model...", eventSens = .compileEventSens, role = "rxInner", ui = ui)
   }
   # an adjoint fit compiles ONE model for the objective's inner solves and the gradient's recorded forward solve: the
-  # inner model stays text until the adjoint model is built (it then carries the inner outputs as aliases)
+  # inner model stays text until the adjoint model is built (it then carries the inner model's statements)
   .unifyInner <- is.null(plainOuter) &&
     !("outer" %in% skip) &&
     !is.null(s$..inner) &&
@@ -5092,6 +5097,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   nlmixr2global$foceiUnifyInner <- .innerMv
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   nlmixr2global$foceiUnifyInner <- NULL
+  nlmixr2global$foceiPoolParams <- NULL
   if (.unifyInner) {
     inner <- if (isTRUE(.outerAm$innerUnified) && .foceiUnifyLhsOk(.outerAm$augMod, .innerMv)) {
       .outerAm$augMod
@@ -5099,10 +5105,32 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
       .compileInner()
     }
   }
-  nlmixr2global$foceiPoolParams <- NULL
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
   .nodeAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
+  # adjointGrad fit that asks for the sweep Hessian: the sweep runs on the forward minimal model of its own
+  # (a model that already carries the sweep, the adjoint not derived, serves it)
+  .sweepAm <- if (.skipOuter || isTRUE(.outerAm$adjSweepServes)) {
+    NULL
+  } else {
+    tryCatch(.foceiAdjointSweepModel(ui), error = function(e) NULL)
+  }
+  nlmixr2global$foceiPoolParams <- NULL
+  # a fit that reads the exact Hessian (a custom optimizer) and asked for the sweep, whose own model declined: the
+  # adjoint model has no full second-order grid, so the fit starts again as the forward fit (main's exact Hessian)
+  if (
+    !.skipOuter &&
+      is.null(.sweepAm) &&
+      !is.null(.outerAm[["adj"]]) &&
+      !isTRUE(.outerAm$adjSweepServes) &&
+      .foceiOuterWantsHessian(ui) &&
+      # only a fit that set the option asked for the sweep (a sweep that is on by default is not asked for)
+      isTRUE(getOption("nlmixr2est.outerHessianSweep", NULL)) &&
+      isTRUE(.foceiHessianSweepPlan(ui)$ask)
+  ) {
+    .outerAm$adj <- NULL
+    .outerAm$adjWhy <- "the sweep Hessian declined, and the adjoint model carries no second-order grid"
+  }
   if (!is.null(.undoOuter)) {
     .undoOuter()
   }
@@ -5174,6 +5202,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     # top level so the rxLoad reloads it, metadata separately.
     outerNode = if (is.null(.nodeAm)) NULL else .nodeAm$augMod,
     outerNodeMeta = if (is.null(.nodeAm)) NULL else .nodeAm[setdiff(names(.nodeAm), "augMod")],
+    outerSweep = if (is.null(.sweepAm)) NULL else .sweepAm$augMod,
+    outerSweepMeta = if (is.null(.sweepAm)) NULL else .sweepAm[setdiff(names(.sweepAm), "augMod")],
     predNoLhs = .toRx(
       pred.opt,
       role = "rxPredNoLhs",
@@ -5615,13 +5645,14 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     },
     # the adjoint route builds another outer model, from the data facts
     if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
-      # (with what rxode2 or the option says the adjoint gets right at doses: the text declines read it)
       c(
         "adjointGrad",
         unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)),
         .foceiAdjointDoseCaps(),
         # (one compiled model for the inner solves and the gradient's recorded solve)
-        if (.foceiUnifyInnerOn(.ui, .eventSens)) "unifyInner"
+        if (.foceiUnifyInnerOn(.ui, .eventSens)) "unifyInner",
+        # trust with the sweep Hessian derives no adjoint model (a custom optimizer with the same plan does)
+        if (.foceiAdjointSweepOnly(.ui)) "adjSweepOnly"
       )
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
@@ -8287,13 +8318,20 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .foceiSeed <- rxode2::rxGetControl(ui, "seed", 42L)
   # the model of an adjointGrad fit declined at build time: the fit starts again as the same call without the flag
   # (the fit of the forward model is not the plain fit: its control was defaulted by the flag)
-  if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(.env$model$outerMeta$adj)) {
+  if (
+    isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
+      is.null(.env$model$outerMeta[["adj"]]) &&
+      !isTRUE(.env$model$outerMeta$adjSweepServes)
+  ) {
     .foceiAdjointSay(
       if (is.null(.env$model$outerMeta$adjWhy)) "the adjoint model did not build" else .env$model$outerMeta$adjWhy,
       ui
     )
     .foceiAdjointUndo(ui)
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
+  }
+  if (isTRUE(.env$model$outerMeta$adjSweepServes)) {
+    .foceiAdjointSweepPolish(ui, .env)
   }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {

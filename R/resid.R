@@ -68,9 +68,14 @@ nmObjGet.foceiThetaEtaParameters <- function(x, ...) {
   if (is.null(.n) || !inherits(model, "rxode2")) {
     return(pars)
   }
-  .u <- .foceiUnbracket(.n)
-  .w <- .u %in% rxode2::rxModelVars(model)$params
-  .n[.w] <- .u[.w]
+  .p <- rxode2::rxModelVars(model)$params
+  .u <- grepl("^(THETA|ETA)_[0-9]+_$", .p)
+  if (!any(.u)) {
+    return(pars)
+  }
+  .b <- sub("^(THETA|ETA)_([0-9]+)_$", "\\1[\\2]", .p[.u])
+  .w <- match(.n, .b)
+  .n[!is.na(.w)] <- .p[.u][.w[!is.na(.w)]]
   if (.mat) {
     colnames(pars) <- .n
   } else {

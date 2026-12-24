@@ -70,6 +70,8 @@ nmTest({
     )
   }
   .fit <- function(mod, dat, ...) suppressMessages(suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(...))))
+  # (tol: the ODE solver's atol and rtol; the adjoint and the forward gradient each carry about 1e-7 of solver error at 1e-10,
+  # which shrinks in proportion to the tolerance: an eta in a modeled rate or duration is checked at 1e-12)
   .check <- function(mod, dat, interaction = TRUE, tol = 1e-10) {
     .f0 <- .fit(mod, dat, FALSE, interaction, tol)
     .f1 <- .fit(mod, dat, TRUE, interaction, tol)
@@ -182,7 +184,7 @@ nmTest({
   # with the forward gradient's value once it has it
   .declined <- function(mod, dat, why, cap, tol = 1e-10) {
     if (all(.foceiAdjointDoseCaps()[cap])) {
-      return(.check(mod, dat, tol = tol))
+      return(.check(mod, dat, tol = 1e-12))
     }
     .msg <- character(0)
     .f <- withCallingHandlers(
