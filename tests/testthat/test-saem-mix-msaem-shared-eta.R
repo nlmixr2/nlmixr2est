@@ -255,12 +255,14 @@ nmTest({
     .cov <- .saemLinFimLabelCov(.X, .saemLinFimLabelVar(.w, .pk), solve(crossprod(.X)))
     expect_equal(.cov, solve(.H), tolerance = 1e-4)
     skip_on_cran()
-    .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
+    # dense sampling identifies tka, and each sampler's components stay apart
+    .cl2 <- c(parallel = 6, msaem = 3.5)
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
-    # with the weights standing in for the labels: parallel 0.151/0.149,
-    # msaem 0.352/0.881
-    .ref <- list(parallel = c(0.232, 0.276), msaem = c(0.381, 0.962))
+    # with the weights standing in for the labels: parallel 0.0670/0.0558,
+    # msaem 0.0513/0.0520
+    .ref <- list(parallel = c(0.0800, 0.0599), msaem = c(0.0544, 0.0551))
     for (.m in names(.ref)) {
+      .d <- .msaemSharedEtaData(2, .cl2[[.m]], c(0.5, 1, 2, 4, 8, 12, 24), 0.3)
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
         .d,
@@ -361,11 +363,13 @@ nmTest({
     .si <- drop(.a3 %*% t(.w3))
     expect_equal(drop(.a3 %*% (colSums(.w3) * t(.a3))) - .lv3[2, 2], sum(.si^2))
     skip_on_cran()
-    .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
+    # dense sampling identifies tka, and each sampler's components stay apart
+    .cl2 <- c(parallel = 6, msaem = 3.5)
     .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
-    # the independent probability block (NONMEM 7.51) gave p1 0.194/0.079
-    .ref <- list(parallel = c(0.232, 0.276, 0.201), msaem = c(0.381, 0.962, 0.0881))
+    # the independent probability block (NONMEM 7.51) gave p1 0.0810/0.0837
+    .ref <- list(parallel = c(0.0800, 0.0599, 0.0829), msaem = c(0.0544, 0.0551, 0.0847))
     for (.m in names(.ref)) {
+      .d <- .msaemSharedEtaData(2, .cl2[[.m]], c(0.5, 1, 2, 4, 8, 12, 24), 0.3)
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
         .d,
