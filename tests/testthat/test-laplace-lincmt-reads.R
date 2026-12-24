@@ -194,10 +194,15 @@ nmTest({
   })
 
   # an EVID of Inf is read as no infusion, not as NA
-  test_that("an EVID that is not finite does not make the infusion check NA", {
+  test_that("an EVID that is not finite is no classic record in any check", {
     .d <- .data()
     .d$EVID[2] <- Inf
     expect_false(.foceiLinCmtHasInfusion(.d))
+    expect_false(.foceiLinCmtHasEvents(.d))
+    expect_identical(
+      .foceiClassicEvid(c(Inf, NA, 130, 1)),
+      list(cls = c(FALSE, FALSE, TRUE, FALSE), kind = c(0, 0, 0, 0), flag = c(0, 0, 30, 0))
+    )
   })
 
   test_that("a depot turned off by a negative CMT", {

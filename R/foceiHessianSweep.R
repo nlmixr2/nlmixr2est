@@ -465,7 +465,7 @@
 #'   40 steady-state constant infusion).  Both are 0 for other records.
 #' @noRd
 .foceiClassicEvid <- function(evid) {
-  .cls <- !is.na(evid) & evid > 100
+  .cls <- is.finite(evid) & evid > 100
   list(cls = .cls, kind = ifelse(.cls, (evid %/% 10000) %% 10, 0), flag = ifelse(.cls, evid %% 100, 0))
 }
 
