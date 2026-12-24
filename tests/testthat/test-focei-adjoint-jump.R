@@ -129,6 +129,14 @@ nmTest({
     .served(.mod(.mF, "dur(center) <- 2 * exp(tx + eta.x)"), .dat(.rec(0, 100, rate = -2)), fd = "tx")
   })
 
+  test_that("a constant f() beside an estimated alag() counts in the lag term", {
+    .skip()
+    .l <- "alag(depot) <- exp(tlag + eta.lag)"
+    .d <- .dat(.rec(0, 100, "depot"), .rec(6, 60, "depot"))
+    .served(.mod("f(depot) <- 0.5", .l), .d, fd = c("tcl", "tlag"))
+    .served(.mod("f(depot) <- 0.5", .l), .d, method = "dop853")
+  })
+
   test_that("replace, multiply, compartment-off, EVID 7 and reset records", {
     .skip()
     .m <- .mod(.mF, .mL)
