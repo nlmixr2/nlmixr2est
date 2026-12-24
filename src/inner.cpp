@@ -34964,6 +34964,17 @@ static bool foceiLapLayoutValid(const FoceiGradPooledSetup &g) {
   return odeSwapCheckLhsWidth(odeSlotOuterCov,&rxOuterCov,rx,getSolvingOptions(rx)) &&
     outerColsWithin(g.lsCols,odeSwapNlhs(odeSlotOuterCov)) && g.lsKap < odeSwapNlhs(odeSlotOuterCov);
 }
+// FOCE / FOCEI: the information over the subjects, profiled over the mu-referenced coefficients
+static bool foceiHessianFoceiInformation(FoceiHessianCall &d, const FoceiGradPooledSetup &g, int ns, bool foce,
+                                         bool frozen, const arma::cube &doi, const arma::cube &d2oi,
+                                         const arma::mat &d2ld, arma::mat &information) {
+  std::vector<arma::mat> modeSens;
+  const bool mu = d.nat == nullptr && op_focei.muModel != 0 && op_focei.muGroupN > 0;
+  if (!foceiHessianInformation(d,g,ns,foce,frozen,doi,d2oi,d2ld,information,mu ? &modeSens : nullptr)) return false;
+  if (mu && !foceiHessianMuProfile(g,modeSens,information)) return false;
+  if (foceiHessianSweepOn(g)) op_focei.nHessSweep++;
+  return true;
+}
 static void foceiHessianAssemble(void *ptr) {
   auto &d = *static_cast<FoceiHessianCall*>(ptr);
   d.status = -4;
@@ -34980,13 +34991,7 @@ static void foceiHessianAssemble(void *ptr) {
     if (g.isLL) {   // the full Laplacian objective: the same sweep over the contracted model
       std::vector<double> theta(op_focei.fullTheta,op_focei.fullTheta+op_focei.ntheta);
       if (!lapInfoAll(g,theta,d.eta,doi,d2oi,d2ld,getOpCores(getSolvingOptions(rx)),information)) return;
-    } else {
-      std::vector<arma::mat> modeSens;
-      const bool mu = d.nat == nullptr && op_focei.muModel != 0 && op_focei.muGroupN > 0;
-      if (!foceiHessianInformation(d,g,ns,foce,frozen,doi,d2oi,d2ld,information,mu ? &modeSens : nullptr)) return;
-      if (mu && !foceiHessianMuProfile(g,modeSens,information)) return;
-      if (foceiHessianSweepOn(g)) op_focei.nHessSweep++;
-    }
+    } else if (!foceiHessianFoceiInformation(d,g,ns,foce,frozen,doi,d2oi,d2ld,information)) return;
     foceiHessianFinish(d,g,information);
   } catch (...) { d.status = -3; }
 }
@@ -35027,9 +35032,13 @@ static bool foceiHessianSensitivitySupport(int n) {
 static bool foceiHessianObjectiveUnmoved() {
   return !nlmixrContribBreaksAnalyticGrad() && !(_gradPooled.isLL && op_focei.maxInnerIterations <= 0);
 }
+// objectives and solve modes the Hessian has no terms for
+static bool foceiHessianModeSupport() {
+  return !op_focei.fo && !op_focei.conditionalDetRequested && !op_focei.mixIdxN && !op_focei.freezeOde;
+}
 static bool foceiHessianObjectiveSupport(bool covStep = false) {
-  return foceiHessianObjectiveUnmoved() && !op_focei.fo && !op_focei.conditionalDetRequested && !op_focei.mixIdxN &&
-    (!op_focei.muGroupN || (!covStep && !_gradPooled.isLL)) && !op_focei.freezeOde &&
+  return foceiHessianObjectiveUnmoved() && foceiHessianModeSupport() &&
+    (!op_focei.muGroupN || (!covStep && !_gradPooled.isLL)) &&
     (covStep || !op_focei.covFdDirect) && op_focei.priorSpec == NULL && op_focei.npResidScale == 1 &&
     nlmixrPenNPop() == 0 && nlmixrPenNSubject() == 0 &&
     odeSwapCanPool(hsSlotOf(_gradPooled)) == odeDenyNone;
