@@ -3568,7 +3568,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(NULL)
   }
   .lines <- .foceiEcCarryLines(.g, .txt, .neta, .E)
-  .s$..HdEta2 <- c(.lines, .foceiEcD2PredLines(.pc$predSym, .eta))
+  # rx_ecNA_: calcEtaHessian() asks it whether the carry can follow the subject
+  .s$..HdEta2 <- c(.lines, .foceiEcD2PredLines(.pc$predSym, .eta), "rx_ecNA_=rx_ecC1_")
   .s
 }
 

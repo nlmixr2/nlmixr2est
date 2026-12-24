@@ -7,12 +7,19 @@
 
 .carryIntervalEnv <- new.env(parent = emptyenv())
 
-#' A probe's yes/no; its solve leaves the random number streams (R's and
-#' rxode2's) where it found them, so a session's later draws do not depend on
-#' whether the probe already ran
+#' A probe's yes/no, without moving a random number stream, so a session's
+#' later draws do not depend on whether the probe already ran
+#'
+#' Every rxSolve() seeds rxode2's engines, from R's stream unless an
+#' rxSetSeed() stream is active: the probe solves on one of its own, and R's
+#' generator is never touched.
 #' @noRd
 .rxFoceiLinCmtProbe <- function(probe) {
-  rxode2::rxWithPreserveSeed(isTRUE(try(probe(), silent = TRUE)))
+  # an unsigned 32 bit seed read as a signed integer; -1 is no stream
+  .seed <- rxode2::rxGetSeed()
+  on.exit(rxode2::rxSetSeed(if (.seed == -1L) -1 else .seed %% 2^32))
+  rxode2::rxSetSeed(1)
+  isTRUE(try(probe(), silent = TRUE))
 }
 
 #' Does the loaded rxode2 advance a linCmt() interval with that interval's
