@@ -12035,19 +12035,6 @@ static void foceiRequireFdPred() {
     }
   }
 }
-// the inner model sizes the pool and spells the parameters THETA_1_ (the adjoint model that serves as the inner model):
-// the columns carry that spelling, the parameter vector is the model's own
-static void poolParamsSpelling_(SEXP pool, CharacterVector &paramsNames) {
-  if (pool == R_NilValue || odeSwapPlan().poolSlot != odeSlotInner) return;
-  List mv = rxode2::rxModelVars_(RObject(pool));
-  CharacterVector pars = as<CharacterVector>(mv["params"]);
-  for (int q = 0; q < pars.size(); ++q) {
-    const std::string own = as<std::string>(pars[q]), alias = foceiBracketPar_(own);
-    if (alias == own) continue;
-    for (int r = 0; r < paramsNames.size(); ++r)
-      if (as<std::string>(paramsNames[r]) == alias) paramsNames[r] = pars[q];
-  }
-}
 NumericVector foceiSetup_(const RObject &obj,
                           const RObject &data,
                           NumericVector theta,
