@@ -2,6 +2,8 @@
 
 ## New features
 
+- `covMethod = "analytic"` on a Laplace fit (and on a `dnorm()` endpoint) is declined with a message and the finite-difference covariance is used; with `fast = TRUE` it reported standard errors about ten times too small.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
