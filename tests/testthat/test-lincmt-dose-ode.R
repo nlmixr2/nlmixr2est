@@ -880,12 +880,14 @@ test_that("one list says which names change within a subject", {
 
 # a lagged dose whose row reads another CMT (two endpoints), and lagged doses that a reset or a steady-state dose
 # cancels before they arrive
-.lcLagFit <- function(lin, two, data, est) {
+.lcLagFit <- function(lin, two, data, est, lag = "exp(tp + eta.p)") {
   .m <- eval(parse(
     text = paste0(
       "function() {\n ini({ tcl <- -0.1; tv <- 2.3; tp <- 0.4; eta.cl ~ 0.1; eta.p ~ 0.1; add.sd <- 0.4",
       if (two) "; tk <- 0.5; eff.sd <- 0.6",
-      " })\n model({ cl <- exp(tcl + eta.cl); v <- exp(tv)\n alag(central) <- exp(tp + eta.p)\n ",
+      " })\n model({ cl <- exp(tcl + eta.cl); v <- exp(tv)\n alag(central) <- ",
+      lag,
+      "\n ",
       if (lin) "cp <- linCmt(cl, v)" else "d/dt(central) <- -cl / v * central\n cp <- central / v",
       if (two) "\n eff <- exp(tk) * cp\n eff ~ add(eff.sd)",
       "\n cp ~ add(add.sd) })\n}"
@@ -999,5 +1001,19 @@ test_that("a lagged linCmt() dose that a reset or steady-state dose cancels equa
       expect_equal(.l$eta, .o$eta, tolerance = 1e-4, info = paste(.n, .e))
       expect_equal(.l$objf, .o$objf, tolerance = 1e-5, info = paste(.n, .e))
     }
+  }
+})
+
+test_that("a linCmt() alag() that reads CMT is solved as ODEs", {
+  skip_on_cran()
+  # the rule of the derivatives by direction, reached with any installed kernel
+  local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() TRUE)
+  .d <- .lcLagData(12)
+  for (.e in c("focei", "foce")) {
+    .l <- .lcLagFit(TRUE, FALSE, .d, .e, lag = "exp(tp + eta.p + 0.01 * CMT)")
+    .o <- .lcLagFit(FALSE, FALSE, .d, .e, lag = "exp(tp + eta.p + 0.01 * CMT)")
+    expect_true(any(grepl("solved as ODEs: .*it reads CMT", .l$runInfo)), info = .e)
+    expect_equal(.l$eta, .o$eta, tolerance = 1e-4, info = .e)
+    expect_equal(.l$objf, .o$objf, tolerance = 1e-5, info = .e)
   }
 })

@@ -1109,6 +1109,8 @@ struct focei_options {
   // eta gradient and Hessian finite-difference columns that solved on neither side
   // (taken as 0); counted over the whole fit, so reset only in foceiSetup_()
   std::atomic<int> nEtaFdNoSlope{0};
+  // subjects whose analytic eta sensitivity was not a number: differences used
+  std::atomic<int> nEtaSensNA{0};
   // subjects whose exact (model) eta Hessian was not finite -- e.g. linCmt()
   // second-order reads that a lag, modeled rate/duration or replace/multiply
   // record leaves NA -- and so use the finite difference
@@ -3561,6 +3563,7 @@ double likInner0(double *eta, int id) {
   // the harvest reads this call's theta-sensitivity solve
   if (densityTs) recalc = true;
   arma::vec rPopVec;  // FOCE: per-obs eta=0 population R (empty for FOCEI)
+  bool naSens = false; // an analytic eta sensitivity is not a number
   if (recalc){
     if (op_focei.mixIdxN != 0) {
       setIndMixest(ind, getRxMixFromId(id));
@@ -4262,6 +4265,11 @@ double likInner0(double *eta, int id) {
         std::copy(&eta[0], &eta[0] + op_focei.neta, etam.begin()); // fill in etam
         // print(wrap(lp));
         // print(wrap(etam));
+        // A sensitivity that is not a number is no slope of 0: n1qn1 would stop on it
+        // without a message.  The finite difference route of a failed sensitivity
+        // solve takes this subject instead.
+        naSens = !predSolve && !densityOnly && !op_focei.freezeOde && !lp.is_finite() &&
+          etam.is_finite() && std::isfinite(fInd->llik);
         // Finalize eq. #12
         lp = -(lp - curOmegaInv() * etam);
         // Partially finalize #10
@@ -4277,6 +4285,13 @@ double likInner0(double *eta, int id) {
         }
       }
     }
+  }
+  if (naSens) {
+    fInd->setup = 0;
+    if (!op_focei.canDoFD) return likInner0Fail(fInd);
+    fInd->doFD = 1;
+    op_focei.nEtaSensNA.fetch_add(1, std::memory_order_relaxed);
+    return likInner0(eta, id);
   }
   return fInd->llik;
 }
@@ -12120,6 +12135,7 @@ NumericVector foceiSetup_(const RObject &obj,
   op_focei.nInnerNoGood.store(0, std::memory_order_relaxed);
   op_focei.nNearPdDiag.store(0, std::memory_order_relaxed);
   op_focei.nEtaFdNoSlope.store(0, std::memory_order_relaxed);
+  op_focei.nEtaSensNA.store(0, std::memory_order_relaxed);
   op_focei.nEtaHessFallback.store(0, std::memory_order_relaxed);
   op_focei.nInnerDropped.store(0, std::memory_order_relaxed);
   // the polish diagnostics, for every method (imp, npag, ... never reach foceiOuter())
@@ -13341,6 +13357,7 @@ static double foceiEbeCheck(Environment e, double *x, double fmin) {
   const int savStickyTol = op_focei.stickyTol.load(std::memory_order_relaxed);
   const bool savPredSolve = op_focei.didPredSolve.load(std::memory_order_relaxed);
   const int savEtaFdNoSlope = op_focei.nEtaFdNoSlope.load(std::memory_order_relaxed);
+  const int savEtaSensNA = op_focei.nEtaSensNA.load(std::memory_order_relaxed);
   const int savObjfRecalN = op_focei.objfRecalN, savStickyRecalcN1 = op_focei.stickyRecalcN1;
   IntegerVector ids(nsub);
   NumericVector dObjf(nsub, NA_REAL), slope(nsub, NA_REAL);
@@ -13402,6 +13419,7 @@ static double foceiEbeCheck(Environment e, double *x, double fmin) {
   op_focei.stickyTol.store(savStickyTol, std::memory_order_relaxed);
   op_focei.didPredSolve.store(savPredSolve, std::memory_order_relaxed);
   op_focei.nEtaFdNoSlope.store(savEtaFdNoSlope, std::memory_order_relaxed);
+  op_focei.nEtaSensNA.store(savEtaSensNA, std::memory_order_relaxed);
   op_focei.objfRecalN = savObjfRecalN;
   op_focei.stickyRecalcN1 = savStickyRecalcN1;
   foceiEbeCheckSave(e, ids, ret);
@@ -19570,6 +19588,10 @@ Environment foceiFitCpp_(Environment e){
   if (op_focei.nEtaFdNoSlope.load(std::memory_order_relaxed) > 0) {
     warning(_("eta finite differences solved on neither side %d times; slope 0"),
             op_focei.nEtaFdNoSlope.load(std::memory_order_relaxed));
+  }
+  if (op_focei.nEtaSensNA.load(std::memory_order_relaxed) > 0) {
+    warning(_("eta sensitivity not a number %d times; finite differences used"),
+            op_focei.nEtaSensNA.load(std::memory_order_relaxed));
   }
   if (op_focei.nEtaHessFallback.load(std::memory_order_relaxed) > 0) {
     warning(_("exact eta Hessian not finite for %d subjects; used the finite difference"),
