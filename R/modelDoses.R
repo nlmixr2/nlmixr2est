@@ -16,6 +16,25 @@
   as.character(x[[1]])[1] %in% fns || any(vapply(as.list(x)[-1], .modelDoseHas, logical(1), fns = fns))
 }
 
+# An estimation solves each subject again and again, which needs an rxode2 that
+# forgets the doses the solve before pushed; without it the fit is refused
+.modelDoseCheck <- function(ui, est) {
+  if (est %in% c("rxSolve", "simulate", "simulation", "predict")) {
+    return(invisible())
+  }
+  if (
+    any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = .modelDoseFns())) &&
+      is.null(.nmRxFun(".rxPushedDoseResolve"))
+  ) {
+    stop(
+      "this model gives its own doses (bolus(), evid_(), reset(), ...) and the installed rxode2 cannot ",
+      "solve a subject again after them: it is missing '.rxPushedDoseResolve', update rxode2",
+      call. = FALSE
+    )
+  }
+  invisible()
+}
+
 # The model the family of a generated model is pruned from
 .modelDoseModel0 <- function(ui, role) {
   if (grepl("^rxSaemPred", role)) {

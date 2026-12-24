@@ -56,7 +56,21 @@ nmTest({
     invisible(.f)
   }
 
+  .resolves <- !is.null(nlmixr2est:::.nmRxFun(".rxPushedDoseResolve"))
+
+  test_that("without an rxode2 that solves again after pushed doses the fit is refused", {
+    skip_if(.resolves)
+    .m <- .mk("if (t > 5 & t < 8) bolus(20, depot)")
+    expect_error(.fit(.m, "focei", .ctl()), "rxPushedDoseResolve")
+    expect_error(.fit(.m, "saem", saemControl(print = 0L, nBurn = 5, nEm = 5)), "rxPushedDoseResolve")
+    expect_error(
+      .fit(.mk("if (t > 5 & t < 8) bolus(20, depot)", FALSE), "nlm", nlmControl(print = 0L)),
+      "rxPushedDoseResolve"
+    )
+  })
+
   test_that("a fit gives the doses the model itself gives", {
+    skip_if_not(.resolves)
     .l <- "if (t > 5 & t < 8) bolus(20, depot)"
     .f <- .check(.l)
     expect_false(isTRUE(all.equal(.f$objective, .fit(.mk(""), "focei", .ctl())$objective, tolerance = 1e-3)))
@@ -68,6 +82,7 @@ nmTest({
   })
 
   test_that("a dose whose amount or time depends on a parameter is differenced", {
+    skip_if_not(.resolves)
     for (.l in c(
       "if (t > 5 & t < 8) bolus(v / 2, depot)",
       "if (t > 5 & t < 8) bolus(center / 4, depot)",
