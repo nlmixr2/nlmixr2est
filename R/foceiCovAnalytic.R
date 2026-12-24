@@ -2476,6 +2476,9 @@
     if (!is.null(.hit)) return(.hit)
   }
   .foceiAnalyticNote(NULL)
+  if (.modelDoseDepends(ui)) {
+    return(.foceiAnalyticNote("a dose the model gives whose amount or time depends on a parameter"))
+  }
   .res <- tryCatch(
     {
       # dnorm/t/cauchy on the ll() route: rx_pred_ is the closed-form log-density

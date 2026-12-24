@@ -341,6 +341,7 @@ nlmixr2Est0 <- function(env, ...) {
     assign("ui", .rxUiDecompressModelFun(env$ui), envir = env) # re-evaluate so it doesn't overwrite inital ui
     assign("modelName", .modelName, envir = env$ui)
     if (!is.null(.boundedTransforms)) env$ui$boundedTransforms <- .boundedTransforms
+    .modelDoseCheck(env$ui, class(env)[1])
   }
   .doIt <- TRUE
   if (is.null(get("missingTable", envir = env))) {} else if (get("missingTable", envir = env)) {} else {
