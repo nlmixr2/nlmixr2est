@@ -3523,6 +3523,26 @@ static inline int likInner0DensityMode() {
   }
 }
 
+// A dose row has no likelihood; one the model pushed has no llikObs slot either
+static inline void foceiLlikObsNA(focei_ind *fInd, int kk) {
+  if (kk < fInd->nAllData) fInd->llikObs[kk] = NA_REAL;
+}
+
+// Restore the solve the finite differences replaced.  After the model's own doses
+// the record table is that of the last leg, and the solve may have moved, so
+// solve again instead
+static void foceiRestoreAfterFd(rx_solving_options_ind *ind, rx_solving_options *op, focei_ind *fInd, int rxId,
+                                bool predSolve, int dSlot, rxSolveF &dModel, const arma::vec &solveSave,
+                                double *solve) {
+  if (getIndNallTimes(ind) <= fInd->nAllData) {
+    std::copy(solveSave.begin(), solveSave.end(), solve);
+    return;
+  }
+  setIndSolve(ind, -1);
+  odeSwapSolveInd(predSolve ? dSlot : odeSlotInner, rxId);
+  iniSubjectE(rxId, 1, ind, op, rx, predSolve ? dModel.update_inis : rxInner.update_inis);
+}
+
 double likInner0(double *eta, int id) {
   rx = getRxSolve_();
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
@@ -3814,15 +3834,7 @@ double likInner0(double *eta, int id) {
             }
           }
         }
-        // restore the prior solve.  After the model's own doses the record table is
-        // that of the last leg, and the solve may have moved, so solve again
-        if (getIndNallTimes(ind) > fInd->nAllData) {
-          setIndSolve(ind, -1);
-          odeSwapSolveInd(predSolve ? dSlot : odeSlotInner, _rxId);
-          iniSubjectE(_rxId, 1, ind, op, rx, predSolve ? dModel.update_inis : rxInner.update_inis);
-        } else {
-          std::copy(solveSave.begin(), solveSave.end(), solve);
-        }
+        foceiRestoreAfterFd(ind, op, fInd, _rxId, predSolve, dSlot, dModel, solveSave, solve);
         // An eta whose differences solved on neither side has no slope.  It is
         // taken as 0 and counted for the fit's warning: failing the evaluation
         // instead would fail the subject at an eta it cannot leave.
@@ -3887,7 +3899,7 @@ double likInner0(double *eta, int id) {
         // the plain inner solve reads rxode2's slice as before.
         double *lhs = neqGuard ? neqGuard->lhs() : getIndLhs(ind);
         if (isDose(getIndEvid(ind, kk))) {
-          if (kk < fInd->nAllData) llikObs[kk] = NA_REAL; // a pushed dose has no slot
+          foceiLlikObsNA(fInd, kk);
           // Need to calculate for advan sensitivities
           if (predSolve) {
             lhsWalkRecord(ind, j, lhsWalk);
