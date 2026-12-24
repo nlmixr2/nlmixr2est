@@ -209,8 +209,10 @@
 ## Bug fixes
 
 - A model whose `alag()` reads a state gave a silently wrong `focei` fit: the eta on the lag stayed 0 and the gradient of
-  the lag parameter was 0.  Every eta (and, for `nlm`-family fits, every theta) is now finite-differenced for such a model,
-  with a message, and `fast = TRUE` and `adjointGrad = TRUE` run the fit of `fast = FALSE`.
+  the lag parameter was 0.  With the matching rxode2 every eta is now finite-differenced for such a model, with a message,
+  `fast = TRUE` and `adjointGrad = TRUE` run the fit of `fast = FALSE`, and a conditional inner or determinant Hessian
+  request is taken back to `"focei"`.  With an older rxode2 the fit is as before and warns that this derivative is not
+  available.  `nlm`-family fits finite-difference every theta with either.
 - `foceiControl(eventSens = "fd")`: a replace, multiply or compartment-off record now resets the inner model's
   sensitivities (needs the matching rxode2).
 - A finite-difference step of an eta that moves a dose past another record (`foceiControl(eventSens = "fd")` with an
