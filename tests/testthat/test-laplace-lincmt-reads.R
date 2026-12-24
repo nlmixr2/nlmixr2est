@@ -106,6 +106,13 @@ nmTest({
     }
   })
 
+  test_that("a case that is not served runs without the analytic gradient", {
+    local_mocked_bindings(.foceiLinCmtEventsOk = function() FALSE)
+    .l <- .fit(.lin, .data(reset = TRUE), TRUE)
+    expect_false(isTRUE(.l$control$fast))
+    expect_equal(.l$objf, .fit(.ode, .data(reset = TRUE), FALSE)$objf, tolerance = 1e-6)
+  })
+
   test_that("a lag time that depends on an eta", {
     .withLag <- function(f) {
       rxode2::model(rxode2::rxode2(f), alag(central) <- exp(tlag + eta.v), append = TRUE)

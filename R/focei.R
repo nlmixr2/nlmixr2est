@@ -8032,6 +8032,14 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
   }
+  # the analytic gradient reads the same second-order linCmt() sensitivities as the exact inner Hessian
+  if (isTRUE(.control$fast)) {
+    .why <- .foceiLinCmtReadsWhy(.ui, env$data)
+    if (!is.null(.why)) {
+      .minfo(paste0("linCmt(): the analytic 'fast' gradient does not apply -- using fast = FALSE (", .why, ")"))
+      .control <- .foceiDowngradeFast(.control)
+    }
+  }
   if (isTRUE(.control$fast) && .foceiUsesLagVar(.ui)) {
     .minfo("lag() of a calculated variable: the analytic 'fast' gradient does not apply -- using fast = FALSE")
     .control <- .foceiDowngradeFast(.control)

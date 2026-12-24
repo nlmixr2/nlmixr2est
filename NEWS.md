@@ -3,7 +3,7 @@
 ## New features
 
 - A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the
-  installed second-order sensitivities would be silently wrong, also with `fast = TRUE`: a lag time that depends on
+  installed second-order sensitivities would be silently wrong; such a fit also runs with `fast = FALSE` (the analytic gradient reads the same sensitivities): a lag time that depends on
   an eta; reset, replace or multiply records (nlmixr2/rxode2#2927 with nlmixr2/rxode2lincmt#66); an infusion with a
   covariate that changes within a subject (nlmixr2/rxode2lincmt#53).
 
