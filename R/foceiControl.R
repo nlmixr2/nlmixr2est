@@ -107,6 +107,8 @@
   # an ll() endpoint's exact inner Hessian under fast = FALSE
   # (.foceiLlHess2Prepare(), R/focei.R)
   "llHess2",
+  # why a fit keeps off the second-order linCmt() reads (.foceiLinCmtReadsPrepare())
+  "linCmtReadWhy",
   # trust-region inner tolerance (trustFterm and trustMterm) of the
   # covariance step's inner problems; NULL derives each from the
   # fit's (the probe-tolerance rule, src/inner.cpp CovInnerTolGuard)

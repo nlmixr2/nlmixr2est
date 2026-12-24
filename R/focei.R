@@ -4135,6 +4135,31 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   }
 }
 
+#' Keep a fit off the second-order `linCmt()` reads that would be silently wrong, and say why
+#'
+#' Covers `fast = TRUE` as well; a conditional Hessian that the user asks for has no other route.
+#' @param ui rxode2 ui, with the fit's control
+#' @param data fit data
+#' @return invisibly NULL; sets the internal control `linCmtReadWhy`
+#' @noRd
+.foceiLinCmtReadsPrepare <- function(ui, data) {
+  .ctl <- ui$control
+  .why <- NULL
+  if (
+    isTRUE(.ctl$needOptimHess) &&
+      !isTRUE(as.logical(.ctl$fo)) &&
+      !inherits(.ctl, "impmapControl") &&
+      !identical(.ctl$innerHessian, "conditional")
+  ) {
+    .why <- .foceiLinCmtReadsWhy(ui, data)
+  }
+  if (!is.null(.why)) {
+    .foceiLlHess2Decline(ui, .why, "linCmt()")
+  }
+  rxode2::rxAssignControlValue(ui, "linCmtReadWhy", .why)
+  invisible(NULL)
+}
+
 #' Ask for the exact inner Hessian of an `ll()` endpoint in a `fast = FALSE` fit, or say why not
 #' @param ui rxode2 ui, with the fit's control
 #' @param data fit data
@@ -4151,7 +4176,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(invisible(NULL))
   }
   .why <- .foceiLlHess2Why(ui, .ctl, data)
-  if (is.null(.why)) {
+  if (!is.null(rxode2::rxGetControl(ui, "linCmtReadWhy", NULL))) {
+    # said by .foceiLinCmtReadsPrepare()
+  } else if (is.null(.why)) {
     rxode2::rxAssignControlValue(ui, "llHess2", TRUE)
     # its states grow with the square of the etas: pruned as under fast, unless the user chose
     if (isTRUE(.ctl$sensPruneDefault) && is.null(getOption("nlmixr2est.sensPrune"))) {
@@ -4179,6 +4206,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   # the Shi21 finite difference.  The sensitivity carry (3b.3) has no second
   # order yet, so a model with carry pairs keeps it either way (below).
   if (.foceiLinCmtKeepsFdHessian(x[[1]], .conditional)) {
+    return(.s)
+  }
+  if (!.conditional && !is.null(rxode2::rxGetControl(x[[1]], "linCmtReadWhy", NULL))) {
     return(.s)
   }
   if (!is.null(.s$..linCmtCarryPairs)) {
@@ -5700,6 +5730,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .rxMethod,
     .fast,
     if (isTRUE(rxode2::rxGetControl(.ui, "llHess2", FALSE))) "llHess2",
+    if (!is.null(rxode2::rxGetControl(.ui, "linCmtReadWhy", NULL))) "linCmtReadWhy",
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
     # the forward outer model text is written shared, and every model's pi as M_PI (different compiled models)
@@ -7758,9 +7789,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' Models without `linCmt()` always can.  A `linCmt()` model needs the
 #' second-order reads (`.foceiLinCmtNoSecondOrder()`), no modeled lag, rate or
 #' duration (`.foceiLinCmtModeledDoseTiming()`), no ODE state beside the
-#' `linCmt()` ones (the mixed models stay on the log-density form), and no
+#' `linCmt()` ones (the mixed models stay on the log-density form), no
 #' covariate that changes within a subject (the second-order sensitivity carry
-#' does not give the Hessian of the ODE form there).
+#' does not give the Hessian of the ODE form there), and no records that the
+#' installed packages' reads cannot follow (`.foceiLinCmtReadsWhy()`).
 #' @param ui rxode2 ui
 #' @param data the fit's data
 #' @return logical
@@ -7774,7 +7806,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     !.foceiLinCmtModeledDoseTiming(ui) &&
     !is.na(.nLin) &&
     length(rxode2::rxModelVars(ui)$state) <= .nLin &&
-    !.laplaceCovVaries(ui, data)
+    !.laplaceCovVaries(ui, data) &&
+    is.null(.foceiLinCmtReadsWhy(ui, data))
 }
 
 #' Does a model covariate change within a subject of the data?
@@ -8335,6 +8368,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # every fit says its declines once: a ui from an earlier fit (a refit) starts again; a restart of this
   # fit without adjointGrad keeps that reason and does not repeat the ones already said
   .foceiDeclinesReset(ui, restart)
+  .foceiLinCmtReadsPrepare(ui, env$data)
   .foceiLlHess2Prepare(ui, env$data)
   # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
   .foceiAdjointPrepare(ui, env$data)
@@ -8636,6 +8670,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .ret$control$detHessian <- "focei"
       .ret$control$detHessFd <- NULL
     }
+    .ret$control$linCmtReadWhy <- NULL
     if (isTRUE(.ret$control$llHess2)) {
       # set by .foceiLlHess2Prepare(), with the pruning it chose
       .ret$control$llHess2 <- NULL

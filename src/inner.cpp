@@ -4516,16 +4516,13 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
     if (evaluation) *evaluation = std::move(result);
     return 1;
   }
-  if (op_focei.detHessFd) {
-    H.zeros();
-    return 0;
-  }
-  if (conditional || !op_focei.needOptimHess || (op_focei.fast && !op_focei.hess2LinCmt)) return -1;
+  if (!op_focei.detHessFd &&
+      (conditional || !op_focei.needOptimHess || (op_focei.fast && !op_focei.hess2LinCmt))) return -1;
   // The exact Hessian is not finite for this subject (a linCmt() second-order
   // read the kernel cannot follow reads NA; under fast = FALSE any failure of
   // the second-order solve): the finite difference, for this evaluation only unless
   // the reads are linCmt()'s, so the objective at a point does not depend on the
-  // points evaluated before it.
+  // points evaluated before it.  (Default Laplace asks for this Hessian as a conditional one.)
   if (!fInd->hess2Fail) op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
   fInd->hess2Fail = 1;
   H.zeros();
