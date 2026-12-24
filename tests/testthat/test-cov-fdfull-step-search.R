@@ -31,7 +31,8 @@ nmTest({
       .theoAddProp,
       nlmixr2data::theo_sd,
       "foce",
-      control = foceiControl(print = 0, covMethod = "r", fast = TRUE, calcTables = FALSE)
+      # the step search is the finite-difference stencil's: covGrad = FALSE (fast = TRUE defaults it on)
+      control = foceiControl(print = 0, covMethod = "r", fast = TRUE, covGrad = FALSE, calcTables = FALSE)
     )))
     expect_identical(.fit$covMethod, "r (full)")
     # the mechanism: om.eta.cl's step is not the old |x|*1e-3 plateau
