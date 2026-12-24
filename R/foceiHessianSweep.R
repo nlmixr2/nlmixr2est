@@ -391,7 +391,8 @@
 #' rxode2 all of them are refused.  `resetModInf`: see `.foceiResetAfterModeledInf()`.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, multCmt, anySs2, resetModInf), or NULL when the data cannot be read
+#' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, multCmt, anySs2, resetModInf), or NULL when the data
+#'   cannot be read
 #' @noRd
 .foceiHessianSweepFacts <- function(ui, data) {
   .rd <- .foceiEventFrame(data)
