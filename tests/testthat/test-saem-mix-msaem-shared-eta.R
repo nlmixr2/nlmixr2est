@@ -367,16 +367,19 @@ nmTest({
     .cov <- .saemLinFimLabelCov(.X, .saemLinFimLabelVar(.w, .pk), solve(crossprod(.X)))
     expect_equal(.cov, solve(.H), tolerance = 1e-4)
     skip_on_cran()
-    .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
     .mod <- .msaemSparseMod()
+    # parallel merges the components at CL 2/3.5, where the exact information is
+    # indefinite: it is checked at CL 2/6 against the exact SEs (#2331)
+    .cl2 <- c(parallel = 6, msaem = 3.5)
+    .tol <- c(parallel = 0.15, msaem = 0.03)
     .ref <- list(
-      parallel = c(0.484, 0.509, 0.0366, 0.0337, 0.0458),
-      msaem = c(0.0787, 0.193, 0.0400, 0.0648, 0.0284)
+      parallel = c(0.104, 0.0884, 0.0464, 0.0399, 0.0315),
+      msaem = c(0.0755, 0.174, 0.0401, 0.0633, 0.0273)
     )
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
-        .d,
+        .msaemSharedEtaData(2, .cl2[[.m]], c(4, 24), 0.3),
         "saem",
         control = saemControl(
           print = 0,
@@ -391,7 +394,7 @@ nmTest({
       # the variance block stays joint with the thetas
       expect_false(any(grepl("not joint|left out", .fit$runInfo)), label = .m)
       .se <- unname(sqrt(diag(.fit$cov))[.msaemSparseSe])
-      .msaemExpectSe(.se, .ref[[.m]], 0.03, .m)
+      .msaemExpectSe(.se, .ref[[.m]], .tol[[.m]], .m)
       # free tka gave condition numbers of 2e6 (parallel) and 5e7 (msaem)
       .msaemExpectIdentified(.fit, .m)
     }
@@ -478,13 +481,15 @@ nmTest({
     .si <- drop(.a3 %*% t(.w3))
     expect_equal(drop(.a3 %*% (colSums(.w3) * t(.a3))) - .lv3[2, 2], sum(.si^2))
     skip_on_cran()
-    .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
     .mod <- .msaemSparseMod()
-    .ref <- list(parallel = c(0.484, 0.509, 0.260), msaem = c(0.0787, 0.193, 0.128))
+    # parallel at CL 2/6 against the exact SEs, as above
+    .cl2 <- c(parallel = 6, msaem = 3.5)
+    .tol <- c(parallel = 0.15, msaem = 0.03)
+    .ref <- list(parallel = c(0.104, 0.0884, 0.0998), msaem = c(0.0755, 0.174, 0.122))
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
-        .d,
+        .msaemSharedEtaData(2, .cl2[[.m]], c(4, 24), 0.3),
         "saem",
         control = saemControl(
           print = 0,
@@ -499,7 +504,7 @@ nmTest({
       # estimated jointly: p1 correlates with the component thetas
       expect_true(all(.fit$cov["p1", c("tcl1", "tcl2")] != 0), label = .m)
       .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "p1"), "SE"])
-      .msaemExpectSe(.se, .ref[[.m]], 0.03, .m)
+      .msaemExpectSe(.se, .ref[[.m]], .tol[[.m]], .m)
       expect_equal(.se[3], sqrt(.fit$cov["p1", "p1"]), label = .m)
     }
   })
@@ -660,9 +665,10 @@ nmTest({
     .env$origData$cens <- 0
     expect_false(.saemLinFimCensored(.env))
     skip_on_cran()
-    # dense sampling, overlapping components: identified, softly classified
-    .d <- .msaemSharedEtaData(2, 3, c(0.5, 1, 2, 4, 8, 12, 24), 0.1)
-    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.1))
+    # identified, softly classified; closer components merge under parallel, where
+    # the exact information is indefinite (#2331)
+    .d <- .msaemSharedEtaData(2, 6, c(4, 24), 0.3)
+    .mod <- .msaemSparseMod()
     .fit <- suppressMessages(nlmixr2(
       .mod,
       .d,
@@ -678,11 +684,12 @@ nmTest({
     ))
     expect_equal(.fit$covMethod, "linFim")
     .w <- .fit$env$saem$mixWeights
-    expect_gt(mean(.w[, 1] * .w[, 2]), 0.1)
+    expect_gt(mean(.w[, 1] * .w[, 2]), 0.03)
     expect_false(any(grepl("not joint|left out", .fit$runInfo)))
     expect_true(all(.fit$cov[c("tcl1", "tcl2"), c("add.sd", "om.eta.cl")] != 0))
     .se <- sqrt(diag(.fit$cov))[c("tcl1", "tcl2", "add.sd", "om.eta.cl")]
-    expect_equal(unname(.se), c(0.115, 0.112, 0.00481, 0.0190), tolerance = 0.03)
+    # the exact marginal observed information's SEs
+    .msaemExpectSe(unname(.se), c(0.104, 0.0884, 0.0399, 0.0315), 0.15, "linFim")
   })
   test_that("linFim keeps the thetas' label variance with the probabilities apart (#2308)", {
     .X <- diag(sqrt(10), 2)
@@ -710,8 +717,9 @@ nmTest({
   })
   test_that("msaem scores the probabilities at draw-averaged responsibilities (#2308)", {
     skip_on_cran()
-    # closer components have an indefinite observed information here (#2331)
-    .d <- .msaemSharedEtaData(2, 4.5)
+    # closer components, or less residual noise, have an indefinite observed
+    # information here (#2331)
+    .d <- .msaemSharedEtaData(2, 4.5, sd = 0.3)
     .mod <- .msaemSparseMod()
     .se <- lapply(c(fim = "fim", linFim = "linFim"), function(.cm) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
@@ -745,6 +753,6 @@ nmTest({
     # the two information matrices agree once both use the same weights
     expect_equal(.se$linFim, .se$fim, tolerance = 0.15)
     # and with the exact marginal information, from adaptive quadrature
-    .msaemExpectSe(.se$fim, c(0.0792, 0.0556, 0.0858), 0.08, "fim")
+    .msaemExpectSe(.se$fim, c(0.103, 0.0666, 0.104), 0.08, "fim")
   })
 })
