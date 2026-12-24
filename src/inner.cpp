@@ -26111,7 +26111,8 @@ static int adjAgqModeA(AdjAgqW &W) {
     if (!foceiAdjAgqNodes(W.Hti[s], W.Ginv[s], W.qx, W.lw, W.phi[s], W.gam[s], W.p[s], W.b[s], W.Amat[s], W.aqLo,
                           W.aqHi, aqNodeOffset(i))) return 18;
   }
-  const AdjMode mode{W.haveH ? adjAgqHA : adjAgqA, false, nullptr, nullptr, false, &W.Amat};
+  AdjMode mode;
+  mode.kind = W.haveH ? adjAgqHA : adjAgqA; mode.Amat = &W.Amat;
   std::vector<VaeOuterE> &Esol = W.haveH ? *W.Es : W.EsA;
   std::vector<AdjSub> &Ssol = W.haveH ? *W.adjS : W.adjA;
   Esol.resize(n);
@@ -26492,7 +26493,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
 
   // ---- stack ------------------------------------------------------------------------
   GradPooledBlocks B;
-  if (!gradPooledStack(G, Es, E0s, needE0, isFoce, nsub, nd, nsg, B, jacLam)) return false;
+  if (!gradPooledStack(G, Es, E0s, needE0, foceMode, nsub, nd, nsg, B, jacLam)) return false;
   const arma::ivec &off = B.off;
   const std::vector<int> &nobsAll = B.nobs;
 
