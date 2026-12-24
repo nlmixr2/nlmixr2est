@@ -25576,8 +25576,10 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   lcAdjObsArgs a = {G.lcNcmt, G.lcOral, 1, th.data(), m, lane.data(), nobs, obsRow.data(), adjLinSeed, &L,
                     H.data(), p.data(), 0, S.lcSlot.data()};
   const int swept = lcAdjObsFn(ind, &a);
-  // (not finite: the subject is refused)
-  if (X.mode.kind == adjPop) { ok = L.seeded && E.a.is_finite() && E.aR.is_finite() && E.RsigDir.is_finite(); return 0; }  // the eta = 0 solve: its a and dR/deta are read, no sweep
+  if (X.mode.kind == adjPop) {   // the eta = 0 solve: its a and dR/deta are read, no sweep
+    ok = L.seeded && E.a.is_finite() && E.aR.is_finite() && E.RsigDir.is_finite();   // not finite: refused
+    return 0;
+  }
   if (!swept) return 0;
   adjLinSweepTerms(L, H, p);
   const arma::mat grad = L.Q.t();   // [set][eta]
