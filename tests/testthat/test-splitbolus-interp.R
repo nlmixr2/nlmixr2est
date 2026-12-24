@@ -39,7 +39,7 @@ nmTest({
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.ui))
     expect_true(length(rxode2::rxModelVars(.ui)$splitBolus) > 0L)
     .split <- function(mod) {
-      expect_length(rxode2::rxModelVars(mod)$splitBolus, 2L)
+      expect_identical(rxode2::rxModelVars(mod)$splitBolus, rxode2::rxModelVars(.ui)$splitBolus)
     }
     .split(rxUiGet.saemModelPred(list(.ui))$predOnly)
     .fm <- rxUiGet.foceiModel(list(.ui))
