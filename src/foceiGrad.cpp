@@ -393,10 +393,7 @@ bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
     adjZeroR(seed, floored, q, false);
   };
   ldSeeds(K.Hti, K.seedLd);
-  if (A != nullptr) {   // AGQ: the log-determinant's set with A in place of Ht^-1
-    ldSeeds(*A, *seedLdA);
-    if (!seedLdA->is_finite()) return false;
-  }
+  if (A != nullptr) ldSeeds(*A, *seedLdA);   // AGQ: A in place of Ht^-1 (not finite: neither are its quadratures)
   K.rR.elem(floored).zeros();   // a floored R is constant in every direction
   if (foce) K.seedLd.cols(2 + q, 1 + 2 * q).zeros();
   // the two kinds of seed sets of the sweeps: A' = the objective's own seeds 2 rho plus the
