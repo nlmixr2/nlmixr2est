@@ -3122,6 +3122,12 @@ static const double *lhsStoreRowsLik(bool predSolve, bool densityOnly, const foc
   return lhsStoreRows(rx, ind, rxId, g);
 }
 
+// The record time calc_lhs takes; stored rows need none.  getTime() of a lagged dose runs
+// alag(), which leaves the dose compartment's rx_yj_ etc. in the individual
+static inline double lhsWalkTime(const double *rows, rx_solving_options_ind *ind, int kk) {
+  return rows == NULL ? getTime(kk, ind) : NA_REAL;
+}
+
 // Row j's lhs: the stored one, else the walk's buffer
 static inline double *lhsStoreRowAt(const double *rows, int j, int w, double *dflt) {
   return rows == NULL ? dflt : const_cast<double*>(rows + (size_t)j * w);
@@ -3963,9 +3969,7 @@ double likInner0(double *eta, int id) {
       for (j = 0; j < getIndNallTimes(ind); ++j) {
         setIndIdx(ind, j);
         kk = getIndIx(ind, j);
-        // only calc_lhs takes the time.  getTime() of a lagged dose runs alag(), which leaves
-        // rx_yj_ etc. of the dose compartment in the individual: not before stored rows are read
-        curT = lhsRows == NULL ? getTime(kk, ind) : NA_REAL;
+        curT = lhsWalkTime(lhsRows, ind, kk);
         dv0 = getIndDv(ind, kk);
         // predSolve reads through the scope (which may need a private buffer);
         // the plain inner solve reads rxode2's slice as before.
