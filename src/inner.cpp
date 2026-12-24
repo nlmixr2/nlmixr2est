@@ -4376,7 +4376,8 @@ static void conditionalInnerScore(FoceiInnerResult &result, double value,
 // model's lhs at that row (and, for the conditional model, its score in
 // result).  False when the conditional partials are not finite.
 static inline bool hess2ObsAdd(rx_solving_options_ind *ind, int kk2, int ne, double *lhs,
-                               mat &H, bool conditional, FoceiInnerResult &result) {
+                               mat &H, bool conditional, FoceiInnerResult &result, bool &carryNA) {
+  carryNA |= op_focei.hess2CarryRead >= 0 && R_IsNA(lhs[op_focei.hess2CarryRead]);
   double cp[9] = {};
   if (conditional) {
     double value;
@@ -4445,9 +4446,8 @@ static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
     double curT2 = getTime(kk2, ind);
     lhsWalkRecord(ind, jj, lhsWalk);
     odeLhs(rxHess2, _rxId, curT2, getOpIndSolve(op, ind, jj), lhs);
-    if (evid2 == 0 && op_focei.hess2CarryRead >= 0 && R_IsNA(lhs[op_focei.hess2CarryRead])) carryNA = true;
     // another record: lag() and linCmt()'s eta-space carry step through it
-    if (evid2 == 0 && !hess2ObsAdd(ind, kk2, ne, lhs, H, conditional, result)) return false;
+    if (evid2 == 0 && !hess2ObsAdd(ind, kk2, ne, lhs, H, conditional, result, carryNA)) return false;
   }
   for (int jc = 0; jc < ne; ++jc)
     for (int ic = 0; ic <= jc; ++ic) {

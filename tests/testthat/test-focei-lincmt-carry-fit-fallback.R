@@ -675,26 +675,124 @@ test_that("laplace with an iterated steady state and a changing weight: the ODE 
       x
     })
   )
-  obj <- vapply(
-    c(TRUE, FALSE),
-    function(lin) {
-      suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
-        mod(lin),
+  fit <- lapply(c(TRUE, FALSE), function(lin) {
+    suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
+      mod(lin),
+      d,
+      "laplace",
+      nlmixr2est::laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, maxOuterIterations = 0L)
+    )))
+  })
+  expect_equal(fit[[1]]$objf, fit[[2]]$objf, tolerance = 1e-4)
+  # the exact Hessian was asked for and could not be used: the fit stayed fast and says so
+  expect_true(fit[[1]]$foceiControl$fast)
+  expect_match(paste(fit[[1]]$runInfo, collapse = "\n"), "exact eta Hessian not finite for 4 subjects")
+})
+
+test_that("with the carry, a Hessian that is not finite for another reason is not replaced", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  # (eta.x^2 + 1e-320)^0.75: a finite gradient, and a second derivative that overflows at eta.x = 0
+  mod <- function() {
+    ini({
+      tcl <- log(4)
+      tv <- log(20)
+      eta.cl ~ 0.09
+      eta.x ~ 0.04
+      add.sd <- 0.3
+    })
+    model({
+      cl <- exp(tcl + eta.cl) * (wt / 70)^0.75
+      v <- exp(tv) * (wt / 70)
+      cp <- linCmt()
+      cp2 <- cp + (eta.x^2 + 1e-320)^0.75
+      cp2 ~ add(add.sd)
+    })
+  }
+  tobs <- c(1, 3, 6, 12, 20)
+  d <- do.call(
+    rbind,
+    lapply(1:4, function(i) {
+      x <- data.frame(
+        id = i,
+        time = c(0, tobs),
+        evid = c(1, 0 * tobs),
+        amt = c(100, 0 * tobs),
+        dv = c(0, c(4.2, 3, 1.8, 0.7, 0.2) * (1 + 0.1 * i))
+      )
+      x$wt <- 55 + 3 * i + x$time / 6
+      x
+    })
+  )
+  w <- character(0)
+  f <- try(
+    withCallingHandlers(
+      suppressMessages(nlmixr2est::nlmixr2(
+        mod,
         d,
         "laplace",
-        nlmixr2est::laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, maxOuterIterations = 0L)
-      )))$objf
-    },
-    numeric(1)
+        # the inner problem stays at eta = 0
+        nlmixr2est::laplaceControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          maxOuterIterations = 0L,
+          maxInnerIterations = 0L,
+          rxControl = rxode2::rxControl(safeZero = FALSE, safePow = FALSE)
+        )
+      )),
+      warning = function(x) {
+        w <<- c(w, conditionMessage(x))
+        invokeRestart("muffleWarning")
+      }
+    ),
+    silent = TRUE
   )
-  expect_equal(obj[1], obj[2], tolerance = 1e-4)
+  if (!inherits(f, "try-error")) {
+    w <- c(w, unlist(f$runInfo))
+  }
+  expect_false(any(grepl("exact eta Hessian not finite", w)))
 })
+
+# Does the installed rxode2 have nlmixr2/rxode2#2923's repair?  Without it the solve below (a linCmt() model
+# solved beside one with carry states, at a steady state) crashes R, so it is asked in a child process.
+.rxPeerSsRepaired <- function() {
+  !inherits(
+    try(
+      callr::r(function() {
+        base <- "rx__PTR__, t, 1, 1, 0, %d, %d, 1, 1, 10, 0.5, 0, 0, 0, 0"
+        full <- rxode2::rxode2(paste0(
+          "cp=linCmtB(", sprintf(base, -1L, -1L), ")\n",
+          "r0=linCmtB(", sprintf(base, -6L, 0L), ")"
+        ))
+        peer <- rxode2::rxode2(paste0("cp=linCmtB(", sprintf(base, -1L, -1L), ")"))
+        d <- data.frame(
+          id = 1,
+          time = c(0, 12, 20),
+          evid = c(1, 1, 0),
+          amt = c(100, 100, 0),
+          ii = c(0, 12, 0),
+          ss = c(0, 1, 0),
+          cmt = 1
+        )
+        rxode2::rxSolve(full, d)
+        mv <- rxode2::rxModelVars(peer)
+        .Call("_rxode2_rxPeerSolveTest", mv, length(mv$state), PACKAGE = "rxode2")
+        TRUE
+      }),
+      silent = TRUE
+    ),
+    "try-error"
+  )
+}
 
 test_that("nlm and nlminb with linCmt(), a covariate and a steady-state dose", {
   skip_on_cran()
   skip_if_not(.rxFoceiLinCmtCarryCapable())
-  # R crashed in the prediction solve without nlmixr2/rxode2#2923, which this asks for
-  skip_if_not(.rxFoceiLinCmtSsLag())
+  # R crashed in the prediction solve without nlmixr2/rxode2#2923
+  skip_if_not_installed("callr")
+  skip_if_not(.rxPeerSsRepaired())
   mod <- function() {
     ini({
       tcl <- 0.1
@@ -735,15 +833,28 @@ test_that("the steady-state probes leave the random number streams where they we
   skip_on_cran()
   old <- as.list(.carryIntervalEnv)
   on.exit(list2env(old, envir = .carryIntervalEnv), add = TRUE)
-  draw <- function(probe) {
+  probes <- function() {
     rm(list = ls(.carryIntervalEnv), envir = .carryIntervalEnv)
-    rxode2::rxWithSeed(12, rxseed = 12, {
+    .rxFoceiLinCmtSsLag()
+    .rxFoceiLinCmtIntervalCovs()
+  }
+  # R's stream, with the normal draw that Box-Muller keeps for its next call
+  draw <- function(probe) {
+    rxode2::rxWithSeed(12, rxseed = -1, normal.kind = "Box-Muller", {
+      stats::rnorm(1)
       if (probe) {
-        .rxFoceiLinCmtSsLag()
-        .rxFoceiLinCmtIntervalCovs()
+        probes()
       }
-      c(rxode2::rxGetSeed(), stats::runif(1))
+      c(rxode2::rxGetSeed(), stats::rnorm(1), stats::runif(1))
     })
   }
   expect_identical(draw(TRUE), draw(FALSE))
+  # rxode2's stream, also a seed that does not fit a signed integer
+  for (seed in c(12, 3e9)) {
+    rxode2::rxWithSeed(12, rxseed = seed, {
+      before <- list(rxode2::rxGetSeed(), .Random.seed)
+      probes()
+      expect_identical(list(rxode2::rxGetSeed(), .Random.seed), before, info = format(seed))
+    })
+  }
 })
