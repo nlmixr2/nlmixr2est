@@ -1739,7 +1739,7 @@ differentiated.  An `ll()` endpoint has no forward analytic AGQ gradient: the ad
 The objective is evaluated with the first-order mode correction (the
 Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 first-order error in the inner mode is cancelled with the multiplier of the
-last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).}
+last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).}
 }
 \value{
 The control object that changes the options for the FOCEi
