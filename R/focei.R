@@ -4866,8 +4866,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
 #' @return `foceiModelList`
 #' @noRd
 .innerInternal <- function(ui, s, skip = character(), plainOuter = NULL) {
-  ## Interpolation is carried into the generated models, splitBolus() is not:
-  ## these models solve the pre-split $dataSav (see .foceiPreProcessData()).
+  ## Interpolation is carried into the generated models here; splitBolus() is
+  ## added when they are compiled (.nlmixr2estSplitBolus()).
   .foceiRxPrologue(ui, s)
   if (exists("..maxTheta", s)) {
     .eventTheta <- rep(0L, s$..maxTheta)
@@ -7083,8 +7083,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   ## The normModel carries splitBolus(), so the etTrans() below splits the doses
   ## once here and $dataSav holds the split events for every estimation method.
-  ## That is why no generated model re-emits splitBolus() -- a generated model
-  ## that declares it splits the already-split doses a second time.
+  ## The compiled models declare it too (.nlmixr2estSplitBolus()) for the solve;
+  ## rxode2 does not split a translated table a second time.
   .norm <- if (.foceiDataUsesMvL(ui)) ui$mvL$model["normModel"] else ui$mv0$model["normModel"]
   .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(.norm, .foceiToCmtLinesAndDvid(ui), env))
   .strCmpP <- .mod$strCmpParams

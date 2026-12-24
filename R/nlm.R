@@ -821,8 +821,7 @@ rxUiGet.nlmRxModel <- function(x, ...) {
   .cmt <- rxUiGet.foceiCmtPreModel(x, ...)
   # mtime() lines are re-emitted here (#919); see .mtimeLinesStr()
   .cmt <- .addPreModelLines(.cmt, rxUiGet.interpLinesStr(x, ...), .mtimeLinesStr(.s))
-  ## no splitBolus() here -- this model solves the pre-split events, so
-  ## declaring it would split the doses twice (see .foceiPreProcessData())
+  ## splitBolus() is added at compile time (.nlmixr2estSplitBolus())
   list(
     predOnly = .nlmixr2estRxode2(
       paste(c(.spec$params(x, ...), .cmt, .ret, .foceiToCmtLinesAndDvid(x[[1]])), collapse = "\n"),

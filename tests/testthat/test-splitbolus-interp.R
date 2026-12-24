@@ -1,7 +1,8 @@
 nmTest({
   # splitBolus() is applied once, when .foceiPreProcessData() translates the data
-  # with the user's normModel.  The generated estimation models must therefore NOT
-  # declare splitBolus() themselves, or the already-split doses get split twice.
+  # with the user's normModel.  The compiled estimation models declare it too: the
+  # solve needs its targets (steady-state doses, evid_()), and rxode2 does not split
+  # a translated table a second time.
   .mkSplit <- function(split) {
     .bdy <- c(
       "ka <- exp(tka + eta.ka)",
@@ -32,20 +33,18 @@ nmTest({
   .dExpl <- rbind(.d, .dose)
   .dExpl <- .dExpl[order(.dExpl$ID, .dExpl$TIME, -.dExpl$EVID), ]
 
-  test_that("generated models do not re-emit splitBolus()", {
+  test_that("compiled estimation models declare the splitBolus() targets", {
     .ui <- .mkSplit(TRUE)()
     # the generated models assign into the ui, which a compressed ui does not allow
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.ui))
     expect_true(length(rxode2::rxModelVars(.ui)$splitBolus) > 0L)
-    .noSplit <- function(mod) {
-      expect_length(rxode2::rxModelVars(mod)$splitBolus, 0L)
+    .split <- function(mod) {
+      expect_length(rxode2::rxModelVars(mod)$splitBolus, 2L)
     }
-    .noSplit(rxUiGet.saemModel(list(.ui)))
-    .noSplit(rxUiGet.saemModelPred(list(.ui))$predOnly)
-    .noSplit(rxUiGet.nlmeRxModelFD(list(.ui)))
+    .split(rxUiGet.saemModelPred(list(.ui))$predOnly)
     .fm <- rxUiGet.foceiModel(list(.ui))
     for (.n in c("inner", "predOnly", "predNoLhs")) {
-      .noSplit(.fm[[.n]])
+      .split(.fm[[.n]])
     }
   })
 

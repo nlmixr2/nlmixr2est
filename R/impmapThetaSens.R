@@ -273,9 +273,8 @@ attr(rxUiGet.impmapThetaSens, "rstudio") <- emptyenv()
   if (is.null(.s)) {
     return(NULL)
   }
-  ## Interpolation is carried like the inner model does; splitBolus() is not --
-  ## this model solves the pre-split events, so declaring it would split the
-  ## doses twice (see .foceiPreProcessData())
+  ## Interpolation is carried like the inner model does (splitBolus() is added at
+  ## compile time, .nlmixr2estSplitBolus())
   .cmt <- ui$foceiCmtPreModel
   # mtime() lines are re-emitted here (#919); see .mtimeLinesStr()
   .cmt <- .addPreModelLines(.cmt, ui$interpLinesStr, .mtimeLinesStr(.s))

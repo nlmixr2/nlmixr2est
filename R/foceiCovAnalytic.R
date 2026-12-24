@@ -3351,8 +3351,7 @@
       .modTxt <- paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n")
       # (the forward model too: it can size the pool, and the peers it declares less than read by position)
       .modTxt <- .foceiPoolParamLine(.modTxt)
-      # no splitBolus() in the augmented model -- it translates the already-split
-      # dataSav, so declaring it would split the doses twice (.foceiPreProcessData)
+      # splitBolus() is added at compile time (.nlmixr2estSplitBolus())
       # eventSens="jump" attaches rxode2's analytic event/dosing-parameter sensitivities
       # (forward variational jumps at dose times) for the sensitivity compartments.  `cols`
       # precomputes solve-output column names/index maps; `cores` carries the fit's rxControl thread
