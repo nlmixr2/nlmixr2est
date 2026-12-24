@@ -18917,6 +18917,12 @@ static void lagModeFromOption() {
 //'
 //' @keywords internal
 //' @export
+// Does the second-order model read linCmtB()'s own second order, or the
+// eta-space carry's (rx_ecAdv_)?  Both are NA where the kernel cannot follow.
+static bool hess2ReadsLinCmt() {
+  return odeSwapSlotNdiffHess(odeSlotHess2) || odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
+}
+
 //[[Rcpp::export]]
 Environment foceiFitCpp_(Environment e){
   focei_wall_clock::time_point wallT0 = focei_wall_clock::now();
@@ -19165,9 +19171,7 @@ Environment foceiFitCpp_(Environment e){
           op_focei.hess2Nlhs = odeSwapNlhs(odeSlotHess2);
           op_focei.predHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__");
           op_focei.varianceHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2r_1_1__");
-          // linCmtB()'s own second order, or the eta-space carry's (rx_ecAdv_)
-          op_focei.hess2LinCmt = odeSwapSlotNdiffHess(odeSlotHess2) ||
-            odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
+          op_focei.hess2LinCmt = hess2ReadsLinCmt();
           if (op_focei.varianceHess2Offset >= 0) {
             op_focei.conditionalHess2Offset = op_focei.predHess2Offset;
             op_focei.predHess2Offset = -1;
