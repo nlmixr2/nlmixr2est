@@ -25138,6 +25138,16 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
     return adjCb0(cSub, pass, nPrev, grad, nobs, nBase, np, outSeed, X);
   });
 }
+// A refused subject is left flagged (Es.ok false): the caller serves it like a subject whose solve failed.
+static void adjFlagRefused(const std::vector<int> &ok, std::vector<VaeOuterE> &Es) {
+  int refused = 0;
+  for (size_t i = 0; i < ok.size(); ++i) {
+    if (ok[i]) continue;
+    Es[i].ok = false;
+    refused++;
+  }
+  op_focei.adjRefusedSubjects = refused;
+}
 // THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at
 // (theta, ebes) with the user's solver, and between each forward solve and its backward sweep adjCb, which reads
 // the outputs, hands the engine its seed sets and takes the quadratures of every set.
@@ -25182,13 +25192,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   } else {
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, nullptr, priv);
   }
-  int n = 0;
-  for (int i = 0; i < nsub; ++i) {
-    if (ok[(size_t)i]) n++;
-    else Es[(size_t)i].ok = false;
-  }
-  // a refused subject is left flagged (Es.ok false): the caller serves it like a subject whose solve failed
-  op_focei.adjRefusedSubjects = nsub - n;
+  adjFlagRefused(ok, Es);
   return 0;
 }
 // One subject's kernel gradient (nth thetas, nsg sigmas, nom omegas) from its adjoint pieces.  FOCE adds the
