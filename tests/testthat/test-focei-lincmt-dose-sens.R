@@ -89,6 +89,7 @@ nmTest({
       .l <- .doseFit(TRUE, .c[[1]], .d)
       .o <- .doseFit(FALSE, .c[[1]], .d)
       expect_equal(.l$objf, .o$objf, tolerance = 1e-6, label = .n)
+      expect_false(any(grepl("event sensitivities not loaded", .l$runInfo, fixed = TRUE)), label = .n)
       expect_lt(max(abs(as.matrix(.l$eta[, -1]) - as.matrix(.o$eta[, -1]))), 1e-5, label = .n)
       expect_gt(max(abs(.o$eta[[paste0("eta.", .c[[1]][1])]])), 0.01, label = .n)
     }
