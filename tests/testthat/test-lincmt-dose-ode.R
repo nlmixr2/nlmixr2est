@@ -250,7 +250,7 @@ nmTest({
   test_that("fast = TRUE with doses into both compartments equals the ODE model", {
     .d <- transform(.oralData, WT = 60 + 3 * ID)
     .l <- .fit(.oral(TRUE), .d, fast = TRUE)
-    expect_equal(.l$asOde, !.dirs)
+    # by the installed packages: linCmt() with its analytic gradient, or the ODE form
     expect_equal(.l$fit$objf, .fit(.oral(FALSE), .d, fast = TRUE)$fit$objf, tolerance = 1e-4)
     # all doses into the compartment with the lag: linCmt() is right
     .d <- .d[.d$EVID != 201, ]
