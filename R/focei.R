@@ -987,16 +987,6 @@ is.latex <- function() {
   .ret
 }
 
-#' May the model of an `outerTrustHessian = "auto"` fit carry the exact outer Hessian?
-#'
-#' When the sweep Hessian is on (the default, unless `options(nlmixr2est.outerHessianSweep = FALSE)`); the
-#' covariance step reads it.  The optimizer reads it only with that option set to `TRUE` (`.trustOuterMethod()`).
-#' @return logical(1)
-#' @noRd
-.foceiOuterAutoExact <- function() {
-  .foceiSweepOn()
-}
-
 #' Which curvature source `outerOpt="trust"` starts from
 #'
 #' `"auto"` is the damped-BFGS update; the exact Hessian is `"analytic"`.

@@ -1004,7 +1004,7 @@
 .foceiOuterWantsHessian <- function(ui, auto = NULL) {
   .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
   .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
-  # "auto" is BFGS (for trust unless .foceiOuterAutoExact()), "bfgs" and "fd" read no exact Hessian, the
+  # "auto" is BFGS (for trust unless the sweep serves the fit), "bfgs" and "fd" read no exact Hessian, the
   # hybrid reseeds from it; a custom optimizer is handed control$hessian whatever outerTrustHessian says
   # (a NULL setting is the Hessian for .nlminb() and "auto" for .trustOuterMethod())
   if (is.null(.cur)) {
@@ -1012,7 +1012,7 @@
   }
   .auto <- .opt == "trust" &&
     .cur == "auto" &&
-    .foceiOuterAutoExact() &&
+    .foceiSweepOn() &&
     (if (is.null(auto)) .foceiHessianSweepServes(ui) else auto)
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     (.opt == "custom" ||

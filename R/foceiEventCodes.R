@@ -8,10 +8,8 @@
 #' @noRd
 .foceiClassicDoseFlag <- function(evid) {
   .wh0 <- evid %% 100
-  .wh0[.wh0 %in% 11] <- 10
-  .wh0[.wh0 %in% 12] <- 9
-  .wh0[.wh0 %in% 13] <- 40
-  .wh0
+  .ss3 <- match(.wh0, 11:13)
+  ifelse(is.na(.ss3), .wh0, c(10, 9, 40)[.ss3])
 }
 
 #' Does the data give a lagged steady-state dose?
@@ -38,15 +36,9 @@
   }
   .mv <- rxode2::rxModelVars(ui)
   .lag <- .mv$state[.mv$alag]
-  if (!length(.lag)) {
-    return(FALSE)
-  }
-  .cmt <- if ("CMT" %in% names(rd)) trimws(as.character(rd[["CMT"]][.dose])) else NA_character_
-  .num <- suppressWarnings(as.integer(.cmt))
-  # a classic record names its compartment in the EVID
-  .c <- .cls[.dose]
-  .num <- ifelse(.c, (.evid[.dose] %/% 1e5) * 100 + (.evid[.dose] %/% 100) %% 100, .num)
-  .byNum <- !is.na(.num) & .num >= 1L & .num <= length(.mv$state)
-  .cmt[.byNum] <- .mv$state[.num[.byNum]]
-  any(!(.cmt %in% .mv$state) | .cmt %in% .lag)
+  # (a classic record names its compartment in the EVID)
+  .cmt <- if ("CMT" %in% names(rd)) as.character(rd[["CMT"]]) else rep(NA_character_, nrow(rd))
+  .cmt[.cls] <- (.evid[.cls] %/% 1e5) * 100 + (.evid[.cls] %/% 100) %% 100
+  .st <- .foceiMultCmt(ui, .cmt[.dose])
+  length(.lag) > 0L && (is.na(.st) || any(strsplit(.st, ",", fixed = TRUE)[[1]] %in% .lag))
 }
