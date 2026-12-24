@@ -2385,6 +2385,13 @@
 .foceiAnalyticDoseVars <- function(.s) {
   grep("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = .s, all.names = TRUE), value = TRUE)
 }
+#' Does the model have modeled dose parameters?  (`..eventVars` holds them before pruning)
+#' @param .s pruned sensitivity environment
+#' @return logical
+#' @noRd
+.foceiAnalyticDosed <- function(.s) {
+  length(.foceiAnalyticDoseVars(.s)) > 0L || length(get0("..eventVars", envir = .s, inherits = FALSE)) > 0L
+}
 #' Can the 2nd-order sensitivities use rxode2's symmetric (unordered pair) layout?
 #'
 #' Modeled dose parameters need an rxode2 that addresses their jumps in that layout.  An `mtime()` or time
@@ -2394,9 +2401,7 @@
 #' @noRd
 .foceiAnalyticSymOk <- function(.s) {
   # ..mtime also carries rx_time_pk and fixed time switches, which are not jumps
-  # ..eventVars holds the modeled dose parameters
-  ((length(.foceiAnalyticDoseVars(.s)) == 0L && length(get0("..eventVars", envir = .s, inherits = FALSE)) == 0L) ||
-    .foceiSymDoseOk()) &&
+  (!.foceiAnalyticDosed(.s) || .foceiSymDoseOk()) &&
     !any(grepl("^mtime\\(", get0("..mtime", envir = .s, inherits = FALSE))) &&
     !any(vapply(
       c("..mtimeOrd", "..mtimeVars"),
@@ -2558,7 +2563,7 @@
         return(.foceiAnalyticNote("no state sensitivities"))
       }
       # modeled f()/alag()/rate()/dur(): the dose jumps need rxode2 to know the pair layout
-      .dosed <- length(.foceiAnalyticDoseVars(.s)) > 0L
+      .dosed <- .foceiAnalyticDosed(.s)
       if (.dosed && minimal && !.foceiSymDoseOk()) {
         minimal <- FALSE
       }
@@ -3362,7 +3367,7 @@
         .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
       })
       # a layout rxode2's dose jumps refuse: use the full ordered grid instead
-      if ((minimal || .symF) && !.foceiSymGuardOk(.augMod)) {
+      if ((minimal || .symF) && .dosed && !.foceiSymGuardOk(.augMod)) {
         return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj, sym = FALSE))
       }
       list(

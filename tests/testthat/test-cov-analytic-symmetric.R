@@ -95,6 +95,20 @@ nmTest({
     expect_lt(.nSym, .nFul)
   })
 
+  test_that("an rxode2 without the symmetric guard keeps the small grids of an undosed model", {
+    skip_on_cran()
+    skip_if_not(.symOk, "rxode2 without .rxSens(symmetric =)")
+    .ui <- suppressMessages(nlmixr2(.mod()))
+    .dirs <- .foceiOuterDirs(.ui)$dirs
+    .n <- function(minimal) {
+      rm(list = ls(.foceiAnalyticAugCache, all.names = TRUE), envir = .foceiAnalyticAugCache)
+      length(rxode2::rxState(.foceiAnalyticAugModelDirs(.ui, .dirs, minimal = minimal)$augMod))
+    }
+    .with <- c(.n(FALSE), .n(TRUE))
+    testthat::local_mocked_bindings(.foceiSymGuardOk = function(model) FALSE, .package = "nlmixr2est")
+    expect_equal(c(.n(FALSE), .n(TRUE)), .with)
+  })
+
   test_that("a modeled dur() gives the covariance of the full ordered grid with fewer states", {
     skip_on_cran()
     skip_if_not(.foceiSymDoseOk(), "rxode2 without symmetric dose sensitivities")

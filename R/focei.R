@@ -4947,6 +4947,10 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   } else {
     NULL
   }
+  # a symmetric layout the dose jumps cannot address would give a wrong Hessian without a message
+  if (!is.null(innerHess2) && .foceiAnalyticDosed(s) && .foceiAnalyticSymOk(s) && !.foceiSymGuardOk(innerHess2)) {
+    stop("rxode2 cannot address the dose jumps of the inner Hessian model's symmetric layout", call. = FALSE)
+  }
   innerOeta <- s$..innerOeta
   if (!is.null(innerOeta)) {
     # the inner model's own prologue (param(), cmt(), mtime()) and endpoint

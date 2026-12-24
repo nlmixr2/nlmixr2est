@@ -74,6 +74,15 @@ nmTest({
     }
   })
 
+  test_that("a refused symmetric layout of the inner Hessian stops the build", {
+    skip_if_not_installed("symengine")
+    skip_if_not(.foceiSymDoseOk(), "rxode2 without symmetric dose sensitivities")
+    testthat::local_mocked_bindings(.foceiSymGuardOk = function(model) FALSE, .package = "nlmixr2est")
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.shDose))
+    assign("control", laplaceControl(fast = TRUE), envir = .ui)
+    expect_error(suppressMessages(.ui$focei), "symmetric layout")
+  })
+
   test_that("the full second-order outer grid of a dosed model stores each pair once", {
     skip_if_not_installed("symengine")
     skip_if_not(.foceiSymDoseOk(), "rxode2 without symmetric dose sensitivities")
