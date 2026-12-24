@@ -2,6 +2,9 @@
 
 ## Bug fixes
 
+- `ar()` with the FOCEi family: the eta gradient at an observation after a dose or `evid=2` record used the previous
+  record's prediction instead of the previous observation's, so the individual estimates were off (ODE models too).
+
 - A `linCmt()` parameter that a random effect moves differently from record to record, through `t`, `tad()`,
   `dosenum()`, `tlast()` and the like, or through a random effect shared by two parameters that change with a covariate,
   gave wrong individual estimates and a wrong objective.  Such a model is now solved as ODEs, with a message.  One rule
