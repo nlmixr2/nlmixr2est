@@ -281,9 +281,7 @@ nlmixr2ObjGrad <- function(
         nAdjSeeded = if (exists("nAdjSeeded", .src, inherits = FALSE)) as.integer(get("nAdjSeeded", .src)) else 0L,
         nGradReuseNewton = .nReuseNewton,
         gradInd = .gInd,
-        etaObf = .etaObf,
-        nAdjCheck = .src$nAdjCheck,
-        nOuterFdInd = .src$nOuterFdInd
+        etaObf = .etaObf
       )
     },
     error = function(e) NULL
