@@ -8301,6 +8301,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' @return invisibly NULL; sets the internal control `foceiConstCovs`
 #' @noRd
 .foceiNoteConstCovs <- function(ui, data) {
+  # without readable data every covariate may vary: no note of an earlier fit stays
+  .const <- NULL
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
   if (!is.null(.rd)) {
     colnames(.rd) <- .nmUpcaseNonCov(names(.rd), ui$covariates)
@@ -8318,9 +8320,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         },
         logical(1)
       )]
-      rxode2::rxAssignControlValue(ui, "foceiConstCovs", .const)
     }
   }
+  rxode2::rxAssignControlValue(ui, "foceiConstCovs", .const)
   invisible(NULL)
 }
 

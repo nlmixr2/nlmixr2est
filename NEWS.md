@@ -2,6 +2,14 @@
 
 ## Bug fixes
 
+- A `linCmt()` parameter that a random effect moves differently from record to record, through `t`, `tad()`,
+  `dosenum()`, `tlast()` and the like, or through a random effect shared by two parameters that change with a covariate,
+  gave wrong individual estimates and a wrong objective.  Such a model is now solved as ODEs, with a message.  One rule
+  decides this, and which dose parameters need the ODEs, for every estimation method (`"foceif"` as `fast = TRUE`).
+
+- `foceiControl(fast = TRUE)`: the gradient of a typical value or covariate effect was wrong when `dosenum()`, `tlast()`
+  or a similar function stood in the parameter (ODE models too): it was taken as constant within a subject.
+
 - FOCEi family with `linCmt()`: a random effect on `rate()` or `dur()` had a sensitivity of 0, one on `f()` a wrong one
   for infusions given by their rate, and one on `alag()` none with a steady-state infusion, so the individual estimates
   and the objective were wrong or the fit stopped.  They now equal those of the same model written as ODEs.  This needs an
