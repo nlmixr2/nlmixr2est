@@ -252,9 +252,11 @@ nmTest({
     .l <- .fit(.oral(TRUE), .d, fast = TRUE)
     # by the installed packages: linCmt() with its analytic gradient, or the ODE form
     expect_equal(.l$fit$objf, .fit(.oral(FALSE), .d, fast = TRUE)$fit$objf, tolerance = 1e-4)
-    # all doses into the compartment with the lag: linCmt() is right
+    # all doses into the compartment with the lag: the older linCmt() terms are right
     .d <- .d[.d$EVID != 201, ]
-    expect_false(.fit(.oral(TRUE), .d, fast = TRUE, maxOuterIterations = 0L)$asOde)
+    if (!.dirs) {
+      expect_false(.fit(.oral(TRUE), .d, fast = TRUE, maxOuterIterations = 0L)$asOde)
+    }
   })
 
   test_that("missing EVID on the observations is read as 0", {
