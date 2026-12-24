@@ -25375,6 +25375,17 @@ static int adjCbLin(rx_solving_options_ind *ind, int cSub, void *ctx) {
   const AdjCtx &X = *(const AdjCtx *)ctx;
   return adjSeedGuard(cSub, 0, X.op->neq, &(*X.ok)[(size_t)cSub], [&]() { return adjCbLinRun(ind, cSub, X); });
 }
+// A refused subject is left flagged (Es.ok false): the caller serves it like a subject whose solve failed.
+static void adjFlagRefused(const std::vector<int> &ok, std::vector<VaeOuterE> &Es) {
+  int refused = 0;
+  for (size_t i = 0; i < ok.size(); ++i) {
+    if (ok[i]) continue;
+    Es[i].ok = false;
+    refused++;
+  }
+  adjRefusedMark(ok);
+  op_focei.adjRefusedSubjects = refused;
+}
 // THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at
 // (theta, ebes) with the user's solver, and between each forward solve and its backward sweep adjCb, which reads
 // the outputs, hands the engine its seed sets and takes the quadratures of every set.
@@ -25391,10 +25402,6 @@ static void adjSolveLc(AdjCtx &X, const std::vector<double> &thVals, const arma:
   nmLinCmtAdjSet((void *)adjCbLin, &X);
   lcAdjValueFn(1);
   outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, X.op, nsub, neta, *X.Es, -1, X.pre);
-  int nOk = 0;
-  for (int i = 0; i < nsub; ++i) { if ((*X.ok)[(size_t)i]) nOk++; else (*X.Es)[(size_t)i].ok = false; }
-  adjRefusedMark(*X.ok);
-  op_focei.adjRefusedSubjects = nsub - nOk;
 }
 static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
@@ -25413,6 +25420,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   } reg;
   if (G.lcOn) {
     adjSolveLc(X, thVals, ebes, cores, nsub, neta);
+    adjFlagRefused(ok, Es);
     return 0;
   }
   arma::mat W;   // adjLap: the weights of the contracted model, private parameters of each subject's solve
@@ -25438,14 +25446,7 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   } else {
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, nullptr, priv);
   }
-  int n = 0;
-  for (int i = 0; i < nsub; ++i) {
-    if (ok[(size_t)i]) n++;
-    else Es[(size_t)i].ok = false;
-  }
-  adjRefusedMark(ok);
-  // a refused subject is left flagged (Es.ok false): the caller serves it like a subject whose solve failed
-  op_focei.adjRefusedSubjects = nsub - n;
+  adjFlagRefused(ok, Es);
   return 0;
 }
 // One subject's kernel gradient (nth thetas, nsg sigmas, nom omegas) from its adjoint pieces.  FOCE adds the

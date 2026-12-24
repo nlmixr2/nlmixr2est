@@ -30,31 +30,11 @@
   )
   .d
 }
-.gr <- function(f, dat, adj, est = "focei") {
-  .res <- new.env()
-  .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
-    .x <- par + 0.01 * rep_len(c(1, -1), length(par))
-    fn(.x)
-    .res$g <- gr(.x)
-    list(x = par, convergence = 0L, message = "hook")
-  }
-  .rc <- rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = 1L)
-  .fit <- suppressWarnings(nlmixr2(
-    f,
-    dat,
-    est,
-    foceiControl(
-      print = 0L,
-      covMethod = "",
-      calcTables = FALSE,
-      fast = TRUE,
-      adjointGrad = adj,
-      etaPolish = "none",
-      rxControl = .rc,
-      outerOpt = .hook
-    )
-  ))
-  list(g = .res$g, env = .fit$env)
+.gr <- function(f, dat, adj, est = "focei") .lcAdjFit(f, dat, adj, est = est, shift = 0.01)
+
+.iv1 <- function() {
+  ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
+  model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
 }
 
 # why the capability check says no: an rxode2 without the costate driver, or an rxode2lincmt without its entry points
@@ -71,10 +51,7 @@ test_that("adjointGrad serves linCmt() models: the gradient equals the forward o
       ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
       model({ ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
     },
-    iv1 = function() {
-      ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
-      model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
-    },
+    iv1 = .iv1,
     oral2 = function() {
       ini({
         tka <- 0.45; tcl <- 1; tv <- 3.45; tq <- 0.5; tvp <- 3.9
@@ -115,8 +92,8 @@ test_that("adjointGrad serves linCmt() models: the gradient equals the forward o
     }
     .f <- .gr(.mods[[.cs[[1]]]], .d, FALSE)
     .a <- .gr(.mods[[.cs[[1]]]], .d, TRUE)
-    expect_gt(.a$env$nAdjSeeded, 0L)
-    expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = paste(unlist(.cs), collapse = " "))
+    expect_gt(.a$n, 0L)
+    expect_lt(.lcAdjRel(.a, .f), 1e-8, label = paste(unlist(.cs), collapse = " "))
   }
 })
 
@@ -138,18 +115,11 @@ test_that("adjointGrad declines visibly for a non-mu-referenced theta of a linCm
     expect_false(isTRUE(.ok))
     expect_match(attr(.ok, "reason"), .cs[[2]])
     # through an actual fit: a visible message with the reason, and the forward gradient
-    .msg <- character(0)
-    .a <- withCallingHandlers(
-      .gr(.m, .d, TRUE),
-      message = function(c) {
-        .msg <<- c(.msg, conditionMessage(c))
-        invokeRestart("muffleMessage")
-      }
-    )
+    .a <- .gr(.m, .d, TRUE)
     .f <- .gr(.m, .d, FALSE)
-    expect_true(any(grepl(.cs[[3]], .msg)))
+    expect_true(any(grepl(.cs[[3]], .a$msg)))
     expect_equal(.a$g, .f$g, tolerance = 1e-12)
-    expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
+    expect_equal(.a$n, 0L)
   }
 })
 
@@ -179,7 +149,7 @@ test_that("FOCE with a frozen variance that depends on f: the eta = 0 solve has 
   for (.cs in list(list(.prop, .dat(FALSE, FALSE)), list(.comb, .dat(TRUE, FALSE)), list(.two, .per))) {
     .a <- .gr(.cs[[1]], .cs[[2]], TRUE, "foce")
     .f <- .gr(.cs[[1]], .cs[[2]], FALSE, "foce")
-    expect_gt(.a$env$nAdjSeeded, 0L)
+    expect_gt(.a$n, 0L)
     expect_equal(.a$g, .f$g, tolerance = 1e-9)
   }
 })
@@ -195,23 +165,12 @@ test_that("adjointGrad declines visibly, without a crash, when rxode2lincmt lack
   .ok <- .foceiLinCmtAdjOk()
   expect_false(isTRUE(.ok))
   expect_match(attr(.ok, "reason"), "rxode2lincmt has no linCmt() costate entry points", fixed = TRUE)
-  .m <- function() {
-    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
-    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
-  }
   .d <- .dat(FALSE, FALSE)
   .d$CMT <- 1
-  .msg <- character(0)
-  .a <- withCallingHandlers(
-    .gr(.m, .d, TRUE),
-    message = function(c) {
-      .msg <<- c(.msg, conditionMessage(c))
-      invokeRestart("muffleMessage")
-    }
-  )
-  expect_true(any(grepl("costate entry points", .msg, fixed = TRUE)))
-  expect_equal(.a$g, .gr(.m, .d, FALSE)$g, tolerance = 1e-12)
-  expect_true(is.null(.a$env$nAdjSeeded) || .a$env$nAdjSeeded == 0L)
+  .a <- .gr(.iv1, .d, TRUE)
+  expect_true(any(grepl("costate entry points", .a$msg, fixed = TRUE)))
+  expect_equal(.a$g, .gr(.iv1, .d, FALSE)$g, tolerance = 1e-12)
+  expect_equal(.a$n, 0L)
 })
 
 # the model-side declines (review of #2225): each of these was served with a silently wrong gradient
@@ -297,10 +256,6 @@ test_that("the linCmt() sweep declines the parameterizations and models it does 
 test_that("adjointGrad serves reset records, steady-state doses and overlapping infusions", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
-  .m <- function() {
-    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
-    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
-  }
   .mo <- function() {
     ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
     model({
@@ -351,19 +306,12 @@ test_that("adjointGrad serves reset records, steady-state doses and overlapping 
     list("SS = 1", .ss(.d1)),
     list("overlapping infusions", .over)
   )) {
-    .msg <- character(0)
-    .a <- withCallingHandlers(
-      .gr(.m, .cs[[2]], TRUE),
-      message = function(c) {
-        .msg <<- c(.msg, conditionMessage(c))
-        invokeRestart("muffleMessage")
-      }
-    )
+    .a <- .gr(.iv1, .cs[[2]], TRUE)
     # the same model as an ODE: the forward linCmt() sensitivities do not follow a reset
     .f <- .gr(.mo, .cs[[2]], FALSE)
     expect_equal(.a$g, .f$g, tolerance = 1e-8, label = .cs[[1]])
-    expect_gt(.a$env$nAdjSeeded, 0L, label = .cs[[1]])
-    expect_false(any(grepl("declined", .msg, fixed = TRUE)), label = .cs[[1]])
+    expect_gt(.a$n, 0L, label = .cs[[1]])
+    expect_false(any(grepl("declined", .a$msg, fixed = TRUE)), label = .cs[[1]])
   }
 })
 
@@ -374,10 +322,6 @@ test_that("adjointGrad serves reset records, steady-state doses and overlapping 
 test_that("infusion starts and stops at the same time, and observations at a stop, give the forward gradient", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
-  .m <- function() {
-    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
-    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
-  }
   .d0 <- .dat(FALSE, TRUE)
   .d0$CMT <- 1
   # a record at the given time for every subject (a dose, or an observation)
@@ -401,16 +345,9 @@ test_that("infusion starts and stops at the same time, and observations at a sto
     )
   }
   .run <- function(d) {
-    .msg <- character(0)
-    .a <- withCallingHandlers(
-      .gr(.m, d, TRUE),
-      message = function(c) {
-        .msg <<- c(.msg, conditionMessage(c))
-        invokeRestart("muffleMessage")
-      }
-    )
-    .f <- .gr(.m, d, FALSE)
-    list(rel = max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), n = .a$env$nAdjSeeded, msg = .msg)
+    .a <- .gr(.iv1, d, TRUE)
+    .f <- .gr(.iv1, d, FALSE)
+    list(rel = .lcAdjRel(.a, .f), n = .a$n, msg = .a$msg)
   }
   # served: a bolus at the stop of an infusion, an observation at the stop
   for (.cs in list(
@@ -436,7 +373,7 @@ test_that("infusion starts and stops at the same time, and observations at a sto
   }
   # a fixed modeled rate (RATE = -1) or duration (RATE = -2): the infusion of `.d0` (100 at rate 50, so 2 h).  The
   # reference is that infusion given in the data, since the forward gradient of a modeled one is a finite difference.
-  .f <- .gr(.m, .d0, FALSE)
+  .f <- .gr(.iv1, .d0, FALSE)
   .mr <- function() {
     ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
     model({
@@ -456,16 +393,9 @@ test_that("infusion starts and stops at the same time, and observations at a sto
   for (.cs in list(list("modeled rate", .mr, -1), list("modeled duration", .md, -2))) {
     .d <- .d0
     .d$RATE <- .cs[[3]]
-    .msg <- character(0)
-    .a <- withCallingHandlers(
-      .gr(.cs[[2]], .d, TRUE),
-      message = function(c) {
-        .msg <<- c(.msg, conditionMessage(c))
-        invokeRestart("muffleMessage")
-      }
-    )
-    expect_false(any(grepl("declin|does not apply", .msg)), label = .cs[[1]])
-    expect_gt(.a$env$nAdjSeeded, 0L, label = .cs[[1]])
+    .a <- .gr(.cs[[2]], .d, TRUE)
+    expect_false(any(grepl("declin|does not apply", .a$msg)), label = .cs[[1]])
+    expect_gt(.a$n, 0L, label = .cs[[1]])
     expect_equal(.a$g, .f$g, tolerance = 1e-8, label = .cs[[1]])
   }
 })
@@ -511,10 +441,6 @@ test_that("adjointGrad serves peripheral doses, steady-state doses and observati
       cp <- linCmt(); cp ~ add(add.sd)
     })
   }
-  .iv1 <- function() {
-    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
-    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
-  }
   .d1 <- .dat(FALSE, FALSE)
   .d1$CMT <- 1
   .per <- .d1
@@ -544,18 +470,11 @@ test_that("adjointGrad serves peripheral doses, steady-state doses and observati
       list("SS infusion", .iv1, .ssInf)
     )
   )) {
-    .msg <- character(0)
-    .a <- withCallingHandlers(
-      .gr(.cs[[2]], .cs[[3]], TRUE),
-      message = function(c) {
-        .msg <<- c(.msg, conditionMessage(c))
-        invokeRestart("muffleMessage")
-      }
-    )
+    .a <- .gr(.cs[[2]], .cs[[3]], TRUE)
     .f <- .gr(.cs[[2]], .cs[[3]], FALSE)
-    expect_false(any(grepl("declined", .msg, fixed = TRUE)), label = .cs[[1]])
+    expect_false(any(grepl("declined", .a$msg, fixed = TRUE)), label = .cs[[1]])
     expect_equal(.a$g, .f$g, tolerance = 1e-8, label = .cs[[1]])
-    expect_gt(.a$env$nAdjSeeded, 0L, label = .cs[[1]])
+    expect_gt(.a$n, 0L, label = .cs[[1]])
   }
   # an observation at the time of a bolus: at the first record time, in the middle, and after a terminal bolus
   .at <- function(when) {
@@ -578,29 +497,18 @@ test_that("adjointGrad serves peripheral doses, steady-state doses and observati
   for (.when in c(0, 6, 24)) {
     .d <- .at(.when)
     .f <- .gr(.iv1, .d, FALSE)
-    .msg <- character(0)
-    .a <- withCallingHandlers(
-      .gr(.iv1, .d, TRUE),
-      message = function(c) {
-        .msg <<- c(.msg, conditionMessage(c))
-        invokeRestart("muffleMessage")
-      }
-    )
+    .a <- .gr(.iv1, .d, TRUE)
     .l <- paste("obs at bolus time", .when)
-    expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .l)
+    expect_lt(.lcAdjRel(.a, .f), 1e-8, label = .l)
     # (the value comes from the solve and a fixed dose has no derivative: a terminal bolus is served too)
-    expect_gt(.a$env$nAdjSeeded, 0L, label = .l)
-    expect_false(any(grepl("declined", .msg, fixed = TRUE)), label = .l)
+    expect_gt(.a$n, 0L, label = .l)
+    expect_false(any(grepl("declined", .a$msg, fixed = TRUE)), label = .l)
   }
 })
 
 test_that("a bolus at the last observation time up to rounding is served", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
-  .iv1 <- function() {
-    ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
-    model({ cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
-  }
   # the solver takes 0.3 and 0.1 + 0.2 as one time, so the tape has no row after the second bolus
   .d <- do.call(
     rbind,
@@ -617,8 +525,8 @@ test_that("a bolus at the last observation time up to rounding is served", {
   )
   .f <- .gr(.iv1, .d, FALSE)
   .a <- .gr(.iv1, .d, TRUE)
-  expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8)
-  expect_gt(.a$env$nAdjSeeded, 0L)
+  expect_lt(.lcAdjRel(.a, .f), 1e-8)
+  expect_gt(.a$n, 0L)
 })
 
 test_that("the linCmt() sweep declines NEWIND in a slot, in both spellings", {
