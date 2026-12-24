@@ -1,0 +1,65 @@
+# an analytic eta sensitivity that is not a number is never read as a slope of 0: the finite differences of the
+# failed-sensitivity route serve the subject, and the fit says so
+
+nmTest({
+  # the value is right, the derivative that rxode2 is given is NA
+  .naFun <- function() {
+    rxode2::rxFun("rxNaSensId", "x", "double rxNaSensId(double x) { return x; }")
+    rxode2::rxFun("rxNaSensD", "x", "double rxNaSensD(double x) { return NA_REAL; }")
+    rxode2::rxD("rxNaSensId", list(function(x) paste0("rxNaSensD(", x, ")")))
+  }
+  .data <- do.call(
+    rbind,
+    lapply(1:3, function(i) {
+      .t <- c(1.13, 2.37, 4.11, 7.9, 9.5, 11.3, 18.7) + i / 100
+      data.frame(
+        ID = i,
+        TIME = c(0, .t),
+        EVID = c(1, 0 * .t),
+        AMT = c(100, 0 * .t),
+        CMT = "central",
+        DV = c(NA, 7 * exp(-0.09 * .t) + 0.4 * sin(i + .t))
+      )
+    })
+  )
+  .fit <- function(par, eta, est) {
+    .m <- eval(parse(
+      text = paste0(
+        "function() {\n ini({ tcl <- -0.1; tv <- 2.3; tp <- -0.7; eta.cl ~ 0.1; eta.p ~ 0.1; add.sd <- 0.4 })\n",
+        " model({ cl <- exp(tcl + eta.cl); v <- exp(tv)\n ",
+        par,
+        "(central) <- exp(tp + ",
+        eta,
+        ")\n cp <- linCmt(cl, v)\n cp ~ add(add.sd) })\n}"
+      )
+    ))
+    .ctl <- if (est == "laplace") laplaceControl else foceiControl
+    suppressMessages(suppressWarnings(nlmixr2(
+      .m,
+      .data,
+      est,
+      .ctl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
+    )))
+  }
+
+  test_that("an NA sensitivity of a linCmt() dose parameter takes differences", {
+    skip_on_cran()
+    .naFun()
+    withr::defer({
+      rxode2::rxRmFun("rxNaSensId")
+      rxode2::rxRmFun("rxNaSensD")
+    })
+    for (.p in c("alag", "f")) {
+      for (.e in c("focei", "laplace")) {
+        .ref <- .fit(.p, "eta.p", .e)
+        .na <- .fit(.p, "rxNaSensId(eta.p)", .e)
+        .info <- paste(.p, .e)
+        expect_equal(.na$eta$eta.p, .ref$eta$eta.p, tolerance = 1e-2, info = .info)
+        expect_equal(.na$objf, .ref$objf, tolerance = 1e-3, info = .info)
+        expect_true(any(grepl("eta sensitivity not a number", .na$runInfo)), info = .info)
+        expect_false(any(grepl("slope 0", .na$runInfo)), info = .info)
+        expect_false(any(grepl("eta sensitivity not a number", .ref$runInfo)), info = .info)
+      }
+    }
+  })
+})
