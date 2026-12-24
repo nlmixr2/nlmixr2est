@@ -206,8 +206,10 @@
   .d <- .d[.d$EVID != 0, ]
   .inf <- .d$RATE != 0
   .ss <- .d$SS != 0
-  if (any(!(.d$EVID %in% 1:2)) || any(.d$SS == 3)) {
-    return("resets or other records that change the amounts in the data")
+  # reset, replace and multiply are followed; not a compartment turned off, SS = 3 and an unknown classic id
+  .off <- "CMT" %in% names(.d) && any(startsWith(as.character(.d$CMT), "-"), na.rm = TRUE)
+  if (any(!(.d$EVID %in% 1:6)) || any(.d$SS == 3) || .off) {
+    return("a compartment turned off or an unusual dose record in the data")
   }
   if (any(.inf & .d$SS == 2) || (mod == "lag" && any(.inf & .ss))) {
     return("infusions at steady state in the data")
