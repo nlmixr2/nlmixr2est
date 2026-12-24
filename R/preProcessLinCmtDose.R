@@ -282,13 +282,15 @@
   .par <- .linCmtDoseSensPars(ui, est, control)
   .served <- .linCmtDoseLagServed(ui, data, est, control)
   .fast <- isTRUE(control$fast) && !(.served && est %in% c("focei", "foce", "focep")) && length(.par$inner) > 0L
+  .dirs <- .rxFoceiLinCmtDoseDirs()
   .why <- lapply(stats::setNames(names(.dep), names(.dep)), function(.mod) {
     .theta <- intersect(.dep[[.mod]], .par$theta)
     .eta <- intersect(.dep[[.mod]], .par$eta)
     if (length(.theta) > 0L && !(.mod == "lag" && .served)) {
       return(paste0("linCmt() has none for '", .theta[1], "'"))
     }
-    if (.mod == "lag" && .fast && any(.dep[[.mod]] %in% .par$inner)) {
+    # (by direction the inner model follows doses into every compartment, and such a lag has no analytic outer gradient)
+    if (.mod == "lag" && .fast && !.dirs && any(.dep[[.mod]] %in% .par$inner)) {
       .wrong <- .linCmtDoseWrongFast(ui, attr(.dep, "cmt")[[.mod]], data)
       if (!is.null(.wrong)) {
         return(.wrong)
@@ -297,7 +299,7 @@
     if (length(.eta) == 0L) {
       return(NULL)
     }
-    if (.rxFoceiLinCmtDoseDirs()) {
+    if (.dirs) {
       return(.linCmtDoseDirsWhy(ui, .mod, .eta, .dep[[.mod]], data))
     }
     if (.mod %in% c("rate", "dur")) {
