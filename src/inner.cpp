@@ -27002,12 +27002,11 @@ static bool gradDirectKernelShared(const FoceiGradPooledSetup &G, const std::vec
   return gradDirectKernel(G, thv, ebes, Oi, dOiEst, tr28, cores, nKer, gv, etaP);
 }
 
-static bool analyticOuterGradDirect(double *theta, double *g) {
-  const FoceiGradPooledSetup &G = _gradPooled;
+// The direct gradient's entry checks; sets rx.  Each failure declines to FD with its site.
+static bool gradDirectPreflight(const FoceiGradPooledSetup &G) {
   if (!G.ok) return declineHere(101);
   rx = getRxSolve_();
   if (rx == NULL) return declineHere(102);
-  const int nsub = (int)getRxNsub(rx);
   const int neta = G.neta, npars = (int)op_focei.npars;
   // The kernel's vector is gathered into the optimizer's through G.gMap, so the arity
   // that must match npars is the MAP's, not nth+nsg+nom (those differ whenever a lambda
@@ -27019,6 +27018,14 @@ static bool analyticOuterGradDirect(double *theta, double *g) {
   // via op_focei.fixedTrans) can attribute -- decline to FD rather than
   // silently under-count.  Set once at setup; see priorSpecThetaReachable().
   if (op_focei.priorSpec != NULL && !op_focei.priorGradAnalyticSafe) return declineHere(118);
+  return true;
+}
+
+static bool analyticOuterGradDirect(double *theta, double *g) {
+  const FoceiGradPooledSetup &G = _gradPooled;
+  if (!gradDirectPreflight(G)) return false;
+  const int nsub = (int)getRxNsub(rx);
+  const int neta = G.neta, npars = (int)op_focei.npars;
   // theta, in the augmented model's positional order
   std::vector<double> thv((size_t)op_focei.ntheta);
   for (int t = 0; t < (int)op_focei.ntheta; ++t) thv[(size_t)t] = op_focei.fullTheta[t];
