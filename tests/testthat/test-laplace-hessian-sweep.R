@@ -207,7 +207,8 @@ nmTest({
       .d <- .dat(.c[[3]])
       .d$EVID[.d$EVID > 0] <- 1L
       .d <- .d[.d$ID %in% 1:2, ]
-      .r <- .lapSweepProbe(mk(.c[[1]], .c[[2]]), .d, adj = TRUE)
+      # tol 1e-12: at 1e-10 the noise of the finite differences (the reference) alone reaches the limit below
+      .r <- .lapSweepProbe(mk(.c[[1]], .c[[2]]), .d, adj = TRUE, tol = 1e-12)
       expect_true(is.matrix(.r$h), info = .c[[1]])
       expect_gte(.r$n, 1L)
       expect_lt(.rel(.r$h, .r$fd), 1e-6)
