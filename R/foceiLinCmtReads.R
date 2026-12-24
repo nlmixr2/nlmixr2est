@@ -119,36 +119,11 @@
 }
 
 #' Does an eta enter a modeled lag time?
-#'
-#' Follows the assignments of the model block; a condition that reads an eta counts for what it assigns.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
 .foceiLinCmtEtaLag <- function(ui) {
-  .dep <- as.character(ui$iniDf$name[!is.na(ui$iniDf$neta1)])
-  .found <- FALSE
-  .walk <- function(e, cond) {
-    if (!is.call(e)) {
-      return(invisible(NULL))
-    }
-    if (deparse1(e[[1L]]) %in% c("<-", "=", "~")) {
-      if (cond || any(all.vars(e[[3L]]) %in% .dep)) {
-        if (is.call(e[[2L]]) && deparse1(e[[2L]][[1L]]) %in% c("alag", "lag")) {
-          .found <<- TRUE
-        } else {
-          .dep <<- union(.dep, all.vars(e[[2L]]))
-        }
-      }
-    } else if (identical(e[[1L]], quote(`if`))) {
-      .cond <- cond || any(all.vars(e[[2L]]) %in% .dep)
-      lapply(as.list(e)[-(1:2)], .walk, cond = .cond)
-    } else {
-      lapply(as.list(e)[-1L], .walk, cond = cond)
-    }
-    invisible(NULL)
-  }
-  lapply(ui$lstExpr, .walk, cond = FALSE)
-  .found
+  any(ui$iniDf$name[!is.na(ui$iniDf$neta1)] %in% .linCmtDoseDepends(ui)$lag)
 }
 
 #' Why the second-order `linCmt()` reads of the installed packages cannot serve this fit
