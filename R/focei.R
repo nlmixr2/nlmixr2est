@@ -3225,18 +3225,19 @@ attr(rxUiGet.foceiThetaS, "rstudio") <- emptyenv()
 #' drops.  Because the mean is linear in e_{i-1}, D(rx_pred_, rx_arEp_) = phi =
 #' rx_arPhi_<var> exactly, so the missing analytic term is simply
 #'   d(f)/deta_n -= rx_arPhi_<var> * lag0(d(rx_pred_f_)/d(eta_n), 1)
-#' (since d(rx_arEp)/deta = -lag0(d(pred_struct)/deta), pred_struct = rx_pred_f_,
-#' identity DV transform).  No symengine derivative of rx_pred_ is needed -- phi
-#' is the known rx_arPhi_ symbol -- so nothing poisons the evaluator.  The
+#' (since d(rx_arEp)/deta = -lag0(d(pred_struct)/deta), pred_struct the structural
+#' prediction on the residual's scale).  No symengine derivative of rx_pred_ is needed
+#' for phi, the known rx_arPhi_ symbol -- so nothing poisons the evaluator.  The
 #' structural-prediction eta-sensitivities are emitted ahead of rx_pred_ (real
-#' lhs, lag()-referenced) so they do not shift the FOCEi column block.  Single AR
-#' endpoint, identity DV transform only; a no-op otherwise.
+#' lhs, lag()-referenced) so they do not shift the FOCEi column block.  One term
+#' per AR endpoint (D() of rx_pred_ keeps each to its endpoint's records);
+#' a no-op without ar().
 #' @noRd
 #' @author Matthew L. Fidler
 .rxFoceiArEtaCorrect <- function(.s, .grd, extraF = NULL, ui = NULL) {
   .vars <- ls(envir = .s)
   .arEp <- .vars[grepl("^rx_arEp_", .vars)]
-  if (length(.arEp) != 1L || !exists("rx_pred_f_", envir = .s)) {
+  if (length(.arEp) == 0L || !exists("rx_pred_f_", envir = .s)) {
     return(NULL)
   }
   # D(rx_pred_, rx_arEp_) = phi in the norm form (mean is linear in e_prev), so
@@ -3244,49 +3245,53 @@ attr(rxUiGet.foceiThetaS, "rstudio") <- emptyenv()
   # assign() returns its value; eval() of the "assign(..envir=.s)" string yields
   # the Basic (get() is masked here).  Keep the temp name neutral (no trailing
   # "_", no "Dmean" substring).
-  .phiBasic <- eval(parse(
-    text = paste0(
-      "assign(\"rxArDmpVar\", with(.s, D(rx_pred_, ",
-      .arEp,
-      ")), envir=.s)"
-    )
-  ))
-  # S_n = d(rx_pred_f_)/d(eta_n) is lag()-free, so rxFromSE() it inline.
+  .phiBasic <- lapply(.arEp, function(.ep) {
+    eval(parse(text = paste0("assign(\"rxArDmpVar\", with(.s, D(rx_pred_, ", .ep, ")), envir=.s)")))
+  })
+  # S_n = d(structural rx_pred_)/d(eta_n) is lag()-free, so rxFromSE() it inline.
+  # Untransformed it is rx_pred_f_; a transformed endpoint needs rx_pred_ on the
+  # residual's scale, i.e. without its phi*e_{i-1}.
+  .struct <- "rx_pred_f_"
+  if (any(ui$predDf$transform != "untransformed")) {
+    .struct <- "rx_arStruct_"
+    .s$rx_arStruct_ <- Reduce(function(.e, .ep) symengine::subs(.e, symengine::Symbol(.ep), 0), .arEp, .s$rx_pred_)
+  }
   .snNames <- character(nrow(.grd))
   .snText <- character(nrow(.grd))
   .lag <- .s$..lagEta
   for (.n in seq_len(nrow(.grd))) {
     .snNames[.n] <- gsub("rx_pred_", "rx_pred_f_", .grd[.n, "dfe"], fixed = TRUE)
     if (is.null(.lag)) {
-      .calc <- gsub("rx_pred_", "rx_pred_f_", .grd[.n, "calc"], fixed = TRUE)
+      .calc <- gsub("rx_pred_", .struct, .grd[.n, "calc"], fixed = TRUE)
       .snBasic <- eval(parse(text = .calc))
     } else {
       # chained through lagged calculated variables (#1176)
-      .snBasic <- .lag$dfe(.s$rx_pred_f_, sub("^.*_BY_(ETA_[0-9]+_)__$", "\\1", .snNames[.n]))
+      .snBasic <- .lag$dfe(.s[[.struct]], sub("^.*_BY_(ETA_[0-9]+_)__$", "\\1", .snNames[.n]))
     }
     .snBasic <- .foceiAddExtraF(.snBasic, extraF, .snNames[.n])
     .snText[.n] <- .foceiLagTxt(.lag, .snBasic, .snNames[.n])
   }
-  # the records that update rx_arE_ (.rxArEstPrevLines())
-  .obs <- "rx__isObs__"
+  # the records that update each rx_arE_ (.rxArEstPrevLines())
+  .obs <- rep("rx__isObs__", length(.arEp))
+  .carry <- lapply(seq_along(.arEp), function(.i) paste0("rx_arSn_", seq_along(.snNames), "_"))
   if (length(ui$predDf$line) > 1L) {
-    .cmt <- ui$predDf$cmt[gsub("[^A-Za-z0-9]", "_", ui$predDf$var) == sub("^rx_arEp_", "", .arEp)]
+    .var <- gsub("[^A-Za-z0-9]", "_", ui$predDf$var)
+    .cmt <- ui$predDf$cmt[match(sub("^rx_arEp_", "", .arEp), .var)]
     .obs <- paste0(.obs, "*(CMT==", .cmt, ")")
   }
-  .carry <- paste0("rx_arSn_", seq_along(.snNames), "_")
-  assign(
-    "..arEtaSens",
-    c(
-      paste0(.snNames, "=", .snText),
-      paste0(.carry, "=", .obs, "*", .snNames, "+(1-", .obs, ")*lag0(", .carry, ",1)")
-    ),
-    envir = .s
-  )
+  if (length(.arEp) > 1L) {
+    .carry <- lapply(seq_along(.arEp), function(.i) paste0("rx_arSn_", .i, "_", seq_along(.snNames), "_"))
+  }
+  .carryLines <- unlist(lapply(seq_along(.arEp), function(.i) {
+    paste0(.carry[[.i]], "=", .obs[.i], "*", .snNames, "+(1-", .obs[.i], ")*lag0(", .carry[[.i]], ",1)")
+  }))
+  assign("..arEtaSens", c(paste0(.snNames, "=", .snText), .carryLines), envir = .s)
   # phi contains lag0()/lag(), so its rxFromSE poisons later get()/[[ -- do it
   # LAST; only vectorized base ops (paste0) follow.
-  .phi <- rxode2::rxFromSE(.phiBasic)
+  .phi <- lapply(.phiBasic, function(.p) rxode2::rxFromSE(.p))
   # d(rx_arEp)/deta = -lag0(carried d(pred_struct)/deta)
-  paste0("-(", .phi, ")*lag0(", .carry, ",1)")
+  .terms <- Map(function(.p, .c) paste0("-(", .p, ")*lag0(", .c, ",1)"), .phi, .carry)
+  do.call(paste0, .terms)
 }
 
 #' Structural-prediction eta sensitivities for the censored llik endpoint

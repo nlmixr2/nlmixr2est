@@ -5,6 +5,11 @@
 - An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
   model returned a wrong objective).  The subject takes finite differences and the fit says so.
 
+- `ar()` with two or more endpoints: `focei`, `foce`, `laplace`, `agq` and `impmap` stopped when one endpoint had
+  `ar()` beside another, and with `ar()` on two endpoints used an eta gradient without the correlation.  This needs
+  the matching rxode2 repair, which keeps each endpoint's previous residual; with an older rxode2 a model with
+  `ar()` and several endpoints now stops and asks for an update.
+- `ar()` on a transformed endpoint (e.g. `lnorm()`): the eta gradient used the untransformed prediction.
 - `ar()` with the FOCEi family: the eta gradient at an observation after a dose or `evid=2` record used the previous
   record's prediction instead of the previous observation's, so the individual estimates were off (ODE models too).
 

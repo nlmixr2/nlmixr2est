@@ -207,3 +207,136 @@ nmTest({
     )
   })
 })
+
+.arTwoModel <- function(cpErr = "cp ~ add(add.sd) + ar(rho)", effErr = "eff ~ add(eff.sd) + ar(rho2)") {
+  eval(parse(
+    text = paste0(
+      "function() {\n ini({ tcl <- 0; tv <- log(10); eta.cl ~ 0.1; add.sd <- 0.5; rho <- 0.8\n",
+      " eff.sd <- 0.7; rho2 <- 0.3 })\n model({ cl <- exp(tcl + eta.cl); v <- exp(tv)\n",
+      " d/dt(central) <- -cl / v * central\n cp <- central / v\n eff <- 2 * cp\n ",
+      cpErr,
+      "\n ",
+      effErr,
+      "\n })\n}"
+    )
+  ))
+}
+
+# two doses, an evid = 2 record and the other endpoint between the observations of an endpoint
+.arTwoData <- function() {
+  .tm <- c(1, 2, 3.5, 5, 8, 12)
+  do.call(
+    rbind,
+    lapply(1:3, function(i) {
+      .d <- rbind(
+        data.frame(ID = i, TIME = c(0, 4.2), EVID = 1, AMT = 100, CMT = "central", DV = NA),
+        data.frame(ID = i, TIME = 6.3, EVID = 2, AMT = 0, CMT = "central", DV = NA),
+        data.frame(ID = i, TIME = .tm + i / 100, EVID = 0, AMT = 0, CMT = "cp", DV = 9 + 1.2 * sin(i + .tm)),
+        data.frame(ID = i, TIME = .tm + 0.5, EVID = 0, AMT = 0, CMT = "eff", DV = 18 + 1.1 * cos(i + .tm))
+      )
+      .d[order(.d$TIME), ]
+    })
+  )
+}
+
+# the AR(1) log-likelihood of one subject written out per endpoint
+.arTwoLlik <- function(d, lcl, v, sd, rho) {
+  .cp <- vapply(
+    d$TIME,
+    function(t) {
+      .td <- d$TIME[d$EVID == 1 & d$TIME < t]
+      sum(100 / v * exp(-exp(lcl) / v * (t - .td)))
+    },
+    0
+  )
+  sum(vapply(
+    1:2,
+    function(e) {
+      .w <- which(d$EVID == 0 & d$CMT == c("cp", "eff")[e])
+      .r <- d$DV[.w] - e * .cp[.w]
+      .phi <- c(0, rho[e]^diff(d$TIME[.w]))
+      sum(dnorm(.r, .phi * c(0, head(.r, -1)), sd[e] * sqrt(1 - .phi^2), log = TRUE))
+    },
+    0
+  ))
+}
+
+nmTest({
+  test_that("ar() with two endpoints: agq and nlm give the likelihood written out", {
+    skip_on_cran()
+    skip_if_not(.nlmixr2estRxode2HasArEndpoints())
+    .d <- .arTwoData()
+    .marg <- sum(vapply(
+      split(.d, .d$ID),
+      function(s) {
+        .g <- function(e) .arTwoLlik(s, e, 10, c(0.5, 0.7), c(0.8, 0.3)) + dnorm(e, 0, sqrt(0.1), log = TRUE)
+        .o <- optimize(.g, c(-3, 3), maximum = TRUE, tol = 1e-10)
+        .int <- integrate(
+          function(x) vapply(x, function(e) exp(.g(e) - .o$objective), 0),
+          .o$maximum - 2,
+          .o$maximum + 2,
+          rel.tol = 1e-12
+        )
+        .o$objective + log(.int$value)
+      },
+      0
+    ))
+    .rx <- rxode2::rxControl(atol = 1e-12, rtol = 1e-12)
+    .f <- .nlmixr(
+      .arTwoModel(),
+      .d,
+      "agq",
+      agqControl(print = 0L, covMethod = "", maxOuterIterations = 0L, nAGQ = 9, rxControl = .rx, calcTables = FALSE)
+    )
+    expect_equal(as.numeric(logLik(.f)), .marg, tolerance = 1e-6)
+    .g <- rxode2::model(rxode2::rxode2(.arTwoModel()), cl <- exp(tcl))
+    .f <- .nlmixr(.g, .d, "nlm", nlmControl(print = 0L, covMethod = "", calcTables = FALSE, rxControl = .rx))
+    .p <- .f$theta
+    .hand <- sum(vapply(
+      split(.d, .d$ID),
+      .arTwoLlik,
+      0,
+      lcl = .p[["tcl"]],
+      v = exp(.p[["tv"]]),
+      sd = .p[c("add.sd", "eff.sd")],
+      rho = .p[c("rho", "rho2")]
+    ))
+    expect_equal(as.numeric(logLik(.f)), .hand, tolerance = 1e-6)
+  })
+
+  test_that("ar() with two or transformed endpoints: the eta gradient equals differences", {
+    skip_on_cran()
+    skip_if_not(.nlmixr2estRxode2HasArEndpoints())
+    .d <- .arTwoData()
+    .d <- .d[.d$ID == 1, ]
+    for (.m in list(.arTwoModel(), .arTwoModel("cp ~ lnorm(add.sd) + ar(rho)", "eff ~ lnorm(eff.sd) + ar(rho2)"))) {
+      .inner <- suppressMessages(rxode2::rxode2(.m)$foceiModel)$inner
+      .solve <- function(eta) {
+        rxode2::rxSolve(
+          .inner,
+          c(
+            "THETA[1]" = 0,
+            "THETA[2]" = log(10),
+            "THETA[3]" = 0.5,
+            "THETA[4]" = 0.8,
+            "THETA[5]" = 0.7,
+            "THETA[6]" = 0.3,
+            "ETA[1]" = eta
+          ),
+          .d,
+          returnType = "data.frame",
+          addDosing = TRUE,
+          atol = 1e-12,
+          rtol = 1e-12
+        )
+      }
+      .s <- .solve(0)
+      .o <- .s$evid == 0
+      expect_equal(
+        .s$rx__sens_rx_pred__BY_ETA_1___[.o],
+        ((.solve(1e-4)$rx_pred_ - .solve(-1e-4)$rx_pred_) / 2e-4)[.o],
+        tolerance = 1e-6
+      )
+    }
+  })
+})
