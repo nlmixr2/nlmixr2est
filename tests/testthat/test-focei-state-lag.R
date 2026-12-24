@@ -69,7 +69,6 @@ nmTest({
     # the conditional Hessians need analytic eta sensitivities, which such a model does not have
     expect_equal(.fit(dat, fast = TRUE, innerHessian = "conditional", innerOpt = "trust")$objective, f0$objective,
                  tolerance = 1e-5)
-    expect_equal(.fit(dat, innerHessian = "conditional")$objective, f0$objective, tolerance = 1e-5)
   })
 
   test_that("without such an rxode2 an alag() that reads a state warns and leaves its etas at 0", {

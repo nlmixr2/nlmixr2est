@@ -3356,7 +3356,7 @@
         # joined here so a failed background build takes this tryCatch's fallback
         .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
       })
-      if (.foceiStateLag(.augMod)) {
+      if (.foceiStateLag(.augMod) && .foceiRxSortsAgain()) {
         return(.foceiAnalyticNote("an alag() reads a state"))
       }
       # a layout rxode2's dose jumps refuse: use the full grid instead
