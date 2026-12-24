@@ -940,25 +940,13 @@
 #' inner model's output layout (the inner solves read the derivatives at fixed offsets after `rx_pred_` and `rx_r_`).
 #' @param inner `rxModelVars()` of the inner model
 #' @param txt the adjoint model's text
-#' @param eta the eta directions with integrated tangents
 #' @return the alias lines, or `NULL` when the models differ (other outputs, other states)
 #' @noRd
-.foceiUnifyAliases <- function(inner, txt, eta) {
+.foceiUnifyAliases <- function(inner, txt) {
   .mv <- rxode2::rxModelVars(txt)
-  .ren <- function(.s) {
-    .m <- regmatches(.s, regexec("^rx__sens_(.*)_BY_(ETA_[0-9]+_)__$", .s))
-    vapply(
-      seq_along(.s),
-      function(.i) {
-        if (length(.m[[.i]]) == 3L) paste0("rx_as_", .m[[.i]][2L], "_", .m[[.i]][3L]) else .s[.i]
-      },
-      character(1)
-    )
-  }
-  if (!identical(.ren(inner$state), .mv$state)) {
+  if (!identical(sub("^rx__sens_(.*)_BY_(ETA_[0-9]+_)__$", "rx_as_\\1_\\2", inner$state), .mv$state)) {
     return(NULL)
   }
-  .map <- c(rx_pred_ = "rx_predf_", rx_r_ = "rx_rvarf_")
   # the transformation of the endpoint: assignments (`~`) the solver reads after each row
   .yj <- c(rx_yj_ = "rx_tyj_", rx_lambda_ = "rx_tlambda_", rx_hi_ = "rx_thi_", rx_low_ = "rx_tlow_")
   .txtIn <- paste(unlist(inner$model), collapse = "\n")
@@ -966,18 +954,10 @@
   if (length(.yj) && (length(.yj) < 4L || !all(.yj %in% .mv$lhs))) {
     return(NULL)
   }
-  .tgt <- function(.l) {
-    .k <- regmatches(.l, regexec("^rx__sens_rx_(pred|r)__BY_(ETA_[0-9]+_)__$", .l))[[1L]]
-    if (length(.k) == 3L) {
-      paste0(if (.k[2L] == "pred") "rx_f1_" else "rx_rvar1_", .k[3L])
-    } else if (.l %in% names(.map)) {
-      .map[[.l]]
-    } else {
-      NA_character_
-    }
-  }
-  .t <- vapply(inner$lhs, .tgt, character(1))
-  if (anyNA(.t) || !all(.t %in% .mv$lhs) || !any(inner$lhs == "rx_pred_")) {
+  .t <- sub("^rx__sens_rx_pred__BY_(ETA_[0-9]+_)__$", "rx_f1_\\1", inner$lhs)
+  .t <- sub("^rx__sens_rx_r__BY_(ETA_[0-9]+_)__$", "rx_rvar1_\\1", .t)
+  .t <- sub("^rx_r_$", "rx_rvarf_", sub("^rx_pred_$", "rx_predf_", .t))
+  if (any(.t == inner$lhs) || !all(.t %in% .mv$lhs) || !any(inner$lhs == "rx_pred_")) {
     return(NULL)
   }
   c(paste0(inner$lhs, "=", .t), if (length(.yj)) paste0(names(.yj), "~", .yj))

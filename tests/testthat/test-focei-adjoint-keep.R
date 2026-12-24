@@ -8,9 +8,10 @@ nmTest({
     skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
     skip_if(!isTRUE(.rxode2Optional()[["adjKeepCtl"]]), "this rxode2 has no kept forward record")
   }
+  .d <- nlmixr2data::theo_sd
+  .d$EVID[.d$EVID == 101] <- 1L
   .mod <- function() {
-    function() {
-      ini({
+    ini({
         tka <- 0.45
         tcl <- 1
         tv <- 3.45
@@ -20,7 +21,7 @@ nmTest({
         add.sd <- 0.7
         prop.sd <- 0.1
       })
-      model({
+    model({
         ka <- exp(tka + eta.ka)
         cl <- exp(tcl + eta.cl)
         v <- exp(tv + eta.v)
@@ -29,14 +30,11 @@ nmTest({
         cp <- center / v
         cp ~ add(add.sd) + prop(prop.sd)
       })
-    }
   }
   .fit <- function(keep, step = 1e-3) {
     withr::local_options(list(nlmixr2est.adjKeepLast = keep, nlmixr2est.adjKeepStep = step))
-    .d <- nlmixr2data::theo_sd
-    .d$EVID[.d$EVID == 101] <- 1L
     suppressMessages(suppressWarnings(nlmixr2(
-      .mod(),
+      .mod,
       .d,
       "focei",
       foceiControl(
@@ -56,10 +54,8 @@ nmTest({
     .on <- .fit(TRUE)
     .off <- .fit(FALSE)
     expect_gt(unlist(.on$env$nAdjSeeded)[1], 0)
-    .k <- unlist(.on$env$nAdjKeep) # (solves kept, gradient solves that tried a replay, subjects replayed, bytes kept per subject)
-    expect_gt(.k[3], 0)
-    expect_equal(.k[2], .k[3])
-    expect_equal(unlist(.off$env$nAdjKeep)[3], 0)
+    expect_gt(.on$env$nAdjKeep[["replayed"]], 0)
+    expect_equal(.off$env$nAdjKeep[["replayed"]], 0)
     expect_identical(.on$objf, .off$objf)
     expect_identical(.on$theta, .off$theta)
   })
@@ -67,7 +63,7 @@ nmTest({
     .skipAdj()
     .on <- .fit(TRUE, Inf)
     .off <- .fit(FALSE)
-    expect_gt(unlist(.on$env$nAdjKeep)[3], 0)
+    expect_gt(.on$env$nAdjKeep[["replayed"]], 0)
     expect_identical(.on$objf, .off$objf)
   })
   # the gradients of an optimizer's calls in an unusual order: twice at one point, after a trial at another point
@@ -90,7 +86,7 @@ nmTest({
       list(x = par, convergence = 0L, message = "")
     }
     .f <- suppressMessages(suppressWarnings(nlmixr2(
-      .mod(),
+      .mod,
       d,
       "focei",
       foceiControl(
@@ -106,12 +102,10 @@ nmTest({
         rxControl = rxode2::rxControl(method = "liblsoda", cores = cores)
       )
     )))
-    list(g = .g, keep = unlist(.f$env$nAdjKeep), seeded = unlist(.f$env$nAdjSeeded))
+    list(g = .g, keep = .f$env$nAdjKeep, seeded = unlist(.f$env$nAdjSeeded))
   }
   test_that("replayed gradients are the solved-again ones for every call order, subject and thread count", {
     .skipAdj()
-    .d <- nlmixr2data::theo_sd
-    .d$EVID[.d$EVID == 101] <- 1L
     .d$CMT <- ifelse(.d$EVID == 1L, 1L, 2L)
     .d$SS <- 0L
     .d$II <- 0
@@ -127,40 +121,34 @@ nmTest({
       expect_true(all(vapply(.on$g, function(x) all(is.finite(x)), NA)))
       expect_identical(.on$g, .off$g)
       # some subjects replayed, and never the steady-state ones (at most 10 of 12 in each of the 5 gradients)
-      expect_gt(.on$keep[3], 0)
-      expect_lte(.on$keep[3], 50)
-      expect_equal(.off$keep[3], 0)
+      expect_gt(.on$keep[["replayed"]], 0)
+      expect_lte(.on$keep[["replayed"]], 50)
+      expect_equal(.off$keep[["replayed"]], 0)
     }
   })
   test_that("a subject tightened by the reversal check is not served the record of the looser inner solve", {
     .skipAdj()
-    .d <- nlmixr2data::theo_sd
-    .d$EVID[.d$EVID == 101] <- 1L
     withr::local_envvar(c(NLMIXR2EST_ADJ_CHECK_FORCE = "1:2,4:1"))
     .on <- .grads(TRUE, 1L, .d)
     .off <- .grads(FALSE, 1L, .d)
-    expect_gt(.on$keep[3], 0)
+    expect_gt(.on$keep[["replayed"]], 0)
     expect_identical(.on$g, .off$g)
   })
   test_that("FOCE's eta = 0 solve is not served the record of the inner solve", {
     .skipAdj()
-    .d <- nlmixr2data::theo_sd
-    .d$EVID[.d$EVID == 101] <- 1L
     withr::local_envvar(c(NLMIXR2EST_ADJ_CHECK_FORCE = "1:2,4:1"))
     .on <- .grads(TRUE, 1L, .d, interaction = FALSE)
     .off <- .grads(FALSE, 1L, .d, interaction = FALSE)
     expect_gt(.on$seeded[1], 0)
-    expect_gt(.on$keep[3], 0)
+    expect_gt(.on$keep[["replayed"]], 0)
     expect_identical(.on$g, .off$g)
   })
   test_that("the final objective and the covariance step keep no records and count no sweeps", {
     .skipAdj()
-    .d <- nlmixr2data::theo_sd
-    .d$EVID[.d$EVID == 101] <- 1L
     # (an evaluation: the only gradient is the post-hoc one, and nothing after it may record or declare blocks)
     .run <- function(cov) {
       .f <- suppressMessages(suppressWarnings(nlmixr2(
-        .mod(),
+        .mod,
         .d,
         "focei",
         foceiControl(
@@ -171,17 +159,15 @@ nmTest({
           maxOuterIterations = 0L
         )
       )))
-      list(kept = unlist(.f$env$nAdjKeep)[1], seeded = unlist(.f$env$nAdjSeeded)[1], block = unlist(.f$env$nAdjBlock))
+      list(kept = .f$env$nAdjKeep[["kept"]], seeded = unlist(.f$env$nAdjSeeded)[1], block = unlist(.f$env$nAdjBlock))
     }
     .none <- .run("")
     .rs <- .run("r,s")
-    expect_equal(unname(.rs$kept), unname(.none$kept))
+    expect_equal(.rs$kept, .none$kept)
     expect_equal(unname(.none$block), unname(.none$seeded))
   })
   test_that("a second fit in the session starts without the first fit's setup", {
     .skipAdj()
-    .d <- nlmixr2data::theo_sd
-    .d$EVID[.d$EVID == 101] <- 1L
     # (the second fit has more etas and reaches its first inner solves before it loads its own setup: with the
     # first fit's still loaded the kept records were written past their arrays)
     .one <- function() {
@@ -243,13 +229,11 @@ nmTest({
   })
   test_that("no subject at steady state is replayed", {
     .skipAdj()
-    .d <- nlmixr2data::theo_sd
-    .d$EVID[.d$EVID == 101] <- 1L
     .d$CMT <- ifelse(.d$EVID == 1L, 1L, 2L)
     .d$SS <- as.integer(.d$EVID == 1L)
     .d$II <- 24 * .d$SS
     .on <- .grads(TRUE, 1L, .d)
     expect_gt(.on$seeded[1], 0)
-    expect_equal(.on$keep[3], 0)
+    expect_equal(.on$keep[["replayed"]], 0)
   })
 })

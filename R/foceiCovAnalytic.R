@@ -3356,7 +3356,7 @@
       # the inner model's outputs as aliases of the adjoint model's: one compiled model serves both
       .unified <- FALSE
       if (!is.null(adj) && !is.null(unify)) {
-        .al <- .foceiUnifyAliases(unify, paste(c(.head, .epi), collapse = "\n"), .mfDirs)
+        .al <- .foceiUnifyAliases(unify, paste(c(.head, .epi), collapse = "\n"))
         if (!is.null(.al)) {
           .head <- c(.head, .al)
           .unified <- TRUE

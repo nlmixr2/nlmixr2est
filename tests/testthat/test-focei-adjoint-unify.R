@@ -163,6 +163,6 @@ nmTest({
     .skipAdj()
     # (a censored endpoint's inner model has outputs the adjoint model does not carry)
     .inner <- rxode2::rxModelVars("rx_pred_=1;rx_pred_f_=1;rx_r_=1")
-    expect_null(.foceiUnifyAliases(.inner, "param(a);rx_predf_=1;rx_rvarf_=1", character(0)))
+    expect_null(.foceiUnifyAliases(.inner, "param(a);rx_predf_=1;rx_rvarf_=1"))
   })
 })
