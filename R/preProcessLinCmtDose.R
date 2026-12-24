@@ -281,13 +281,15 @@
 }
 
 #' Read new data by the user's own compartment numbers
+#'
+#' The fit's own data (`fit$origData`) have the numbers of the ODE form already: `.linCmtAsOde()` marks them.
 #' @param ui ui, perhaps with the note of `.linCmtOdeKeepCmt()`
 #' @param est,data method and its data
 #' @return list with the ui and the renumbered data, or `NULL`
 #' @noRd
 .linCmtOdeUserCmt <- function(ui, est, data) {
   .names <- ui$meta$linCmtCmt
-  if (is.null(.names) || !is.data.frame(data)) {
+  if (is.null(.names) || !is.data.frame(data) || isTRUE(attr(data, "linCmtOde"))) {
     return(NULL)
   }
   .new <- .linCmtRemapCmt(data, .names, .linCmtCarryCmtNames(ui))

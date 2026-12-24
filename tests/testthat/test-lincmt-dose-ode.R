@@ -571,4 +571,8 @@ test_that("every linCmt() translation to ODEs notes the user's compartment numbe
   # central, endpoints 2 and 3; the ODE form has peripheral1 as 2
   expect_equal(.r$data$cmt, c(1, 3, 4))
   expect_equal(.r$ui$meta$linCmtCmt, c("central", "(endpoint 1)", "(endpoint 2)"))
+  # new data by the user's numbers are renumbered, the fit's own data are not a second time
+  expect_equal(.linCmtOdeUserCmt(.r$ui, "rxSolve", data.frame(cmt = c(1, 2, 3)))$data$cmt, c(1, 3, 4))
+  expect_null(.linCmtOdeUserCmt(.r$ui, "rxSolve", .r$data))
+  expect_null(.linCmtOdeUserCmt(.r$ui, "focei", .r$data))
 })
