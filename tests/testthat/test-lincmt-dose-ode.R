@@ -801,8 +801,10 @@ test_that("time and dose-history functions in a dose parameter or beside one nee
   .d <- .lcVaryData()
   .ui <- function(cl, dose) suppressMessages(rxode2::rxode2(.lcVaryModel(cl, "exp(tv)", dose)))
   .why <- function(...) names(.linCmtDoseNoSens(.ui(...), "focei", .d))
+  # asked before the mock: it reads .dirs when called, so it says TRUE in the second round on any kernel
+  .has <- .rxFoceiLinCmtDoseDirs()
   for (.dirs in c(FALSE, TRUE)) {
-    if (.dirs && !.rxFoceiLinCmtDoseDirs()) {
+    if (.dirs && !.has) {
       next
     }
     local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() .dirs)
