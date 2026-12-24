@@ -110,8 +110,7 @@ nmTest({
       .d <- .data(.c$par, .c$rate, .c$ss)
       .l <- .fit(.mod(TRUE, .c$par), .d, maxOuterIterations = 0L)
       .o <- .fit(.mod(FALSE, .c$par), .d, maxOuterIterations = 0L)
-      # a lagged infusion at steady state has no linCmt() sensitivity
-      expect_equal(.l$asOde, !.dirs || .c$par == "alag")
+      expect_equal(.l$asOde, !.dirs)
       expect_gt(sd(.o$fit$eta$eta.p), 0.05)
       expect_equal(.l$fit$eta$eta.p, .o$fit$eta$eta.p, tolerance = 1e-3)
       expect_equal(.l$fit$objf, .o$fit$objf, tolerance = 1e-5)
@@ -617,8 +616,8 @@ test_that("a kernel with every dose derivative keeps linCmt(), except for the ro
   for (.p in names(.rate)) {
     .u <- .ui(.p)
     expect_false(.ode(.u, .d(.rate[[.p]])), info = .p)
-    expect_equal(.ode(.u, .d(.rate[[.p]], 1)), .p == "alag", info = .p)
-    expect_true(.ode(.u, .d(.rate[[.p]], 2)), info = .p)
+    expect_false(.ode(.u, .d(.rate[[.p]], 1)), info = .p)
+    expect_false(.ode(.u, .d(.rate[[.p]], 2)), info = .p)
     expect_false(.ode(.u, .d(.rate[[.p]], evid = 4)), info = .p)
     # a compartment turned off
     expect_true(.ode(.u, transform(.d(.rate[[.p]]), evid = c(1, 2, 0), cmt = c(1, -1, 1))), info = .p)
@@ -628,9 +627,12 @@ test_that("a kernel with every dose derivative keeps linCmt(), except for the ro
     expect_false(.ode(.ui(.p, "cl"), .d(.rate[[.p]])), info = .p)
     expect_true(.ode(.ui(.p, "p"), .d(.rate[[.p]], wt = .tv)), info = .p)
   }
-  # the log-density reads DV, which moves between a lagged dose and its landing
+  # beside a log-density: infusions at steady state with a lag or ss = 2
   for (.p in names(.rate)) {
-    expect_equal(.ode(.ui(.p), .d(.rate[[.p]]), "laplace"), .p == "alag", info = .p)
+    .u <- .ui(.p)
+    expect_false(.ode(.u, .d(.rate[[.p]]), "laplace"), info = .p)
+    expect_equal(.ode(.u, .d(.rate[[.p]], 1), "laplace"), .p == "alag", info = .p)
+    expect_true(.ode(.u, .d(.rate[[.p]], 2), "laplace"), info = .p)
   }
   expect_false(.ode(.ui("f", "p"), .d(wt = .tv)))
   expect_true(.ode(.ui("f", "cl"), .d(ss = 1, wt = .tv)))

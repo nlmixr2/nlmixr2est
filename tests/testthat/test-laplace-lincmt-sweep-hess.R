@@ -35,14 +35,10 @@ nmTest({
     for (.x in .case) {
       .d <- .lcDoseData(.x[[1]], .x[[2]], .x[[3]])
       .lab <- paste(c(if (.x[[1]]) "oral" else "iv", .x[[2]]), collapse = " ")
-      # by direction a lag has no derivative beside a log-density, which reads DV at the landing: the ODE form
-      .ode <- .rxFoceiLinCmtDoseDirs() && "alag" %in% .x[[2]]
-      expect_warning(.a <- .fit(.lcDoseModel(TRUE, .x[[1]], .x[[2]]), .d), if (.ode) "solved as ODEs" else NA)
+      expect_warning(.a <- .fit(.lcDoseModel(TRUE, .x[[1]], .x[[2]]), .d), NA)
       .b <- .fit(.lcDoseModel(FALSE, .x[[1]], .x[[2]]), .d)
-      if (!.ode) {
-        # every subject from the sweep, none from differences
-        expect_gte(.a$env$nEtaHessLinCmt, 5L)
-      }
+      # every subject from the sweep, none from differences
+      expect_gte(.a$env$nEtaHessLinCmt, 5L)
       expect_equal(.a$objDf$OBJF, .b$objDf$OBJF, tolerance = 1e-7, label = .lab)
       expect_equal(.a$env$phiH, .b$env$phiH, tolerance = 1e-5, label = .lab)
     }
