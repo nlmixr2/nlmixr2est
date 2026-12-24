@@ -258,6 +258,8 @@ test_that("a steady state as the first record, weight changing at the next: ODE 
       if (!.rxFoceiLinCmtCarrySsPartCapable()) {
         expect_identical(f$foceiControl$linCmtSensCarry, "none")
         expect_true(any(grepl("objective is approximate", unlist(f$runInfo), fixed = TRUE)))
+        # its etas are differenced: the ODE model's objective all the same
+        expect_equal(f$objective, fit(FALSE, d, interp)$objective, tolerance = 1e-5, label = paste(interp, second))
         next
       }
       expect_equal(f$objective, fit(FALSE, d, interp)$objective, tolerance = 1e-7, label = paste(interp, second))
@@ -595,8 +597,8 @@ test_that("classic steady-state records without a depot, weight changing: the fi
       expect_equal(f$objective, o$objective, tolerance = 1e-6, info = evid)
       expect_equal(as.matrix(f$eta[, -1]), as.matrix(o$eta[, -1]), tolerance = 1e-4, info = evid)
     } else {
-      # the carry is off: an approximate objective, not a stop
-      expect_true(is.finite(f$objective), info = evid)
+      # the carry is off and the etas are differenced: not a stop, and the ODE model's objective
+      expect_equal(f$objective, o$objective, tolerance = 1e-5, info = evid)
     }
   }
 })

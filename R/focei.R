@@ -8088,6 +8088,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .ssNoGrad <- .ss && !.rxFoceiLinCmtCarrySsCapable()
     rxode2::rxAssignControlValue(ui, "foceiLinCmtSsNoGrad", .ssNoGrad)
     rxode2::rxAssignControlValue(ui, "foceiLinCmtSs", .ss)
+    rxode2::rxAssignControlValue(ui, "foceiLinCmtFdEta", NULL)
     .noF <- if (.ss) .rxFoceiLinCmtNoFSs2(ui, env$data)
     if (!is.null(.noF)) {
       # said again where the fit stops (every subject failed)
@@ -8155,6 +8156,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     }
     if (!is.null(.why)) {
       rxode2::rxAssignControlValue(ui, "linCmtSensCarry", "none")
+      # without the carry these etas have no exact sensitivity: the steady state's data difference them
+      if (.ssBad) {
+        rxode2::rxAssignControlValue(ui, "foceiLinCmtFdEta", unique(as.integer(gsub("[^0-9]", "", .pairs$eta))))
+      }
       warning(.why, ": linCmt() carry gradient off for this fit", call. = FALSE)
     } else if (.ssKeep) {
       warning(.ssWhy, call. = FALSE)
@@ -8193,6 +8198,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   nlmixrWithTiming("setup", {
     .foceiPreProcessData(.data, .env, ui, .control$rxControl)
   })
+  .fdEta <- rxode2::rxGetControl(ui, "foceiLinCmtFdEta", NULL)
+  if (length(.fdEta) > 0L && !is.null(.env$model$eventEta)) {
+    .env$model$eventEta[.fdEta] <- 1L
+  }
   # Mu-referenced-FOCEI-family (mfocei/ifocei/...): the covariate
   # *values* matrix needs the dataset, which only exists after
   # .foceiPreProcessData() populates .env$dataSav -- the index arrays
