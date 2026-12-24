@@ -7,12 +7,20 @@
 
 .carryIntervalEnv <- new.env(parent = emptyenv())
 
+#' A probe's yes/no; its solve leaves the random number streams (R's and
+#' rxode2's) where it found them, so a session's later draws do not depend on
+#' whether the probe already ran
+#' @noRd
+.rxFoceiLinCmtProbe <- function(probe) {
+  rxode2::rxWithPreserveSeed(isTRUE(try(probe(), silent = TRUE)))
+}
+
 #' Does the loaded rxode2 advance a linCmt() interval with that interval's
 #' covariates?  Probed once per session.
 #' @noRd
 .rxFoceiLinCmtIntervalCovs <- function() {
   if (is.null(.carryIntervalEnv$covs)) {
-    .carryIntervalEnv$covs <- isTRUE(try(.rxFoceiLinCmtIntervalProbe(), silent = TRUE))
+    .carryIntervalEnv$covs <- .rxFoceiLinCmtProbe(.rxFoceiLinCmtIntervalProbe)
   }
   .carryIntervalEnv$covs
 }
@@ -41,7 +49,7 @@
 #' @noRd
 .rxFoceiLinCmtSsLag <- function() {
   if (is.null(.carryIntervalEnv$ssLag)) {
-    .carryIntervalEnv$ssLag <- isTRUE(try(.rxFoceiLinCmtSsLagProbe(), silent = TRUE))
+    .carryIntervalEnv$ssLag <- .rxFoceiLinCmtProbe(.rxFoceiLinCmtSsLagProbe)
   }
   .carryIntervalEnv$ssLag
 }
@@ -86,7 +94,13 @@
 #' @noRd
 .rxFoceiLinCmtNoFSs2 <- function(ui, data) {
   .lanes <- get0(".rxFoceiLinCmtDoseLanes", mode = "function")
-  if (!.foceiUsesLinCmt(ui) || !.rxFoceiLinCmtHasSs2(data) || (!is.null(.lanes) && .lanes())) {
+  # without etas there is no eta derivative to miss (nor a ui$foceiEtaS)
+  if (
+    !.foceiUsesLinCmt(ui) ||
+      all(is.na(ui$iniDf$neta1)) ||
+      !.rxFoceiLinCmtHasSs2(data) ||
+      (!is.null(.lanes) && .lanes())
+  ) {
     return(NULL)
   }
   .s <- ui$foceiEtaS

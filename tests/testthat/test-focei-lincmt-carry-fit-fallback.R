@@ -600,3 +600,150 @@ test_that("classic steady-state records without a depot, weight changing: the fi
     }
   }
 })
+
+test_that("a linCmt() model without etas fits with an ss = 2 dose", {
+  skip_on_cran()
+  mod <- function() {
+    ini({
+      tcl <- 0.1
+      tv <- 2.3
+      add.sd <- 0.5
+    })
+    model({
+      cl <- exp(tcl)
+      v <- exp(tv)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  tobs <- c(1, 4, 8, 13, 15, 19, 26)
+  d <- data.frame(
+    id = 1,
+    time = c(0, 12, tobs),
+    evid = c(1, 1, 0 * tobs),
+    amt = c(100, 100, 0 * tobs),
+    ii = c(0, 12, 0 * tobs),
+    ss = c(0, 2, 0 * tobs),
+    dv = c(0, 0, 9 * exp(-0.07 * (tobs %% 12)))
+  )
+  ode <- suppressMessages(rxode2::linToOde(rxode2::assertRxUi(mod)))
+  for (est in c("nlminb", "focei")) {
+    obj <- vapply(
+      list(mod, ode),
+      function(m) suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(m, d, est, list(print = 0L))))$objf,
+      numeric(1)
+    )
+    expect_equal(obj[1], obj[2], tolerance = 1e-4, info = est)
+  }
+})
+
+test_that("laplace with an iterated steady state and a changing weight: the ODE model's objective", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  # an rxode2lincmt without which1 = -15 has no steady-state carry
+  skip_if_not(.rxFoceiLinCmtCarrySsPartCapable())
+  mod <- function(lin) {
+    eval(parse(
+      text = paste(
+        "function() {",
+        "  ini({ tcl <- log(4); tv <- log(20); eta.cl ~ 0.09; eta.v ~ 0.04; add.sd <- 0.3 })",
+        "  model({",
+        "    cl <- exp(tcl + eta.cl) * (wt / 70)^0.75",
+        "    v <- exp(tv + eta.v) * (wt / 70)",
+        if (lin) "    cp <- linCmt()" else "    d/dt(central) <- -cl / v * central\n    cp <- central / v",
+        "    cp ~ add(add.sd)",
+        "  })",
+        "}",
+        sep = "\n"
+      )
+    ))
+  }
+  # half life 3.5 h against ii = 24: rxode2 converges by iteration, the carry's second order reads NA
+  tobs <- c(24.5, 26, 30, 36, 47)
+  d <- do.call(
+    rbind,
+    lapply(1:4, function(i) {
+      x <- data.frame(
+        id = i,
+        time = c(0, 2, 24, tobs),
+        evid = c(1, 0, 1, 0 * tobs),
+        amt = c(100, 0, 100, 0 * tobs),
+        ii = c(24, 0, 24, 0 * tobs),
+        ss = c(1, 0, 1, 0 * tobs),
+        dv = c(0, 3 + 0.1 * i, 0, c(4.6, 3.4, 1.5, 0.45, 0.05) * (1 + 0.1 * i))
+      )
+      x$wt <- 55 + 3 * i + x$time / 6
+      x
+    })
+  )
+  obj <- vapply(
+    c(TRUE, FALSE),
+    function(lin) {
+      suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
+        mod(lin),
+        d,
+        "laplace",
+        nlmixr2est::laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, maxOuterIterations = 0L)
+      )))$objf
+    },
+    numeric(1)
+  )
+  expect_equal(obj[1], obj[2], tolerance = 1e-4)
+})
+
+test_that("nlm and nlminb with linCmt(), a covariate and a steady-state dose", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  # R crashed in the prediction solve without nlmixr2/rxode2#2923, which this asks for
+  skip_if_not(.rxFoceiLinCmtSsLag())
+  mod <- function() {
+    ini({
+      tcl <- 0.1
+      tv <- 2.3
+      add.sd <- 0.5
+    })
+    model({
+      cl <- exp(tcl) * (wt / 70)^0.75
+      v <- exp(tv) * (wt / 70)^0.9
+      cp <- linCmt()
+      cp ~ add(add.sd)
+    })
+  }
+  tobs <- c(1, 4, 8, 13, 15, 19, 26)
+  d <- data.frame(
+    id = 1,
+    time = c(0, 12, tobs),
+    evid = c(1, 1, 0 * tobs),
+    amt = c(100, 100, 0 * tobs),
+    ii = c(0, 12, 0 * tobs),
+    ss = c(0, 1, 0 * tobs),
+    dv = c(0, 0, 9 * exp(-0.07 * (tobs %% 12)))
+  )
+  d$wt <- 60 * (1 + 0.02 * d$time)
+  d <- d[order(d$time), ]
+  ode <- suppressMessages(rxode2::linToOde(rxode2::assertRxUi(mod)))
+  for (est in c("nlm", "nlminb")) {
+    obj <- vapply(
+      list(mod, ode),
+      function(m) suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(m, d, est, list(print = 0L))))$objf,
+      numeric(1)
+    )
+    expect_equal(obj[1], obj[2], tolerance = 1e-4, info = est)
+  }
+})
+
+test_that("the steady-state probes leave the random number streams where they were", {
+  skip_on_cran()
+  old <- as.list(.carryIntervalEnv)
+  on.exit(list2env(old, envir = .carryIntervalEnv), add = TRUE)
+  draw <- function(probe) {
+    rm(list = ls(.carryIntervalEnv), envir = .carryIntervalEnv)
+    rxode2::rxWithSeed(12, rxseed = 12, {
+      if (probe) {
+        .rxFoceiLinCmtSsLag()
+        .rxFoceiLinCmtIntervalCovs()
+      }
+      c(rxode2::rxGetSeed(), stats::runif(1))
+    })
+  }
+  expect_identical(draw(TRUE), draw(FALSE))
+})

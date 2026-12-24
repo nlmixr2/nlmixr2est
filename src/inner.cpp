@@ -623,7 +623,7 @@ struct focei_options {
   // inner model (rxInner) drives the Newton (neqOverride = innerNeq).
   int predHess2Offset = -1;
   int conditionalHess2Offset = -1;
-  // rxHess2 reads linCmt()'s second-order values, which are NA where the
+  // rxHess2 reads linCmt()'s second-order values or carry, which are NA where the
   // kernel cannot follow a dose: only then may a non-finite H fall back to FD
   bool hess2LinCmt = false;
   bool conditionalHessianRequested = false;
@@ -19165,7 +19165,9 @@ Environment foceiFitCpp_(Environment e){
           op_focei.hess2Nlhs = odeSwapNlhs(odeSlotHess2);
           op_focei.predHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__");
           op_focei.varianceHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2r_1_1__");
-          op_focei.hess2LinCmt = odeSwapSlotNdiffHess(odeSlotHess2);
+          // linCmtB()'s own second order, or the eta-space carry's (rx_ecAdv_)
+          op_focei.hess2LinCmt = odeSwapSlotNdiffHess(odeSlotHess2) ||
+            odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
           if (op_focei.varianceHess2Offset >= 0) {
             op_focei.conditionalHess2Offset = op_focei.predHess2Offset;
             op_focei.predHess2Offset = -1;

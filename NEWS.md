@@ -231,6 +231,14 @@
     included, and the fit says that its objective is approximate.
   - The nlm family and `nls` had the same wrong gradient after a steady-state dose.  It is now
     exact; with an older rxode2lincmt or rxode2 they use finite differences there and say so.
+  - A `linCmt()` model without etas with an `ss = 2` dose stopped with "cannot identify
+    parameters for sensitivity analysis".
+  - `est = "laplace"` with `fast = TRUE` stopped, or returned a wrong objective, when rxode2
+    reached the steady state by iteration: the second-order carry reads nothing there, and the
+    eta Hessian is now differenced for those subjects.
+  - `est = "nlm"` and the other methods of its family crashed R with `linCmt()`, a covariate and
+    a steady-state dose.  The repair is in nlmixr2/rxode2#2923.
+  - The check of rxode2 for an `ss = 2` dose no longer moves the random number streams.
 
 - `est = "saem"` took the first output of its model for the prediction.  In a model that reads `lag()`, `lag0()`
   or `diff()` of a calculated variable that output is the calculated variable, so the estimates were wrong
