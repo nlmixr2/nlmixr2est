@@ -482,7 +482,7 @@
   )
 }
 
-#' The states the multiply records hit
+#' The states the records hit
 #' @param ui model UI
 #' @param cmt the records' `CMT` values (numbers or names)
 #' @return sorted state names, comma separated, or `NA` when one is not known
@@ -589,8 +589,8 @@
     rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, data))
     .serves <- .foceiHessianSweepServes(ui)
   }
-  # trust's "auto" reads the exact Hessian only on a fit the sweep serves (.trustOuterMethod())
-  rxode2::rxAssignControlValue(ui, "outerAutoExact", .serves)
+  # trust's "auto" reads the exact Hessian only on request, on a fit the sweep serves (.trustOuterMethod())
+  rxode2::rxAssignControlValue(ui, "outerAutoExact", .serves && .foceiSweepExplicit())
   invisible(NULL)
 }
 

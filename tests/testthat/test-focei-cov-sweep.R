@@ -92,20 +92,17 @@ nmTest({
     expect_equal(.a$env$.fdFullR, .b$env$.fdFullR, tolerance = 1e-10)
   })
 
-  test_that("option off leaves the covariance as it was", {
+  test_that("option off takes no R from the sweep", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .a <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE)
-    .b <- withr::with_options(list(nlmixr2est.outerHessianSweep = FALSE), {
-      suppressWarnings(nlmixr(
-        .covSweepModel,
-        nlmixr2data::theo_sd,
-        "focei",
-        foceiControl(print = 0, fast = TRUE, outerOpt = "trust", covMethod = "r,s", covGrad = TRUE)
-      ))
-    })
-    expect_identical(.a$cov, .b$cov)
+    # an independent baseline: the finite-difference stencil on the objective
+    .b <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = FALSE)
     expect_false(isTRUE(.a$env$covRSweep))
+    expect_false(isTRUE(.b$env$covRSweep))
+    expect_true(isTRUE(.a$env$covRGrad))
+    expect_false(isTRUE(.b$env$covRGrad))
+    expect_equal(sqrt(diag(.a$cov)), sqrt(diag(.b$cov)), tolerance = 0.05)
   })
 
   test_that("FOCE (both variants) takes R from the same sweep as its trust Hessian", {

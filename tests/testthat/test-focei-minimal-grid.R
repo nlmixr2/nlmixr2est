@@ -281,6 +281,7 @@ nmTest({
   })
 
   test_that("only the optimizers that read the analytic outer Hessian ask for it", {
+    skip_if_not(.foceiSweepEngine(), "rxode2 without the sweep engine")
     .w <- function(.ctl) {
       .ui <- rxode2::rxUiDecompress(nlmixr2(.mgModel))
       # the data facts the sweep plan reads (a fit sets them from its data): an ordinary dosing data set
@@ -316,6 +317,7 @@ nmTest({
 
   test_that("a Hessian fit and a gradient-only fit do not share a cached model", {
     skip_if_not_installed("symengine")
+    skip_if_not(.foceiSweepEngine(), "rxode2 without the sweep engine")
     .dg <- function(.ctl) {
       .ui <- nlmixr2(.mgModel)
       .ui <- rxode2::rxUiDecompress(.ui)

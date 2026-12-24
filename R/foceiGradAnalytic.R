@@ -1004,7 +1004,7 @@
 .foceiOuterWantsHessian <- function(ui, auto = NULL) {
   .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
   .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
-  # "auto" is BFGS (for trust unless .foceiOuterAutoExact()), "bfgs" and "fd" read no exact Hessian, the
+  # "auto" is BFGS (for trust unless the sweep serves the fit), "bfgs" and "fd" read no exact Hessian, the
   # hybrid reseeds from it; a custom optimizer is handed control$hessian whatever outerTrustHessian says
   # (a NULL setting is the Hessian for .nlminb() and "auto" for .trustOuterMethod())
   if (is.null(.cur)) {
@@ -1012,7 +1012,7 @@
   }
   .auto <- .opt == "trust" &&
     .cur == "auto" &&
-    .foceiOuterAutoExact() &&
+    .foceiSweepOn() &&
     (if (is.null(auto)) .foceiHessianSweepServes(ui) else auto)
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     (.opt == "custom" ||
@@ -1082,7 +1082,11 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
   # ("auto" keeps the minimal model without the sweep: the optimizer falls back to the BFGS update)
-  .kept <- "keeping the exact Hessian from finite-differenced third-order sensitivities"
+  .kept <- if (.foceiOuterAutoTrust(.ui)) {
+    "keeping the BFGS update"
+  } else {
+    "keeping the exact Hessian from finite-differenced third-order sensitivities"
+  }
   # (a decline the plan already named keeps its reason)
   if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs) && (is.null(.plan$why) || !.foceiOuterAutoTrust(.ui))) {
     .plan$why <- if (!is.null(.am$hsWhy)) {
@@ -1094,9 +1098,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
         "or the model's tangent states are not closed)"
       )
     }
-    if (.foceiOuterAutoTrust(.ui)) {
-      .kept <- "keeping the BFGS update"
-    } else {
+    if (!.foceiOuterAutoTrust(.ui)) {
       .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
     }
   }

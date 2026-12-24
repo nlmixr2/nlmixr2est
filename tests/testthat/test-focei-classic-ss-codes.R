@@ -83,7 +83,13 @@ nmTest({
     for (.evid in c(109, 119, 112, 10109, 10112)) {
       expect_true(.foceiLaggedSsDose(data.frame(EVID = .evid, AMT = 100), NULL), info = .evid)
     }
-    expect_false(.foceiLaggedSsDose(data.frame(EVID = c(101, 110, 111, 10140), AMT = 100), .ui))
+    expect_false(.foceiLaggedSsDose(data.frame(EVID = c(101, 110, 111, 10140), AMT = 100), NULL))
+    expect_false(.foceiLaggedSsDose(data.frame(EVID = c(101, 10140), AMT = 100), .ui))
+    # rxode2 applies the model's alag() to a record without the lag flag too: the EVID names the compartment
+    for (.evid in c(110, 111, 120, 10110)) {
+      expect_true(.foceiLaggedSsDose(data.frame(EVID = .evid, AMT = 100, CMT = 2), .ui), info = .evid)
+      expect_false(.foceiLaggedSsDose(data.frame(EVID = .evid + 100, AMT = 100), .ui), info = .evid)
+    }
   })
 
   test_that("the sweep facts decline a lagged steady-state dose unless rxode2 reports its pair rows fixed", {
