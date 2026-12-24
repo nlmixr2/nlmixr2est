@@ -95,6 +95,8 @@
   .r
 }
 
+.evFit <- function(...) .lcAdjFit(..., shift = 0.01)
+
 # the forward linCmtB() sensitivities, which the inner problem uses, do not follow a replace or multiply record, so the
 # etas of these fits differ from the ODE model's: both gradients are taken at the ODE model's etas
 .evFwdWrong <- "replace|multiply"
@@ -108,12 +110,12 @@ test_that("adjointGrad serves dosing events of linCmt() models with the ODE mode
     .cs <- .evCases(.s[1], .s[2])
     for (.n in names(.cs)) {
       .d <- do.call(.evData, c(list(oral = .s[2]), .cs[[.n]]))
-      .eta <- if (grepl(.evFwdWrong, .n, ignore.case = TRUE)) .lcAdjFit(.mo, .d, FALSE)$eta
-      .a <- .lcAdjFit(.m, .d, TRUE, .s[3], eta = .eta)
+      .eta <- if (grepl(.evFwdWrong, .n, ignore.case = TRUE)) .evFit(.mo, .d, FALSE)$eta
+      .a <- .evFit(.m, .d, TRUE, .s[3], eta = .eta)
       .l <- paste(.n, "ncmt", .s[1], "oral", .s[2])
       expect_gt(.a$n, 0L, label = .l)
       expect_false(.a$declined, label = .l)
-      .f <- .lcAdjFit(.mo, .d, FALSE, .s[3], eta = .eta)
+      .f <- .evFit(.mo, .d, FALSE, .s[3], eta = .eta)
       expect_lt(.lcAdjRel(.a, .f), 1e-8, label = .l)
     }
   }
@@ -127,8 +129,8 @@ test_that("adjointGrad with dosing events of linCmt() models agrees with central
   .cs <- .evCases(2, 1)
   for (.n in c("reset", "peripheral", "twoCmts", "ssThenDose", "ssBolus", "ss2Inf")) {
     .d <- do.call(.evData, c(list(oral = 1), .cs[[.n]]))
-    .f <- .lcAdjFit(.mo, .d, FALSE, fd = TRUE)
-    .a <- .lcAdjFit(.m, .d, TRUE)
+    .f <- .evFit(.mo, .d, FALSE, fd = TRUE)
+    .a <- .evFit(.m, .d, TRUE)
     expect_lt(max(abs(.a$g - .f$fd) / (abs(.f$fd) + 1)), 1e-5, label = .n)
   }
 })
