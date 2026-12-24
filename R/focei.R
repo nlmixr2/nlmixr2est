@@ -8156,8 +8156,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     }
     if (!is.null(.why)) {
       rxode2::rxAssignControlValue(ui, "linCmtSensCarry", "none")
-      # without the carry these etas have no exact sensitivity: the steady state's data difference them
-      if (.ssBad) {
+      # without the carry these etas have no exact sensitivity: records it cannot follow difference them
+      if (.bad || .ssBad) {
         rxode2::rxAssignControlValue(ui, "foceiLinCmtFdEta", unique(as.integer(gsub("[^0-9]", "", .pairs$eta))))
       }
       warning(.why, ": linCmt() carry gradient off for this fit", call. = FALSE)

@@ -398,6 +398,12 @@ test_that("evid=2 rows fall back to the standard gradient with a runInfo note", 
   expect_identical(fit$foceiControl$linCmtSensCarry, "none")
   expect_true(any(grepl("carry gradient off", unlist(fit$runInfo))))
   expect_false(grepl("rx_lcCarry", .carryInnerTxt(fit)))
+  # without the carry the etas are differenced: the ODE model's objective
+  ode <- suppressMessages(rxode2::linToOde(rxode2::assertRxUi(.carryModCov)))
+  ofit <- suppressWarnings(suppressMessages(
+    nlmixr2est::nlmixr2(ode, d, est = "focei", control = .carryFitCtl("auto"))
+  ))
+  expect_equal(fit$objective, ofit$objective, tolerance = 1e-4)
 })
 
 test_that("linear covariate interpolation on a varying eligible covariate is an error", {

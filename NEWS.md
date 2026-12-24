@@ -219,6 +219,10 @@
   ODE model gives 581.87), without a message.  Such a model is now solved as ODEs; where it cannot be (data that
   number the compartments), both say that `linCmt()` has no sensitivity to `f()` for such a dose and name the ODE form.
 
+- `linCmt()` models with a time-varying covariate and `evid = 2` records: the sensitivity carry is
+  off for them, and the FOCEi family now differences those etas, so the objective is the ODE
+  model's (it was only approximate).
+
 - `linCmt()` models with a time-varying covariate and steady-state doses (`fast = TRUE`):
   - Records coded with classic event ids (for example `EVID = 110`) had a silently wrong outer
     gradient, and in some data a wrong objective or "Could not fit data" (for example an IV model
