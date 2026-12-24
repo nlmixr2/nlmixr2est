@@ -106,10 +106,10 @@ print(fit)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup   optimize covariance preprocess configure      saem
-#> elapsed 0.08135363 2.8813e-05  0.6286274      0.216     0.173 0.6403873
+#>              setup   optimize covariance preprocess configure     saem
+#> elapsed 0.06892746 2.7072e-05  0.8061801      0.188     0.134 0.862833
 #>         postprocess table compress     other time2 time1
-#> elapsed       0.173 0.056    0.058 0.8016028 1.002 1.001
+#> elapsed       0.151 0.048    0.051 0.6630324 1.002 1.001
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
@@ -130,9 +130,9 @@ print(fit)
 #> # A tibble: 132 × 18
 #>   ID     TIME    DV  PRED    RES IPRED   IRES  IWRES eta.ka eta.cl   eta.v depot
 #>   <fct> <dbl> <dbl> <dbl>  <dbl> <dbl>  <dbl>  <dbl>  <dbl>  <dbl>   <dbl> <dbl>
-#> 1 1      0     0.74  0     0.74   0     0.74   1.06  0.0881 -0.472 -0.0860  320.
-#> 2 1      0.25  2.84  3.27 -0.432  3.84 -1.00  -1.44  0.0881 -0.472 -0.0860  208.
-#> 3 1      0.57  6.57  5.85  0.718  6.78 -0.214 -0.307 0.0881 -0.472 -0.0860  120.
+#> 1 1      0     0.74  0     0.74   0     0.74   1.06  0.0879 -0.472 -0.0861  320.
+#> 2 1      0.25  2.84  3.27 -0.432  3.84 -1.00  -1.44  0.0879 -0.472 -0.0861  208.
+#> 3 1      0.57  6.57  5.85  0.718  6.78 -0.214 -0.307 0.0879 -0.472 -0.0861  120.
 #> # ℹ 129 more rows
 #> # ℹ 6 more variables: central <dbl>, ka <dbl>, cl <dbl>, v <dbl>, tad <dbl>,
 #> #   dosenum <dbl>

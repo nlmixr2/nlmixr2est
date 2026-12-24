@@ -105,10 +105,10 @@ print(f)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup   optimize covariance preprocess configure      saem
-#> elapsed 0.1296188 4.4737e-05  0.6371697      0.224     0.717 0.6508492
+#>              setup   optimize covariance preprocess configure      saem
+#> elapsed 0.09496403 3.4868e-05  0.8032954      0.185     0.506 0.8357195
 #>         postprocess table compress    other
-#> elapsed        0.84 0.076    0.062 2.143317
+#> elapsed        0.67 0.057    0.053 1.693986
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
@@ -129,9 +129,9 @@ print(f)
 #> # A tibble: 132 × 18
 #>   ID     TIME    DV  PRED    RES IPRED   IRES  IWRES eta.ka eta.cl   eta.v depot
 #>   <fct> <dbl> <dbl> <dbl>  <dbl> <dbl>  <dbl>  <dbl>  <dbl>  <dbl>   <dbl> <dbl>
-#> 1 1      0     0.74  0     0.74   0     0.74   1.06  0.0881 -0.472 -0.0860  320.
-#> 2 1      0.25  2.84  3.27 -0.432  3.84 -1.00  -1.44  0.0881 -0.472 -0.0860  208.
-#> 3 1      0.57  6.57  5.85  0.718  6.78 -0.214 -0.307 0.0881 -0.472 -0.0860  120.
+#> 1 1      0     0.74  0     0.74   0     0.74   1.06  0.0879 -0.472 -0.0861  320.
+#> 2 1      0.25  2.84  3.27 -0.432  3.84 -1.00  -1.44  0.0879 -0.472 -0.0861  208.
+#> 3 1      0.57  6.57  5.85  0.718  6.78 -0.214 -0.307 0.0879 -0.472 -0.0861  120.
 #> # ℹ 129 more rows
 #> # ℹ 6 more variables: central <dbl>, ka <dbl>, cl <dbl>, v <dbl>, tad <dbl>,
 #> #   dosenum <dbl>
@@ -169,14 +169,14 @@ if (!inherits(f, "try-error")) {
 #> ── nlmixr² SAEM OBJF by FOCEi approximation ──
 #> 
 #>           OBJF      AIC      BIC Log-likelihood Condition#(Cov) Condition#(Cor)
-#> FOCEi 116.8437 373.4435 393.6231      -179.7217        301.4582        1.828048
+#> FOCEi 116.8444 373.4441 393.6238      -179.7221        301.4582        1.828048
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>             setup   optimize covariance preprocess configure      saem
-#> elapsed 0.1296188 4.4737e-05  0.6371697      0.224     0.717 0.6508492
+#>              setup   optimize covariance preprocess configure      saem
+#> elapsed 0.09496403 3.4868e-05  0.8032954      0.185     0.506 0.8357195
 #>         postprocess table compress    other foceiLik
-#> elapsed        0.84 0.395    0.062 2.143317     0.29
+#> elapsed        0.67 0.335    0.053 1.693986    0.235
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
@@ -197,9 +197,9 @@ if (!inherits(f, "try-error")) {
 #> # A tibble: 132 × 22
 #>   ID     TIME    DV  PRED    RES IPRED   IRES  IWRES eta.ka eta.cl   eta.v depot
 #>   <fct> <dbl> <dbl> <dbl>  <dbl> <dbl>  <dbl>  <dbl>  <dbl>  <dbl>   <dbl> <dbl>
-#> 1 1      0     0.74  0     0.74   0     0.74   1.06  0.0881 -0.472 -0.0860  320.
-#> 2 1      0.25  2.84  3.27 -0.432  3.84 -1.00  -1.44  0.0881 -0.472 -0.0860  208.
-#> 3 1      0.57  6.57  5.85  0.718  6.78 -0.214 -0.307 0.0881 -0.472 -0.0860  120.
+#> 1 1      0     0.74  0     0.74   0     0.74   1.06  0.0879 -0.472 -0.0861  320.
+#> 2 1      0.25  2.84  3.27 -0.432  3.84 -1.00  -1.44  0.0879 -0.472 -0.0861  208.
+#> 3 1      0.57  6.57  5.85  0.718  6.78 -0.214 -0.307 0.0879 -0.472 -0.0861  120.
 #> # ℹ 129 more rows
 #> # ℹ 10 more variables: central <dbl>, ka <dbl>, cl <dbl>, v <dbl>, tad <dbl>,
 #> #   dosenum <dbl>, WRES <dbl>, CPRED <dbl>, CRES <dbl>, CWRES <dbl>

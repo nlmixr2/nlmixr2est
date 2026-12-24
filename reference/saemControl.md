@@ -160,10 +160,12 @@ saemControl(
 
   Boolean (default \`FALSE\`); stop the EM phase early once the
   parameter trajectory is stationary. The window only sees EM iterations
-  (after \`nBurn\`, and after the non-mu variance annealing starts at
-  half of \`nBurn + nEm\`), so \`nEm\` becomes a maximum. A
-  \`covMethod="sa"\` covariance phase still runs at the stopped
-  estimate. The stop is recorded in \`fit\$saemAutoStop\`.
+  (after \`nBurn\`; when the non-mu thetas are sampled, as with
+  \`nonMuTheta = "eta"\` or \`nonMuThetaStart = "half"\`, also after
+  their variance annealing starts at half of \`nBurn + nEm\`), so
+  \`nEm\` becomes a maximum. A \`covMethod="sa"\` covariance phase still
+  runs at the stopped estimate. The stop is recorded in
+  \`fit\$saemAutoStop\`.
 
 - stopWindow:
 
@@ -717,7 +719,8 @@ saemControl(
   one parameter per occasion carrying `mu + b_i + c_ik` together, with a
   compound-symmetric prior, instead of sampling `b_i` and `c_ik`
   separately. It targets the same estimates and differs only in how well
-  the chain mixes. A model the newer handling does not cover falls back
+  the chain mixes; with only one observed occasion level it falls back
+  to `"twoLevel"`. A model the newer handling does not cover falls back
   to `"theta"` on its own.
 
 - boundedTransform:
@@ -762,7 +765,8 @@ saemControl(
   / collapse by construction and is lower-bias; on heavily overlapping
   components it is higher-variance (an early misclassification is not
   revisited), so prefer \`"regularized"\` when membership is genuinely
-  uncertain.
+  uncertain. When the classification leaves a component empty, the fit
+  falls back to \`"regularized"\` with a warning.
 
   \* \`"regularized"\`: blend \`mixProbPriorN\` pseudo-subjects,
   distributed per the initial mixing probability, into the
@@ -830,9 +834,10 @@ saemControl(
   estimated by a bounded direct optimization of the observation
   likelihood (robust coordinate descent within a local trust region,
   honoring the \`ini\` bounds), held fixed rather than drawn
-  stochastically with a shrinking variance. This recovers population
-  parameters that have no associated random effect more accurately, at
-  some extra runtime (the objective re-solves the ODE).
+  stochastically with a shrinking variance (it is not MCMC-sampled while
+  the refinement owns it). This recovers population parameters that have
+  no associated random effect more accurately, at some extra runtime
+  (the objective re-solves the ODE).
 
   \* \`"eta"\`: the historic SAEM treatment (the parameter is carried
   through the stochastic \`phi0\` block).
@@ -881,7 +886,8 @@ saemControl(
   When the \`nonMuTheta="regress"\` refinement starts: \`"all"\`
   (default) refines from the first iteration, in every phase; \`"half"\`
   starts at half of \`nBurn + nEm\`, as before, with \`phi0\` updated
-  stochastically until then.
+  stochastically until then; a general likelihood (\`ll()\`, \`tte()\`)
+  starts by half of \`nBurn\` at the latest.
 
 - nonMuThetaEvery:
 

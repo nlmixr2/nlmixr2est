@@ -219,6 +219,10 @@ plot(fit)
 - [`.uiApplyOdeLinCmtCarryCap()`](https://nlmixr2.github.io/nlmixr2est/reference/dot-uiApplyOdeLinCmtCarryCap.md)
   : Solve a \`linCmt()\` model past the carry cap as ODEs
 
+- [`.uiApplyOdeLinCmtDose()`](https://nlmixr2.github.io/nlmixr2est/reference/dot-uiApplyOdeLinCmtDose.md)
+  : Solve a \`linCmt()\` model as ODEs when its dose has no \`linCmt()\`
+  sensitivity
+
 - [`emviControl()`](https://nlmixr2.github.io/nlmixr2est/reference/emviControl.md)
   : Control for the variational inference methods emvi and fbvi in
   nlmixr2
