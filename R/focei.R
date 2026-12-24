@@ -8563,8 +8563,9 @@ attr(nlmixr2Est.focei, "iov") <- TRUE
 #' With `maxInnerIterations = 0` a fit evaluates the ETAs it is given instead of
 #' optimizing them, and so do the legs of its finite-difference covariance;
 #' the analytic one takes `d eta-hat / d p = 0`.  Both differentiate the
-#' objective at those ETAs, a covariance conditional on them, where the covariance of the marginal likelihood re-optimizes the ETAs
-#' at every leg.  The refits that hold the ETAs only to report them ask for
+#' objective at those ETAs, a covariance conditional on them, where the
+#' covariance of the marginal likelihood re-optimizes the ETAs at every leg.
+#' The refits that hold the ETAs only to report them ask for
 #' marginal legs (`covMaxInnerIterations`, `.setCovRefit()`) and are not warned
 #' about.
 #' @param env fit environment, after the covariance is installed
