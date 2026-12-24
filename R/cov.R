@@ -1155,23 +1155,6 @@
   NULL
 }
 
-#' Why the exact covariance route does not apply to a fit, or `NULL` when it does
-#' @param fit completed focei fit (object or its env)
-#' @param est estimation method string
-#' @param control the fit's `foceiControl()`
-#' @inherit .foceiExactCovControlSkip return
-#' @noRd
-.foceiExactCovSkip <- function(fit, est, control) {
-  if (isTRUE(fit$env$covRGrad)) {
-    return("")
-  }
-  .skip <- .foceiExactCovControlSkip(est, control)
-  if (is.null(.skip) && .foceiInvWishartPrior(fit$ui)) {
-    return("an invWishart() omega prior takes its scale from the initial values, which a recompute moves")
-  }
-  .skip
-}
-
 #' Whether an omega block has an `invWishart()` prior
 #'
 #' Its scale matrix is the block's own initial values, so a covariance recomputed with the
@@ -1209,7 +1192,8 @@
   control
 }
 
-#' TRUE while the exact-covariance recompute runs, so its nested fit does not recurse
+#' State of a running covariance recompute: `postFit` (nlmixr2Est0() runs the post-fit hooks), `pinned` (the
+#' refit stands at the estimates) and `log` (the refit's covariance warnings)
 #' @noRd
 .covExactBusy <- new.env(parent = emptyenv())
 
@@ -1231,17 +1215,14 @@
     return(invisible(FALSE))
   }
   .control <- .foceiExactCovRestore(.env)
-  if (isTRUE(get0("covExactDeferred", envir = .env, inherits = FALSE)) && !isTRUE(.covExactBusy$on)) {
+  .has <- function(.n) isTRUE(get0(.n, envir = .env, inherits = FALSE))
+  if (.has("covExactDeferred")) {
     # the covariance step runs here: its time goes where the in-fit step's would
     .pt <- proc.time()
     on.exit(.foceiExactCovTime(.env, (proc.time() - .pt)["elapsed"]), add = TRUE)
   }
   # the step left out of the fit prints its line and bar here; the recompute's own output is suppressed
-  if (
-    isTRUE(get0("covExactDeferred", envir = .env, inherits = FALSE)) &&
-      !isTRUE(get0("covBoundary", envir = .env, inherits = FALSE)) &&
-      !isTRUE(.covExactBusy$on)
-  ) {
+  if (.has("covExactDeferred") && !.has("covBoundary")) {
     nmSuppressMsg()
     rxode2::rxSuppressMsg()
     .Call(`_nlmixr2est_covProgressTitle`)
@@ -1256,25 +1237,24 @@
       add = TRUE
     )
   }
-  if (isTRUE(get0("covBoundary", envir = .env, inherits = FALSE))) {
+  if (.has("covBoundary")) {
     # a theta at its bound: the in-fit step refused a covariance, neither route computes one
     return(invisible(FALSE))
   }
-  .skip <- .foceiExactCovSkip(fit, est, .control)
+  .skip <- if (isTRUE(fit$env$covRGrad)) "" else .foceiExactCovControlSkip(est, .control)
+  if (is.null(.skip) && .foceiInvWishartPrior(fit$ui)) {
+    .skip <- "an invWishart() omega prior takes its scale from the initial values, which a recompute moves"
+  }
   if (!is.null(.skip)) {
     if (nzchar(.skip)) {
       .foceiExactCovSay(.env, .skip)
     }
     return(invisible(.foceiExactCovStencil(fit, est, .env, .control)))
   }
-  if (isTRUE(.covExactBusy$on)) {
-    return(invisible(FALSE))
-  }
-  .covExactBusy$on <- TRUE
-  on.exit(.covExactBusy$on <- FALSE, add = TRUE)
   .r <- .foceiExactCovRecompute(fit, est, .control)
   if (is.null(.r$cov) || !isTRUE(.r$extras$covRGrad)) {
-    .tried <- .foceiExactCovTriedWhy(.r)
+    .tried <- unique(.r$covTried$outcome[.r$covTried$outcome != "used"])
+    .tried <- if (length(.tried) > 0L) paste(.tried, collapse = "; ")
     .why <- c(.r$error, .r$why, .tried, "the analytic gradient model does not cover this fit")[[1L]]
     if (!is.null(.tried)) {
       .covTriedNote(.env, .r$what, paste0("exact route: ", .tried))
@@ -1309,6 +1289,7 @@
   # the recompute is a zero-iteration fit: a gradient-based outer optimizer keeps `fast` on
   .ctl <- .foceiOuterOptSet(control, "trust")
   .ctl$fast <- TRUE
+  .ctl$covExact <- FALSE
   .ctl$covGrad <- TRUE
   .ctl$covGradDefault <- TRUE
   if (isTRUE(.ctl$sensPruneDefault)) {
@@ -1322,18 +1303,6 @@
     error = function(e) list(error = conditionMessage(e)),
     finally = options(.oldOpt)
   )
-}
-
-#' What the covariance choice of an unused recompute said
-#' @param r `.foceiRecomputeCov()`'s list
-#' @return the reasons as one string, or `NULL`
-#' @noRd
-.foceiExactCovTriedWhy <- function(r) {
-  .why <- r$covTried$outcome[r$covTried$outcome != "used"]
-  if (length(.why) == 0L) {
-    return(NULL)
-  }
-  paste(unique(.why), collapse = "; ")
 }
 
 #' Keep the record of the covariance choice of a recompute (`covTried`) and give its warnings
@@ -1395,8 +1364,6 @@
   if (!isTRUE(get0("covExactDeferred", envir = env, inherits = FALSE))) {
     return(FALSE)
   }
-  .covExactBusy$on <- TRUE
-  on.exit(.covExactBusy$on <- FALSE, add = TRUE)
   .ctl <- control
   .ctl$covExact <- FALSE
   .r <- tryCatch(.foceiRecomputeCov(fit, est, .ctl), error = function(e) list(error = conditionMessage(e)))
@@ -1983,9 +1950,6 @@ setCov.imp <- function(fit, method, control = impCovControl(), ...) {
   .ctl$covMethodExplicit <- TRUE
   .ctl$covType <- "fd"
   .ctl$covFallback <- list()
-  .old <- .covExactBusy$on
-  .covExactBusy$on <- TRUE
-  on.exit(.covExactBusy$on <- .old, add = TRUE)
   .r <- .foceiExactCovRecompute(fit, as.character(env$est), .ctl)
   if (is.null(.r$cov) || !isTRUE(.r$extras$covRGrad)) {
     return(NULL)

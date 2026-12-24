@@ -8274,17 +8274,16 @@ static void foceiOmegaChainAdd(int npars, arma::vec &gp, const arma::mat &Abar, 
 // scatters each term's members into gradOmega positionally).  Verified
 // against central-difference gradients of the full Omega(theta) pipeline in
 // tests/testthat/test-focei-prior.R.
-// Abar = -Omega Gsym Omega of the Omega prior at the live Omega^-1 `Oi`: d log p / d theta_k is
-// tr(Abar dOiEst[k]).  False when there is no Omega term or nothing to add.
-static bool foceiPriorOmegaAbar(const arma::mat &Oi, const arma::cube &dOiEst, arma::mat &Abar) {
-  if (op_focei.priorSpec == NULL || !op_focei.priorSpecOmegaTerm) return false;
-  if (!foceiOmegaDimOk(Oi, dOiEst)) return false;
+static void foceiPriorOmegaGradAdd(int npars, arma::vec &gp, const arma::mat &Oi,
+                                   const arma::cube &dOiEst) {
+  if (op_focei.priorSpec == NULL || !op_focei.priorSpecOmegaTerm) return;
+  if (!foceiOmegaDimOk(Oi, dOiEst)) return;
   const int omegaDim = (int)Oi.n_rows;
   arma::mat Omega;
   try {
     Omega = arma::inv_sympd(Oi);
   } catch (...) {
-    return false;  // non-PD live Omega: contribute nothing, matching
+    return;  // non-PD live Omega: contribute nothing, matching
              // rxPriorLogDensityEval()'s own -Inf/0-gradient convention
              // for an indefinite covariance rather than throwing mid-fit.
   }
@@ -8296,13 +8295,7 @@ static bool foceiPriorOmegaAbar(const arma::mat &Oi, const arma::cube &dOiEst, a
   // Gsym(M^T)), so this may read the flat buffer either way.
   arma::mat gradOmegaRaw(gradOmegaFlat.data(), (arma::uword)omegaDim, (arma::uword)omegaDim);
   arma::mat Gsym = 0.5 * (gradOmegaRaw + gradOmegaRaw.t());
-  Abar = -(Omega * Gsym * Omega);
-  return true;
-}
-static void foceiPriorOmegaGradAdd(int npars, arma::vec &gp, const arma::mat &Oi,
-                                   const arma::cube &dOiEst) {
-  arma::mat Abar;
-  if (foceiPriorOmegaAbar(Oi, dOiEst, Abar)) foceiOmegaChainAdd(npars, gp, Abar, -2.0, dOiEst);
+  foceiOmegaChainAdd(npars, gp, -(Omega * Gsym * Omega), -2.0, dOiEst);
 }
 
 // Population likelihood penalty (likPenalty.h) at the current fullTheta/Omega,
@@ -16769,18 +16762,16 @@ static bool foceiFdFullGradDiff(const FdFullCtx &c, const std::vector<int> &row,
 static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
                               bool needS, arma::mat &R, arma::mat &S, std::string &why);
 // the covariance's R from the sweep when the fit has its model: on unless options(nlmixr2est.outerHessianSweep = FALSE)
-static bool foceiCovSweepAsked() {
-  SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.outerHessianSweep"));
-  if (o == R_NilValue) return true;
+static bool foceiOptionOn(const char *name, bool unset) {
+  SEXP o = Rf_GetOption1(Rf_install(name));
+  if (o == R_NilValue) return unset;
   return TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 1;
 }
+static bool foceiCovSweepAsked() { return foceiOptionOn("nlmixr2est.outerHessianSweep", true); }
 // options(nlmixr2est.covExactOnly = TRUE): the exact-covariance recompute asks for the exact routes only.  When
 // both decline, the covariance step ends at once (no stencil on the fast model, which costs minutes) and
 // e$covExactWhy says why; the caller then runs the stencil on the plain model.
-static bool foceiCovExactOnly() {
-  SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.covExactOnly"));
-  return o != R_NilValue && TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 1;
-}
+static bool foceiCovExactOnly() { return foceiOptionOn("nlmixr2est.covExactOnly", false); }
 // R = half the Hessian of -2LL - 2 log p, from the data's differenced H
 static bool foceiFdFullRFromH(const FdFullCtx &c, const std::vector<double> &x0, const arma::mat &H,
                               arma::mat &R) {
