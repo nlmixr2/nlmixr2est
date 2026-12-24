@@ -220,7 +220,8 @@ nmTest({
     )
     fL <- suppressMessages(suppressWarnings(nlmixr2(.fLin, d, "focei", .ctl)))
     fO <- suppressMessages(suppressWarnings(nlmixr2(.fOde, d, "focei", .ctl)))
-    expect_false(fL$control$fast)
+    # kept as linCmt() it has no analytic gradient; solved as ODEs (.linCmtDoseNoOuter()) it has
+    expect_equal(isTRUE(fL$control$fast), rxode2::.rxLinNcmt(fL$ui)[["numLin"]] == 0)
     expect_lt(abs(fL$objf - fO$objf), 0.01)
   })
 
