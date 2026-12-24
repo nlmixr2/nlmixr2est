@@ -239,6 +239,9 @@ nmTest({
   test_that("a ll() node that needs rxode2's reversal check is solved again on the checked model: same gradient as the checked nodes", {
     .skipAdj()
     skip_if_not(all(.rxode2Optional()[c("adjCheckSet", "adjCheckStat")]), "this rxode2 has no reversal check slots")
+    # whether rxode2 asks for the check depends on its stiff solver: the test hook makes the first two subjects need it
+    Sys.setenv(NLMIXR2EST_ADJ_CHECK_FORCE = "0:0,1:0")
+    on.exit(Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE"), add = TRUE)
     .f1 <- .stiffFit()
     expect_gt(.f1$env$nAdjSeeded, 0L)
     expect_gt(.f1$env$nAgqZNode, 0L)

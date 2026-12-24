@@ -72,6 +72,9 @@ nmTest({
       }
     )
     .chk <- .msg[grepl("reversal check ran on", .msg)]
+    # rxode2 asks for the check when a solve steps past its stability limit; with functional iteration after a dose
+    # (nlmixr2/rxode2#2918) this model needs none, so there is no sweep of the check to look at
+    skip_if(length(.chk) == 0L, "this rxode2 needs no reversal check on this model (nlmixr2/rxode2#2918)")
     expect_length(.chk, 1L)
     # The statistic is a reversal-versus-forward gap of the same solver, of the order of the solver tolerance: the
     # threshold is max(0.3 rtol, 1e-7) = 3e-7 and the correct seeds give 4e-9 .. 1e-7 here, so a subject can land above
