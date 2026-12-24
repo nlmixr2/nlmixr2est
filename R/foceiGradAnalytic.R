@@ -1081,51 +1081,34 @@
   .cm <- am$cols
   .predf <- .ix("rx_predf_")
   .e <- integer(0)
+  .f <- list(predf = .predf, f1 = .e, f2 = .e, iiF = .e, jjF = .e, fDirIdx = .e, nd = length(am$dirs), hasT = FALSE)
+  if (is.null(.predf) || isTRUE(am$hasRvar) && isTRUE(am$hasTrans)) {
+    return(NULL)
+  }
   if (!isTRUE(am$hasRvar)) {
     # an ll() endpoint: the log-density alone
-    if (is.null(.predf)) {
-      return(NULL)
-    }
-    return(list(
-      predf = .predf,
-      f1 = .e,
-      f2 = .e,
-      iiF = .e,
-      jjF = .e,
-      fDirIdx = .e,
-      nd = length(am$dirs),
-      hasR = FALSE,
-      hasT = FALSE
-    ))
+    return(c(.f, hasR = FALSE))
   }
   .rvarf <- .ix("rx_rvarf_")
   .rsig <- .ix(.cm$rsig)
-  if (is.null(.predf) || is.null(.rvarf) || (length(.cm$rsig) && is.null(.rsig))) {
+  if (is.null(.rvarf) || is.null(.rsig)) {
     return(NULL)
   }
-  if (isTRUE(am$hasTrans)) {
-    return(NULL)
-  }
-  list(
-    predf = .predf,
-    f1 = .e,
-    f2 = .e,
-    iiF = .e,
-    jjF = .e,
-    fDirIdx = .e,
-    nd = length(am$dirs),
-    hasR = TRUE,
-    hasT = FALSE,
-    rvarf = .rvarf,
-    rvar1 = .e,
-    rvar2 = .e,
-    ii = .e,
-    jj = .e,
-    rsig = if (is.null(.rsig)) .e else .rsig,
-    rsig2 = .e,
-    rsig1 = lapply(seq_along(.cm$rsig), function(.i) .e),
-    sigA = .e,
-    sigB = .e
+  c(
+    .f,
+    list(
+      hasR = TRUE,
+      rvarf = .rvarf,
+      rvar1 = .e,
+      rvar2 = .e,
+      ii = .e,
+      jj = .e,
+      rsig = .rsig,
+      rsig2 = .e,
+      rsig1 = lapply(seq_along(.cm$rsig), function(.i) .e),
+      sigA = .e,
+      sigB = .e
+    )
   )
 }
 
@@ -1265,19 +1248,16 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
     if (isTRUE(.am$adj$plain) || !isTRUE(getOption("nlmixr2est.agqPlainNodes", TRUE))) {
       return(NULL)
     }
-    if (!is.null(.am$adj$lap)) {
-      .dirLL <- .foceiOuterDirsLL(.ui)
-      .split <- if (!is.null(.dirLL)) .foceiAdjointSplit(.ui, .dirLL)
-      if (is.null(.split)) {
-        return(NULL)
-      }
-      .amN <- .foceiLapAugModel(.ui, .dirLL, .split, plain = TRUE)
+    .ll <- !is.null(.am$adj$lap)
+    .dirN <- if (.ll) .foceiOuterDirsLL(.ui) else .foceiOuterDirs(.ui, .analyticGradCaller(.ui))
+    .split <- if (!is.null(.dirN)) .foceiAdjointSplit(.ui, .dirN)
+    if (is.null(.split)) {
+      return(NULL)
+    }
+    .amN <- if (.ll) {
+      .foceiLapAugModel(.ui, .dirN, .split, plain = TRUE)
     } else {
-      .split <- .foceiAdjointSplit(.ui, .foceiOuterDirs(.ui, .analyticGradCaller(.ui)))
-      if (is.null(.split)) {
-        return(NULL)
-      }
-      .amN <- .foceiAnalyticAugModelDirs(.ui, .split$dirs, order = 1L, adj = .split, adjPlain = TRUE)
+      .foceiAnalyticAugModelDirs(.ui, .split$dirs, order = 1L, adj = .split, adjPlain = TRUE)
     }
     if (is.null(.amN) || is.null(.foceiAdjointSetup(.amN))) {
       return(NULL)

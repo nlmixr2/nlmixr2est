@@ -108,14 +108,12 @@ struct FoceiAdj {
 };
 bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::ivec& censv,
                 const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
-                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live = false);
+                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live = false,
+                const arma::mat* A = nullptr, arma::mat* seedLdA = nullptr);
 bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::mat& H,
                 const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live = false);
 void foceiAdjRho(const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv, arma::vec& rf, arma::vec& rR,
                  double& rho);
-bool foceiAdjSeedsA(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::ivec& censv,
-                    const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
-                    const arma::vec& Rv, const arma::uvec& floored, const arma::mat& A, arma::mat& seed);
 bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::vec& phi, arma::vec& p,
                         double lo = -INFINITY, double hi = INFINITY, double off = 0.0);
 bool foceiAdjAgqNodes(const arma::mat& Hti, const arma::mat& G, const arma::mat& qx, const arma::vec& lw,

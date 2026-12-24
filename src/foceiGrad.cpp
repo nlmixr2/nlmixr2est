@@ -370,7 +370,8 @@ static void adjZeroR(arma::mat& seed, const arma::uvec& rows, int q, bool all) {
 }
 bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arma::ivec& censv,
                 const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
-                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live) {
+                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live,
+                const arma::mat* A, arma::mat* seedLdA) {
   const int n = (int)a.n_rows, q = (int)a.n_cols;
   const mat aR = foce ? mat(n, q, fill::zeros) : aR0;
   foceiRhoPartials(fv, yv, Rv, K.rf, K.rR, K.rff, K.rfR, K.rRR);
@@ -380,15 +381,23 @@ bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
   mat cross = a.t() * (aR.each_col() % dfr);
   mat Ht = Oi + a.t() * (a.each_col() % dff) + cross + cross.t() + aR.t() * (aR.each_col() % drr);
   if (!arma::inv(K.Hti, Ht) || !K.Hti.is_finite()) return false;
-  mat Ha = a * K.Hti, HaR = aR * K.Hti;
-  vec qaa = sum(a % Ha, 1), qaR = sum(a % HaR, 1), qRR = sum(aR % HaR, 1);
-  K.seedLd.set_size(n, 2 + 2 * q);
-  K.seedLd.col(0) = pfff % qaa + 2.0 * pfrf % qaR + pfRR % qRR;
-  K.seedLd.col(1) = pffR % qaa + 2.0 * pfRR % qaR + pRRR % qRR;
-  K.seedLd.cols(2, 1 + q) = 2.0 * (Ha.each_col() % dff + HaR.each_col() % dfr);
-  K.seedLd.cols(2 + q, 1 + 2 * q) = 2.0 * (Ha.each_col() % dfr + HaR.each_col() % drr);
+  // the seeds of M : Ht at a fixed symmetric matrix M
+  auto ldSeeds = [&](const mat& M, mat& seed) {
+    mat Ha = a * M, HaR = aR * M;
+    vec qaa = sum(a % Ha, 1), qaR = sum(a % HaR, 1), qRR = sum(aR % HaR, 1);
+    seed.set_size(n, 2 + 2 * q);
+    seed.col(0) = pfff % qaa + 2.0 * pfrf % qaR + pfRR % qRR;
+    seed.col(1) = pffR % qaa + 2.0 * pfRR % qaR + pRRR % qRR;
+    seed.cols(2, 1 + q) = 2.0 * (Ha.each_col() % dff + HaR.each_col() % dfr);
+    seed.cols(2 + q, 1 + 2 * q) = 2.0 * (Ha.each_col() % dfr + HaR.each_col() % drr);
+    adjZeroR(seed, floored, q, false);
+  };
+  ldSeeds(K.Hti, K.seedLd);
+  if (A != nullptr) {   // AGQ: the log-determinant's set with A in place of Ht^-1
+    ldSeeds(*A, *seedLdA);
+    if (!seedLdA->is_finite()) return false;
+  }
   K.rR.elem(floored).zeros();   // a floored R is constant in every direction
-  adjZeroR(K.seedLd, floored, q, false);
   if (foce) K.seedLd.cols(2 + q, 1 + 2 * q).zeros();
   // the two kinds of seed sets of the sweeps: A' = the objective's own seeds 2 rho plus the
   // log-determinant's (its eta quadratures give 2 G + u - 2 Oi eta), and one set per row l of the
@@ -461,25 +470,6 @@ void foceiAdjRho(const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv, 
   rho = 0.0;
   for (uword o = 0; o < fv.n_elem; o++) rho += 0.5 * (std::pow(yv[o] - fv[o], 2) / Rv[o] + std::log(Rv[o]));
 }
-// the log-determinant seed set of foceiAdjLd with A in place of Ht^-1 (Gauss-Newton determinant: no censoring)
-bool foceiAdjSeedsA(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::ivec& censv,
-                    const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
-                    const arma::vec& Rv, const arma::uvec& floored, const arma::mat& A, arma::mat& seed) {
-  const int n = (int)a.n_rows, q = (int)a.n_cols;
-  foceiRhoPartials(fv, yv, Rv, K.rf, K.rR, K.rff, K.rfR, K.rRR);
-  vec dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf;
-  censGradCoefs(censv, limv, fv, yv, Rv, censOpt, n, K.rf, K.rR, K.rff, K.rfR, K.rRR,
-                dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf);
-  mat Ha = a * A, HaR = aR * A;
-  vec qaa = sum(a % Ha, 1), qaR = sum(a % HaR, 1), qRR = sum(aR % HaR, 1);
-  seed.set_size(n, 2 + 2 * q);
-  seed.col(0) = pfff % qaa + 2.0 * pfrf % qaR + pfRR % qRR;
-  seed.col(1) = pffR % qaa + 2.0 * pfRR % qaR + pRRR % qRR;
-  seed.cols(2, 1 + q) = 2.0 * (Ha.each_col() % dff + HaR.each_col() % dfr);
-  seed.cols(2 + q, 1 + 2 * q) = 2.0 * (Ha.each_col() % dfr + HaR.each_col() % drr);
-  adjZeroR(seed, floored, q, false);
-  return seed.is_finite();
-}
 // weights p_j, b = sum_j p_j g_j and the fixed matrix A from the node values: qx the standard nodes (K x q), lw log
 // W_j, phi
 // the nodes' Phi, gam the nodes' dPhi/deta (K x q), G = inv(chol(Ht)), Hti = Ht^-1
@@ -505,15 +495,11 @@ bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::ve
 bool foceiAdjAgqNodes(const arma::mat& Hti, const arma::mat& G, const arma::mat& qx, const arma::vec& lw,
                       const arma::vec& phi, const arma::mat& gam, arma::vec& p, arma::vec& b, arma::mat& A, double lo,
                       double hi, double off) {
-  const int K = (int)qx.n_rows, q = (int)qx.n_cols;
   if (!foceiAdjAgqWeights(qx, lw, phi, p, lo, hi, off)) return false;
   b = -(gam.t() * p);
   mat V = -gam * G;                       // rows v_j' = g_j' G, g_j = -gam_j
   mat Y = V.t() * (qx.each_col() % p);    // Y_ab = sum_j p_j v_ja x_jb
-  mat Q(q, q, fill::zeros);
-  for (int a_ = 0; a_ < q; a_++)
-    for (int c = a_; c < q; c++) Q(a_, c) = Q(c, a_) = (a_ == c ? 0.5 : 0.5) * Y(a_, c);
-  mat AG = -M_SQRT2 * G * Q * G.t();
+  mat AG = -M_SQRT2 * G * (0.5 * arma::symmatu(Y)) * G.t();
   A = -0.5 * Hti + AG;
   A = 0.5 * (A + A.t());
   return A.is_finite() && b.is_finite();
