@@ -25226,12 +25226,17 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
 // passes, the pair tangents); no sweep runs there
 static int adjKeepCbNone(int, int, int, const double *, const double *, const double *, int, const double *,
                          const double *, int, int, int, double *, double *, int *, void *) { return 1; }
-// is the fit of the kind whose inner solves can keep their forward record for the gradient's solve: the adjoint
-// route on liblsodaadj, one model serving both (the unified one), options(nlmixr2est.adjKeepLast) not FALSE
 static bool adjKeepOptionOff() {
   SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.adjKeepLast"));   // (unset: on)
   return TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 0;
 }
+// one compiled model serves the inner solves and the adjoint
+static bool adjKeepOneModel() {
+  return rxInner.dydt_liblsoda != NULL && rxInner.dydt_liblsoda == rxVaeOuter.dydt_liblsoda &&
+    rxInner.calc_lhs == rxVaeOuter.calc_lhs;
+}
+// is the fit of the kind whose inner solves can keep their forward record for the gradient's solve: the adjoint
+// route on liblsodaadj, one model serving both, options(nlmixr2est.adjKeepLast) not FALSE
 static bool adjKeepEligible(const FoceiGradPooledSetup &G) {
   if (nmAdjKeepCtl == NULL || adjKeepOptionOff()) return false;
   // only the outer optimizer asks for gradients: not the final objective, nor the covariance step
@@ -25239,8 +25244,7 @@ static bool adjKeepEligible(const FoceiGradPooledSetup &G) {
   if (!G.ok || !G.adjOn || G.adjSweepOnly || G.isLL || G.adjMethod != 202) return false;
   // (the kept arrays are sized from the setup and filled with the fit's etas)
   if (G.neta <= 0 || G.neta != op_focei.neta || op_focei.covFdDirect) return false;
-  return rxInner.dydt_liblsoda != NULL && rxInner.dydt_liblsoda == rxVaeOuter.dydt_liblsoda &&
-    rxInner.calc_lhs == rxVaeOuter.calc_lhs;
+  return adjKeepOneModel();
 }
 // Output seeds, no pair rows; with the blocks of the base states (hess = 3) the engine sweeps adjoints of the states
 // alone (an engine with that sweep has rxode2AdjXComb; an older one takes the seeds alone)
@@ -25300,12 +25304,14 @@ static void adjKeepEnd() {
   for (size_t i = 0; i < _akl.nSolve.size(); ++i) _akl.nKept += nmAdjKeepCtl(5, (int)i, NULL);
 }
 // the solve at the modes may replay every subject's kept record
-static void adjKeepAllow() {
+static void adjKeepAllow(const AdjMode &mode) {
   const int one = 1;
+  if (mode.kind != adjEta) return;
   for (size_t i = 0; i < _akl.nSolve.size(); ++i) nmAdjKeepCtl(3, (int)i, &one);
 }
 // the subjects whose kept record the solve took
-static void adjKeepCount() {
+static void adjKeepCount(const AdjMode &mode) {
+  if (mode.kind != adjEta) return;
   for (size_t i = 0; i < _akl.nSolve.size(); ++i) _akl.nReplay += nmAdjKeepCtl(7, (int)i, NULL);
 }
 // A refused subject is left flagged (Es.ok false): the caller serves it like a subject whose solve failed.
@@ -25342,17 +25348,17 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   // refused)
   const bool chkOn = nmAdjCheckSet != NULL && nmAdjCheckStat != NULL && !G.adjChkTan.empty();
   if (chkOn) nmAdjCheckSet(G.adjChkTan.data(), G.adjChkPar.data(), (int)G.adjChkPar.size(), G.adjNbase);
-  if (mode.kind == adjEta) adjKeepAllow();
+  adjKeepAllow(mode);
   if (chkOn) {
     OuterTolTightScope tightOn(op_focei.adjTolTight[mode.kind == adjPop ? 1 : 0], nsub);
     const double fMin = adjChkMinFactor();
     op_focei.nAdjChkSolve += nsub;
     adjChkFirstFill(G, thVals, ebes, cores, op, nsub, neta, Es, pre, fMin, tightOn.tight, priv);
-    if (mode.kind == adjEta) adjKeepCount();
+    adjKeepCount(mode);
     adjChkLadder(G, thVals, ebes, cores, op, nsub, neta, Es, S, pre, ok, fMin, tightOn.tight, priv);
   } else {
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, nullptr, priv);
-    if (mode.kind == adjEta) adjKeepCount();
+    adjKeepCount(mode);
   }
   adjFlagRefused(ok, Es);
   return 0;
