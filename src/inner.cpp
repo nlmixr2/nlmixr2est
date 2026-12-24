@@ -18907,6 +18907,12 @@ static void lagModeFromOption() {
   _lagPi.clear(); _lagPiLast.clear();
 }
 
+// Does the second-order model read linCmtB()'s own second order, or the
+// eta-space carry's (rx_ecAdv_)?  Both are NA where the kernel cannot follow.
+static bool hess2ReadsLinCmt() {
+  return odeSwapSlotNdiffHess(odeSlotHess2) || odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
+}
+
 //' Fit/Evaluate FOCEi
 //'
 //' This shouldn't be called directly.
@@ -18917,12 +18923,6 @@ static void lagModeFromOption() {
 //'
 //' @keywords internal
 //' @export
-// Does the second-order model read linCmtB()'s own second order, or the
-// eta-space carry's (rx_ecAdv_)?  Both are NA where the kernel cannot follow.
-static bool hess2ReadsLinCmt() {
-  return odeSwapSlotNdiffHess(odeSlotHess2) || odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
-}
-
 //[[Rcpp::export]]
 Environment foceiFitCpp_(Environment e){
   focei_wall_clock::time_point wallT0 = focei_wall_clock::now();
