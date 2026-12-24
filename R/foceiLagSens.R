@@ -170,6 +170,7 @@
   .defVar <- sub("=.*$", "", .defs)
   .defRhs <- sub("^[^=]*=", "", .defs)
   .vars <- unique(.defVar)
+  .varsSE <- .foceiSEname(.vars)
   .sym <- .foceiSEparse
   .nm <- .foceiSEsym
   .exprs <- lapply(exprs[vapply(exprs, exists, logical(1), envir = s)], get, envir = s)
@@ -182,7 +183,7 @@
     if (symengine::get_type(e) == "FunctionSymbol") {
       .a <- as.list(symengine::get_args(e))
       if (
-        sub("\\(.*$", "", as.character(e)) %in% .foceiHistFn && length(.a) >= 1L && as.character(.a[[1]]) %in% .vars
+        sub("\\(.*$", "", as.character(e)) %in% .foceiHistFn && length(.a) >= 1L && as.character(.a[[1]]) %in% .varsSE
       ) {
         .acc$histSE[[as.character(e)]] <- e
         return(invisible())

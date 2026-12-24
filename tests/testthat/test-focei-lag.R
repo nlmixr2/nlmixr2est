@@ -868,4 +868,19 @@ nmTest({
     .s$..lhs <- c(.lhs, "rx_ar1=1", "rx_lagv1_rx_ar1=rx_ar1")
     expect_identical(.foceiLagDefs(.s), .lhs[c(1:3, 8:9)])
   })
+
+  test_that("a lagged variable with a reserved name is chained like any other", {
+    # a hand-made environment: rxode2 does not yet keep the definition of a lagged `E`
+    .d <- function(v) {
+      s <- new.env()
+      s$..laggedVars <- v
+      s$..lhs <- paste0(v, "=ETA_1_*2")
+      s$rx_pred_ <- .foceiSEparse(paste0("lag0(", .foceiSEname(v), ")"))
+      .l <- .foceiLagSens(s, character(0), "ETA_1_")
+      .l$txt(.l$dfe(s$rx_pred_, "ETA_1_"), "ETA_1_")
+    }
+    for (.v in c("aa", "E", "I", "e")) {
+      expect_identical(.d(.v), "lag0(rx_lsens_1_ETA_1_)")
+    }
+  })
 })

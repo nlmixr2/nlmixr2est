@@ -5112,16 +5112,18 @@
   if (length(.sm0) > 0L && any(.sm0 != 0L)) {
     return(.foceiAnalyticFallback("a repeated (SAME) omega block"))
   }
+  # read the residual models before the data declines, as the fit does: a Laplace or dnorm()
+  # reason must not stand in for a non-normal endpoint
+  ef <- .foceiAnalyticErrFull(ui)
+  if (is.null(ef)) {
+    return(.foceiAnalyticFallback("a residual error model the analytic covariance cannot read", keep = TRUE))
+  }
   # censored (M2/M3/M4): FOCEI and FOCE with censOption="gauss" are in scope (censored score
   # partials + Gauss-Newton determinant); only the laplace censored determinant uses FD.
   .hasCens <- .foceiAnalyticHasCens(fit$dataSav)
   .why <- .foceiAnalyticDataDecline(ui, fit$dataSav, .hasCens)
   if (!is.null(.why)) {
     return(.foceiAnalyticFallback(.why))
-  }
-  ef <- .foceiAnalyticErrFull(ui)
-  if (is.null(ef)) {
-    return(.foceiAnalyticFallback("a residual error model the analytic covariance cannot read", keep = TRUE))
   }
 
   # AGQ scope -- see .foceiCalcRanalytic for why this must gate above the routing (IOV is

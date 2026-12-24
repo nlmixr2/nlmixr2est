@@ -30,4 +30,36 @@ nmTest({
     expect_equal(sqrt(diag(fa$cov))[1:3], sqrt(diag(fr$cov))[1:3], tolerance = 0.3)
     expect_error(setCov(fr, "analytic"), "the exact Laplace Hessian", fixed = TRUE)
   })
+
+  test_that("setCov() names a non-normal endpoint beside a normal one", {
+    mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+        cnt ~ pois(cp)
+      })
+    }
+    d <- nlmixr2data::theo_sd
+    obs <- d[d$EVID == 0, ]
+    obs$DV <- round(obs$DV)
+    d$dvid <- "cp"
+    obs$dvid <- "cnt"
+    d <- rbind(d, obs)
+    d$CMT <- NULL
+    d <- d[order(d$ID, d$TIME, -d$EVID), ]
+    f <- .nlmixr(mod, d, "focei", control = foceiControl(print = 0L, calcTables = FALSE, covMethod = "r"))
+    expect_error(setCov(f, "analytic"), "a non-normal likelihood endpoint", fixed = TRUE)
+  })
 })
