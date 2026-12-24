@@ -8684,15 +8684,18 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .ret$control$detHessian <- "focei"
       .ret$control$detHessFd <- NULL
     }
-    .ret$control$linCmtReadWhy <- NULL
-    if (isTRUE(.ret$control$llHess2)) {
+    # (`.ret$control` of another method, e.g. nlm, is that method's control, not the one stored here)
+    .ctl <- get("control", envir = .ret)
+    .ctl$linCmtReadWhy <- NULL
+    if (isTRUE(.ctl$llHess2)) {
       # set by .foceiLlHess2Prepare(), with the pruning it chose
-      .ret$control$llHess2 <- NULL
-      if (isTRUE(.ret$control$sensPruneDefault) && is.null(getOption("nlmixr2est.sensPrune"))) {
-        .ret$control$sensPrune <- FALSE
+      .ctl$llHess2 <- NULL
+      if (isTRUE(.ctl$sensPruneDefault) && is.null(getOption("nlmixr2est.sensPrune"))) {
+        .ctl$sensPrune <- FALSE
       }
     }
-    nmObjHandleControlObject(get("control", envir = .ret), .ret)
+    assign("control", .ctl, envir = .ret)
+    nmObjHandleControlObject(.ctl, .ret)
     .ret
   })
   nlmixr2global$currentTimingEnvironment <- .ret # add environment for updating timing info
