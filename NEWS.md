@@ -258,8 +258,10 @@
   models now define it before an ODE that reads it (#2284).
 - The inner-mode Newton polish of an `ll()`/Laplace subject is skipped when its eta Hessian is singular to
   its own finite-difference noise (`lambda_min <= 1e-6 lambda_max`), instead of running for every subject (#2235).
-- The outer Hessian sweep's message for a theta-dependent extended mu-referenced scale now names that reason
+- The outer Hessian sweep's message for an extended mu-referenced scale it cannot carry now names that reason
   instead of blaming dosing modifiers or unclosed tangent states (#2237).
+- `options(nlmixr2est.outerHessianSweep = TRUE)` works again: the sweep's model build called a removed
+  internal function, so every fit that asked for the sweep lost its exact outer Hessian (#1824).
 - `foceiControl(adjointGrad = TRUE)` no longer serves a wrong gradient for an eta in
   `rate()` or `dur()` that the doses do not use: a fixed rate or duration in the
   data, or `RATE = -1` with the eta in `dur()` (`RATE = -2` with it in `rate()`);
