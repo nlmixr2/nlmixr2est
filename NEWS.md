@@ -8,7 +8,7 @@
 - `ar()` with two or more endpoints: `focei`, `foce`, `laplace`, `agq` and `impmap` stopped when one endpoint had
   `ar()` beside another, and with `ar()` on two endpoints used an eta gradient without the correlation.  This needs
   the matching rxode2 repair, which keeps each endpoint's previous residual; with an older rxode2 a model with
-  `ar()` and several endpoints now stops and asks for an update.
+  `ar()` and several endpoints now stops and asks for an update (`saem` still fits it).
 - `ar()` on a transformed endpoint (e.g. `lnorm()`): the eta gradient used the untransformed prediction.
 - `ar()` with the FOCEi family: the eta gradient at an observation after a dose or `evid=2` record used the previous
   record's prediction instead of the previous observation's, so the individual estimates were off (ODE models too).

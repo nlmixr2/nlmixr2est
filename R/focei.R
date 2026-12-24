@@ -3237,6 +3237,10 @@ attr(rxUiGet.foceiThetaS, "rstudio") <- emptyenv()
 .rxFoceiArEtaCorrect <- function(.s, .grd, extraF = NULL, ui = NULL) {
   .vars <- ls(envir = .s)
   .arEp <- .vars[grepl("^rx_arEp_", .vars)]
+  # an older rxode2 (only reached after a saem fit) has no state of each endpoint to differentiate
+  if (length(.arEp) > 1L && !.nlmixr2estRxode2HasArEndpoints()) {
+    return(NULL)
+  }
   if (length(.arEp) == 0L || !exists("rx_pred_f_", envir = .s)) {
     return(NULL)
   }

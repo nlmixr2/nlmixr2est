@@ -17,7 +17,10 @@
 #' @noRd
 .preProcessAr <- function(ui, est, data, control) {
   .predDf <- tryCatch(ui$predDf, error = function(e) NULL)
-  if (NROW(.predDf) > 1L && isTRUE(rxode2::rxHasAr(ui)) && !.nlmixr2estRxode2HasArEndpoints()) {
+  # saem keeps each endpoint's previous residual itself
+  if (
+    !identical(est, "saem") && NROW(.predDf) > 1L && isTRUE(rxode2::rxHasAr(ui)) && !.nlmixr2estRxode2HasArEndpoints()
+  ) {
     stop(
       "this rxode2 drops the ar() correlation of a model with several endpoints; update rxode2",
       call. = FALSE
