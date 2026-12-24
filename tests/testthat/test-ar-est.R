@@ -160,3 +160,50 @@ nmTest({
     expect_lt(unname(.fC$parFixedDf["ar1.cor", "Estimate"]), 0.95)
   })
 })
+
+nmTest({
+  test_that("ar(): the eta gradient after a dose record is that of the previous observation", {
+    skip_on_cran()
+    .m <- function() {
+      ini({
+        tcl <- log(1); tv <- log(10); eta.cl ~ 0.1; add.sd <- 0.5; rho <- 0.9
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(central) <- -cl / v * central
+        cp <- central / v
+        cp ~ add(add.sd) + ar(rho)
+      })
+    }
+    # a dose and an evid = 2 record between observations
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 1, 4, 12, 13, 14, 16),
+      evid = c(1, 0, 0, 1, 0, 2, 0),
+      amt = c(100, 0, 0, 100, 0, 0, 0),
+      dv = c(0, 9.6, 6.1, 0, 12.2, 0, 8.3)
+    )
+    .ui <- rxode2::rxode2(.m)
+    .inner <- suppressMessages(.ui$foceiModel)$inner
+    .solve <- function(eta) {
+      rxode2::rxSolve(
+        .inner,
+        c("THETA[1]" = log(1), "THETA[2]" = log(10), "THETA[3]" = 0.5, "THETA[4]" = 0.9, "ETA[1]" = eta),
+        .d,
+        returnType = "data.frame",
+        addDosing = TRUE,
+        atol = 1e-12,
+        rtol = 1e-12
+      )
+    }
+    .h <- 1e-4
+    .s <- .solve(0)
+    .o <- .s$evid == 0
+    expect_equal(
+      .s$rx__sens_rx_pred__BY_ETA_1___[.o],
+      ((.solve(.h)$rx_pred_ - .solve(-.h)$rx_pred_) / (2 * .h))[.o],
+      tolerance = 1e-6
+    )
+  })
+})

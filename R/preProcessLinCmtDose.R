@@ -220,6 +220,10 @@
   if (any(!(.d$EVID %in% 1:6)) || any(.d$SS == 3) || .off) {
     return("a compartment turned off or an unusual dose record in the data")
   }
+  # rxode2 does not compare CMT, the endpoint selector, between a dose and the row where it acts
+  if ("CMT" %in% toupper(depends)) {
+    return("it reads CMT")
+  }
   if (llik && any(.inf & (.d$SS == 2 | (.ss & lagged)))) {
     return("infusions at steady state in the data, beside a log-likelihood")
   }

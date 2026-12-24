@@ -3233,7 +3233,7 @@ attr(rxUiGet.foceiThetaS, "rstudio") <- emptyenv()
 #' endpoint, identity DV transform only; a no-op otherwise.
 #' @noRd
 #' @author Matthew L. Fidler
-.rxFoceiArEtaCorrect <- function(.s, .grd, extraF = NULL) {
+.rxFoceiArEtaCorrect <- function(.s, .grd, extraF = NULL, ui = NULL) {
   .vars <- ls(envir = .s)
   .arEp <- .vars[grepl("^rx_arEp_", .vars)]
   if (length(.arEp) != 1L || !exists("rx_pred_f_", envir = .s)) {
@@ -3267,12 +3267,26 @@ attr(rxUiGet.foceiThetaS, "rstudio") <- emptyenv()
     .snBasic <- .foceiAddExtraF(.snBasic, extraF, .snNames[.n])
     .snText[.n] <- .foceiLagTxt(.lag, .snBasic, .snNames[.n])
   }
-  assign("..arEtaSens", paste0(.snNames, "=", .snText), envir = .s)
+  # the records that update rx_arE_ (.rxArEstPrevLines())
+  .obs <- "rx__isObs__"
+  if (length(ui$predDf$line) > 1L) {
+    .cmt <- ui$predDf$cmt[gsub("[^A-Za-z0-9]", "_", ui$predDf$var) == sub("^rx_arEp_", "", .arEp)]
+    .obs <- paste0(.obs, "*(CMT==", .cmt, ")")
+  }
+  .carry <- paste0("rx_arSn_", seq_along(.snNames), "_")
+  assign(
+    "..arEtaSens",
+    c(
+      paste0(.snNames, "=", .snText),
+      paste0(.carry, "=", .obs, "*", .snNames, "+(1-", .obs, ")*lag0(", .carry, ",1)")
+    ),
+    envir = .s
+  )
   # phi contains lag0()/lag(), so its rxFromSE poisons later get()/[[ -- do it
   # LAST; only vectorized base ops (paste0) follow.
   .phi <- rxode2::rxFromSE(.phiBasic)
-  # d(rx_arEp)/deta = -lag0(d(pred_struct)/deta); missing term = -phi*lag0(S_n)
-  paste0("-(", .phi, ")*lag0(", .snNames, ",1)")
+  # d(rx_arEp)/deta = -lag0(carried d(pred_struct)/deta)
+  paste0("-(", .phi, ")*lag0(", .carry, ",1)")
 }
 
 #' Structural-prediction eta sensitivities for the censored llik endpoint
@@ -3360,7 +3374,7 @@ rxUiGet.foceiHdEta <- function(x, ...) {
   .linCmtExtraF <- .rxFoceiLinCmtEventPredFExtra(.s, .linCmtExtraPred)
   .arCorr <- NULL
   if (isTRUE(rxode2::rxHasAr(x[[1]]))) {
-    .arCorr <- .rxFoceiArEtaCorrect(.s, .grd, .linCmtExtraF)
+    .arCorr <- .rxFoceiArEtaCorrect(.s, .grd, .linCmtExtraF, x[[1]])
   }
   # M2/M3/M4 censoring for a llik-forced endpoint (#992) needs the STRUCTURAL
   # d(f)/d(eta) as well; same pre-apply ordering as the AR(1) correction.
