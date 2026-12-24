@@ -2798,6 +2798,12 @@ static inline bool foceiIsObsRecord(rx_solving_options_ind *ind, int kk) {
   return getIndEvid(ind, kk) == 0;
 }
 
+// An observation with a llikObs slot and a row of a, B, c and Vid: one the model
+// pushed has neither
+static inline bool foceiIsDataObs(rx_solving_options_ind *ind, int kk, int nAllData) {
+  return kk < nAllData && foceiIsObsRecord(ind, kk);
+}
+
 // The number of records of a subject foceiIsObsRecord() accepts
 static inline int foceiIndNobs(rx_solving_options_ind *ind) {
   int n = 0;
@@ -3910,8 +3916,7 @@ double likInner0(double *eta, int id) {
             lhsWalkRecord(ind, j, lhsWalk);
             odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
           }
-        } else if (kk < fInd->nAllData && foceiIsObsRecord(ind, kk)) {
-          // one the model pushed has no llikObs slot and no row of a, B, c and Vid
+        } else if (foceiIsDataObs(ind, kk, fInd->nAllData)) {
           // f and R: the pred model's lhs is only as wide as that model (or the
           // pool), so read them in place instead of copying them into the inner
           // model's layout, which can lie past the end of the buffer
