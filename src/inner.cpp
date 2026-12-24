@@ -1766,7 +1766,10 @@ struct focei_ind {
   double *Vid;
 
   double *llikObs;
-  int nAllData; // records of the data: llikObs' length (the model's own doses add more while solving)
+  // Both counted at set-up, from the data: the model's own doses (and reset()) add
+  // records while solving, so the live counts may be larger
+  int nAllData; // records: llikObs' length
+  int nObsData; // records without the doses and evid 2: rows of a, B, c and Vid
 
   double tbsLik;
 
@@ -3208,7 +3211,7 @@ static void getPopR(int id, arma::vec &rPop) {
   int _rxId = getRxId(id); // base subject index for rxode2
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, _rxId);
   rx_solving_options *op = getSolvingOptions(rx);
-  int nObsMax = getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind);
+  const int nObsMax = inds_focei[id].nObsData;
   if ((int)rPop.n_elem < nObsMax) rPop.set_size(nObsMax);
   EtaRestoreGuard etaGuard(id); // restore the trial eta on any exit path
   arma::vec zeroEta(op_focei.neta, arma::fill::zeros);
@@ -3660,12 +3663,10 @@ double likInner0(double *eta, int id) {
       // Update eta.
       arma::mat lp(fInd->lp, op_focei.neta, 1, false, true);
       lp.zeros();
-      arma::mat a(fInd->a, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind), op_focei.neta, false, true);
-      arma::mat B(fInd->B, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind), 1, false, true);
-      arma::mat c(fInd->c, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind),
-                  op_focei.neta, false, true);
-      arma::mat Vid(fInd->Vid, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind),
-                    getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind), false, true);
+      arma::mat a(fInd->a, fInd->nObsData, op_focei.neta, false, true);
+      arma::mat B(fInd->B, fInd->nObsData, 1, false, true);
+      arma::mat c(fInd->c, fInd->nObsData, op_focei.neta, false, true);
+      arma::mat Vid(fInd->Vid, fInd->nObsData, fInd->nObsData, false, true);
       // a.zeros(); already reset
       // B.zeros(); already reset
       // c.zeros(); already reset
@@ -3678,10 +3679,10 @@ double likInner0(double *eta, int id) {
         }
         if (finiteDiffNeeded) break;
       }
-      arma::mat etaGradFall(fInd->a, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind),
+      arma::mat etaGradFall(fInd->a, fInd->nObsData,
                             op_focei.neta, false, true);
       etaGradFall.zeros();
-      arma::mat etaGradRall(fInd->c, getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind),
+      arma::mat etaGradRall(fInd->c, fInd->nObsData,
                             op_focei.neta, false, true);
       etaGradRall.zeros();
       // The FD vectors hold only the evid 0 rows; mtime() and evid 9 records
@@ -3851,7 +3852,7 @@ double likInner0(double *eta, int id) {
       }
       // RSprintf("ID: %d; Solve #2: %f\n", id, solve[2]);
       // Calculate matricies
-      int k = 0, kk=0;//getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind) - 1;
+      int k = 0, kk=0;//fInd->nObsData - 1;
       fInd->llik=0.0;
       fInd->nNonNormal = 0;
       fInd->nCensLl = 0;
@@ -3865,7 +3866,7 @@ double likInner0(double *eta, int id) {
         _cDeta.assign(op_focei.neta, 0.0);
         _cDfdeta.assign(op_focei.neta, 0.0);
         nlmixrLikContribBeginSubj(id, op_focei.neta,
-                                  getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind),
+                                  fInd->nObsData,
                                   eta);
       }
       double f, err, r, fpm, rp = 0,lnr, limit, dv,dv0, curT;
@@ -4206,7 +4207,7 @@ double likInner0(double *eta, int id) {
           }
           // k--;
           k++;
-          if (k >= getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind)) {
+          if (k >= fInd->nObsData) {
             // With moving doses this may be at the very end, so drop out now if all the observations were accounted for
             break;
           }
@@ -4849,7 +4850,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
 static bool calcEtaHessianGN(focei_ind *fInd, rx_solving_options_ind *ind, mat &H) {
   int k, l;
   if (op_focei.interaction) {
-    int nO = getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind);
+    int nO = fInd->nObsData;
     arma::mat a(fInd->a, nO, op_focei.neta, false, true);
     arma::mat B(fInd->B, nO, 1, false, true);
     arma::mat c(fInd->c, nO, op_focei.neta, false, true);
@@ -4882,7 +4883,7 @@ static bool calcEtaHessianGN(focei_ind *fInd, rx_solving_options_ind *ind, mat &
       }
     }
   } else {
-    int nO = getIndNallTimes(ind)-getIndNdoses(ind)-getIndNevid2(ind);
+    int nO = fInd->nObsData;
     arma::mat a(fInd->a, nO, op_focei.neta, false, true);
     // FOCE (no interaction): frozen variance -> only the prediction curvature enters
     // the inner Hessian; censored obs use rho_ff^cens (cHff), normal use 1/r.
@@ -5823,9 +5824,7 @@ static inline int innerOpt1(int id, int likId) {
       if (fInd->eta[_j] != fInd->oldEta[_j]) { _etaChanged = true; break; }
     }
     if (_etaChanged) {
-      rx = getRxSolve_();
-      rx_solving_options_ind *_zInd = getSolvingOptionsInd(rx, getRxId(id));
-      int _nobs = getIndNallTimes(_zInd) - getIndNdoses(_zInd) - getIndNevid2(_zInd);
+      const int _nobs = fInd->nObsData;
       std::fill_n(fInd->lp, op_focei.neta, 0.0);
       std::fill_n(fInd->a,   (size_t)_nobs * op_focei.neta, 0.0);
       std::fill_n(fInd->B,   _nobs, 0.0);
@@ -11002,6 +11001,7 @@ static inline void foceiSetupNoEta_(){
     // llikObs
     fInd->llikObs = &op_focei.llikObsFull[llikOff[i]];
     fInd->nAllData = getIndNallTimes(ind);
+    fInd->nObsData = getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind);
   }
   op_focei.alloc=true;
 }
@@ -11171,9 +11171,8 @@ static inline void foceiSetupEta_(NumericMatrix etaMat0){
     fInd->Vid = &op_focei.gVid[iVid];
     iH += (size_t)op_focei.neta*op_focei.neta;
     {
-      size_t nobs = (size_t)(getIndNallTimes(ind) - getIndNdoses(ind) -
-                             getIndNevid2(ind));
-      iVid += nobs * nobs;
+      fInd->nObsData = getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind);
+      iVid += (size_t)fInd->nObsData * (size_t)fInd->nObsData;
     }
     fInd->llikObs = &op_focei.llikObsFull[llikOff[i]];
     fInd->nAllData = getIndNallTimes(ind);
@@ -11198,17 +11197,13 @@ static inline void foceiSetupEta_(NumericMatrix etaMat0){
 
     fInd->a = &op_focei.ga[iA];
     fInd->c = &op_focei.gc[iA];
-    iA += (size_t)op_focei.neta * (size_t)(getIndNallTimes(ind) -
-                                          getIndNdoses(ind) -
-                                          getIndNevid2(ind));
+    iA += (size_t)op_focei.neta * (size_t)fInd->nObsData;
 
     fInd->B = &op_focei.gB[iB];
     fInd->cHff = &op_focei.gcHff[iB];
     fInd->cHfr = &op_focei.gcHfr[iB];
     fInd->cHrr = &op_focei.gcHrr[iB];
-    iB += (getIndNallTimes(ind) -
-           getIndNdoses(ind) -
-           getIndNevid2(ind));
+    iB += fInd->nObsData;
 
     fInd->zm = &op_focei.gZm[ii];
     ii+= (op_focei.neta+1) * (op_focei.neta + 2) / 2 +

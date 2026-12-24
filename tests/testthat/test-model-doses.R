@@ -97,4 +97,52 @@ nmTest({
       .check(.l, control = .ctl(fast = TRUE))
     }
   })
+
+  test_that("a fit refuses the records a model adds that are no dose", {
+    skip_if_not(.resolves)
+    for (.l in c(
+      "if (t > 5 & t < 8) obs(t + 0.5)",
+      "if (t > 5 & t < 8) evid_(t + 0.5, 0, 0, 1)",
+      "if (t > 5 & t < 8) evid_(t + 0.5, 2, 0, 1)"
+    )) {
+      expect_error(.fit(.mk(.l), "focei", .ctl()), "records the model adds")
+    }
+  })
+
+  test_that("outer steps agree with the same parameter-dependent doses written into the data", {
+    skip_if_not(.resolves)
+    # one unit dose into depot2, of bioavailability v / 2, at every record in the window
+    .x <- .d[.d$TIME > 5 & .d$TIME < 8 & .d$EVID == 0, ]
+    .x$EVID <- 1
+    .x$AMT <- 1
+    .x$CMT <- "depot2"
+    .x$DV <- 0
+    .d2 <- .d
+    .d2$CMT <- ifelse(.d2$EVID == 101, "depot", "center")
+    .d2 <- rbind(.d2, .x)
+    .d2 <- .d2[order(.d2$ID, .d2$TIME, -.d2$EVID), ]
+    .two <- function(eta) {
+      .txt <- paste(deparse(.mk("f(depot2) <- v / 2", eta)), collapse = "\n")
+      .txt <- sub(
+        "d/dt(center) <- ka * depot",
+        "d/dt(depot2) <- -ka * depot2\n d/dt(center) <- ka * depot + ka * depot2",
+        .txt,
+        fixed = TRUE
+      )
+      eval(parse(text = .txt))
+    }
+    .l <- "if (t > 5 & t < 8) bolus(v / 2, depot)"
+    for (.fast in c(FALSE, TRUE)) {
+      .c <- foceiControl(print = 0L, covMethod = "", fast = .fast)
+      .a <- .fit(.mk(.l), "focei", .c)
+      .b <- suppressWarnings(suppressMessages(nlmixr2(.two(TRUE), .d2, "focei", .c)))
+      expect_equal(.a$objective, .b$objective, tolerance = 1e-3)
+      expect_equal(.a$theta, .b$theta, tolerance = 1e-2)
+    }
+    .c <- nlmControl(print = 0L, covMethod = "")
+    .a <- .fit(.mk(.l, FALSE), "nlm", .c)
+    .b <- suppressWarnings(suppressMessages(nlmixr2(.two(FALSE), .d2, "nlm", .c)))
+    expect_equal(.a$objective, .b$objective, tolerance = 1e-3)
+    expect_equal(.a$theta, .b$theta, tolerance = 1e-2)
+  })
 })

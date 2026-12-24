@@ -16,11 +16,35 @@
   as.character(x[[1]])[1] %in% fns || any(vapply(as.list(x)[-1], .modelDoseHas, logical(1), fns = fns))
 }
 
+# Records the model adds that are no dose and no reset() (obs(), evid_() with evid 0 or 2) have
+# no data behind them: a fit cannot use them.  An evid that is not a number could be one of them.
+.modelDoseObs <- function(x) {
+  if (!is.call(x)) {
+    return(FALSE)
+  }
+  .fn <- as.character(x[[1]])[1]
+  if (.fn == "obs") {
+    return(TRUE)
+  }
+  if (.fn == "evid_") {
+    .evid <- match.call(rxode2::evid_, x)$evid
+    return(!is.numeric(.evid) || .evid %in% c(0, 2))
+  }
+  any(vapply(as.list(x)[-1], .modelDoseObs, logical(1)))
+}
+
 # An estimation solves each subject again and again, which needs an rxode2 that
 # forgets the doses the solve before pushed; without it the fit is refused
 .modelDoseCheck <- function(ui, est) {
   if (est %in% c("rxSolve", "simulate", "simulation", "predict")) {
     return(invisible())
+  }
+  if (any(vapply(ui$lstExpr, .modelDoseObs, logical(1)))) {
+    stop(
+      "a fit cannot use records the model adds: remove obs(), and give evid_() a number other than 0 and 2 ",
+      "as its evid",
+      call. = FALSE
+    )
   }
   if (
     any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = .modelDoseFns())) &&
@@ -139,8 +163,7 @@
   )
   .s$..restoreLines <- utils::getFromNamespace(".restoreAdaptiveDosing", "rxode2")(.prune$..capturedEvid)
   .lines <- utils::getFromNamespace(".rxRestoreDosingLines", "rxode2")(.s)
-  # obs() only adds output rows: they have no DV, so the fit leaves it out
-  unname(c(.defs, .lines[!grepl("{ obs(", .lines, fixed = TRUE)]))
+  unname(c(.defs, .lines))
 }
 
 # Add the model's own doses to generated model text that has none

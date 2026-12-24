@@ -2,6 +2,10 @@
 
 ## New features
 
+- Fits now give the doses a model gives itself (`bolus()`, `evid_()`, `infuse()`, `reset()`, ...); before,
+  they were silently ignored.  A model that adds records which are no dose and no reset (`obs()`, `evid_()`
+  with evid 0 or 2) is refused: there is no data behind them.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
