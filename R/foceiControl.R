@@ -327,7 +327,7 @@
 #'     The recompute builds the analytic gradient model, a one-time compile.  A model
 #'     the exact route does not cover (\code{covFull = FALSE}, an explicit
 #'     \code{covGrad = FALSE}, an \code{invWishart()} omega prior, \code{fo = TRUE}, a model the gradient model
-#'     declines such as a mixture or, in some cases, fixed parameters, Laplace, which the Laplace sweep Hessian will serve) keeps the
+#'     declines such as a mixture, or Laplace) keeps the
 #'     stencil covariance and says why in one message.  \code{FALSE} keeps the stencil
 #'     covariance of the fit itself.
 #'     \code{fit$env$covExactNote} holds the reason when the exact route did not serve.
