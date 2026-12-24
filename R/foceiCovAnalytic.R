@@ -1617,8 +1617,14 @@
       dimnames(.covNat) <- list(fullNm, fullNm)
       # the op_focei cov-param block (structural + residual thetas, by name) decides
       # success; the native covR = Rinv path (issue #666 fix) reports these SEs directly.
-      .ct <- .covNat[covParams, covParams, drop = FALSE]
-      .R0 <- .foceiAnalyticSolve(.ct)
+      # An indefinite full information has no inverse to take a theta block from (the full
+      # matrix is then rejected at install): what is reported is covMethod "r" of the thetas
+      # alone, the inverse of the theta-only R
+      .R0 <- if (.covGuard(.covNat)$ok) {
+        .foceiAnalyticSolve(.covNat[covParams, covParams, drop = FALSE])
+      } else {
+        Rfull[covParams, covParams, drop = FALSE]
+      }
       if (is.null(.R0)) {
         # inversion failed -> FD, and do NOT leave a stale .analyticCov
         return(.foceiAnalyticFallback("a theta block of the covariance that would not invert", scope = FALSE))
@@ -2601,8 +2607,7 @@
       # refusal used to be swallowed by `.toRx()` below and emitted as the
       # literal symbol `.l` into the model text (#1115).  `S()` is idempotent on
       # a Basic, so this is a no-op for every expression that already worked.
-      # The variable is a name: `Symbol()`, as `S()` parses it and stops at a dot (a state `cen.tral`).
-      .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::Symbol(.v))
+      .Dn <- function(.e, .v) symengine::D(symengine::S(.e), .foceiSEsym(.v))
       # Name of a sensitivity state.  A direction that moves no state has none (zero).  In the symmetric
       # layout (.symL) each unordered set of directions is one state: a direction that is not an eta first,
       # then the etas in order (a theta-theta pair has no state and is never asked for).

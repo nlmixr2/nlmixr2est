@@ -211,6 +211,15 @@
 - `fast = TRUE` with a dot in a state name (`d/dt(cen.tral)`): the analytic outer gradient and `covMethod = "analytic"`
   are used, as with an underscore.  The fit fell back to a derivative-free outer search and to `covMethod = "r,s"`.
 
+- A state, variable or covariate called `e`, `E`, `I`, `Catalan`, `GoldenRatio` or `EulerGamma` (names rxode2 writes
+  otherwise for symengine) now gets the same gradient, Hessian and covariance as any other name.  The derivative by
+  such a name was taken as zero: a Laplace `fast = TRUE` fit and an `adjointGrad` fit were wrong or declined, and
+  `covMethod = "analytic"` could report other standard errors.
+
+- With an indefinite full information matrix (an omega on its bound), the standard errors of the thetas with
+  `covMethod = "analytic"` are those of `covMethod = "r"`, the inverse of the theta-only Hessian, not a block of the
+  indefinite matrix's inverse.
+
 - The warning that a mixed `linCmt()` + ODE model is solved as ODEs no longer says this is slower: in timed
   FOCEi and Laplace fits the ODE form was the faster one.  Estimates and objective are unchanged.
 

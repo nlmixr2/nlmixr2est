@@ -40,10 +40,13 @@ nmTest({
     .an <- .osFit(.osData)
     expect_identical(.an$covMethod, "r (analytic)")
     expect_identical(sub("^exact route: ", "", .an$env$covTried$outcome), "used")
-    # the difference route gives the same type and about the same SEs
+    # the full R is indefinite here (omega at its lower bound), so the thetas are reported
+    # with covMethod "r" of the thetas alone: the inverse of the theta-only R, as the
+    # difference route's, and not the theta block of the indefinite matrix's inverse
     .r <- .osFit(.osData, "r")
     expect_identical(.r$covMethod, "r")
-    expect_equal(sqrt(diag(.an$cov)), sqrt(diag(.r$cov)), tolerance = 0.05)
+    expect_equal(sqrt(diag(.an$cov)), sqrt(diag(.r$cov)), tolerance = 0.005)
+    expect_equal(sum(grepl("analytic (full)", .an$runInfo, fixed = TRUE)), 1L) # said once
     # two copies of the subject have the same optimum and twice the information
     .two <- .osFit(rbind(.osData, transform(.osData, ID = 2)))
     expect_equal(sqrt(diag(.an$cov)), sqrt(2 * diag(.two$cov)), tolerance = 1e-4)

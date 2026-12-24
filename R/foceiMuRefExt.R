@@ -34,7 +34,7 @@
   if (is.null(.E)) {
     return(list())
   }
-  # (`S()` for numbers, thetas and etas; `Symbol()` for a state or a covariate, whose name may have a dot)
+  # (`S()` for numbers, thetas and etas; `.foceiSEsym()` for a state or a covariate)
   .S <- symengine::S
   .isZero <- .rxFoceiCarryIsZero
   .allEta <- unique(unlist(lapply(.E, function(.x) grep("^ETA_[0-9]+_$", .rxFoceiCarryFreeSyms(.x), value = TRUE))))
@@ -44,7 +44,7 @@
       .x <- symengine::subs(.x, .S(.e), .S(0))
     }
     for (.k in .st) {
-      .x <- symengine::subs(.x, symengine::Symbol(.k), .S(1))
+      .x <- symengine::subs(.x, .foceiSEsym(.k), .S(1))
     }
     .x
   }
@@ -57,6 +57,7 @@
   # an estimated IOV magnitude can sit on its lower bound 0, a pole of any scale it divides
   .iovMag <- paste0("THETA_", .ini$ntheta[!is.na(.ini$ntheta) & grepl("^nlmixr2iov", .ini$backTransform)], "_")
   .okSyms <- setdiff(c(.thAll, .fixedTh, constCovs), setdiff(.iovMag, .fixedTh))
+  .okSyms <- .foceiSEname(.okSyms)
   # symengine keeps symbols that cancel inside a function argument; drop one only when dc/dsym == 0
   .dropInert <- function(.x) {
     for (.v in setdiff(.rxFoceiCarryFreeSyms(.x), .okSyms)) {
@@ -115,7 +116,7 @@
           next
         }
         # a pole of the scale inside the parameter domain turns the reused column into Inf * 0
-        if (!.foceiMuRefExtPoleFree(.cw, constCovs, .thBounds)) {
+        if (!.foceiMuRefExtPoleFree(.cw, .foceiSEname(constCovs), .thBounds)) {
           next
         }
         # the same candidate from another expression would repeat the same proof

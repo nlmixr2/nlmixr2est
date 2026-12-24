@@ -169,7 +169,7 @@
     g = .d,
     expr = .expr,
     shape = .shape,
-    covs = intersect(.free, allCovs)
+    covs = .foceiNamesIn(.free, allCovs)
   )
 }
 
@@ -213,7 +213,7 @@
     return("mult")
   }
   .dFree <- .rxFoceiCarryFreeSyms(d)
-  if (length(intersect(.dFree, c(allCovs, etaVars, .rxFoceiCarryTimeSyms))) == 0L) {
+  if (length(intersect(.dFree, c(.foceiSEname(allCovs), etaVars, .rxFoceiCarryTimeSyms))) == 0L) {
     return("add")
   }
   if (!multCov) {
@@ -303,10 +303,10 @@
 .rxFoceiCarryWhy <- function(slot, jump, mods, slotFree, allCovs) {
   .why <- if (is.null(slot)) character(0) else slot$covs
   if (isTRUE(jump$fCov)) {
-    .why <- c(.why, intersect(.rxFoceiCarryFreeSyms(mods$f$sym), allCovs))
+    .why <- c(.why, .foceiNamesIn(.rxFoceiCarryFreeSyms(mods$f$sym), allCovs))
   }
   if (!is.null(jump$lagD) && .rxFoceiCarryKernelHasCov(slotFree, allCovs)) {
-    .why <- c(.why, unlist(lapply(slotFree, intersect, allCovs)))
+    .why <- c(.why, unlist(lapply(slotFree, .foceiNamesIn, x = allCovs)))
   }
   unique(.why)
 }

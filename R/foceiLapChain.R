@@ -27,6 +27,9 @@
   cmts = NULL
 ) {
   .L <- symengine::S(pred)
+  # free_symbols() answers in symengine names
+  states <- .foceiSEname(states)
+  act <- .foceiSEname(act)
   if (length(preds)) {
     .r <- .foceiLapSplitPreds(.L, preds, states, act, cmts)
     if (!is.null(.r)) {
@@ -155,11 +158,11 @@
   if (length(.s) != 1L) {
     return(NULL)
   }
-  .a <- symengine::D(f, symengine::Symbol(.s))
+  .a <- symengine::D(f, .foceiSEsym(.s))
   if (any(sy(.a) %in% states) || identical(symengine::get_str(.a), "0")) {
     return(NULL)
   }
-  if (!identical(symengine::get_str(symengine::expand(f - .a * symengine::Symbol(.s))), "0")) {
+  if (!identical(symengine::get_str(symengine::expand(f - .a * .foceiSEsym(.s))), "0")) {
     return(NULL)
   }
   # the factors of a are hidden behind symbols while s is replaced, so that a * (u / a)
@@ -177,7 +180,7 @@
   for (.i in seq_along(.fa)) {
     .ah <- symengine::subs(.ah, .fa[[.i]], symengine::S(.hid[.i]))
   }
-  G <- symengine::subs(G, symengine::Symbol(.s), symengine::S(sym) / .ah)
+  G <- symengine::subs(G, .foceiSEsym(.s), symengine::S(sym) / .ah)
   for (.i in seq_along(.fa)) {
     G <- symengine::subs(G, symengine::S(.hid[.i]), .fa[[.i]])
   }
@@ -251,7 +254,7 @@
       }
       .e0 <- .ev(.g, .v)
       for (.h in hid) {
-        .g1 <- symengine::subs(.g, symengine::Symbol(s), symengine::Symbol(s) / symengine::S(1.7))
+        .g1 <- symengine::subs(.g, .foceiSEsym(s), .foceiSEsym(s) / symengine::S(1.7))
         .g1 <- symengine::subs(.g1, symengine::S(.h), symengine::S(.h) * symengine::S(1.7))
         .e1 <- .ev(.g1, .v)
         if (is.na(.e0) || is.na(.e1) || abs(.e1 - .e0) > 1e-8 * (1 + abs(.e0))) {
@@ -347,7 +350,7 @@
       if (!nrow(.d) || any(as.character(.d$transform) != "untransformed")) {
         return(NULL)
       }
-      .p <- lapply(as.character(.d$var), function(.v) symengine::S(get(.v, envir = s)))
+      .p <- lapply(as.character(.d$var), function(.v) symengine::S(get(.foceiSEname(.v), envir = s)))
       if (any(vapply(.p, function(.x) !inherits(.x, "Basic"), logical(1)))) NULL else .p
     },
     error = function(e) NULL

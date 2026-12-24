@@ -116,6 +116,40 @@
   symengine::S(x)
 }
 
+#' The symengine name of a model name
+#'
+#' A state, parameter or variable called `e`, `E`, `I`, ... stands in the
+#' symengine expressions under another name (rxode2's reserved names, as
+#' `rx_SymPy_Res_E`).  Every symbol, lookup or comparison made from a user's name
+#' goes through here.  Other names, and names already translated, do not change.
+#' @param x character vector of names
+#' @return character vector of symengine names
+#' @noRd
+.foceiSEname <- function(x) {
+  vapply(x, function(.n) rxode2::rxToSE(.n), character(1), USE.NAMES = FALSE)
+}
+
+#' The symengine symbol of a model name
+#'
+#' `symengine::Symbol()`, not `symengine::S()`: `S()` parses its text and stops
+#' at a dot (a state `cen.tral`).
+#' @param x one name
+#' @return symengine symbol
+#' @noRd
+.foceiSEsym <- function(x) {
+  symengine::Symbol(.foceiSEname(x))
+}
+
+#' The model names among an expression's symbols
+#'
+#' @param syms symbol names of a symengine expression
+#' @param x model names, such as the covariates
+#' @return the elements of `x` (as the model writes them) that `syms` holds
+#' @noRd
+.foceiNamesIn <- function(syms, x) {
+  x[.foceiSEname(x) %in% syms]
+}
+
 #' Sensitivities through the lagged variables
 #'
 #' Each lagged variable `v` gets the lhs `rx_lsens_<i>_<p>` = d(v)/d(p) for
@@ -137,8 +171,7 @@
   .defRhs <- sub("^[^=]*=", "", .defs)
   .vars <- unique(.defVar)
   .sym <- .foceiSEparse
-  # a name, not a text to parse: `S()` stops at a dot (a state `cen.tral`)
-  .nm <- function(x) symengine::Symbol(x)
+  .nm <- .foceiSEsym
   .exprs <- lapply(exprs[vapply(exprs, exists, logical(1), envir = s)], get, envir = s)
   .rhsSE <- lapply(.defRhs, function(x) .sym(rxode2::rxToSE(x)))
   # history calls of a lagged variable, taken from the symengine trees: a
