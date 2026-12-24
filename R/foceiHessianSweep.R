@@ -90,8 +90,6 @@
     # table reads the direction set itself)
     .dir <- if (isTRUE(dirLL)) .foceiOuterDirsLL(ui) else dirLL
     .foceiLapAdjDecline(list(ui = ui, dir = .dir, facts = .facts), skip = c("trustHessian", "etaPolish"))
-  } else if (!.foceiHessianSweep()) {
-    "the installed rxode2 does not provide the sweep (pair quadratures)"
   } else if (
     as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
       as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 0L
@@ -213,25 +211,24 @@
   }
   .lines <- strsplit(.foceiUnbracket(modTxt), "\n", fixed = TRUE)[[1]]
   .eta <- mfDirs[startsWith(mfDirs, "ETA_")]
-  .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
-  .tanN <- function(.e) if (extraTan) c(.sens(st, .e), .sens(extra, .e)) else .sens(st, .e)
-  .zn <- c(if (extraTan) c(st, extra) else st, unlist(lapply(.eta, .tanN)), if (!extraTan) extra)
-  .rn <- function(.e) paste0("rx_as_", c(st, if (extraTan) extra), "_", .e)
-  .ren <- stats::setNames(
-    c(if (extraTan) c(st, extra) else st, unlist(lapply(.eta, .rn)), if (!extraTan) extra),
-    .zn
-  )
+  # z in the solve's order: the base states, their tangents eta by eta, and the further states without tangents
+  .base <- c(st, if (extraTan) extra)
+  .last <- if (extraTan) character(0) else extra
+  .zx <- c(rep(.base, 1L + length(.eta)), .last)
+  .ze <- c(rep(c("", .eta), each = length(.base)), rep("", length(.last)))
+  .zn <- ifelse(nzchar(.ze), paste0("rx__sens_", .zx, "_BY_", .ze, "__"), .zx)
+  .ren <- stats::setNames(ifelse(nzchar(.ze), paste0("rx_as_", .zx, "_", .ze), .zx), .zn)
   .state <- function(.re) ifelse(grepl(.re, .lines), sub(.re, "\\1", .lines), "")
   .ode <- .state("^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$")
   .ic <- .state("^\\s*([A-Za-z0-9_.]+)\\(0\\)\\s*=.*$")
   .isDose <- grepl("^\\s*(f|alag|lag|rate|dur)\\(", .lines)
-  # z: the states present (a pruned tangent has none), in the solve's order
-  .nb <- length(st) + if (extraTan) length(extra) else 0L
-  .zx <- c(rep(c(st, if (extraTan) extra), 1L + length(.eta)), if (!extraTan) extra)[.zn %in% .ode]
-  .ze <- c(rep("", .nb), rep(.eta, each = .nb), if (!extraTan) rep("", length(extra)))[.zn %in% .ode]
-  .zn <- .zn[.zn %in% .ode]
+  # (a pruned tangent has no state)
+  .on <- .zn %in% .ode
+  .zx <- .zx[.on]
+  .ze <- .ze[.on]
+  .zn <- .zn[.on]
   # the eta tangents of the further states: zero equations (kept as z members so the layout is dense)
-  .dum <- if (extraTan) unlist(lapply(.eta, function(.e) .sens(extra, .e))) else character(0)
+  .dum <- .zn[nzchar(.ze) & .zx %in% extra]
   .lines[.ode %in% .dum] <- sprintf("d/dt(%s)=0", .ode[.ode %in% .dum])
   .rev <- c(.lines[.ode %in% .zn], .lines[.isDose], .lines[.ic %in% setdiff(.zn, .dum)])
   .outRhs <- function(.nm) {

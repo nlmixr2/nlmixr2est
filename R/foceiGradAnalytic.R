@@ -178,15 +178,9 @@
           .a
         }
       }
-      # the sweep Hessian: the model's own (an ll() fit, or an adjointGrad fit's forward model of the minimal grid)
+      # the sweep Hessian: a model of its own (an ll() fit, or an adjointGrad fit), or the gradient's
       .sw <- tryCatch(
-        if (.isLL) {
-          .foceiLapSweepSetup(.fm)
-        } else if (!is.null(am[["adj"]])) {
-          .foceiAdjointSweepSetup(.fm, ui, .sgK)
-        } else {
-          .foceiHessianSweepSetup(am)
-        },
+        if (.isLL || !is.null(am[["adj"]])) .foceiSweepOwnSetup(.fm, ui, .sgK) else .foceiHessianSweepSetup(am),
         error = function(e) NULL
       )
       c(
