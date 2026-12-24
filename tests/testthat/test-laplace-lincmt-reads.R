@@ -6,7 +6,6 @@ nmTest({
     ini({
       tcl <- log(3)
       tv <- log(25)
-      tlag <- log(0.3)
       add.sd <- 0.3
       eta.cl ~ 0.1
       eta.v ~ 0.08
@@ -23,7 +22,6 @@ nmTest({
     ini({
       tcl <- log(3)
       tv <- log(25)
-      tlag <- log(0.3)
       add.sd <- 0.3
       eta.cl ~ 0.1
       eta.v ~ 0.08
@@ -115,7 +113,7 @@ nmTest({
 
   test_that("a lag time that depends on an eta", {
     .withLag <- function(f) {
-      rxode2::model(rxode2::rxode2(f), alag(central) <- exp(tlag + eta.v), append = TRUE)
+      rxode2::model(rxode2::rxode2(f), alag(central) <- exp(-3 + eta.v), append = TRUE)
     }
     .l <- .fit(.withLag(.lin), .data(), FALSE)
     expect_match(.l$env$declines$innerHessian, "lag time")
