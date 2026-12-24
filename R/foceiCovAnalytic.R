@@ -2417,12 +2417,6 @@
       logical(1)
     ))
 }
-#' @param order sensitivity tier: 2 (default) emits the 1st and 2nd-order chains; 1 emits
-#'   the 1st-order chain only, for a consumer needing just a/aR (the AGQ quadrature nodes
-#'   never read A/AR/RsigDir).  With `order = 1` the reader zero-fills A/AR naturally:
-#'   `P2`/`P2r` are empty, so `cols$f2`/`cols$rvar2` are `character(0)` and the A/AR fill
-#'   loops never execute.
-#' @noRd
 #' The estimated boxCox/yeoJohnson lambdas, by theta number
 #'
 #' In the order the gradient setup appends their directions (`lamDir`).  Not filtered by the
@@ -3324,8 +3318,8 @@
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
       .hsWhy <- NULL
       .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
-        if (.foceiHessianSweepScaleCurv(.covMap, .fDirs)) {
-          .hsWhy <- "a theta-dependent extended mu-referenced scale is not covered by the sweep"
+        if (identical(.foceiHessianSweepCurv(.covMap, .fDirs), NA)) {
+          .hsWhy <- "an extended mu-referenced scale that reads a theta and a covariate is not covered by the sweep"
         }
         tryCatch(
           .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
