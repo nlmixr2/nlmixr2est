@@ -211,6 +211,7 @@
 - A model whose `alag()` reads a state gave a silently wrong `focei` fit: the eta on the lag stayed 0 and the gradient of
   the lag parameter was 0.  Every eta (and, for `nlm`-family fits, every theta) is now finite-differenced for such a model,
   with a message, and `fast = TRUE` and `adjointGrad = TRUE` run the fit of `fast = FALSE`.
+  Still open: the inner objective is slightly off when such a step moves a lagged dose past an observation.
 - `foceiControl(eventSens = "fd")`: a replace, multiply or compartment-off record now resets the inner model's
   sensitivities (needs the matching rxode2).
 - `foceiControl(adjointGrad = TRUE)`: fixes a wrong outer gradient with the same eta in `f()` and `dur()` of a modeled-duration infusion, and with a `RATE` or `DUR` column beside a classic `EVID` (rxode2 does not read those).
