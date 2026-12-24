@@ -7263,8 +7263,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .esInner <- if (exists("model", .ret)) {
     if (!is.null(.ret$model$innerLlik)) .ret$model$innerLlik else .ret$model$inner
   }
-  ## before the shape install below: registering a band loads the model
+  ## before the shape install below: registering a band, or a model, loads it
   if (exists("model", .ret) && is.list(.ret$model)) {
+    .nlmixr2estLoadModels(.ret$model)
     .nlmixr2estSetModelBand(.ret$model, .ret$control$rxControl)
   }
   if (
