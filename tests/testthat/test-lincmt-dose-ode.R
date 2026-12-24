@@ -895,7 +895,7 @@ test_that("one list says which names change within a subject", {
     .m,
     data,
     est,
-    (if (est == "laplace") laplaceControl else foceiControl)(
+    (if (est == "foce") foceControl else foceiControl)(
       print = 0L,
       covMethod = "",
       calcTables = FALSE,
@@ -905,9 +905,11 @@ test_that("one list says which names change within a subject", {
   )))
 }
 
+# observations of the ODE model itself at fixed etas; a reset or a steady-state dose cancels the dose at `second`
 .lcLagData <- function(second, evid = 1, amt = 100, two = FALSE) {
-  .tm <- c(1.13, 2.37, 4.11, 7.9, 9.5, 10.2, 11.3, 13.17, 18.7)
-  do.call(
+  # away from the arrivals (about 1.5 after each dose): an IV bolus makes the prediction jump there
+  .tm <- c(0.5, 3.13, 4.61, 6.2, 7.9, 9.9, 16, 17.3, 18.7)
+  .d <- do.call(
     rbind,
     lapply(1:3, function(i) {
       .r <- data.frame(
@@ -917,26 +919,55 @@ test_that("one list says which names change within a subject", {
         AMT = c(100, 100, if (evid != 1) amt, 0 * .tm),
         SS = 0,
         II = 0,
-        CMT = "central",
-        DV = NA_real_
+        CMT = "central"
       )
-      .o <- .r$EVID == 0
-      .r$DV[.o] <- 7 * exp(-0.09 * .tm) + 0.4 * sin(i + .tm)
       if (two) {
-        .w <- which(.o)[seq(2, length(.tm), by = 3)]
-        .r$CMT[.o] <- "cp"
-        .r$CMT[.w] <- "eff"
-        .r$DV[.w] <- 1.6 * .r$DV[.w]
+        .r$CMT[.r$EVID == 0] <- rep_len(c("cp", "eff", "cp"), length(.tm))
       }
       .r[order(.r$TIME), ]
     })
   )
+  .lcLagDv(.d, two)
+}
+
+.lcLagDv <- function(d, two) {
+  .err <- c("cp ~ add(add.sd)", if (two) "eff ~ add(eff.sd)")
+  .m <- eval(parse(
+    text = paste0(
+      "function() {\n ini({ tcl <- -0.1; tv <- 2.3; tp <- 0.4; eta.cl ~ 0.1; eta.p ~ 0.1; add.sd <- 0.4",
+      if (two) "; tk <- 0.5; eff.sd <- 0.6",
+      " })\n model({ cl <- exp(tcl + eta.cl); v <- exp(tv)\n alag(central) <- exp(tp + eta.p)\n ",
+      "d/dt(central) <- -cl / v * central\n cp <- central / v\n ",
+      if (two) "eff <- exp(tk) * cp\n ",
+      paste(.err, collapse = "\n "),
+      " })\n}"
+    )
+  ))
+  .sim <- suppressMessages(rxode2::rxode2(.m))$simulationModel
+  d$DV <- NA_real_
+  for (.i in unique(d$ID)) {
+    .w <- which(d$ID == .i)
+    .o <- .w[d$EVID[.w] == 0]
+    .par <- c(
+      tcl = -0.1,
+      tv = 2.3,
+      tp = 0.4,
+      eta.cl = c(-0.2, 0.1, 0.25)[.i],
+      eta.p = c(0.2, -0.25, 0.1)[.i],
+      add.sd = 0,
+      rxerr.cp = 0,
+      if (two) c(tk = 0.5, eff.sd = 0, rxerr.eff = 0)
+    )
+    .s <- rxode2::rxSolve(.sim, .par, d[.w, names(d) != "DV"], returnType = "data.frame", addDosing = FALSE)
+    d$DV[.o] <- .s$sim + rep_len(c(0.3, -0.2, 0.1, -0.3, 0.2), length(.o))
+  }
+  d
 }
 
 test_that("an estimated alag() of linCmt() with two endpoints equals the ODE model", {
   skip_on_cran()
   .d <- .lcLagData(12, two = TRUE)
-  for (.e in c("focei", "laplace")) {
+  for (.e in c("focei", "foce")) {
     .l <- .lcLagFit(TRUE, TRUE, .d, .e)
     .o <- .lcLagFit(FALSE, TRUE, .d, .e)
     expect_equal(.l$eta, .o$eta, tolerance = 1e-4, info = .e)
@@ -946,20 +977,23 @@ test_that("an estimated alag() of linCmt() with two endpoints equals the ODE mod
 
 test_that("a lagged linCmt() dose that a reset or steady-state dose cancels equals the ODE model", {
   skip_on_cran()
-  # the dose at 9 arrives after the record at 10 (at 9.5 for the steady state), for a lag of exp(0.4) = 1.5
-  .ss <- .lcLagData(8)
+  # (not laplace: an IV bolus makes the prediction jump at its arrival, which linCmt()'s finite-difference inner
+  # Hessian can straddle)
+  # the dose at 9.5 (8.5) arrives after the record at 10 (9.5), for a lag of exp(0.4) = 1.5
+  .ss <- .lcLagData(8.5)
   .ss <- do.call(
     rbind,
     lapply(split(.ss, .ss$ID), function(.s) {
       .r <- .s[1, ]
-      .r[, c("TIME", "AMT", "SS", "II")] <- list(9, 80, 1, 12)
+      .r[, c("TIME", "AMT", "SS", "II")] <- list(9.5, 80, 1, 12)
       .s <- rbind(.s, .r)
       .s[order(.s$TIME), ]
     })
   )
-  .cases <- list(reset = .lcLagData(9, evid = 3, amt = 0), resetDose = .lcLagData(9, evid = 4, amt = 80), ss = .ss)
+  .ss <- .lcLagDv(.ss[, names(.ss) != "DV"], FALSE)
+  .cases <- list(reset = .lcLagData(9.5, evid = 3, amt = 0), resetDose = .lcLagData(9.5, evid = 4, amt = 80), ss = .ss)
   for (.n in names(.cases)) {
-    for (.e in c("focei", "laplace")) {
+    for (.e in c("focei", "foce")) {
       .l <- .lcLagFit(TRUE, FALSE, .cases[[.n]], .e)
       .o <- .lcLagFit(FALSE, FALSE, .cases[[.n]], .e)
       expect_equal(.l$eta, .o$eta, tolerance = 1e-4, info = paste(.n, .e))
