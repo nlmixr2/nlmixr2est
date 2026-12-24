@@ -4474,6 +4474,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       .lambda,
       .hi,
       .low,
+      .s$..linCmtDoseW,
       .lagDefs,
       .s$..lagSens,
       .arEtaSens,
@@ -4510,6 +4511,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         .lambda,
         .hi,
         .low,
+        .s$..linCmtDoseW,
         .lagDefs,
         .s$..lagSens,
         .arEtaSens,
@@ -4540,6 +4542,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     .lambda,
     .hi,
     .low,
+    .s$..linCmtDoseW,
     .lagDefs,
     .s$..lagSens,
     .arEtaSens,
@@ -5710,7 +5713,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   digest::digest(c(
     if (.conditional) "conditionalInner1",
     if (.rxFoceiLinCmtDoseLanes()) "linCmtDoseSens1",
-    if (.rxFoceiLinCmtDoseDirs()) "linCmtDoseDirs1",
+    if (.rxFoceiLinCmtDoseDirs()) "linCmtDoseDirs2",
     .ui$predDfFocei$distribution,
     all(is.na(.iniDf$neta1)),
     .combSens,
@@ -7172,6 +7175,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   if (inherits(data, "data.frame")) {
     env$origData <- as.data.frame(data[, names(data), drop = FALSE])
+    # numbered as the ODE form of a linCmt() model (.linCmtAsOde()); NULL otherwise
+    attr(env$origData, "linCmtOde") <- attr(data, "linCmtOde")
   } else {
     env$origData <- as.data.frame(data)
   }

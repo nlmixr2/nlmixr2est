@@ -114,18 +114,21 @@
 
 #' Add the dose-parameter terms of `d(rx_pred_)/d(eta)` by direction
 #'
-#' One direction per eta in a dose parameter: the read of that direction, plus the calls (each
-#' worth 0) that give the record's `d(parameter)/d(eta)` of every dose parameter.
+#' One direction per eta in a dose parameter: the read of that direction.  The record's `d(parameter)/d(eta)` are
+#' model lines of their own (`rx_lcDoseW<n>_`): rxode2lincmt takes them from calls made before the record's
+#' `linCmt()` value call, so the inner model has to hold these lines ahead of everything that reads `linCmt()`.
 #' @param doseRows `.rxFoceiLinCmtEventRows()` by kind
 #' @param dirs the etas of those rows
 #' @param predArgs `symengine::get_args()` of the structural call
 #' @param qOf 0-based linCmt() block index by compartment
 #' @param accum `function(param, term)`
+#' @return the model lines
 #' @noRd
 .rxFoceiLinCmtDoseDirTerms <- function(doseRows, dirs, predArgs, qOf, accum) {
   for (.a in seq_along(dirs)) {
     accum(dirs[.a], .rxFoceiLinCmtOriginCall(predArgs, -16, 15L + .a))
   }
+  .calls <- character(0)
   for (.kind in names(doseRows)) {
     for (.cmt in names(doseRows[[.kind]])) {
       .row <- doseRows[[.kind]][[.cmt]]
@@ -139,10 +142,11 @@
         .args[[6]] <- symengine::S("-37.0")
         .args[[7]] <- symengine::S(sprintf("%.1f", -1 - .first - (match(.p, dirs) - 1L)))
         .args[[11]] <- .d
-        accum(.p, do.call(symengine::Function("linCmtB"), as.list(.args)))
+        .calls <- c(.calls, .foceiEcSe(do.call(symengine::Function("linCmtB"), as.list(.args))))
       }
     }
   }
+  paste0("rx_lcDoseW", seq_along(.calls), "_~", .calls, recycle0 = TRUE)
 }
 
 #' Build a per-origin `linCmtB()` call from the model's own structural
@@ -260,7 +264,7 @@
   }
   .dirs <- intersect(etaVars, unlist(lapply(.doseRows, function(r) lapply(r, `[[`, "drivers"))))
   if (.lanes && .rxFoceiLinCmtDoseDirs() && length(.dirs) > 0L && length(.dirs) <= 16L) {
-    .rxFoceiLinCmtDoseDirTerms(.doseRows, .dirs, .predArgs, .qOf, .accum)
+    assign("..linCmtDoseW", .rxFoceiLinCmtDoseDirTerms(.doseRows, .dirs, .predArgs, .qOf, .accum), envir = s)
   } else if (.lanes) {
     for (.kind in .kinds) {
       # relative to each dose's own value, except the lag

@@ -180,7 +180,9 @@
   # new data numbered as the user's model reads them (predict(), simulate())
   .ui <- .linCmtOdeKeepCmt(ui, .ui)
   if (is.data.frame(data)) {
-    list(ui = .ui, data = .linCmtCarryRemapCmt(data, ui, .ui))
+    data <- .linCmtCarryRemapCmt(data, ui, .ui)
+    attr(data, "linCmtOde") <- TRUE
+    list(ui = .ui, data = data)
   } else {
     list(ui = .ui)
   }
