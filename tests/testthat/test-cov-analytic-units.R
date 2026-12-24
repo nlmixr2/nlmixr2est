@@ -71,7 +71,7 @@ nmTest({
       cholSEOpt = TRUE,
       maxOuterIterations = 1L
     )
-    .fit <- function() capture_messages(suppressWarnings(.nlmixr(.m, .d, "agq", .ctl)))
+    .fit <- function() capture_messages(suppressWarnings(nlmixr(.m, .d, "agq", .ctl)))
     .fit()
     .foceiAnalyticNote("left over from an earlier fit")
     .msg <- paste(.fit(), collapse = "")
