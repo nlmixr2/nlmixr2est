@@ -85,22 +85,6 @@ nmTest({
     )
     for (.r in .runs) {
       .st <- new.env()
-      # the gradient and central differences of the fit's own objective, at the start values
-      .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
-        .st$g <- gr(par)
-        .st$fd <- vapply(
-          seq_along(par),
-          function(i) {
-            .d <- function(h) {
-              .e <- replace(numeric(length(par)), i, h)
-              (fn(par + .e) - fn(par - .e)) / (2 * h)
-            }
-            (4 * .d(2e-3) - .d(4e-3)) / 3
-          },
-          1
-        )
-        list(x = par, convergence = 0L, message = "hook")
-      }
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .cases[[.r[[1]]]](),
         .d,
@@ -116,7 +100,7 @@ nmTest({
           sigdig = 8,
           maxOuterIterations = 1L,
           maxInnerIterations = 300L,
-          outerOpt = .hook,
+          outerOpt = .gradFdHook(.st, c(4e-3, 2e-3)),
           rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-10, rtol = 1e-10, cores = 1L)
         )
       )))

@@ -43,28 +43,6 @@ nmTest({
   })
   .grad <- function(adj, cores = 1L, k = 3L, fd = FALSE, ...) {
     .st <- new.env()
-    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
-      .st$g <- gr(par)
-      if (fd) {
-        .st$fd <- vapply(
-          seq_along(par),
-          function(i) {
-            .D <- vapply(
-              c(2e-3, 1e-3),
-              function(h) {
-                .e <- numeric(length(par))
-                .e[i] <- h * max(abs(par[i]), 0.1)
-                (fn(par + .e) - fn(par - .e)) / (2 * .e[i])
-              },
-              1
-            )
-            (4 * .D[2] - .D[1]) / 3
-          },
-          1
-        )
-      }
-      list(x = par, convergence = 0L, message = "hook")
-    }
     .ctl <- agqControl(
       nAGQ = k,
       adjointGrad = adj,
@@ -75,7 +53,7 @@ nmTest({
       sigdig = 10,
       maxInnerIterations = 1000L,
       rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-10, rtol = 1e-10, cores = cores),
-      outerOpt = .hook,
+      outerOpt = .gradFdHook(.st, if (fd) c(2e-3, 1e-3)),
       ...
     )
     .f <- suppressMessages(suppressWarnings(nlmixr2(.poisMod, .d, "agq", .ctl)))
@@ -290,31 +268,20 @@ nmTest({
 
   test_that("what the ll() AGQ route does not cover says why once and keeps the finite-difference gradient", {
     .skipAdj()
-    .msg <- character(0)
-    .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(
-        .poisMod,
-        .d,
-        "agq",
-        agqControl(
-          nAGQ = 3L,
-          adjointGrad = TRUE,
-          etaPolish = "newton",
-          print = 0L,
-          covMethod = "",
-          calcTables = FALSE,
-          fast = TRUE,
-          maxOuterIterations = 1L,
-          rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L)
-        )
-      )),
-      message = function(m) {
-        .msg <<- c(.msg, conditionMessage(m))
-        invokeRestart("muffleMessage")
-      }
+    .ctl <- agqControl(
+      nAGQ = 3L,
+      adjointGrad = TRUE,
+      etaPolish = "newton",
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      maxOuterIterations = 1L,
+      rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L)
     )
-    expect_equal(sum(grepl("adjointGrad: etaPolish is not covered", .msg)), 1L)
-    expect_equal(.f$env$nAdjSeeded, 0L)
+    .r <- .nlmixrMsg(.poisMod, .d, "agq", .ctl)
+    expect_equal(sum(grepl("adjointGrad: etaPolish is not covered", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
   })
 
   test_that("a censored dnorm() endpoint with nAGQ > 1 declines: the plain node model has no censoring outputs", {

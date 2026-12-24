@@ -25905,7 +25905,8 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
 // failed it
 static void adjNodeChkStat(int nsub, bool chkOn, const std::vector<int> &ok, std::vector<int> &chkStat) {
   chkStat.assign((size_t)nsub, 0);
-  if (nmAdjCheckStat == NULL || chkOn) return;
+  // (NLMIXR2EST_AGQ_SKIPSTAT: TEST HOOK, the mutation of this read)
+  if (nmAdjCheckStat == NULL || chkOn || getenv("NLMIXR2EST_AGQ_SKIPSTAT") != NULL) return;
   nmAdjCheckStat(nsub, chkStat.data());
   // a node whose solve died, or whose pieces were refused, has no pieces (ok = 0) and no status: a failed subject like
   // the checked

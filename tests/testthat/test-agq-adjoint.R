@@ -30,7 +30,17 @@ nmTest({
     })
   }
   .d <- nlmixr2data::theo_sd
-  .ctl <- function(adj, iter = 0L, k = 3L, cores = 1L, method = "liblsoda", ...) {
+  .ctl <- function(
+    adj,
+    iter = 0L,
+    k = 3L,
+    cores = 1L,
+    method = "liblsoda",
+    tol = 1e-10,
+    sigdig = 8,
+    inner = 300L,
+    ...
+  ) {
     agqControl(
       nAGQ = k,
       print = 0L,
@@ -38,25 +48,15 @@ nmTest({
       calcTables = FALSE,
       fast = TRUE,
       adjointGrad = adj,
-      sigdig = 8,
+      sigdig = sigdig,
       maxOuterIterations = iter,
-      maxInnerIterations = 300L,
-      rxControl = rxode2::rxControl(method = method, atol = 1e-10, rtol = 1e-10, cores = cores),
+      maxInnerIterations = inner,
+      rxControl = rxode2::rxControl(method = method, atol = tol, rtol = tol, cores = cores),
       ...
     )
   }
   .fit <- function(...) suppressMessages(suppressWarnings(nlmixr2(.agqMod, .d, "agq", .ctl(...))))
-  .fitMsg <- function(mod, ctl) {
-    .msg <- character(0)
-    .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(mod, .d, "agq", ctl)),
-      message = function(m) {
-        .msg <<- c(.msg, conditionMessage(m))
-        invokeRestart("muffleMessage")
-      }
-    )
-    list(fit = .f, msg = .msg)
-  }
+  .fitMsg <- function(mod, ctl, data = .d) .nlmixrMsg(mod, data, "agq", ctl)
 
   test_that("the AGQ adjoint gradient is the forward AGQ gradient (nAGQ = 3 and 2)", {
     .skipAdj()
@@ -75,29 +75,7 @@ nmTest({
   # the gradient and a central Richardson difference of the fit's own objective, at the start values
   .gradFd <- function(...) {
     .st <- new.env()
-    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
-      .st$g <- gr(par)
-      .st$fd <- vapply(
-        seq_along(par),
-        function(i) {
-          .D <- vapply(
-            c(3.2e-2, 1.6e-2, 8e-3, 4e-3, 2e-3),
-            function(h) {
-              .e <- numeric(length(par))
-              .e[i] <- h * max(abs(par[i]), 0.1)
-              (fn(par + .e) - fn(par - .e)) / (2 * .e[i])
-            },
-            1
-          )
-          for (.l in 1:4) {
-            .D <- (4^.l * .D[-1] - .D[-length(.D)]) / (4^.l - 1)
-          }
-          .D
-        },
-        1
-      )
-      list(x = par, convergence = 0L, message = "hook")
-    }
+    .hook <- .gradFdHook(.st, 3.2e-2 / 2^(0:4))
     .f <- suppressMessages(suppressWarnings(nlmixr2(.agqMod, .d, "agq", .ctl(TRUE, iter = 1L, outerOpt = .hook, ...))))
     list(fit = .f, g = .st$g, fd = .st$fd)
   }
@@ -150,26 +128,9 @@ nmTest({
     })
   )
   .dStiff <- .dStiff[order(.dStiff$ID, .dStiff$TIME, -.dStiff$EVID), ]
-  .stiffFit <- function(adj, cores = 1L, ...) {
-    suppressMessages(suppressWarnings(nlmixr2(
-      .stiffMod,
-      .dStiff,
-      "agq",
-      agqControl(
-        nAGQ = 3L,
-        adjointGrad = adj,
-        etaPolish = "none",
-        print = 0L,
-        covMethod = "",
-        calcTables = FALSE,
-        fast = TRUE,
-        sigdig = 3,
-        maxOuterIterations = 1L,
-        maxInnerIterations = 300L,
-        rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-5, rtol = 1e-5, cores = cores),
-        ...
-      )
-    )))
+  .stiffFit <- function(adj, cores = 1L) {
+    .ctlS <- .ctl(adj, iter = 1L, cores = cores, tol = 1e-5, sigdig = 3, etaPolish = "none")
+    suppressMessages(suppressWarnings(nlmixr2(.stiffMod, .dStiff, "agq", .ctlS)))
   }
 
   test_that("a node that needs rxode2's reversal check is solved again on the checked model: the gradient is the forward gradient", {
@@ -197,25 +158,8 @@ nmTest({
     .mod <- rxode2::model(.stiffMod, ke0 <- 20000)
     # the gradient at fixed etas (no inner step, no iteration)
     .at <- function(adj, tol, eta = NULL, inner = 0L) {
-      .f <- suppressMessages(suppressWarnings(nlmixr2(
-        .mod,
-        .dStiff,
-        "agq",
-        agqControl(
-          nAGQ = 3L,
-          adjointGrad = adj,
-          etaPolish = "none",
-          etaMat = eta,
-          print = 0L,
-          covMethod = "",
-          calcTables = FALSE,
-          fast = TRUE,
-          sigdig = 3,
-          maxOuterIterations = 0L,
-          maxInnerIterations = inner,
-          rxControl = rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, cores = 1L)
-        )
-      )))
+      .ctlS <- .ctl(adj, tol = tol, sigdig = 3, inner = inner, etaPolish = "none", etaMat = eta)
+      .f <- suppressMessages(suppressWarnings(nlmixr2(.mod, .dStiff, "agq", .ctlS)))
       list(fit = .f, g = .foceiGradDirect(.f))
     }
     .eta <- as.matrix(.at(FALSE, 1e-8, inner = 300L)$fit$eta[, -1])
@@ -284,16 +228,9 @@ nmTest({
       })
     )
     for (.m in list(.gauss, .ll)) {
-      .msg <- character(0)
-      .f <- withCallingHandlers(
-        suppressWarnings(nlmixr2(.m, .dR, "agq", .ctl(TRUE, iter = 1L, cholSEOpt = TRUE))),
-        message = function(m) {
-          .msg <<- c(.msg, conditionMessage(m))
-          invokeRestart("muffleMessage")
-        }
-      )
-      expect_equal(sum(grepl("the quadrature grid or its weights of a subject", .msg)), 1L)
-      expect_equal(.f$env$nAdjSeeded, 0L)
+      .r <- .fitMsg(.m, .ctl(TRUE, iter = 1L, cholSEOpt = TRUE), .dR)
+      expect_equal(sum(grepl("the quadrature grid or its weights of a subject", .r$msg)), 1L)
+      expect_equal(.r$fit$env$nAdjSeeded, 0L)
     }
   })
 
@@ -335,16 +272,9 @@ nmTest({
     .dc <- .d
     .dc$CENS <- 0L
     .dc$CENS[.dc$EVID == 0 & .dc$TIME > 20 & .dc$ID == 1] <- 1L
-    .msg <- character(0)
-    .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(.agqMod, .dc, "agq", .ctl(TRUE, iter = 1L))),
-      message = function(m) {
-        .msg <<- c(.msg, conditionMessage(m))
-        invokeRestart("muffleMessage")
-      }
-    )
-    expect_equal(sum(grepl("adjointGrad: censored observations are not covered with nAGQ > 1", .msg)), 1L)
-    expect_equal(.f$env$nAdjSeeded, 0L)
+    .r <- .fitMsg(.agqMod, .ctl(TRUE, iter = 1L), .dc)
+    expect_equal(sum(grepl("adjointGrad: censored observations are not covered with nAGQ > 1", .r$msg)), 1L)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
     # an ll() endpoint with nAGQ > 1
     .llMod <- function() {
       ini({
