@@ -120,6 +120,13 @@ nmTest({
     expect_equal(.l$objf, .fit(.withLag(.ode), .data(), FALSE)$objf, tolerance = 1e-5)
   })
 
+  test_that("a classic bolus EVID is no infusion", {
+    .d <- data.frame(ID = 1, TIME = 0:1, EVID = c(101, 0), AMT = c(1, 0))
+    expect_false(.foceiLinCmtHasInfusion(.d))
+    .d$EVID[1] <- 10101
+    expect_true(.foceiLinCmtHasInfusion(.d))
+  })
+
   test_that("which lag times an eta enters", {
     .m <- function(line) {
       .f <- eval(parse(

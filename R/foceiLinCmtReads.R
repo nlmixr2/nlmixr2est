@@ -98,13 +98,15 @@
 
 #' Do the data hold an infusion?
 #' @param data the fit's data
-#' @return logical; `TRUE` when the data cannot be read, or hold classic rxode2 EVIDs
+#' @return logical; `TRUE` when the data cannot be read
 #' @noRd
 .foceiLinCmtHasInfusion <- function(data) {
   .rd <- .foceiEventFrame(data)
   if (is.null(.rd)) {
     return(TRUE)
   }
+  .evid <- suppressWarnings(as.numeric(.rd[["EVID"]]))
+  # (a classic rxode2 EVID holds the kind in its 10000s; 0 is a bolus, as 101 is)
   any(
     unlist(lapply(
       .rd[intersect(c("RATE", "DUR"), names(.rd))],
@@ -112,7 +114,7 @@
     )),
     na.rm = TRUE
   ) ||
-    any(suppressWarnings(as.numeric(.rd[["EVID"]])) > 100, na.rm = TRUE)
+    any(.evid > 100 & (.evid %/% 10000) %% 10 != 0, na.rm = TRUE)
 }
 
 #' Does an eta enter a modeled lag time?
