@@ -291,9 +291,10 @@
 #' Without steady-state doses the event jumps of `eventSens = "jump"` move the tangents, whatever the dose
 #' (`facts$jump`), and an rxode2 with `tanJumpSs` does so at a steady state too.  With an older one the tangent states
 #' are dosed with copies there (rxode2's `.rxAdjointDoseTangents()`), for the cases that the installed rxode2 reports
-#' in `.rxAdjointDoseFixes()` (`.foceiAdjointDoseCaps()`): `etaDoseSs` (an eta in `f()` / `alag()`, bolus records only) and `etaRateDurSs` (an
-#' eta in a modeled rate or duration, infusion records only; `etaRateDurSs2` for `SS = 2` doses), served only with
-#' `ssInfusionThreads` (before it the steady-state solve of such a model depended on the number of threads).
+#' in `.rxAdjointDoseFixes()` (`.foceiAdjointDoseCaps()`): `etaDoseSs` (an eta in `f()` / `alag()`, bolus records
+#' only) and `etaRateDurSs` (an eta in a modeled rate or duration, infusion records only; `etaRateDurSs2` for `SS =
+#' 2` doses), served only with `ssInfusionThreads` (before it the steady-state solve of such a model depended on the
+#' number of threads).
 #' @param facts `.foceiAdjointFacts()`
 #' @param dose dosing-modifier lines (without them an eta in `f()` / `alag()` is assumed)
 #' @param engine the adjoint engine (see `.foceiAdjointEngineLacks`)
