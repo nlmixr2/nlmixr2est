@@ -104,11 +104,7 @@ nmTest({
 
   test_that("a fit the route does not cover says why once and runs on the forward analytic gradient", {
     .skipAdj()
-    # an eta in a lag with steady-state doses is not covered (decided from the model text and the data)
-    .dss <- .d
-    .dss$SS <- ifelse(.dss$EVID != 0, 1L, 0L)
-    .dss$II <- ifelse(.dss$EVID != 0, 24, 0)
-    .dss$RATE <- ifelse(.dss$EVID != 0, 50, 0) # (a steady-state INFUSION: declined with or without rxode2's etaDoseSs)
+    # a modifier that reads the time of a dose, with an eta in a lag, is not covered (decided from the model text)
     .lag <- function() {
       ini({
         tka <- log(1.5)
@@ -124,14 +120,14 @@ nmTest({
         ka <- exp(tka)
         cl <- exp(tcl + eta.cl)
         v <- exp(tv + eta.v)
-        alag(depot) <- exp(tlag + eta.lag)
+        alag(depot) <- exp(tlag + eta.lag + 0.002 * tlast0())
         d/dt(depot) <- -ka * depot
         d/dt(center) <- ka * depot - cl / v * center
         cp <- center / v
         cp ~ add(add.sd)
       })
     }
-    .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L), .dss)
+    .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L))
     expect_equal(sum(grepl("adjointGrad: .* not covered; fitting as with adjointGrad = FALSE", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
