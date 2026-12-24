@@ -25916,6 +25916,9 @@ static void adjNodeChkStat(int nsub, bool chkOn, const std::vector<int> &ok, std
   // is never benign.
   for (int i = 0; i < nsub; ++i)
     if (chkStat[(size_t)i] == 0 && !ok[(size_t)i]) chkStat[(size_t)i] = 3;
+  // TEST HOOK (adjChkForce): a listed subject needs the check
+  for (const std::pair<int, int> &f : adjChkForce())
+    if (f.first >= 0 && f.first < nsub) chkStat[(size_t)f.first] = 3;
 }
 // A refused subject is left flagged (Es.ok false): the caller serves it like a subject whose solve failed.
 static void adjFlagRefused(const std::vector<int> &ok, std::vector<VaeOuterE> &Es) {

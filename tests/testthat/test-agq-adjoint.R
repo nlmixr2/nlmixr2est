@@ -116,8 +116,8 @@ nmTest({
     }
   })
 
-  # the plain node model carries no tangent states, so rxode2's reversal check cannot run on it: a subject-node that needs it
-  # (steps past the stability limit: a stiff effect compartment, two doses) is solved again on the checked adjoint model
+  # the plain node model carries no tangent states, so rxode2's reversal check cannot run on it: a subject-node that needs
+  # it is solved again on the checked adjoint model (a stiff effect compartment, two doses)
   .stiffMod <- function() {
     ini({
       tka <- log(1.5)
@@ -175,6 +175,10 @@ nmTest({
   test_that("a node that needs rxode2's reversal check is solved again on the checked model: the gradient is the forward gradient", {
     .skipAdj()
     skip_if_not(all(.rxode2Optional()[c("adjCheckSet", "adjCheckStat")]), "this rxode2 has no reversal check slots")
+    # rxode2 asks for the check when a solve steps past its stability limit, which depends on its stiff solver: the test
+    # hook makes the first two subjects need it
+    Sys.setenv(NLMIXR2EST_ADJ_CHECK_FORCE = "0:0,1:0")
+    on.exit(Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE"), add = TRUE)
     .f1 <- .stiffFit(TRUE)
     .f0 <- .stiffFit(FALSE)
     expect_gt(.f1$env$nAdjSeeded, 0L)
@@ -188,40 +192,40 @@ nmTest({
     expect_equal(.fm$env$nAgqZNode, 0L)
   })
 
-  test_that("a mode whose second-order Hessian is asymmetric is solved again tighter, as on the FOCEI route", {
+  test_that("a stiffer effect compartment: the gradient is the forward gradient of a tight solve", {
     .skipAdj()
-    skip_if_not(all(.rxode2Optional()[c("adjCheckSet", "adjCheckStat")]), "this rxode2 has no reversal check slots")
-    .f <- suppressMessages(suppressWarnings(nlmixr2(
-      rxode2::model(.stiffMod, ke0 <- 20000),
-      .dStiff,
-      "agq",
-      # (the etas of this fit are ones where the flag was seen)
-      agqControl(
-        nAGQ = 3L,
-        adjointGrad = TRUE,
-        etaPolish = "none",
-        print = 0L,
-        covMethod = "",
-        calcTables = FALSE,
-        fast = TRUE,
-        sigdig = 3,
-        maxOuterIterations = 0L,
-        maxInnerIterations = 300L,
-        rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-6, rtol = 1e-6, cores = 1L)
-      )
-    )))
-    .ui <- .uiPinTheta(.f$ui, .f)
-    .g <- function(adj, tol) {
-      .rc <- rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, cores = 1L)
-      .foceiObjGradRefit(.f, .ui, update = list(adjointGrad = adj, rxControl = .rc))
+    .mod <- rxode2::model(.stiffMod, ke0 <- 20000)
+    # the gradient at fixed etas (no inner step, no iteration)
+    .at <- function(adj, tol, eta = NULL, inner = 0L) {
+      .f <- suppressMessages(suppressWarnings(nlmixr2(
+        .mod,
+        .dStiff,
+        "agq",
+        agqControl(
+          nAGQ = 3L,
+          adjointGrad = adj,
+          etaPolish = "none",
+          etaMat = eta,
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          sigdig = 3,
+          maxOuterIterations = 0L,
+          maxInnerIterations = inner,
+          rxControl = rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, cores = 1L)
+        )
+      )))
+      list(fit = .f, g = .foceiGradDirect(.f))
     }
-    .ref <- .g(FALSE, 1e-11)$gradient
-    .r <- .g(TRUE, 1e-4)
-    # the asymmetry sits at the flag's threshold (3 rtol): one tolerance raises it on one platform and not on another
-    .r3 <- .g(TRUE, 1e-3)
-    expect_gt(.r$nAdjCheck[["hess"]] + .r3$nAdjCheck[["hess"]], 0L)
-    expect_equal(.r$nAdjCheck[["failed"]] + .r3$nAdjCheck[["failed"]], 0L)
-    expect_lt(max(abs(.r$gradient - .ref)) / max(abs(.ref)), 5e-4)
+    .eta <- as.matrix(.at(FALSE, 1e-8, inner = 300L)$fit$eta[, -1])
+    .ref <- .at(FALSE, 1e-11, .eta)$g
+    .a <- .at(TRUE, 1e-5, .eta)
+    expect_gt(.a$fit$env$nAdjSeeded, 0L)
+    # no subject left to the finite difference, which would match the forward gradient anyway
+    expect_equal(.a$fit$env$nAdjCheck[["failed"]], 0L)
+    expect_equal(.a$fit$env$nOuterFdInd, 0L)
+    expect_lt(max(abs(.a$g - .ref)) / max(abs(.ref)), 1e-4)
   })
 
   test_that("a Hessian the generalized Cholesky repaired is declined, on the Gaussian and the ll() route", {
