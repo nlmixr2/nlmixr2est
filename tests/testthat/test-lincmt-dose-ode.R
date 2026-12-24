@@ -586,7 +586,7 @@ test_that("every linCmt() translation to ODEs notes the user's compartment numbe
 })
 
 test_that("a kernel with every dose derivative keeps linCmt(), except for the rows it has none for", {
-  local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() TRUE)
+  local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() TRUE, .rxFoceiLinCmtDoseLanes = function() TRUE)
   .ui <- function(par, cov = "") {
     suppressMessages(rxode2::rxode2(eval(parse(
       text = paste0(
