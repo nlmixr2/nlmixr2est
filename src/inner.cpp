@@ -3093,8 +3093,8 @@ static void lhsStoreFoceiEnsure(rx_solve *rx) {
 }
 
 // The rows of the subject's plain inner solve, or NULL when the walk must run calc_lhs.
-// The walk reads rx_yj_/rx_lambda_/rx_hi_/rx_low_ (set by calc_lhs) from the individual, where
-// the solve left the last record's: the rows are used only when every observation had those.
+// The walk reads rx_yj_/rx_lambda_/rx_hi_/rx_low_ (set by calc_lhs) from the individual: the
+// rows are used only when every observation had the values the individual holds now.
 static const double *lhsStoreRows(rx_solve *rx, rx_solving_options_ind *ind, int rxId,
                                   const OdeSwapScope *g) {
   if (!_lhsStoreFocei || g == NULL || g->usesScratch()) return NULL;
@@ -3102,11 +3102,11 @@ static const double *lhsStoreRows(rx_solve *rx, rx_solving_options_ind *ind, int
   const double *s = nmLhsStoreGet(rx, rxId, &w);
   if (s == NULL || w != lhsStoreWidth(rx)) return NULL;
   const int nall = getIndNallTimes(ind);
-  const double *last = s + (size_t)nall * w + (size_t)(nall - 1) * 4;
-  for (int j = 0; j < nall - 1; ++j) {
+  const double cur[4] = {(double)getIndYj(ind), getIndLambda(ind), getIndLogitHi(ind), getIndLogitLow(ind)};
+  for (int j = 0; j < nall; ++j) {
     int kk = getIndIx(ind, j);
     if (getIndEvid(ind, kk) != 0) continue;
-    if (std::memcmp(s + (size_t)nall * w + (size_t)j * 4, last, 4 * sizeof(double)) != 0) return NULL;
+    if (std::memcmp(s + (size_t)nall * w + (size_t)j * 4, cur, 4 * sizeof(double)) != 0) return NULL;
   }
   _lhsStoreFoceiN.fetch_add(1, std::memory_order_relaxed);
   return s;
@@ -3963,7 +3963,9 @@ double likInner0(double *eta, int id) {
       for (j = 0; j < getIndNallTimes(ind); ++j) {
         setIndIdx(ind, j);
         kk = getIndIx(ind, j);
-        curT = getTime(kk, ind);
+        // only calc_lhs takes the time.  getTime() of a lagged dose runs alag(), which leaves
+        // rx_yj_ etc. of the dose compartment in the individual: not before stored rows are read
+        curT = lhsRows == NULL ? getTime(kk, ind) : NA_REAL;
         dv0 = getIndDv(ind, kk);
         // predSolve reads through the scope (which may need a private buffer);
         // the plain inner solve reads rxode2's slice as before.

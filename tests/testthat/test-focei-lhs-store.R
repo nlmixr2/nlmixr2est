@@ -57,6 +57,32 @@ nmTest({
     })
   }
 
+  # alag() of the lagged dose leaves its own rx_yj_ and rx_lambda_ in the individual
+  .lhsStoreLagTwo <- function() {
+    ini({
+      tka <- 0
+      tcl <- log(0.1)
+      tv <- log(10)
+      eta.ka ~ 1
+      eta.cl ~ 2
+      a1 <- 1
+      a2 <- 10
+      talag <- c(0, 0.5)
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      d / dt(gut) <- -ka * gut
+      d / dt(center) <- ka * gut - cl / v * center
+      alag(gut) <- talag
+      cp <- center / v
+      eff <- 100 - cp
+      cp ~ add(a1)
+      eff ~ add(a2) | pca
+    })
+  }
+
   # n: subject solves that read the stored rows
   .lhsStoreCheck <- function(model, fast, objf) {
     .r <- .lhsStoreFocei(model, nlmixr2data::theo_sd, fast)
@@ -68,7 +94,7 @@ nmTest({
   test_that("linCmt() FOCEi reads the stored lhs rows", {
     skip_on_cran()
     .lhsStoreCheck(.lhsStoreLinCmt, FALSE, 199.6219265201)
-    .lhsStoreCheck(.lhsStoreLinCmt, TRUE, 199.6219265201)
+    .lhsStoreCheck(.lhsStoreLinCmt, TRUE, 199.6204285061)
   })
 
   test_that("ODE FOCEi reads the stored lhs rows", {
@@ -76,6 +102,13 @@ nmTest({
     .lhsStoreCheck(.lhsStoreOde, FALSE, 199.6218687218)
     # the fast fit solves the inner model on a re-based CMT table: no rows are read
     expect_equal(.lhsStoreFocei(.lhsStoreOde, nlmixr2data::theo_sd, TRUE)$objf, 199.6204222184, tolerance = 1e-7)
+  })
+
+  test_that("a lagged dose with two endpoints gives the objective computed without the store", {
+    skip_on_cran()
+    .r <- .lhsStoreFocei(.lhsStoreLagTwo, nlmixr2data::warfarin, FALSE)
+    skip_if(.r$n < 0, "rxode2 without the lhs store rows FOCEi needs")
+    expect_equal(.r$objf, 11265.03653794, tolerance = 1e-7)
   })
 
   # lambda changes from record to record with a time-varying covariate: the walk needs each
