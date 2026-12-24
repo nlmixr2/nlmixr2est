@@ -2247,8 +2247,9 @@
   .covMap[vapply(
     .covMap,
     function(.m) {
-      .v <- all.vars(parse(text = .m$scale)[[1]])
-      length(.v) > 0L && all(.v %in% .constCovs)
+      .e <- str2lang(.m$scale)
+      .v <- all.vars(.e)
+      length(.v) > 0L && all(.v %in% .constCovs) && !.foceiVaries(.e)
     },
     logical(1)
   )]

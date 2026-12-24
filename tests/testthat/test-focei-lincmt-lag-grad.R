@@ -196,6 +196,9 @@ nmTest({
           skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
           skip_if_not(.foceiLinCmtHasLagChain(), "rxode2 without the linCmt() lag derivative")
           .f <- .lagFit(.ss, estLag = TRUE, etaLag = TRUE, route = .route)
+          # not the ODE form's gradient, and not the differences of `fast = FALSE`
+          expect_true(.foceiUsesLinCmt(.f$ui) || !.rxFoceiLinCmtDoseDirs())
+          expect_true(isTRUE(.f$control$fast))
           .th <- .f$theta
           .om <- .f$omega
           .r <- nlmixr2ObjGrad(.f, theta = .th, omega = .om, scale = "untransformed")
@@ -454,13 +457,20 @@ nmTest({
     expect_true(!isTRUE(.f$control$fast) || !.foceiUsesLinCmt(.f$ui))
   })
 
-  test_that("a clearance that changes within a subject beside an estimated lag: no analytic gradient, but a fit", {
+  test_that("a clearance that changes within a subject beside an estimated lag: a fit, without a wrong gradient", {
     skip_on_cran()
     skip_if_not(.foceiLinCmtHasSecondOrder(), "rxode2 / rxode2lincmt without second-order linCmt()")
     # the second-order lag reads are NA there
     .f <- .covFit("cl <- cl * WT / 70; alag(depot) <- exp(tlag)", .covData(TRUE))
     expect_true(is.finite(.f$objf))
-    expect_error(nlmixr2ObjGrad(.f, theta = .f$theta, omega = .f$omega), "no analytic gradient")
+    if (.foceiUsesLinCmt(.f$ui)) {
+      expect_error(nlmixr2ObjGrad(.f, theta = .f$theta, omega = .f$omega), "no analytic gradient")
+    } else {
+      # solved as ODEs, which have the gradient
+      .r <- nlmixr2ObjGrad(.f, theta = .f$theta, omega = .f$omega, scale = "untransformed")$gradient[["tlag"]]
+      .fd <- .cd(.f, .f$theta, .f$omega)$theta[["tlag"]]
+      expect_lt(abs(.r - .fd) / max(abs(.fd), 1), 1e-4)
+    }
   })
 
   for (.cmt in c("depot", "central")) {
