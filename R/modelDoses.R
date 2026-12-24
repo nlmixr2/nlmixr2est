@@ -1,0 +1,179 @@
+# Doses the model itself gives (`bolus()`, `evid_()`, `reset()`, ...).  The
+# symengine load of the estimation models drops these calls, so they are captured
+# the way rxode2 captures them for its own rebuilt models and put back into every
+# generated model in `.nlmixr2estRxode2()`.
+
+# rxode2's in-model dosing functions
+.modelDoseFns <- function() {
+  utils::getFromNamespace(".adaptiveDosingFns", "rxode2")
+}
+
+# Does the expression hold a dosing call?
+.modelDoseHas <- function(x, fns = .modelDoseFns()) {
+  if (!is.call(x)) {
+    return(FALSE)
+  }
+  as.character(x[[1]])[1] %in% fns || any(vapply(as.list(x)[-1], .modelDoseHas, logical(1), fns = fns))
+}
+
+# The model the family of a generated model is pruned from
+.modelDoseModel0 <- function(ui, role) {
+  if (grepl("^rxSaemPred", role)) {
+    return(ui$saemModelPred0)
+  }
+  if (grepl("^rxSaem", role)) {
+    return(ui$saemModel0)
+  }
+  if (startsWith(role, "rxNlme")) {
+    return(ui$nlmeModel0)
+  }
+  if (startsWith(role, "rxNlm")) {
+    return(ui$nlmModel0)
+  }
+  if (startsWith(role, "rxNls")) {
+    return(ui$nlsModel0)
+  }
+  ui$foceiModel0
+}
+
+# Give the values a dosing call reads their own variables, assigned right before
+# the call, so that symengine expands them into what the generated model knows
+.modelDoseArgs <- function(x, assigned, env) {
+  if (!is.call(x) || !.modelDoseHas(x, env$fns)) {
+    return(x)
+  }
+  if (as.character(x[[1]])[1] %in% env$fns) {
+    .fn <- as.character(x[[1]])[1]
+    .cmt <- tryCatch(match.call(getExportedValue("rxode2", .fn), x)$cmt, error = function(e) NULL)
+    .pre <- list()
+    for (.i in seq_along(x)[-1]) {
+      # a compartment name is no value; a state inside an expression (or as an amount) is
+      if (is.name(x[[.i]]) && identical(x[[.i]], .cmt) && !(as.character(.cmt) %in% assigned)) {
+        next
+      }
+      if (!any(all.vars(x[[.i]]) %in% c(assigned, env$state))) {
+        next
+      }
+      env$n <- env$n + 1L
+      .v <- as.name(paste0("rxDoseArg", env$n))
+      .pre <- c(.pre, list(call("<-", .v, x[[.i]])))
+      x[[.i]] <- .v
+    }
+    return(as.call(c(list(quote(`{`)), .pre, list(x))))
+  }
+  for (.i in seq_along(x)[-1]) {
+    x[[.i]] <- .modelDoseArgs(x[[.i]], assigned, env)
+  }
+  x
+}
+
+# Names assigned anywhere in the expression
+.modelDoseAssigned <- function(x) {
+  if (!is.call(x)) {
+    return(character(0))
+  }
+  .ret <- unlist(lapply(as.list(x)[-1], .modelDoseAssigned))
+  if (
+    (identical(x[[1]], quote(`<-`)) || identical(x[[1]], quote(`=`)) || identical(x[[1]], quote(`~`))) &&
+      is.name(x[[2]])
+  ) {
+    .ret <- c(as.character(x[[2]]), .ret)
+  }
+  .ret
+}
+
+#' Lines that give the model's own doses in a generated model
+#'
+#' @param ui rxode2 ui
+#' @param role role of the generated model (see `.nlmixr2estRxode2()`)
+#' @return character vector of model lines, `NULL` without dosing calls
+#' @noRd
+.modelDoseLines <- function(ui, role) {
+  .fns <- .modelDoseFns()
+  if (!any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = .fns))) {
+    return(NULL)
+  }
+  .m <- .modelDoseModel0(ui, role)[[-1]]
+  .env <- new.env(parent = emptyenv())
+  .env$fns <- .fns
+  .env$n <- 0L
+  .env$state <- ui$mv0$state
+  .m <- .modelDoseArgs(.m, unique(c(.modelDoseAssigned(.m), ui$iniDf$name)), .env)
+  .prune <- new.env(parent = emptyenv())
+  .prune$.if <- NULL
+  .prune$.def1 <- NULL
+  .prune$..captureN <- 0L
+  .prune$..capturedEvid <- list()
+  .txt <- rxode2::.rxPrune(.m, envir = .prune, strAssign = rxode2::rxModelVars(ui)$strAssign)
+  .s <- rxode2::rxS(rxode2::rxGetModel(.txt), TRUE, promoteLinSens = FALSE)
+  .vars <- c(
+    vapply(.prune$..capturedEvid, function(.c) .c$capVar, character(1)),
+    if (.env$n > 0L) paste0("rxDoseArg", seq_len(.env$n))
+  )
+  .defs <- vapply(
+    .vars,
+    function(.v) {
+      .e <- get(.v, envir = .s) # rxFromSE() captures its argument
+      paste0(.v, "~", rxode2::rxFromSE(.e))
+    },
+    character(1)
+  )
+  .s$..restoreLines <- utils::getFromNamespace(".restoreAdaptiveDosing", "rxode2")(.prune$..capturedEvid)
+  .lines <- utils::getFromNamespace(".rxRestoreDosingLines", "rxode2")(.s)
+  # obs() only adds output rows: they have no DV, so the fit leaves it out
+  unname(c(.defs, .lines[!grepl("{ obs(", .lines, fixed = TRUE)]))
+}
+
+# Add the model's own doses to generated model text that has none
+.modelDoseAdd <- function(model, role, ui) {
+  if (is.null(ui) || role %in% c("rxPruned", "modelAverage")) {
+    return(model)
+  }
+  .lines <- .modelDoseLines(ui, role)
+  if (is.null(.lines)) {
+    return(model)
+  }
+  if (!is.character(model)) {
+    model <- rxode2::rxNorm(rxode2::rxModelVars(model))
+  }
+  .call <- paste0("(^|[^[:alnum:]_.])(", paste(.modelDoseFns(), collapse = "|"), ")\\(")
+  if (any(grepl(.call, model))) {
+    return(model)
+  }
+  paste(c(model, .lines), collapse = "\n")
+}
+
+# The etas and thetas a generated model cannot differentiate through its own
+# doses: those an amount, rate, duration or time depends on (all of them when one
+# reads a state).  A condition only moves a dose between records, so it is flat.
+.modelDoseEventPar <- function(ui, role, neta, ntheta) {
+  .args <- grep("^rxDoseArg", .modelDoseLines(ui, role), value = TRUE)
+  .args <- sub("^[^~]*~", "", .args)
+  .vars <- unlist(lapply(.args, function(.a) all.vars(str2lang(.a))))
+  if (any(.vars %in% c(ui$mv0$state, "depot", "central")) || any(grepl("linCmt", .args))) {
+    return(list(eta = seq_len(neta), theta = seq_len(ntheta)))
+  }
+  .num <- function(type) {
+    .re <- paste0("(?<![A-Za-z0-9_.])", type, "(\\[|_)([0-9]+)(\\]|_)")
+    .m <- unlist(regmatches(.args, gregexpr(.re, .args, perl = TRUE)))
+    sort(unique(as.integer(gsub("[^0-9]", "", .m))))
+  }
+  list(eta = .num("ETA"), theta = .num("THETA"))
+}
+
+# Does a lag, rate or duration modifier act next to the model's own doses?  Their
+# event sensitivities at a pushed dose are not the derivative.
+.modelDoseModified <- function(ui) {
+  .fns <- .modelDoseFns()
+  any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = .fns)) &&
+    any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = c("alag", "lag", "rate", "dur")))
+}
+
+# Can the analytic sensitivities not follow the model's own doses?
+.modelDoseDepends <- function(ui) {
+  if (.modelDoseModified(ui)) {
+    return(TRUE)
+  }
+  .p <- .modelDoseEventPar(ui, "rxInner", 1L, 1L)
+  length(.p$eta) + length(.p$theta) > 0L
+}

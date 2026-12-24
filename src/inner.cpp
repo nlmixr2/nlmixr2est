@@ -1763,6 +1763,7 @@ struct focei_ind {
   double *Vid;
 
   double *llikObs;
+  int nAllData; // records of the data: llikObs' length (the model's own doses add more while solving)
 
   double tbsLik;
 
@@ -2626,7 +2627,7 @@ struct FdInnerStateGuard {
     // ship in the fit.
     {
       rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(cid));
-      int nAll = (ind == NULL) ? 0 : getIndNallTimes(ind);
+      int nAll = (ind == NULL) ? 0 : fInd->nAllData;
       fdSaveVec(llikObs, fInd->llikObs, nAll);
     }
     lik[0] = fInd->lik[0]; lik[1] = fInd->lik[1]; lik[2] = fInd->lik[2];
@@ -3813,8 +3814,15 @@ double likInner0(double *eta, int id) {
             }
           }
         }
-        // restore the prior solve
-        std::copy(solveSave.begin(), solveSave.end(), solve);
+        // restore the prior solve.  After the model's own doses the record table is
+        // that of the last leg, and the solve may have moved, so solve again
+        if (getIndNallTimes(ind) > fInd->nAllData) {
+          setIndSolve(ind, -1);
+          odeSwapSolveInd(predSolve ? dSlot : odeSlotInner, _rxId);
+          iniSubjectE(_rxId, 1, ind, op, rx, predSolve ? dModel.update_inis : rxInner.update_inis);
+        } else {
+          std::copy(solveSave.begin(), solveSave.end(), solve);
+        }
         // An eta whose differences solved on neither side has no slope.  It is
         // taken as 0 and counted for the fit's warning: failing the evaluation
         // instead would fail the subject at an eta it cannot leave.
@@ -3879,7 +3887,7 @@ double likInner0(double *eta, int id) {
         // the plain inner solve reads rxode2's slice as before.
         double *lhs = neqGuard ? neqGuard->lhs() : getIndLhs(ind);
         if (isDose(getIndEvid(ind, kk))) {
-          llikObs[kk] = NA_REAL;
+          if (kk < fInd->nAllData) llikObs[kk] = NA_REAL; // a pushed dose has no slot
           // Need to calculate for advan sensitivities
           if (predSolve) {
             lhsWalkRecord(ind, j, lhsWalk);
@@ -4466,7 +4474,7 @@ struct LikInner0OutputGuard {
   double tbsLik;
   int nObs;
   LikInner0OutputGuard(focei_ind *fInd, rx_solving_options_ind *ind) :
-    fInd(fInd), llikObs(fInd->llikObs, fInd->llikObs + getIndNallTimes(ind)),
+    fInd(fInd), llikObs(fInd->llikObs, fInd->llikObs + fInd->nAllData),
     tbsLik(fInd->tbsLik), nObs(fInd->nObs) {}
   // The rest of the subject's state stays at the last re-solve, so the likelihood
   // cache key is reset too: a later likInner0() at that point must solve again
@@ -10981,6 +10989,7 @@ static inline void foceiSetupNoEta_(){
     fInd->doEtaNudge=0;
     // llikObs
     fInd->llikObs = &op_focei.llikObsFull[llikOff[i]];
+    fInd->nAllData = getIndNallTimes(ind);
   }
   op_focei.alloc=true;
 }
@@ -11155,6 +11164,7 @@ static inline void foceiSetupEta_(NumericMatrix etaMat0){
       iVid += nobs * nobs;
     }
     fInd->llikObs = &op_focei.llikObsFull[llikOff[i]];
+    fInd->nAllData = getIndNallTimes(ind);
 
     // Copy in etaMat0 to the inital eta stored (0 if unspecified)
     // std::copy(&etaMat0[i*op_focei.neta], &etaMat0[(i+1)*op_focei.neta], &fInd->saveEta[0]);

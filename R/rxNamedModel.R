@@ -31,6 +31,7 @@
   ## `role` no longer shapes the artifact, and the srcref strip that used to live here
   ## moved to rxode2 (rxStripModelSrc), applied while it builds the model.  Both need
   ## rxode2 >= 5.1.6 (DESCRIPTION).
+  model <- .modelDoseAdd(model, role, ui)
   .strCmp <- if (is.null(ui)) list() else .nlmixr2estStrCmp(ui)
   model <- .nlmixr2estStrCmpSeed(model, .strCmp)
   if (!is.null(ui) && .foceiOuterShare(ui)) {

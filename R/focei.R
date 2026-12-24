@@ -3158,7 +3158,8 @@ rxUiGet.foceiEtaS <- function(x, ..., theta = FALSE) {
   .dl <- .foceiDelayLagParams(.s)
   if (
     isTRUE(rxode2::rxGetControl(x[[1]], "combSens", FALSE)) &&
-      length(.dl$theta) + length(.dl$eta) == 0L # #1300: no delay() lag sensitivities
+      length(.dl$theta) + length(.dl$eta) == 0L && # #1300: no delay() lag sensitivities
+      !.modelDoseDepends(x[[1]]) # nor of a dose the model gives
   ) {
     # combined eta+theta sensitivity build (#958): the inner model also
     # carries d/d(theta) forward sensitivities for the estimated non-mu
@@ -4923,12 +4924,24 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     .eventTheta[] <- 0L
     .eventEtaAll[] <- NA_integer_
   }
+  .eventThetaAll <- .eventTheta
   if (identical(.eventSens, "jump")) {
     .eventEta[] <- 0L
     .eventTheta[] <- 0L
+    if (.modelDoseModified(ui)) {
+      .eventEta[which(.eventEtaAll == 1L)] <- 1L
+      .eventTheta[which(.eventThetaAll == 1L)] <- 1L
+    }
   }
   ## A delay() duration's parameters are finite-differenced in every mode (#1300)
   .delayLag <- .foceiDelayLagParams(s)
+  ## nor through the value or time of a dose the model itself gives
+  .dose <- .modelDoseEventPar(ui, "rxInner", length(.eventEta), length(.eventTheta))
+  .eventEta[.dose$eta[.dose$eta <= length(.eventEta)]] <- 1L
+  .eventTheta[.dose$theta[.dose$theta <= length(.eventTheta)]] <- 1L
+  if (.modelDoseDepends(ui)) {
+    .minfo("the model's own doses depend on parameters or lag: sensitivities by finite differences")
+  }
   .eventEta[.delayLag$eta[.delayLag$eta <= length(.eventEta)]] <- 1L
   .eventTheta[.delayLag$theta[.delayLag$theta <= length(.eventTheta)]] <- 1L
   pred.opt <- NULL

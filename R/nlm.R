@@ -600,9 +600,10 @@ attr(rxUiGet.nlmParams, "rstudio") <- "params()"
 #'
 #' @param s symengine environment
 #' @param flag when `FALSE`, return all zeros
+#' @param ui,role ui and model role, for the thetas the model's own doses read
 #' @return 0/1 integer vector, one element per THETA
 #' @noRd
-.nlmFamilyEventTheta <- function(s, flag = TRUE) {
+.nlmFamilyEventTheta <- function(s, flag = TRUE, ui = NULL, role = "rxNlm") {
   if (exists("..maxTheta", s)) {
     .eventTheta <- rep(0L, s$..maxTheta)
   } else {
@@ -611,7 +612,11 @@ attr(rxUiGet.nlmParams, "rstudio") <- "params()"
   ## a delay() duration's thetas are finite-differenced in every mode (#1300)
   .dl <- .foceiDelayLagParams(s)$theta
   .eventTheta[.dl[.dl <= length(.eventTheta)]] <- 1L
-  if (!flag) {
+  if (!is.null(ui)) {
+    .dose <- .modelDoseEventPar(ui, role, 0L, length(.eventTheta))$theta
+    .eventTheta[.dose[.dose <= length(.eventTheta)]] <- 1L
+  }
+  if (!flag && !(!is.null(ui) && .modelDoseModified(ui))) {
     return(.eventTheta)
   }
   for (.v in s$..eventVars) {
@@ -764,7 +769,7 @@ rxUiGet.nlmRxModel <- function(x, ...) {
     ),
     collapse = "\n"
   )
-  .eventTheta <- .nlmFamilyEventTheta(.s)
+  .eventTheta <- .nlmFamilyEventTheta(.s, ui = x[[1]], role = paste0("rx", .spec$role))
   .s$.eventTheta <- .eventTheta
   .sumProd <- rxode2::rxGetControl(x[[1]], "sumProd", FALSE)
   .optExpression <- rxode2::rxGetControl(x[[1]], "optExpression", TRUE)
@@ -1095,7 +1100,12 @@ attr(rxUiGet.nlmEnv, "rstudio") <- emptyenv()
   ## eventTheta flags dosing-parameter (alag/F/rate/dur) THETAs, whose gradient
   ## is then taken by finite differences.  Under eventSens="jump" none are
   ## flagged: rxode2 injects the jump sensitivities analytically.
-  .s$.eventTheta <- .nlmFamilyEventTheta(.s, !identical(rxode2::rxGetControl(x[[1]], "eventSens", "jump"), "jump"))
+  .s$.eventTheta <- .nlmFamilyEventTheta(
+    .s,
+    !identical(rxode2::rxGetControl(x[[1]], "eventSens", "jump"), "jump"),
+    ui = x[[1]],
+    role = paste0("rx", .nlmFamilySpec(type)$role)
+  )
   ## A lagged calculated variable the analytic sensitivities cannot follow
   ## (.nlmFamilyLagFd()): finite-difference every theta
   if (length(.foceiLagDefs(.s)) > 0L && .nlmFamilyLagFd(.s)) {

@@ -136,6 +136,9 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
   if (length(.dl$theta) + length(.dl$eta) > 0L) {
     return(NULL) # #1300: the symbolic sensitivities miss a delay() lag's term
   }
+  if (.modelDoseDepends(ui)) {
+    return(NULL) # nor do they carry a parameter-dependent dose the model gives
+  }
   .stateVars <- .rxode2stateOdeNoOutput(.s)
   # State sensitivities only for the structural thetas.
   # paste0 recycles a zero-length struct index to "" (R >= 4.0), which
