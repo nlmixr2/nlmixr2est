@@ -3479,7 +3479,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .neta <- .s$..maxEta
   .etaVars <- paste0("ETA_", seq_len(.neta), "_")
   .st <- rxode2::rxStateOde(.s)
-  .s2 <- .nmRxSens(.s, .etaVars, .etaVars) # 2nd-order state-sensitivity ODEs (rx__sens_<st>_BY_ETA_i__BY_ETA_j__)
+  # 2nd-order state-sensitivity ODEs (rx__sens_<st>_BY_ETA_i__BY_ETA_j__, i <= j): the lines below read
+  # each unordered pair once, so its mirror is not solved (an rxode2 without the layout keeps the grid)
+  .s2 <- .nmRxSens(.s, .etaVars, .etaVars, symmetric = .foceiSymDoseOk())
   .pred <- if (is.null(pred)) get("rx_pred_", .s) else pred
   .Dn <- function(.e, .v) symengine::D(.e, symengine::S(.v))
   .sn1 <- function(.j, ...) .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))

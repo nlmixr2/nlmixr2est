@@ -2385,7 +2385,7 @@
 .foceiAnalyticDoseVars <- function(.s) {
   grep("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = .s, all.names = TRUE), value = TRUE)
 }
-#' Can the 2nd-order sensitivities use rxode2's symmetric (unordered pair) layout?
+#' Is the model free of event jumps?  (An rxode2 without the symmetric jump layout needs this.)
 #'
 #' Not with a modeled f()/alag()/rate()/dur() or an mtime(): their event jumps index the
 #' full ordered pair grid, so a symmetric build integrates wrong 2nd-order states.
@@ -2430,7 +2430,8 @@
   third = FALSE,
   llik = .foceiOuterLlik(ui),
   minimal = FALSE,
-  adj = NULL
+  adj = NULL,
+  sym = TRUE
 ) {
   order <- as.integer(order)
   # the ll() route (third) has its own symmetric layout (.symL below): the minimal grid is for FOCEI / FOCE
@@ -2456,6 +2457,7 @@
       if (isTRUE(llik)) "|llk",
       if (.foceiOuterShare(ui)) "|shr",
       if (minimal) "|min",
+      if (!sym) "|nosym",
       if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
         # the facts with their names: the per-compartment dose kinds differ only in which compartment holds them
@@ -2566,12 +2568,13 @@
       }
       .etaM <- .e3t
       # the full grid (not the minimal one, not ll()) reads each unordered pair once (i before j), so the
-      # symmetric layout stores each pair once; not with event jumps (.foceiAnalyticSymOk)
-      .symF <- !minimal &&
+      # symmetric layout stores each pair once; event jumps need an rxode2 that addresses it
+      .symF <- sym &&
+        !minimal &&
         !isTRUE(third) &&
         order >= 2L &&
         "symmetric" %in% names(formals(rxode2::.rxSens)) &&
-        .foceiAnalyticSymOk(.s)
+        (.foceiSymDoseOk() || .foceiAnalyticSymOk(.s))
       # stored name of the 2nd-order pair (a, b): the minimal grid keeps a theta first, the etas in order;
       # the symmetric full grid keeps the directions in the order of .tDirs
       .pair2 <- function(.d) {
@@ -3362,9 +3365,9 @@
         # joined here so a failed background build takes this tryCatch's fallback
         .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
       })
-      # a layout rxode2's dose jumps refuse: use the full grid instead
-      if (minimal && .dosed && !.foceiSymGuardOk(.augMod)) {
-        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj))
+      # a layout rxode2's dose jumps refuse: use the full ordered grid instead
+      if ((minimal || .symF) && !.foceiSymGuardOk(.augMod)) {
+        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj, sym = FALSE))
       }
       list(
         augMod = .augMod,

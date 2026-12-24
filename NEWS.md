@@ -2,6 +2,9 @@
 
 ## New features
 
+- The inner exact Hessian of a `ll()` or conditional Laplace fit, and the full second-order outer grid of a
+  model with modeled `f()`, `alag()`, `rate()`, `dur()` or `mtime()`, solve each second-order sensitivity pair once.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `dropZeroSens`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
