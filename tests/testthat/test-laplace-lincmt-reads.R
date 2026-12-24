@@ -184,6 +184,56 @@ nmTest({
     }
   })
 
+  test_that("a negative CMT turns a compartment off and counts as an event record", {
+    .d <- .data()
+    expect_false(.foceiLinCmtHasEvents(.d))
+    .d$CMT[2] <- -1L
+    expect_true(.foceiLinCmtHasEvents(.d))
+    .d$CMT <- ifelse(.d$CMT < 0, "-central", "central")
+    expect_true(.foceiLinCmtHasEvents(.d))
+  })
+
+  # an EVID of Inf is read as no infusion, not as NA
+  test_that("an EVID that is not finite does not make the infusion check NA", {
+    .d <- .data()
+    .d$EVID[2] <- Inf
+    expect_false(.foceiLinCmtHasInfusion(.d))
+  })
+
+  test_that("a depot turned off by a negative CMT", {
+    .oral <- function(lines) {
+      eval(parse(
+        text = paste0(
+          "function() {ini({tcl <- log(3); tv <- log(25); add.sd <- 0.3; eta.cl ~ 0.1; eta.v ~ 0.08});",
+          "model({ka <- 0.8; cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v);",
+          lines,
+          "; cp ~ add(add.sd)})}"
+        )
+      ))
+    }
+    .d <- do.call(
+      rbind,
+      lapply(split(.data(), ~ID), function(.s) {
+        .s$CMT <- ifelse(.s$EVID == 0L, 2L, 1L)
+        .off <- .s[1L, ]
+        .off$TIME <- 13
+        .off$AMT <- 0
+        .off$EVID <- 2L
+        .off$CMT <- -1L
+        .s <- rbind(.s, .off)
+        .s[order(.s$TIME, .s$EVID == 0L), ]
+      })
+    )
+    .lin <- .oral("cp <- linCmt()")
+    .ode <- .oral("d/dt(depot) <- -ka * depot; d/dt(central) <- ka * depot - cl / v * central; cp <- central / v")
+    # some rxode2 versions cannot turn a linCmt() compartment off at all
+    skip_if(
+      inherits(try(.fit(.lin, .d, FALSE), silent = TRUE), "try-error"),
+      "this rxode2 cannot turn off a linCmt() compartment"
+    )
+    .expectOde(.d, .lin, .ode, ok = .foceiLinCmtEventsOk())
+  })
+
   test_that("data that cannot be read count as holding events and infusions", {
     expect_true(.foceiLinCmtHasEvents(NULL))
     expect_true(.foceiLinCmtHasInfusion(NULL))

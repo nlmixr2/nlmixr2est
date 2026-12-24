@@ -392,8 +392,7 @@
   .whI <- .classic$kind[.classic$cls]
   .ss <- any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40))
   .cmt <- if ("CMT" %in% names(.rd)) .rd[["CMT"]] else NULL
-  .cmtOff <- any(.wh0 == 30) ||
-    (!is.null(.cmt) && if (is.numeric(.cmt)) any(.cmt < 0, na.rm = TRUE) else any(grepl("^\\s*-", as.character(.cmt))))
+  .cmtOff <- .foceiHasCmtOff(.cmt, .classic)
   # a missing DV or an MDV = 1 observation is solved as an EVID 2 record
   .obs <- is.na(.evid) | .evid == 0
   .dv <- .col("DV")
@@ -468,6 +467,18 @@
 .foceiClassicEvid <- function(evid) {
   .cls <- !is.na(evid) & evid > 100
   list(cls = .cls, kind = ifelse(.cls, (evid %/% 10000) %% 10, 0), flag = ifelse(.cls, evid %% 100, 0))
+}
+
+#' Do event records turn a compartment off (classic EVID xx30, or a negative `CMT`)?
+#' @param cmt the `CMT` column (numbers or names), or `NULL` without one
+#' @param classic `.foceiClassicEvid()` of the `EVID` column
+#' @return logical
+#' @noRd
+.foceiHasCmtOff <- function(cmt, classic) {
+  if (any(classic$flag == 30)) {
+    return(TRUE)
+  }
+  if (is.numeric(cmt)) any(cmt < 0, na.rm = TRUE) else any(grepl("^\\s*-", as.character(cmt)))
 }
 
 #' Do the installed rxode2's pair rows cross event records (steady-state doses, replace / multiply,

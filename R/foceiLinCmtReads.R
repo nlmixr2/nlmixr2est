@@ -20,7 +20,7 @@
 
 #' Do the installed rxode2 and rxode2lincmt carry the `linCmt()` sensitivities over a reset, replace or multiply?
 #'
-#' Neither package names the repair (nlmixr2/rxode2#2927: the first order, nlmixr2/rxode2lincmt#66: the second), so
+#' Neither package names the repair (nlmixr2/rxode2#2927: the first order, nlmixr2/rxode2lincmt#58: the second), so
 #' one small solve asks for it: a bolus into the central compartment, then nothing, a reset, or a multiply by 0.5.  By
 #' linearity both orders are afterwards 0, or half of those without the record.  Once per session.
 #' @return logical
@@ -82,7 +82,7 @@
   length(.in) == 4L && all(is.finite(.in)) && .in[4L] != 0 && all(abs(.in - .after) <= 1e-8 * max(abs(.after)))
 }
 
-#' Do the data hold a reset (EVID 3 or 4), replace (5), multiply (6) or classic compartment turn-off (xx30) record?
+#' Do the data hold a reset (EVID 3 or 4), replace (5), multiply (6) or compartment turn-off record?
 #' @param data the fit's data
 #' @return logical; `TRUE` when the data cannot be read
 #' @noRd
@@ -93,7 +93,7 @@
   }
   .evid <- suppressWarnings(as.numeric(.rd[["EVID"]]))
   .classic <- .foceiClassicEvid(.evid)
-  any(.evid %in% 3:6 | .classic$kind %in% 4:5 | .classic$flag == 30, na.rm = TRUE)
+  any(.evid %in% 3:6 | .classic$kind %in% 4:5, na.rm = TRUE) || .foceiHasCmtOff(.rd[["CMT"]], .classic)
 }
 
 #' Do the data hold an infusion?
@@ -115,7 +115,7 @@
     )),
     na.rm = TRUE
   ) ||
-    any(.classic$kind %in% c(1, 2, 6:9) | .classic$flag == 40)
+    any(.classic$kind %in% c(1, 2, 6:9) | .classic$flag == 40, na.rm = TRUE)
 }
 
 #' Does an eta enter a modeled lag time?
@@ -165,7 +165,7 @@
     paste0(
       "the data hold a reset, replace, multiply or compartment-off record, which the linCmt() sensitivities ",
       "of the installed rxode2 and rxode2lincmt do not follow ",
-      "(they need nlmixr2/rxode2#2927 and nlmixr2/rxode2lincmt#66)"
+      "(they need nlmixr2/rxode2#2927 and nlmixr2/rxode2lincmt#58)"
     )
   } else if (.foceiLinCmtHasInfusion(data) && .laplaceCovVaries(ui, data) && !.foceiLinCmtInfusionCarryOk()) {
     paste0(

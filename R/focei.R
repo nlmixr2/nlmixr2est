@@ -8378,6 +8378,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # every fit says its declines once: a ui from an earlier fit (a refit) starts again; a restart of this
   # fit without adjointGrad keeps that reason and does not repeat the ones already said
   .foceiDeclinesReset(ui, restart)
+  # (nor does what an earlier fit's solve or build noted name this fit's decline)
+  if (!isTRUE(restart)) {
+    .foceiAnalyticNote(NULL)
+  }
   .foceiLinCmtReadsPrepare(ui, env$data)
   .foceiLlHess2Prepare(ui, env$data)
   # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
