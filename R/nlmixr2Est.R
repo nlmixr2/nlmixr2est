@@ -87,6 +87,8 @@ nlmixr2Est <- function(env, ...) {
   } else if (!inherits(get("ui", envir = env), "rxUi")) {
     stop("'ui' is not an rxode2 object", call. = FALSE)
   }
+  # here, not in nlmixr2Est0(): nlmixr2CreateOutputFromUi() and a direct call skip that
+  .modelDoseCheck(get("ui", envir = env), class(env)[1])
   if (!inherits(env, "output")) {
     nlmixr2global$nlmixr2EstEnv$iniDf0 <- data.frame(get("ui", envir = env)$iniDf)
     # nlmixr2CreateOutputFromUi() reads iniDf0 above only inside a run
@@ -341,7 +343,6 @@ nlmixr2Est0 <- function(env, ...) {
     assign("ui", .rxUiDecompressModelFun(env$ui), envir = env) # re-evaluate so it doesn't overwrite inital ui
     assign("modelName", .modelName, envir = env$ui)
     if (!is.null(.boundedTransforms)) env$ui$boundedTransforms <- .boundedTransforms
-    .modelDoseCheck(env$ui, class(env)[1])
   }
   .doIt <- TRUE
   if (is.null(get("missingTable", envir = env))) {} else if (get("missingTable", envir = env)) {} else {

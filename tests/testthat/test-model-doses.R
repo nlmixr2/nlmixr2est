@@ -100,12 +100,23 @@ nmTest({
 
   test_that("a fit refuses the records a model adds that are no dose", {
     skip_if_not(.resolves)
+    .saem <- saemControl(print = 0L, nBurn = 5, nEm = 5, covMethod = "")
     for (.l in c(
       "if (t > 5 & t < 8) obs(t + 0.5)",
       "if (t > 5 & t < 8) evid_(t + 0.5, 0, 0, 1)",
-      "if (t > 5 & t < 8) evid_(t + 0.5, 2, 0, 1)"
+      "if (t > 5 & t < 8) evid_(t + 0.5, 2, 0, 1)",
+      "ev <- 0\n if (t > 5 & t < 8) evid_(t + 0.5, ev, 0, 1)"
     )) {
       expect_error(.fit(.mk(.l), "focei", .ctl()), "records the model adds")
+      expect_error(.fit(.mk(.l), "saem", .saem), "records the model adds")
+      expect_error(.fit(.mk(.l, FALSE), "nlm", nlmControl(print = 0L)), "records the model adds")
+      # the output pass does not go through nlmixr2()
+      expect_error(
+        suppressWarnings(suppressMessages(
+          nlmixr2CreateOutputFromUi(.mk(.l), .d, control = .ctl(), table = tableControl())
+        )),
+        "records the model adds"
+      )
     }
   })
 
