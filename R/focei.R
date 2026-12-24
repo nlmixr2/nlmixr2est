@@ -3922,50 +3922,35 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #'   `linCmt()` compartments
 #' @noRd
 .foceiLinCmtDoseSyms <- function(ui, fns) {
-  .dep <- list()
-  .need <- character(0)
   .cmt <- tryCatch(rxode2::.rxLinCmt(ui), error = function(e) c("depot", "central"))
-  .walk <- function(e, cond = character(0)) {
-    if (!is.call(e)) {
-      return(invisible(NULL))
-    }
-    .op <- if (is.name(e[[1]])) as.character(e[[1]]) else ""
-    if (.op %in% c("<-", "=", "~") && length(e) == 3L) {
-      .lhs <- e[[2]]
-      .vars <- c(.foceiExprNames(e[[3]]), cond)
-      if (is.name(.lhs)) {
-        .n <- as.character(.lhs)
-        .dep[[.n]] <<- union(.dep[[.n]], .vars)
-      } else if (is.call(.lhs) && as.character(.lhs[[1]])[1] %in% fns && as.character(.lhs[[2]])[1] %in% .cmt) {
-        .need <<- union(.need, .vars)
-      }
-      return(invisible(NULL))
-    }
-    if (.op == "if") {
-      cond <- c(cond, .foceiExprNames(e[[2]]))
-    }
-    for (.x in as.list(e)[-1L]) {
-      .walk(.x, cond)
-    }
-  }
-  for (.e in ui$lstExpr) {
-    .walk(.e)
-  }
-  repeat {
-    .new <- union(.need, unlist(.dep[intersect(.need, names(.dep))]))
-    if (length(.new) == length(.need)) {
-      return(.need)
-    }
-    .need <- .new
-  }
+  .dep <- .linCmtDoseDepends(ui, .cmt)
+  unique(as.character(unlist(.dep[intersect(names(.dep), .linCmtDoseKind[fns])])))
 }
 
-#' Names of a model that change from record to record
+#' Names whose value changes between the records of a subject
+#'
+#' The one list for every rule that asks whether a dose parameter or a `linCmt()` parameter is constant within a
+#' subject: the time, the functions of the time and of the dose history, and the covariates that vary.
+#' @param tv covariates that vary within a subject
+#' @return character, as [.foceiExprNames()] writes them
 #' @noRd
-.foceiDoseTimeNames <- c(
-  c("t", "time", "tad()", "tad0()", "tafd()", "tafd0()", "tlast()", "tlast0()", "tfirst()", "tfirst0()"),
-  c("dosenum()", "podo()", "podo0()", "dose()", "dose0()", "lag()", "lag0()", "lead()", "diff()", "first()", "last()")
-)
+.foceiVaryNames <- function(tv = character(0)) {
+  .fn <- c(
+    # the functions rxode2 itself treats as time-varying
+    get0(".rxToSEDualVarFunction", envir = asNamespace("rxode2"), inherits = FALSE),
+    c("tad", "tad0", "tafd", "tafd0", "tlast", "tlast0", "tfirst", "tfirst0", "dosenum", "podo", "podo0"),
+    c("dose", "dose0", "lag", "lag0", "lead", "diff", "first", "last", "mtime")
+  )
+  # rxS(pkTime = TRUE) loads a PK-type `t` as rx_time_pk
+  unique(c("t", "time", .rxFoceiCarryTimeSyms, "newind", "NEWIND", "rxFlag", paste0(.fn, "()"), tv))
+}
+
+#' Does an expression change between the records of a subject?
+#' @param e expression
+#' @inheritParams .foceiVaryNames
+#' @return logical
+#' @noRd
+.foceiVaries <- function(e, tv = character(0)) any(.foceiExprNames(e) %in% .foceiVaryNames(tv))
 
 #' The variables, and the functions as `"fun()"`, of an expression
 #' @param e expression
@@ -4009,7 +3994,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(list(est = FALSE))
   }
   .const <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
-  .vary <- intersect(.syms, c(setdiff(ui$allCovs, .const), .foceiDoseTimeNames))
+  .vary <- intersect(.syms, .foceiVaryNames(setdiff(ui$allCovs, .const)))
   .why <- if (!.foceiLinCmtHasLagChain()) {
     "an estimated lag needs an rxode2 with rxS(linCmtLag=)"
   } else if (all(vapply(c("depot", "central"), .foceiLinCmtLagged, logical(1), ui = ui))) {
@@ -8251,6 +8236,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' @return invisibly NULL; sets the internal control `foceiConstCovs`
 #' @noRd
 .foceiNoteConstCovs <- function(ui, data) {
+  # without readable data every covariate may vary: no note of an earlier fit stays
+  .const <- NULL
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
   if (!is.null(.rd)) {
     colnames(.rd) <- .nmUpcaseNonCov(names(.rd), ui$covariates)
@@ -8268,9 +8255,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         },
         logical(1)
       )]
-      rxode2::rxAssignControlValue(ui, "foceiConstCovs", .const)
     }
   }
+  rxode2::rxAssignControlValue(ui, "foceiConstCovs", .const)
   invisible(NULL)
 }
 

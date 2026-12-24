@@ -7,20 +7,25 @@
 #
 # A model is solved as ODEs only for a combination of method, dosing parameter
 # and doses that linCmt() was shown to fit wrongly (test-lincmt-dose-ode.R);
-# every other model keeps linCmt().  est = "saem" keeps it too: only its Newton
+# every other model keeps linCmt().  The same place decides for a linCmt()
+# parameter that changes within a subject (.linCmtSlotWhy()).  est = "saem" keeps it too: only its Newton
 # step needs the sensitivity (.saemNewtonOdeUi()).
+
+#' The kinds of dosing modifiers, by the function that sets them
+#' @noRd
+.linCmtDoseKind <- c(f = "f", F = "f", alag = "lag", lag = "lag", rate = "rate", dur = "dur")
 
 #' Dosing modifiers of a model and the names they depend on
 #'
 #' Follows the assignments of the model from `f()`, `alag()`, `rate()` and
-#' `dur()` back to the names that are not assigned in the model.
+#' `dur()`, and the conditions they are under, back to the model's inputs.
 #' @param ui rxode2 ui
+#' @param cmt only the modifiers of these compartments; `NULL`: all
 #' @return named list with, for each of `"f"`, `"lag"`, `"rate"` and `"dur"`
-#'   in the model, the names (parameters, covariates, `time`, ...); attribute
+#'   in the model, the names as [.foceiExprNames()] writes them; attribute
 #'   `"cmt"` has the compartments in the same way
 #' @noRd
-.linCmtDoseDepends <- function(ui) {
-  .kind <- c(f = "f", F = "f", alag = "lag", lag = "lag", rate = "rate", dur = "dur")
+.linCmtDoseDepends <- function(ui, cmt = NULL) {
   .acc <- new.env(parent = emptyenv())
   .acc$dep <- .acc$dose <- .acc$cmt <- list()
   .walk <- function(e, .cond = character(0)) {
@@ -30,20 +35,22 @@
     .op <- if (is.name(e[[1]])) as.character(e[[1]]) else ""
     if (.op %in% c("<-", "=", "~") && length(e) == 3L) {
       .lhs <- e[[2]]
-      # functions too: tad(), podo(), ...
-      .vars <- c(all.names(e[[3]]), .cond)
+      .vars <- c(.foceiExprNames(e[[3]]), .cond)
       if (is.name(.lhs)) {
         .n <- as.character(.lhs)
         .acc$dep[[.n]] <- union(.acc$dep[[.n]], .vars)
-      } else if (is.call(.lhs) && as.character(.lhs[[1]])[1] %in% names(.kind)) {
-        .n <- .kind[[as.character(.lhs[[1]])[1]]]
-        .acc$dose[[.n]] <- union(.acc$dose[[.n]], .vars)
-        .acc$cmt[[.n]] <- union(.acc$cmt[[.n]], as.character(.lhs[[2]]))
+      } else if (is.call(.lhs) && as.character(.lhs[[1]])[1] %in% names(.linCmtDoseKind)) {
+        .n <- .linCmtDoseKind[[as.character(.lhs[[1]])[1]]]
+        .to <- as.character(.lhs[[2]])[1]
+        if (is.null(cmt) || .to %in% cmt) {
+          .acc$dose[[.n]] <- union(.acc$dose[[.n]], .vars)
+          .acc$cmt[[.n]] <- union(.acc$cmt[[.n]], .to)
+        }
       }
       return(invisible(NULL))
     }
     if (.op == "if") {
-      .cond <- c(.cond, all.names(e[[2]]))
+      .cond <- c(.cond, .foceiExprNames(e[[2]]))
     }
     for (.x in as.list(e)[-1L]) {
       .walk(.x, .cond)
@@ -57,7 +64,7 @@
     repeat {
       .new <- union(vars, unlist(.dep[intersect(vars, names(.dep))]))
       if (length(.new) == length(vars)) {
-        return(setdiff(vars, names(.dep)))
+        return(vars)
       }
       vars <- .new
     }
@@ -168,7 +175,8 @@
   if (any(.kinds %in% c("other", if (mod == "f") c("ss", "inf")))) {
     return("infusions, steady state or resets in the data")
   }
-  if (mod == "lag" && any(depends %in% c(.varies, "t", "time", "tad", "tafd", "podo"))) {
+  # (the carry below follows the covariates of f())
+  if (any(depends %in% .foceiVaryNames(if (mod == "lag") .varies))) {
     return("it changes between doses")
   }
   if (!.linCmtDoseHasTerm(ui, eta, .linCmtDoseCallExtra(ui))) {
@@ -225,11 +233,12 @@
   if (lagged && length(.cov) > 0L) {
     return("a covariate changes within a subject")
   }
-  .varies <- c("t", "time", "tad", "tafd", "podo", .cov)
-  .own <- any(depends %in% .varies)
+  .varies <- .foceiVaryNames(.cov)
   .slot <- any(.linCmtDoseSlotNames(.extra) %in% .varies)
-  if ((.own && (mod != "f" || any(.inf | .ss))) || (.slot && (mod != "f" || any(.ss)))) {
-    return("a covariate changes within a subject")
+  # past the kernel's number of directions the inner model reads one derivative for all doses
+  .one <- mod != "f" || !isTRUE(attr(.extra, "dirs"))
+  if ((any(depends %in% .varies) && (.one || any(.inf | .ss))) || (.slot && (mod != "f" || any(.ss)))) {
+    return("it changes within a subject, or a linCmt() parameter does")
   }
   # f() beside a changing parameter goes through the eta carry, which follows doses into its own compartment
   .pairs <- if (.slot) .foceiLinCmtCarryPairs(ui)
@@ -247,14 +256,15 @@
 #' @return the reason, for the warning, or `NULL`
 #' @noRd
 .linCmtDoseNoOuter <- function(ui, data, control) {
+  # a copy: the note is kept in the control of the ui
+  ui <- rxode2::rxUiDecompress(rxode2::rxUiCompress(ui))
+  .foceiNoteConstCovs(ui, data)
+  # the forward outer model has every derivative, or the solve's tape gives them
   .tape <- get0(".foceiLinCmtTapeWhy", mode = "function")
-  .why <- if (!is.null(.tape)) {
-    # a copy: the note is kept in the control of the ui
-    ui <- rxode2::rxUiDecompress(rxode2::rxUiCompress(ui))
-    .foceiNoteConstCovs(ui, data)
-    .tape(ui, control, data)
+  if (!.foceiLinCmtNoSecondOrder(ui) || (!is.null(.tape) && is.null(.tape(ui, control, data)))) {
+    return(NULL)
   }
-  if (is.null(.tape) || (is.character(.why) && !is.na(.why))) "fast = TRUE needs its analytic gradient"
+  "fast = TRUE needs its analytic gradient"
 }
 
 #' Does the inner model of this fit give the log-density of the observations?
@@ -268,10 +278,16 @@
 }
 
 #' The dose terms of the inner model's prediction, `.rxFoceiLinCmtEventPredExtra()`
+#'
+#' Attribute `"dirs"`: do they read every dose with its own derivative?
 #' @noRd
 .linCmtDoseCallExtra <- function(ui) {
   .s <- ui$foceiEtaS
-  .rxFoceiLinCmtEventPredExtra(list(ui), .s, paste0("ETA_", seq_len(.s$..maxEta), "_"))
+  .ret <- .rxFoceiLinCmtEventPredExtra(list(ui), .s, paste0("ETA_", seq_len(.s$..maxEta), "_"))
+  if (!is.null(.ret)) {
+    attr(.ret, "dirs") <- exists("..linCmtDoseW", envir = .s, inherits = FALSE)
+  }
+  .ret
 }
 
 #' Has every one of these etas a dose term?
@@ -289,7 +305,7 @@
 #' @noRd
 .linCmtDoseSlotNames <- function(extra) {
   .a <- symengine::get_args(attr(extra, "call"))
-  unique(unlist(lapply(9:15, function(.k) all.names(str2lang(.foceiEcSe(.a[[.k]]))))))
+  unique(unlist(lapply(9:15, function(.k) .foceiExprNames(str2lang(.foceiEcSe(.a[[.k]]))))))
 }
 
 #' Is the analytic outer gradient (`fast = TRUE`) wrong for an estimated alag()?
@@ -308,17 +324,62 @@
   NULL
 }
 
+#' Which estimated parameters move a `linCmt()` parameter differently from record to record?
+#'
+#' The `linCmt()` sensitivities are those of its parameters over the whole history; the chain rule multiplies them by
+#' the derivative of the parameter at the observation.  That derivative must be the same at every record, unless the
+#' eta carry follows it, which it does for covariates, not for the time and the functions of the dose history.
+#' @inheritParams .linCmtDoseNoSens
+#' @param par `.linCmtDoseSensPars()`
+#' @return named character (the first such parameter, in quotes, with the reason) or `NULL`
+#' @noRd
+.linCmtSlotWhy <- function(ui, par, data, control) {
+  .ini <- ui$iniDf
+  .p <- c(par$theta, par$eta)
+  .cov <- Filter(function(.cv) .linCmtCarryMayVary(.cv, data), ui$allCovs)
+  # (the model's text first: the symbolic step takes time)
+  if (length(.p) == 0L || !any(vapply(ui$lstExpr, .foceiVaries, logical(1), tv = .cov))) {
+    return(NULL)
+  }
+  .s <- tryCatch(ui$loadPruneSens, error = function(e) NULL)
+  .a <- if (!is.null(.s)) .rxFoceiCarryPredArgs(ui, .s)
+  if (is.null(.a)) {
+    return(NULL)
+  }
+  .carry <- if (is.null(control$linCmtSensCarry)) "auto" else control$linCmtSensCarry
+  .on <- length(par$eta) > 0L && length(.cov) > 0L
+  .pairs <- if (.on && .rxFoceiLinCmtCarryOn(.carry, control$rxControl$covsInterpolation)) {
+    .foceiLinCmtCarryPairs(ui)
+  }
+  for (.n in .p) {
+    .w <- which(.ini$name == .n)
+    .sym <- if (is.na(.ini$ntheta[.w])) paste0("ETA_", .ini$neta1[.w], "_") else paste0("THETA_", .ini$ntheta[.w], "_")
+    .d <- lapply(.a[9:15], function(.e) symengine::D(.e, symengine::S(.sym)))
+    .d <- lapply(Filter(function(.e) !.rxFoceiCarryIsZero(.e), .d), function(.e) str2lang(.foceiEcSe(.e)))
+    # an eta without a carry pair (two linCmt() parameters, or a form the carry does not know)
+    .tv <- if (!is.null(.pairs) && .n %in% par$eta && !(.n %in% .pairs$etaName[!is.na(.pairs$slot)])) .cov
+    if (any(vapply(.d, .foceiVaries, logical(1), tv = .tv))) {
+      return(stats::setNames("it moves a linCmt() parameter that changes within a subject", paste0("'", .n, "'")))
+    }
+  }
+  NULL
+}
+
 #' The dosing modifiers `linCmt()` fits wrongly, with the reason
 #' @inheritParams .linCmtDoseSensPars
 #' @param data the fit's data
 #' @return named character, reason by modifier (`"f"`, `"lag"`, `"rate"`,
-#'   `"dur"`)
+#'   `"dur"`) or by parameter of [.linCmtSlotWhy()] (its name in quotes)
 #' @noRd
 .linCmtDoseNoSens <- function(ui, est, data, control = list()) {
   .dep <- .linCmtDoseDepends(ui)
   .par <- .linCmtDoseSensPars(ui, est, control)
+  .slot <- .linCmtSlotWhy(ui, .par, data, control)
+  if (length(.dep) == 0L) {
+    return(.slot)
+  }
   .served <- .linCmtDoseLagServed(ui, data, est, control)
-  .fast <- isTRUE(control$fast) && !(.served && est %in% c("focei", "foce", "focep")) && length(.par$inner) > 0L
+  .fast <- isTRUE(control$fast) && length(.par$inner) > 0L
   .dirs <- .rxFoceiLinCmtDoseDirs()
   .llik <- .linCmtDoseLlik(ui, est, control)
   .noOuter <- if (.dirs && .fast) .linCmtDoseNoOuter(ui, data, control)
@@ -328,7 +389,11 @@
     if (length(.theta) > 0L && !(.mod == "lag" && .served)) {
       return(paste0("linCmt() has none for '", .theta[1], "'"))
     }
-    if (.mod == "lag" && .fast && !(.dirs && is.null(.noOuter)) && any(.dep[[.mod]] %in% .par$inner)) {
+    .moves <- any(.dep[[.mod]] %in% .par$inner)
+    if (!is.null(.noOuter) && .moves) {
+      return(.noOuter)
+    }
+    if (.mod == "lag" && .fast && !.dirs && !.served && .moves) {
       .wrong <- .linCmtDoseWrongFast(ui, attr(.dep, "cmt")[[.mod]], data)
       if (!is.null(.wrong)) {
         return(.wrong)
@@ -336,9 +401,6 @@
     }
     if (length(.eta) == 0L) {
       return(NULL)
-    }
-    if (!is.null(.noOuter)) {
-      return(.noOuter)
     }
     if (.dirs) {
       return(.linCmtDoseDirsWhy(ui, .mod, .eta, .dep[[.mod]], data, "lag" %in% names(.dep), .llik))
@@ -348,7 +410,7 @@
     }
     .linCmtDoseWrongEta(ui, .mod, .eta, .dep[[.mod]], data, control)
   })
-  unlist(.why[!vapply(.why, is.null, logical(1))])
+  c(unlist(.why[!vapply(.why, is.null, logical(1))]), .slot)
 }
 
 #' Does the ODE form number the endpoints as the `linCmt()` model does?
@@ -466,14 +528,20 @@
   }
   .ctl <- if (is.list(control)) control else list()
   .why <- .linCmtDoseNoSens(ui, est, data, .ctl)
-  # finite differences of the doses serve the etas of the inner problem
-  if (
-    length(.why) == 0L ||
-      (identical(.ctl$eventSens, "fd") && !(est %in% c(.linCmtNlmEstFamily, .linCmtDoseThetaFamily)))
-  ) {
+  # finite differences of the doses serve the etas of the inner problem (not those of the linCmt() parameters)
+  if (identical(.ctl$eventSens, "fd") && !(est %in% c(.linCmtNlmEstFamily, .linCmtDoseThetaFamily))) {
+    .why <- .why[!(names(.why) %in% .linCmtDoseKind)]
+  }
+  if (length(.why) == 0L) {
     return(NULL)
   }
-  .what <- paste0(sub("^lag$", "alag", names(.why)), "() (", .why, ")", collapse = ", ")
+  .what <- paste0(
+    sub("^(f|alag|rate|dur)$", "\\1()", sub("^lag$", "alag", names(.why))),
+    " (",
+    .why,
+    ")",
+    collapse = ", "
+  )
   .wrong <- paste0("WRONG estimates, they can stay at their start: no exact linCmt() sensitivity for ", .what)
   .ode <- try(rxode2::linToOde(ui), silent = TRUE)
   .ok <- !inherits(.ode, "try-error")

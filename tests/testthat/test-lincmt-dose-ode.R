@@ -692,3 +692,186 @@ test_that("a reset, replace or multiply record beside an estimated f() or rate()
     }
   }
 })
+
+# two doses; DN, the number of the dose, is dosenum() as a covariate
+.lcVaryData <- function(ss = 0, wt = FALSE) {
+  .tm <- c(0.83, 2.17, 5.31, 7.37, 13.13, 16.4)
+  .d <- do.call(
+    rbind,
+    lapply(1:4, function(i) {
+      .r <- data.frame(ID = i, TIME = c(0, 12, .tm), EVID = c(1, 1, 0 * .tm), AMT = c(100, 80, 0 * .tm), CMT = 1)
+      .r$SS <- c(ss, 0, 0 * .tm)
+      .r$II <- 12 * .r$SS
+      .r$DV <- c(NA, NA, 7 * exp(-0.06 * .tm) + 0.4 * sin(i + .tm))
+      .r <- .r[order(.r$TIME), ]
+      .r$DN <- cumsum(.r$EVID)
+      .r$WT <- (50 + 8 * i) * if (wt) 1 + 0.02 * .r$TIME else 1
+      .r
+    })
+  )
+  .d
+}
+.lcVaryModel <- function(cl, v = "exp(tv + eta.v)", dose = "", lin = TRUE) {
+  eval(parse(
+    text = paste0(
+      "function() {\n ini({ tcl <- -0.1; tv <- 2.3; tp <- 0.1; eta.cl ~ 0.1; eta.v ~ 0.05; add.sd <- 0.4 })\n",
+      " model({ x <- 1 + 0 * tp\n cl <- ",
+      cl,
+      "; v <- ",
+      v,
+      "\n ",
+      dose,
+      "\n ",
+      if (lin) "cp <- linCmt(cl, v)" else "d/dt(central) <- -cl / v * central\n cp <- central / v",
+      "\n cp ~ add(add.sd) })\n}"
+    )
+  ))
+}
+.lcVaryFit <- function(model, data, est = "focei", ...) {
+  .ctl <- if (est == "foceif") {
+    foceiControl
+  } else if (est == "laplace") {
+    laplaceControl
+  } else {
+    foceiControl
+  }
+  suppressMessages(suppressWarnings(nlmixr2(
+    model,
+    data,
+    est,
+    .ctl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      maxOuterIterations = 0L,
+      epsilon = 1e-9,
+      rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10),
+      ...
+    )
+  )))
+}
+
+test_that("a linCmt() parameter an eta moves differently from record to record equals the ODE model", {
+  skip_on_cran()
+  .d <- .lcVaryData()
+  .tv <- .lcVaryData(wt = TRUE)
+  .num <- "exp(tcl + eta.cl) * (1 + 0.3 * (dosenum() > 1))"
+  .case <- list(
+    # a function of the dose history, alone and beside a covariate the carry follows
+    list(.num, "exp(tv + eta.v)", .d, FALSE),
+    list(sub("eta.cl", "eta.cl + 0.75 * log(WT / 70)", .num, fixed = TRUE), "exp(tv + eta.v)", .tv, FALSE),
+    # one eta in two parameters that change with a covariate: no carry pair
+    list(
+      "exp(tcl + 0.75 * log(WT / 70)) * exp(eta.cl)",
+      "exp(tv + eta.v + 0.3 * log(WT / 70)) * exp(eta.cl)",
+      .tv,
+      FALSE
+    ),
+    # the parameter changes, its derivative does not: linCmt() is right
+    list("exp(tcl) * (1 + 0.3 * (dosenum() > 1)) + 0.3 * eta.cl", "exp(tv + eta.v)", .d, TRUE)
+  )
+  for (.x in .case) {
+    .m <- .lcVaryModel(.x[[1]], .x[[2]])
+    for (.est in c("focei", "laplace")) {
+      .l <- .lcVaryFit(.m, .x[[3]], .est)
+      .o <- .lcVaryFit(
+        .lcVaryModel(gsub("dosenum()", "DN", .x[[1]], fixed = TRUE), .x[[2]], lin = FALSE),
+        .x[[3]],
+        .est
+      )
+      expect_equal(.l$objf, .o$objf, tolerance = 1e-5, info = paste(.x[[1]], .est))
+      expect_equal(rxode2::.rxLinNcmt(.l$ui)[["numLin"]] > 0, .x[[4]], info = paste(.x[[1]], .est))
+    }
+  }
+  # a method that moves the thetas by their sensitivities, without an eta
+  .ui <- function(cl) {
+    suppressMessages(rxode2::rxode2(eval(parse(
+      text = paste0(
+        "function() {\n ini({ tcl <- -0.1; tv <- 2.3; add.sd <- 0.4 })\n model({ cl <- ", cl,
+        "; v <- exp(tv)\n cp <- linCmt(cl, v); cp ~ add(add.sd) })\n}"
+      )
+    ))))
+  }
+  expect_named(.linCmtDoseNoSens(.ui("exp(tcl) * (1 + 0.3 * (dosenum() > 1))"), "nlm", .d), "'tcl'")
+  expect_null(.linCmtDoseNoSens(.ui("exp(tcl) * (1 + 0.3 * (DN > 1))"), "nlm", .d))
+  expect_null(.linCmtDoseNoSens(.ui("exp(tcl) * (1 + 0.3 * (dosenum() > 1))"), "bobyqa", .d))
+})
+
+test_that("time and dose-history functions in a dose parameter or beside one need the ODEs", {
+  .d <- .lcVaryData()
+  .ui <- function(cl, dose) suppressMessages(rxode2::rxode2(.lcVaryModel(cl, "exp(tv)", dose)))
+  .why <- function(...) names(.linCmtDoseNoSens(.ui(...), "focei", .d))
+  for (.dirs in c(FALSE, TRUE)) {
+    if (.dirs && !.rxFoceiLinCmtDoseDirs()) {
+      next
+    }
+    local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() .dirs)
+    for (.fn in c("t", "tad()", "tlast()", "dosenum()", "podo()")) {
+      expect_equal(
+        .why("exp(tcl + eta.cl)", paste0("alag(central) <- 0.1 * exp(eta.v) + 0.001 * ", .fn)),
+        "lag",
+        info = .fn
+      )
+    }
+    # the older kernels have one derivative for all doses of an f() too
+    expect_equal(.why("exp(tcl + eta.cl)", "f(central) <- exp(eta.v) + 0.1 * dosenum()"), if (!.dirs) "f")
+    # a changing parameter that no eta moves: a lag is read at the wrong value, f() is not
+    expect_equal(
+      .why("exp(tcl) * (1 + 0.1 * dosenum()) + 0.3 * eta.cl", "alag(central) <- 0.1 * exp(eta.v)"),
+      if (.dirs) "lag"
+    )
+  }
+})
+
+test_that("`fast = TRUE` has one verdict for every method name and for a dose parameter without an eta", {
+  skip_on_cran()
+  .d <- .lcVaryData(ss = 1)
+  .m <- .lcVaryModel("exp(tcl + eta.cl)", dose = "f(central) <- exp(tp)")
+  .ui <- suppressMessages(rxode2::rxode2(.m))
+  skip_if_not(.rxFoceiLinCmtDoseDirs(), "rxode2 / rxode2lincmt without the dose derivatives by direction")
+  for (.est in c("focei", "foceif", "mfoceif", "ifoceif")) {
+    expect_named(.linCmtDoseNoSens(.ui, .est, .d, list(fast = TRUE)), "f", info = .est)
+    expect_null(.linCmtDoseNoSens(.ui, .est, .d, list(fast = FALSE)), info = .est)
+  }
+  # the analytic gradient is there, not turned off
+  expect_true(isTRUE(.lcVaryFit(.m, .d, "foceif")$control$fast))
+})
+
+test_that("more etas in a dose parameter than the kernel has directions", {
+  skip_if_not(.rxFoceiLinCmtDoseDirs(), "rxode2 / rxode2lincmt without the dose derivatives by direction")
+  .ui <- function(n) {
+    .e <- paste0("e", seq_len(n))
+    suppressMessages(suppressWarnings(rxode2::rxode2(eval(parse(
+      text = paste0(
+        "function() {\n ini({ tcl <- -0.1; tv <- 2.3; ", paste0(.e, " ~ 0.02", collapse = "; "), "; add.sd <- 0.4 })\n",
+        " model({ cl <- exp(tcl); v <- exp(tv)\n f(central) <- exp(",
+        paste(.e, collapse = " + "),
+        ") + 0.05 * dosenum()\n",
+        " cp <- linCmt(cl, v); cp ~ add(add.sd) })\n}"
+      )
+    )))))
+  }
+  .d <- .lcVaryData()
+  expect_null(.linCmtDoseNoSens(.ui(16), "focei", .d))
+  expect_named(.linCmtDoseNoSens(.ui(17), "focei", .d), "f")
+})
+
+test_that("one list says which names change within a subject", {
+  for (.e in expression(t, tad(), dosenum() > 1, tlast(depot), podo0(), rx_time_pk, WT * 2, first(AGE))) {
+    expect_true(.foceiVaries(.e, "WT"), info = deparse(.e))
+  }
+  for (.e in expression(WT, exp(THETA[1] + ETA[1]), tad * 2, dose + first)) {
+    expect_false(.foceiVaries(.e), info = deparse(.e))
+  }
+  # a note of an earlier fit does not outlive its data
+  .ui <- rxode2::rxUiDecompress(suppressMessages(rxode2::rxode2(.lcVaryModel("exp(tcl + eta.cl) * WT / 70"))))
+  .const <- function(data) {
+    .foceiNoteConstCovs(.ui, data)
+    rxode2::rxGetControl(.ui, "foceiConstCovs", NULL)
+  }
+  .d <- .lcVaryData()
+  expect_equal(.const(.d), "WT")
+  expect_length(.const(.d[, names(.d) != "WT"]), 0L)
+  expect_equal(.const(.d), "WT")
+  expect_length(.const(NULL), 0L)
+})
