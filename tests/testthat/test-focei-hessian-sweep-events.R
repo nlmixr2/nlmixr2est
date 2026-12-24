@@ -563,4 +563,42 @@ nmTest({
     .o$RATE[.o$ID == 1] <- 0
     expect_false(.after(.o[.o$ID == 1 | .o$EVID != 3, ]))
   })
+
+  test_that("adjointGrad with a custom optimizer: an eta in f() of a modeled-rate infusion has the Hessian", {
+    .skip()
+    .fM <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tf <- -0.2
+        tr <- 4.6
+        add.sd <- 0.7
+        eta.cl ~ 0.2
+        eta.f ~ 0.08
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        f(center) <- exp(tf + eta.f)
+        rate(center) <- exp(tr)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- .theo()
+    .d$AMT[.d$EVID == 1] <- 320
+    .d$CMT <- 2
+    .d$RATE <- ifelse(.d$EVID == 1, -1, 0)
+    .on <- list(nlmixr2est.outerHessianSweep = TRUE)
+    .a <- hess(.on, .d, mod = .fM, adjointGrad = TRUE, etaPolish = "none")
+    # the backward sweep of an rxode2 that reads the tangent states' dose records as events refuses the subject
+    skip_if(isTRUE(grepl("refused subject", .a$err)), "needs the rxode2 repair of the tangent states' dose records")
+    .f <- hess(.on, .d, mod = .fM, adjointGrad = FALSE, etaPolish = "none")
+    expect_true(is.matrix(.a$h) && all(is.finite(.a$h)))
+    expect_equal(.a$h, .f$h, tolerance = 1e-6)
+  })
 })
