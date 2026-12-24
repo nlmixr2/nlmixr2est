@@ -4808,9 +4808,9 @@ static void etaHessKeepLap(double *eta, int likId, int id, rx_solving_options_in
 // AGQ adjoint: this subject's determinant Hessian and eta, kept for the gradient at the same theta.  It is the
 // matrix before any repair (nearest positive definite, generalized Cholesky): the gradient declines a repaired one, and
 // a repaired matrix factors like one that needed no repair
-static void aqKeepHessian(int likId, int id, const arma::mat &H, const double *eta) {
+static void aqKeepHessian(int likId, int id, const arma::mat &H, const double *eta, bool forOptimization) {
   const size_t q = (size_t)op_focei.neta;
-  if (_aqn > 1 && likId == 0 && (size_t)(id + 1) * q * q <= _aqHWork.size() &&
+  if (!forOptimization && _aqn > 1 && likId == 0 && (size_t)(id + 1) * q * q <= _aqHWork.size() &&
       (size_t)(id + 1) * q <= _aqEWork.size()) {
     std::copy(H.begin(), H.end(), _aqHWork.begin() + (size_t)id * q * q);
     std::copy(eta, eta + q, _aqEWork.begin() + (size_t)id * q);
@@ -4844,7 +4844,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
   if (conditional && forOptimization && innerOptTrustFamily(op_focei.innerOpt)) return H.is_finite();
   // the factorizations below throw on a non-finite H, and this runs on worker threads
   if (!H.is_finite()) return false;
-  if (!forOptimization) aqKeepHessian(likId, id, H, eta);
+  aqKeepHessian(likId, id, H, eta, forOptimization);
   etaHessNearPd(H);
   if (fInd->doChol) {
     arma::mat Hout, Hin = H;
@@ -23976,7 +23976,8 @@ static void lapFlatOne(const FoceiGradPooledSetup &G, rx_solving_options *op, in
 // density is written).  The objective evaluates the density there with the protected value, which does not move
 // with the prediction: the observation is a CONSTANT of the objective as computed, so its seeds are zero (the
 // (f, R) kernel of FOCEI does the same with its floored variance).  Found by reading the outputs once more with the
-// protections off (flags of the whole solve, set around the parallel loop): flat[i][o] = 1 where L and its eta derivatives
+// protections off (flags of the whole solve, set around the parallel loop): flat[i][o] = 1 where L and its eta
+// derivatives
 // do not come back finite and unchanged.  `val` (optional): 1 where L itself does not; the plain node model has no eta
 // derivatives, so that is all it can say (its `flat` is 0).
 static void lapFlatObs(const FoceiGradPooledSetup &G, int cores, rx_solving_options *op, int nsub,
@@ -24553,7 +24554,8 @@ static bool lapAgqFlatFollows(const LapAgqW &W, const AgqNodeSel &N, const arma:
   }
   return follows;
 }
-// Do the constants of _lapNodeFlat hold for these plain solves?  An observation the protected arithmetic changes must be
+// Do the constants of _lapNodeFlat hold for these plain solves?  An observation the protected arithmetic changes must
+// be
 // a recorded constant of the same value: any other may have become one, or stopped being one, since.
 static bool lapAgqFlatHolds(const LapFlat &val, const std::vector<VaeOuterE> &Ek) {
   const LapNodeFlat &rec = _lapNodeFlat;
@@ -24581,6 +24583,26 @@ static void lapAgqNodeTake(const std::vector<int> &nodeChk, const std::vector<Va
     op_focei.nAgqZNode++;
   }
 }
+// The nodes on the outer model as well: its flags into `now`, and, when a subject needs the check, its pieces of those
+// subjects into Ek / Sk (unless the constant observations moved: the nodes are then solved again).  0 or the decline site.
+static int lapAgqNodeOuterTake(LapAgqW &W, AgqNodeSel &N, const arma::mat &etaK, const AdjMode &nodeMode, bool check,
+                               const std::vector<int> &nodeChk, std::vector<VaeOuterE> &Ek, std::vector<AdjSub> &Sk,
+                               LapNodeFlat &now) {
+  std::vector<VaeOuterE> Ez;
+  std::vector<AdjSub> Sz;
+  LapNodeFlat outer;
+  int site = lapAgqNodeOuter(W, N, etaK, nodeMode, Ez, Sz, outer);
+  if (site != 0) return site;
+  now.flat = outer.flat;
+  if (check) now.val = outer.val;   // (a subject without a plain solve has no record of its own)
+  if (lapAgqFlatUnknown(now)) return adjAgqRefused(Ez);
+  if (check && !lapFlatMoved(now.flat, _lapNodeFlat.flat)) {
+    site = lapAgqSite(Ez);
+    if (site != 0) return site;
+    lapAgqNodeTake(nodeChk, Ez, Sz, Ek, Sk);
+  }
+  return 0;
+}
 // One solve of the nodes etaK, the constant observations of _lapNodeFlat not seeded: 0 or the decline site.  `moved`:
 // they are others here, _lapNodeFlat has them now and the nodes are to be solved again.
 // The plain model runs on the outer one as well when
@@ -24605,19 +24627,8 @@ static int lapAgqNodeSolve(LapAgqW &W, AgqNodeSel &N, const arma::mat &etaK, std
   if (N.plain) {
     const bool check = std::any_of(nodeChk.begin(), nodeChk.end(), [](int st) { return st >= 2; });
     if (!check && lapAgqFlatHolds(now.val, Ek)) return lapAgqSite(Ek);
-    std::vector<VaeOuterE> Ez;
-    std::vector<AdjSub> Sz;
-    LapNodeFlat outer;
-    site = lapAgqNodeOuter(W, N, etaK, nodeMode, Ez, Sz, outer);
+    site = lapAgqNodeOuterTake(W, N, etaK, nodeMode, check, nodeChk, Ek, Sk, now);
     if (site != 0) return site;
-    now.flat = outer.flat;
-    if (check) now.val = outer.val;   // (a subject without a plain solve has no record of its own)
-    if (lapAgqFlatUnknown(now)) return adjAgqRefused(Ez);
-    if (check && !lapFlatMoved(now.flat, _lapNodeFlat.flat)) {
-      site = lapAgqSite(Ez);
-      if (site != 0) return site;
-      lapAgqNodeTake(nodeChk, Ez, Sz, Ek, Sk);
-    }
   }
   moved = lapFlatMoved(now.flat, _lapNodeFlat.flat);
   for (const VaeOuterE &E : Ek) now.f.push_back(E.f);
