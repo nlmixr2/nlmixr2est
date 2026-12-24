@@ -26,26 +26,6 @@ nmTest({
       ll(err) ~ -lsd - 0.5 * ((DV - cp) / exp(lsd))^2
     })
   }
-  .shMtime <- function() {
-    ini({
-      tcl <- 1
-      tv <- 3.45
-      tsw <- 1
-      lsd <- -0.3
-      eta.cl ~ 0.3
-      eta.v ~ 0.1
-      eta.sw ~ 0.1
-    })
-    model({
-      mtime(t1) <- exp(tsw + eta.sw)
-      cl <- exp(tcl + eta.cl) * (1 + (t >= t1))
-      v <- exp(tv + eta.v)
-      d / dt(depot) <- -depot
-      d / dt(center) <- depot - cl / v * center
-      cp <- center / v
-      ll(err) ~ -lsd - 0.5 * ((DV - cp) / exp(lsd))^2
-    })
-  }
   # doses, a steady-state dose, replace, multiply and a compartment turn-off
   .shEv <- list(
     dose = rxode2::et(amt = 320, cmt = "depot", ii = 12, addl = 2),
@@ -80,18 +60,16 @@ nmTest({
   test_that("the symmetric inner Hessian equals the full grid across dosing events", {
     skip_if_not_installed("symengine")
     skip_if_not(.foceiSymDoseOk(), "rxode2 without symmetric dose sensitivities")
-    for (.m in list(.shDose, .shMtime)) {
-      # replace / multiply / turn-off records are fit unpruned
-      for (.prune in c(TRUE, FALSE)) {
-        .sym <- .shModel(.m, .prune)
-        .full <- testthat::with_mocked_bindings(.shModel(.m, .prune), .foceiSymDoseOk = function() FALSE)
-        expect_lt(length(rxode2::rxState(.sym)), length(rxode2::rxState(.full)))
-        for (.n in names(.shEv)) {
-          if (.prune && .n %in% c("replace", "multiply", "off")) {
-            next
-          }
-          expect_equal(.shSolve(.sym, .shEv[[.n]]), .shSolve(.full, .shEv[[.n]]), tolerance = 1e-9, info = .n)
+    # replace / multiply / turn-off records are fit unpruned
+    for (.prune in c(TRUE, FALSE)) {
+      .sym <- .shModel(.shDose, .prune)
+      .full <- testthat::with_mocked_bindings(.shModel(.shDose, .prune), .foceiSymDoseOk = function() FALSE)
+      expect_lt(length(rxode2::rxState(.sym)), length(rxode2::rxState(.full)))
+      for (.n in names(.shEv)) {
+        if (.prune && .n %in% c("replace", "multiply", "off")) {
+          next
         }
+        expect_equal(.shSolve(.sym, .shEv[[.n]]), .shSolve(.full, .shEv[[.n]]), tolerance = 1e-9, info = .n)
       }
     }
   })

@@ -79,6 +79,8 @@ nmTest({
   }
 
   .symOk <- "symmetric" %in% names(formals(rxode2::.rxSens))
+  # the full ordered grid of a dosed or mtime() model
+  .ordered <- function() FALSE
 
   test_that("the analytic covariance matches the full ordered grid with fewer states", {
     skip_on_cran()
@@ -93,16 +95,16 @@ nmTest({
     expect_lt(.nSym, .nFul)
   })
 
-  test_that("a modeled dur() stays on the full grid and gives the same covariance", {
+  test_that("a modeled dur() gives the covariance of the full ordered grid with fewer states", {
     skip_on_cran()
-    skip_if_not(.symOk, "rxode2 without .rxSens(symmetric =)")
+    skip_if_not(.foceiSymDoseOk(), "rxode2 without symmetric dose sensitivities")
     .d <- .data(rate = -2)
     .m <- .mod("dur(center) <- exp(0.5 + eta.v)")
     .a <- .covFit(.m, .d)
     .nA <- max(.states(), na.rm = TRUE)
-    testthat::local_mocked_bindings(.nmRxSens = .full, .package = "nlmixr2est")
+    testthat::local_mocked_bindings(.foceiSymDoseOk = .ordered, .package = "nlmixr2est")
     .b <- .covFit(.m, .d)
-    expect_equal(.nA, max(.states(), na.rm = TRUE))
+    expect_lt(.nA, max(.states(), na.rm = TRUE))
     expect_equal(.a$cov, .b$cov, tolerance = 1e-10)
   })
 

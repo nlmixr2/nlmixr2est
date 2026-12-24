@@ -67,10 +67,10 @@ nmTest({
       cp ~ add(add.sd)
     })
   }
-  .mgBuild <- function(.m, minimal) {
+  .mgBuild <- function(.m, minimal, sym = TRUE) {
     .ui <- suppressWarnings(nlmixr2(.m))
     suppressMessages(suppressWarnings(
-      .foceiAnalyticAugModelDirs(.ui, .foceiOuterDirs(.ui)$dirs, minimal = minimal)
+      .foceiAnalyticAugModelDirs(.ui, .foceiOuterDirs(.ui)$dirs, minimal = minimal, sym = sym)
     ))
   }
   .mgCols <- function(.am, .ev = rxode2::et(amt = 320, cmt = "depot")) {
@@ -83,7 +83,8 @@ nmTest({
   }
   # the minimal and full grids give the same shared columns
   .mgSame <- function(.m, .ev) {
-    .full <- .mgBuild(.m, FALSE)
+    # against the full ordered grid: a dosed model's symmetric full grid can be as small as the minimal one
+    .full <- .mgBuild(.m, FALSE, sym = FALSE)
     .min <- .mgBuild(.m, TRUE)
     expect_lt(length(rxode2::rxState(.min$augMod)), length(rxode2::rxState(.full$augMod)))
     .a <- .mgCols(.full, .ev)

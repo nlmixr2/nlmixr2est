@@ -2385,19 +2385,21 @@
 .foceiAnalyticDoseVars <- function(.s) {
   grep("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = .s, all.names = TRUE), value = TRUE)
 }
-#' Is the model free of event jumps?  (An rxode2 without the symmetric jump layout needs this.)
+#' Can the 2nd-order sensitivities use rxode2's symmetric (unordered pair) layout?
 #'
-#' Not with a modeled f()/alag()/rate()/dur() or an mtime(): their event jumps index the
-#' full ordered pair grid, so a symmetric build integrates wrong 2nd-order states.
+#' Modeled dose parameters need an rxode2 that addresses their jumps in that layout.  An `mtime()` or time
+#' switch keeps the ordered grid: a moving one gives other values in the two layouts.
 #' @param .s pruned sensitivity environment
 #' @return logical
 #' @noRd
 .foceiAnalyticSymOk <- function(.s) {
   # ..mtime also carries rx_time_pk and fixed time switches, which are not jumps
-  length(.foceiAnalyticDoseVars(.s)) == 0L &&
+  # ..eventVars holds the modeled dose parameters
+  ((length(.foceiAnalyticDoseVars(.s)) == 0L && length(get0("..eventVars", envir = .s, inherits = FALSE)) == 0L) ||
+    .foceiSymDoseOk()) &&
     !any(grepl("^mtime\\(", get0("..mtime", envir = .s, inherits = FALSE))) &&
     !any(vapply(
-      c("..mtimeOrd", "..mtimeVars", "..eventVars"),
+      c("..mtimeOrd", "..mtimeVars"),
       function(.v) {
         length(get0(.v, envir = .s, inherits = FALSE)) > 0L
       },
@@ -2568,13 +2570,13 @@
       }
       .etaM <- .e3t
       # the full grid (not the minimal one, not ll()) reads each unordered pair once (i before j), so the
-      # symmetric layout stores each pair once; event jumps need an rxode2 that addresses it
+      # symmetric layout stores each pair once (.foceiAnalyticSymOk() says when)
       .symF <- sym &&
         !minimal &&
         !isTRUE(third) &&
         order >= 2L &&
         "symmetric" %in% names(formals(rxode2::.rxSens)) &&
-        (.foceiSymDoseOk() || .foceiAnalyticSymOk(.s))
+        .foceiAnalyticSymOk(.s)
       # stored name of the 2nd-order pair (a, b): the minimal grid keeps a theta first, the etas in order;
       # the symmetric full grid keeps the directions in the order of .tDirs
       .pair2 <- function(.d) {
