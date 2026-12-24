@@ -1744,8 +1744,8 @@
   # still carries an add()/prop() location scale would slip past the err-based checks below and
   # be assembled as Gaussian (silently wrong).  The gradient is already shielded upstream by the
   # needOptimHess -> fast=FALSE downgrade (focei.R), but covType="analytic" has no such
-  # downgrade, so gate it here.  "norm" and its explicit-Gaussian spelling "dnorm" (used for the
-  # Gaussian endpoints of a mixed model) stay in scope; everything else falls back to FD.
+  # downgrade, so gate it here.  "norm" and "dnorm" pass here (the gradient takes "dnorm" by its
+  # ll() route); the covariance declines "dnorm" in .foceiAnalyticDataDecline().
   .dist <- tryCatch(as.character(ui$predDfFocei$distribution), error = function(e) NULL)
   if (!length(.dist)) {
     .dist <- tryCatch(as.character(ui$predDf$distribution), error = function(e) character(0))
@@ -5027,7 +5027,8 @@
 #' Why the data or the objective's control keeps the analytic covariance on FD
 #'
 #' Only the laplace censored determinant stays on FD (gauss is analytic), and the
-#' analytic R differentiates the Gauss-Newton determinant, not detHessian='conditional'.
+#' analytic R differentiates the Gauss-Newton determinant, not detHessian='conditional'
+#' nor the exact Hessian of a Laplace or dnorm() objective.
 #' @param ui the fit's ui
 #' @param data the fit's data
 #' @param hasCens `.foceiAnalyticHasCens(data)`
@@ -5042,6 +5043,14 @@
   }
   if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
     return("detHessian='conditional'")
+  }
+  # a Laplace objective has the exact ETA Hessian in its log-determinant; so has a dnorm()
+  # endpoint.  The est test covers setCov(), whose ui keeps the Gaussian endpoint.
+  if (
+    isTRUE(rxode2::rxGetControl(ui, "est", "") %in% c("laplace", "mlaplace", "ilaplace")) ||
+      any(ui$predDfFocei$distribution == "dnorm")
+  ) {
+    return("the exact Laplace Hessian (est = \"laplace\" or a dnorm() endpoint)")
   }
   NULL
 }
