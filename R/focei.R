@@ -4935,6 +4935,14 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   ## Build the inner (sensitivity) model with the requested event-sensitivity
   ## method.  "jump" enables rxode2's analytic dosing-parameter sensitivities.
   inner <- .toRx(s$..inner, "compiling inner model...", eventSens = .compileEventSens, role = "rxInner", ui = ui)
+  ## rxode2 has no jump for an alag() that reads a state: every eta and theta moves that state, so all of
+  ## them are finite-differenced and the analytic second-order and outer models are not built
+  .stateLag <- .foceiStateLag(inner)
+  if (.stateLag) {
+    .eventEta[] <- 1L
+    .eventTheta[] <- 1L
+    skip <- c(skip, "innerHess2", "outer")
+  }
   .foceiNoteLinCmtCarryN(ui, inner)
   # fast=TRUE ll(): the separate 2nd-order inner model (exact-Hessian re-solve at eta*).
   innerHess2 <- if (!is.null(s$..innerHess2) && !("innerHess2" %in% skip)) {
@@ -5124,6 +5132,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     eventEta = .eventEta,
     ## which etas enter a dosing expression, regardless of eventSens mode (#1016)
     eventEtaAll = .eventEtaAll,
+    ## an alag() reads a state (.foceiStateLag())
+    stateLag = .stateLag,
     ## an estimated parameter reaches a delay() duration (#1300)
     delayLag = length(.delayLag$eta) + length(.delayLag$theta) > 0L
     ## ,
@@ -5483,7 +5493,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
   ## Version 34 (29-33: other open pull requests): an adjoint model is kept only for checked dosing modifiers.
-  .cacheFormat <- 34L
+  ## Version 35: the bundle gained stateLag (an alag() that reads a state).
+  .cacheFormat <- 35L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -7126,6 +7137,22 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   invisible(TRUE)
 }
 
+#' Did rxode2 give up the jump sensitivities of this model because an `alag()` reads a state?
+#'
+#' The dose's time then moves with the state at the time the lag is read, which the jump does not have, so rxode2
+#' builds the model with `eventSens = "fd"` whatever was asked for.
+#' @param model a compiled sensitivity model
+#' @return `TRUE` or `FALSE`
+#' @noRd
+.foceiStateLag <- function(model) {
+  if (is.null(model) || !identical(tryCatch(model$eventSens, error = function(e) NULL), "fd")) {
+    return(FALSE)
+  }
+  .ns <- asNamespace("rxode2")
+  .map <- get(".rxEventSensMap", .ns)(model)
+  !is.null(.map) && isTRUE(as.logical(get(".rxEventSensStateLag", .ns)(model, .map)))
+}
+
 #' Background model compiles during a fit's setup (rxode2's `.rxCompileAsyncBegin()`)
 #'
 #' One scope per fit; a nested begin is a no-op.  rxode2 compiles in the background
@@ -7212,15 +7239,16 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (exists("model", .ret) && is.list(.ret$model)) {
     .nlmixr2estSetModelBand(.ret$model, .ret$control$rxControl)
   }
-  if (
-    identical(.eventSens, "jump") &&
-      !is.null(.esInner)
-  ) {
+  ## (also under "fd": rxode2 then installs only the resets of replace / multiply / turn-off records)
+  if (!is.null(.esInner)) {
     .esLoaded <- tryCatch(
       rxode2::rxEventSensLoadModel(.esInner),
       error = function(e) FALSE
     )
-    .foceiEventSensWarn(.esLoaded, .ret$model, .eventSens)
+    if (!isTRUE(.ret$model$stateLag)) {
+      # (an inner model built under "fd" loads only the record resets, not the jumps)
+      .foceiEventSensWarn(isTRUE(.esLoaded) && !identical(.esInner$eventSens, "fd"), .ret$model, .eventSens)
+    }
     if (isTRUE(.esLoaded)) {
       ## Tell the C++ core which model the event path is now bound to.  handle_evid
       ## sizes its scratch from the effective neq but calls the INSTALLED model's
@@ -8211,12 +8239,32 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .foceiSeed <- rxode2::rxGetControl(ui, "seed", 42L)
   # the model of an adjointGrad fit declined at build time: the fit starts again as the same call without the flag
   # (the fit of the forward model is not the plain fit: its control was defaulted by the flag)
+  .stateLagWhy <- "an alag() reads a state, so the sensitivities are finite differences"
   if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(.env$model$outerMeta$adj)) {
     .foceiAdjointSay(
-      if (is.null(.env$model$outerMeta$adjWhy)) "the adjoint model did not build" else .env$model$outerMeta$adjWhy,
+      if (isTRUE(.env$model$stateLag)) {
+        .stateLagWhy
+      } else if (is.null(.env$model$outerMeta$adjWhy)) {
+        "the adjoint model did not build"
+      } else {
+        .env$model$outerMeta$adjWhy
+      },
       ui
     )
     .foceiAdjointUndo(ui)
+    return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
+  }
+  if (isTRUE(.env$model$stateLag) && !restart) {
+    .minfo(.stateLagWhy)
+  }
+  # there is no analytic outer gradient either: the fit of the same call with fast = FALSE
+  if (isTRUE(.env$model$stateLag) && isTRUE(rxode2::rxGetControl(ui, "fast", FALSE))) {
+    .minfo(paste0(.stateLagWhy, ": the analytic 'fast' gradient does not apply -- using fast = FALSE"))
+    .old <- get("control", envir = ui)
+    .new <- .foceiDowngradeFast(.old)
+    for (.n in names(.new)) {
+      if (!identical(.new[[.n]], .old[[.n]])) rxode2::rxAssignControlValue(ui, .n, .new[[.n]])
+    }
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
   }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)

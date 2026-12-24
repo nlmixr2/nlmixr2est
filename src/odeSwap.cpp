@@ -315,6 +315,11 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
         as<std::string>(_e["mode"]) == "fd";
       if (!_fd && _e.containsElementNamed("map")) m.esActive = 1;
     }
+    // an eventSens = "fd" model: rxode2 still resets its sensitivities at replace / multiply / turn-off records
+    if (m.esActive == 0 && TYPEOF(obj) == ENVSXP && R_existsVarInFrame(obj, Rf_install("eventSensReset")) &&
+        !Rf_isNull(Rf_eval(Rf_install("eventSensReset"), obj))) {
+      m.esActive = 2;
+    }
   } catch (...) {
     m.esActive = 0;
   }
@@ -554,7 +559,7 @@ static bool odeSwapEsInstall(int slot) {
   OdeModelReg &m = _odeReg[slot];
   SEXP _t = _odeTrans == R_NilValue ? R_NilValue : VECTOR_ELT(_odeTrans, slot);
   if (m.esDims && _t != R_NilValue && rxode2EventSensLoadFull != NULL) {
-    rxode2EventSensLoadFull(_t, 1, m.esNState, m.esNParam, m.esNParam2, m.esNParam3, m.esUseCalcJac);
+    rxode2EventSensLoadFull(_t, m.esActive, m.esNState, m.esNParam, m.esNParam2, m.esNParam3, m.esUseCalcJac);
     _odeEsInstallC++;
     return true;
   }
@@ -572,7 +577,7 @@ static bool odeSwapEsInstall(int slot) {
     int active = 0;
     rxode2EventSensGetDims(&active, &m.esNState, &m.esNParam, &m.esNParam2, &m.esNParam3,
                            &m.esUseCalcJac);
-    m.esDims = active != 0 && m.esNState > 0 && m.esNParam > 0;
+    m.esDims = active != 0 && m.esNState > 0 && (m.esNParam > 0 || active == 2);
   }
   return true;
 }
