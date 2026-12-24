@@ -2409,12 +2409,6 @@
       logical(1)
     ))
 }
-#' @param order sensitivity tier: 2 (default) emits the 1st and 2nd-order chains; 1 emits
-#'   the 1st-order chain only, for a consumer needing just a/aR (the AGQ quadrature nodes
-#'   never read A/AR/RsigDir).  With `order = 1` the reader zero-fills A/AR naturally:
-#'   `P2`/`P2r` are empty, so `cols$f2`/`cols$rvar2` are `character(0)` and the A/AR fill
-#'   loops never execute.
-#' @noRd
 #' The estimated boxCox/yeoJohnson lambdas, by theta number
 #'
 #' In the order the gradient setup appends their directions (`lamDir`).  Not filtered by the
