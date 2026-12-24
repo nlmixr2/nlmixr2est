@@ -194,8 +194,9 @@
 #' With the capability `"doseDirs"` of rxode2lincmt ([.rxFoceiLinCmtDoseDirs()]) the inner model reads the exact
 #' derivative of every dose parameter, whatever compartment the doses go into.  What is left is a derivative taken on
 #' another row than the solve's own: a covariate that changes between a dose and its landing, or during its infusion;
-#' and the eta carry of the other parameters, which does not follow steady-state records.  The kernel gives no value
-#' after an infusion that is added at steady state (`ss = 2`), or a lagged one at steady state.
+#' and the eta carry of the other parameters, which does not follow steady-state records.  A log-density
+#' (`llik`) reads `linCmt()` twice per record, after which a lagged infusion at steady state has no value; its Hessian
+#' takes differences, which one infusion ending at the record of an `ss = 2` one makes meaningless.
 #' @inheritParams .linCmtDoseWrongEta
 #' @param lagged does the model have a lag, estimated or not?
 #' @param llik is the inner model a log-density (`.linCmtDoseLlik()`)?
@@ -211,8 +212,8 @@
   if (any(!(.d$EVID %in% 1:6)) || any(.d$SS == 3) || .off) {
     return("a compartment turned off or an unusual dose record in the data")
   }
-  if (any(.inf & .d$SS == 2) || (mod == "lag" && any(.inf & .ss))) {
-    return("infusions at steady state in the data")
+  if (llik && any(.inf & (.d$SS == 2 | (.ss & lagged)))) {
+    return("infusions at steady state in the data, beside a log-likelihood")
   }
   .extra <- .linCmtDoseCallExtra(ui)
   if (!.linCmtDoseHasTerm(ui, eta, .extra)) {
@@ -220,9 +221,9 @@
   }
   .cov <- Filter(function(.cv) .linCmtCarryMayVary(.cv, data), ui$allCovs)
   # rxode2 compares every covariate of the model between a lagged dose and its landing, read by a dose parameter or
-  # not (rxode2LinCmtDoseCovMoves()); a log-density has DV as a covariate
-  if (lagged && (llik || length(.cov) > 0L)) {
-    return(if (llik) "a log-likelihood beside a lag" else "a covariate changes within a subject")
+  # not (rxode2LinCmtDoseCovMoves())
+  if (lagged && length(.cov) > 0L) {
+    return("a covariate changes within a subject")
   }
   .varies <- c("t", "time", "tad", "tafd", "podo", .cov)
   .own <- any(depends %in% .varies)
