@@ -146,6 +146,17 @@ test_that("a model with no jump channel emits no pin or trackers", {
   expect_false(grepl("rx_lcCarryA0_", txt, fixed = TRUE))
 })
 
+# exact, or NA where the kernel refuses: by direction it has no derivative for a dose whose landing reads other
+# covariates than its record (a fit solves such a model as ODEs, .linCmtDoseDirsWhy())
+.expectLagErr <- function(err, label) {
+  if (.rxFoceiLinCmtDoseDirs()) {
+    err <- err[!is.na(err)]
+  } else {
+    expect_false(anyNA(err), label = label)
+  }
+  expect_true(all(err < 1e-6), label = label)
+}
+
 test_that("f()+alag()+covariate gradients match FD for every eta; naive fails cl and lag", {
   skip_if_not(.carryJumpCapable())
   ev <- .carryEv()
@@ -166,9 +177,9 @@ test_that("f()+alag()+covariate gradients match FD for every eta; naive fails cl
   evObs$wt <- ifelse(evObs$time < 10, 70, ifelse(evObs$time < 27, 85, 100))
   for (.i in c("locf", "midpoint")) {
     rL <- .carryJumpFd(.carryModJump, .carryJumpPars, ev, interp = .i)
-    expect_lt(max(rL$err), 1e-6, label = .i)
+    .expectLagErr(rL$err, .i)
     rL <- .carryJumpFd(.carryModJump, .carryJumpPars, evObs, interp = .i)
-    expect_lt(max(rL$err), 1e-6, label = paste(.i, "wt between doses"))
+    .expectLagErr(rL$err, paste(.i, "wt between doses"))
   }
 })
 
@@ -186,7 +197,7 @@ test_that("a lagged dose's data time splits its intervals as rxode2 reads them",
     .p["THETA[5]"] <- log(.lag)
     for (.i in c("nocb", "locf", "midpoint")) {
       rL <- .carryJumpFd(.carryModJump, .p, evObs, interp = .i)
-      expect_lt(max(rL$err), 1e-6, label = paste(.i, "lag", .lag))
+      .expectLagErr(rL$err, paste(.i, "lag", .lag))
     }
   }
 })
@@ -227,5 +238,10 @@ test_that("an additive f() shape with a covariate needs the carry and matches FD
   rC <- .carryJumpFd(mod, pars, ev)
   expect_lt(max(rC$err), 1e-6)
   rN <- .carryJumpFd(mod, pars, ev, carry = "none")
-  expect_gt(max(rN$err), 1e-3)
+  # by direction each dose has the derivative of its own record
+  if (.rxFoceiLinCmtDoseDirs()) {
+    expect_lt(max(rN$err), 1e-6)
+  } else {
+    expect_gt(max(rN$err), 1e-3)
+  }
 })
