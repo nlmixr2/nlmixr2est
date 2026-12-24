@@ -171,10 +171,7 @@
   if (mod == "lag" && any(depends %in% c(.varies, "t", "time", "tad", "tafd", "podo"))) {
     return("it changes between doses")
   }
-  # an output other than the one linCmt() call has no term (its etas stayed at 0)
-  .s <- ui$foceiEtaS
-  .has <- attr(.rxFoceiLinCmtEventPredExtra(list(ui), .s, paste0("ETA_", seq_len(.s$..maxEta), "_")), "callExtra")
-  if (!all(paste0("ETA_", ui$iniDf$neta1[match(eta, ui$iniDf$name)], "_") %in% names(.has))) {
+  if (!.linCmtDoseHasTerm(ui, eta, .linCmtDoseCallExtra(ui))) {
     return("a prediction that is not one linCmt() call")
   }
   if (length(.varies) == 0L || identical(control$linCmtSensCarry, "none")) {
@@ -190,6 +187,72 @@
     return("a covariate changes within a subject")
   }
   NULL
+}
+
+#' Why the `linCmt()` sensitivities by direction do not serve the etas of a dose parameter
+#'
+#' With the capability `"doseDirs"` of rxode2lincmt ([.rxFoceiLinCmtDoseDirs()]) the inner model reads the exact
+#' derivative of every dose parameter, whatever compartment the doses go into.  What is left is a derivative taken on
+#' another row than the solve's own: a covariate that changes between a dose and its landing, or during its infusion;
+#' and the eta carry of the other parameters, which does not follow steady-state records.  The kernel gives no value
+#' after an infusion that is added at steady state (`ss = 2`), or a lagged one at steady state.
+#' @inheritParams .linCmtDoseWrongEta
+#' @return the reason, for the warning, or `NULL`
+#' @noRd
+.linCmtDoseDirsWhy <- function(ui, mod, eta, depends, data) {
+  .d <- .rxFoceiCarryPlainEvid(data)
+  .d <- .d[.d$EVID != 0, ]
+  .inf <- .d$RATE != 0
+  .ss <- .d$SS != 0
+  if (any(!(.d$EVID %in% 1:2)) || any(.d$SS == 3)) {
+    return("resets or other records that change the amounts in the data")
+  }
+  if (any(.inf & .d$SS == 2) || (mod == "lag" && any(.inf & .ss))) {
+    return("infusions at steady state in the data")
+  }
+  .extra <- .linCmtDoseCallExtra(ui)
+  if (!.linCmtDoseHasTerm(ui, eta, .extra)) {
+    return("a prediction that is not one linCmt() call")
+  }
+  .time <- c("t", "time", "tad", "tafd", "podo")
+  .varies <- c(.time, Filter(function(.cv) .linCmtCarryMayVary(.cv, data), ui$allCovs))
+  .own <- any(depends %in% .varies)
+  .slot <- any(.linCmtDoseSlotNames(.extra) %in% .varies)
+  if ((.own && (mod != "f" || any(.inf | .ss))) || (.slot && (mod != "f" || any(.ss)))) {
+    return("a covariate changes within a subject")
+  }
+  # f() beside a changing parameter goes through the eta carry, which follows doses into its own compartment
+  .pairs <- if (.slot) .foceiLinCmtCarryPairs(ui)
+  .row <- .pairs[.pairs$etaName %in% eta & !is.na(.pairs$fD), ]
+  if (!is.null(.row) && !is.null(.rxFoceiCarryJumpDataProblem(.row, data, attr(.pairs, "oral0")))) {
+    return("a covariate changes within a subject")
+  }
+  NULL
+}
+
+#' The dose terms of the inner model's prediction, `.rxFoceiLinCmtEventPredExtra()`
+#' @noRd
+.linCmtDoseCallExtra <- function(ui) {
+  .s <- ui$foceiEtaS
+  .rxFoceiLinCmtEventPredExtra(list(ui), .s, paste0("ETA_", seq_len(.s$..maxEta), "_"))
+}
+
+#' Has every one of these etas a dose term?
+#'
+#' An output other than the one `linCmt()` call has none (its etas stayed at 0).
+#' @param extra `.linCmtDoseCallExtra()`
+#' @noRd
+.linCmtDoseHasTerm <- function(ui, eta, extra) {
+  .n <- paste0("ETA_", ui$iniDf$neta1[match(eta, ui$iniDf$name)], "_")
+  all(.n %in% names(attr(extra, "callExtra")))
+}
+
+#' The names the parameters of the `linCmt()` call read
+#' @inheritParams .linCmtDoseHasTerm
+#' @noRd
+.linCmtDoseSlotNames <- function(extra) {
+  .a <- symengine::get_args(attr(extra, "call"))
+  unique(unlist(lapply(9:15, function(.k) all.names(str2lang(.foceiEcSe(.a[[.k]]))))))
 }
 
 #' Is the analytic outer gradient (`fast = TRUE`) wrong for an estimated alag()?
@@ -233,6 +296,9 @@
     }
     if (length(.eta) == 0L) {
       return(NULL)
+    }
+    if (.rxFoceiLinCmtDoseDirs()) {
+      return(.linCmtDoseDirsWhy(ui, .mod, .eta, .dep[[.mod]], data))
     }
     if (.mod %in% c("rate", "dur")) {
       return("linCmt() has none")
