@@ -24984,6 +24984,21 @@ static void adjReadBackLcRow(const FoceiGradPooledSetup &G, int ko, int nobs, co
   adjReadBackCols(G.lcRe, ko, l, S.lcRe); adjReadBackCols(G.lcRfe, ko, l, S.lcRfe);
   adjReadBackCols(G.lcRee, ko, l, S.lcRee); adjReadBackCols(G.lcRes, ko, l, S.lcRes);
 }
+// the subject's DV / CENS / LIMIT and dyLam from its read-back E
+static bool adjReadBackPieces(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
+  const FoceiGradPooledSetup &G = *X.G;
+  const VaeOuterE &E = (*X.Es)[(size_t)cSub];
+  GradPooledBlocks B;
+  B.a.zeros(nobs, G.nd); B.y.zeros(nobs); B.hasLam = false;
+  B.hasCens = hasRxCens(rx) || hasRxLimit(rx);
+  B.cens.zeros(B.hasCens ? nobs : 0); B.lim.set_size(B.hasCens ? nobs : 0);
+  arma::vec jac;
+  const bool lamOn = G.nLam > 0 && G.hasT;
+  if (lamOn) S.dyLam.zeros(nobs, G.lamDir.size()); else S.dyLam.reset();
+  if (!gradPooledStackDv(G, B, E, cSub, 0, nobs, jac, lamOn ? &S.dyLam : nullptr)) return false;
+  S.y = B.y; S.cens = B.cens; S.lim = B.lim;
+  return true;
+}
 // A subject the engine refuses or fails keeps ok = 0.
 // The subject's read-back: E as outerSolveFill reads it, the covariate-scale columns, the raw R and the
 // DV / CENS / LIMIT in observation order.
@@ -25010,15 +25025,7 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   if (nSl && S.lcRows != nobs) return false;   // the read-back and the record walk disagree on the observations
   S.floored = arma::find(S.rawR < foceiRFloor);
   if (X.mode.kind == adjPop) { (*X.pre)[(size_t)cSub] = 1; return true; }
-  GradPooledBlocks B;
-  B.a.zeros(nobs, G.nd); B.y.zeros(nobs); B.hasLam = false;
-  B.hasCens = hasRxCens(rx) || hasRxLimit(rx);
-  B.cens.zeros(B.hasCens ? nobs : 0); B.lim.set_size(B.hasCens ? nobs : 0);
-  arma::vec jac;
-  const bool lamOn = G.nLam > 0 && G.hasT;
-  if (lamOn) S.dyLam.zeros(nobs, G.lamDir.size()); else S.dyLam.reset();
-  if (!gradPooledStackDv(G, B, E, cSub, 0, nobs, jac, lamOn ? &S.dyLam : nullptr)) return false;
-  S.y = B.y; S.cens = B.cens; S.lim = B.lim;
+  if (!adjReadBackPieces(cSub, nobs, X, S)) return false;
   (*X.pre)[(size_t)cSub] = 1;
   return true;
 }
@@ -25091,14 +25098,19 @@ static arma::vec adjCbScore(const arma::vec &ehat, const arma::mat &Oi, const Va
   if (!foce) Gs += E.aR.t() * S.K.rR;
   return Gs;
 }
+// the sets' quadratures, one row per set
+static arma::mat adjCbQuad(const double *grad, int nSet, int np) {
+  arma::mat Q(nSet, np);
+  for (int k = 0; k < nSet; ++k)
+    for (int p = 0; p < np; ++p) Q(k, p) = grad[(size_t)k * np + p];
+  return Q;
+}
 // adjEta read: the exact Hessian H, the mode's sensitivity mu and the swept thetas from the sets' quadratures
 static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const double *grad, const AdjCtx &X,
                          AdjSub &S, int &ok) {
   const AdjMode &M = X.mode;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
-  arma::mat Q(nSet, np);   // the sets' quadratures
-  for (int k = 0; k < nSet; ++k)
-    for (int p = 0; p < np; ++p) Q(k, p) = grad[(size_t)k * np + p];
+  const arma::mat Q = adjCbQuad(grad, nSet, np);
   arma::mat H = *X.Oi + Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
   if (!M.live) H = 0.5 * (H + H.t());
   if (!H.is_finite()) return;
@@ -25458,6 +25470,15 @@ static void adjSolveLc(AdjCtx &X, const std::vector<double> &thVals, const arma:
   for (int i = 0; i < nsub; ++i) { if ((*X.ok)[(size_t)i]) nOk++; else (*X.Es)[(size_t)i].ok = false; }
   op_focei.adjRefusedSubjects = nsub - nOk;
 }
+// the subjects whose solve was served; the others are flagged not ok
+static int adjCountOk(int nsub, const std::vector<int> &ok, std::vector<VaeOuterE> &Es) {
+  int n = 0;
+  for (int i = 0; i < nsub; ++i) {
+    if (ok[(size_t)i]) n++;
+    else Es[(size_t)i].ok = false;
+  }
+  return n;
+}
 static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
                     std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S, const AdjMode &mode) {
@@ -25500,13 +25521,8 @@ static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &th
   } else {
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, ebes, G, cores, op, nsub, neta, Es, -1, &pre, nullptr, priv);
   }
-  int n = 0;
-  for (int i = 0; i < nsub; ++i) {
-    if (ok[(size_t)i]) n++;
-    else Es[(size_t)i].ok = false;
-  }
   // a refused subject is left flagged (Es.ok false): the caller serves it like a subject whose solve failed
-  op_focei.adjRefusedSubjects = nsub - n;
+  op_focei.adjRefusedSubjects = nsub - adjCountOk(nsub, ok, Es);
   return 0;
 }
 // One subject's kernel gradient (nth thetas, nsg sigmas, nom omegas) from its adjoint pieces.  FOCE adds the
