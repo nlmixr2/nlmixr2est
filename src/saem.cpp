@@ -4208,27 +4208,27 @@ public:
   // the label weight of the FIM's complete-data Hessian: under msaem the mean
   // of the chains' own posteriors, as the chain scores use them
   double mixFimW(int i, unsigned int j) {
-    if (mixSampleMethod != 1 || mixProbRegress || mixChainL.n_rows != (unsigned int)(N * nmc) ||
-        mixChainL.n_cols <= j) {
+    if (mixSampleMethod != 1 || mixProbRegress || mixPostWRow.n_rows != (unsigned int)(N * nmc) ||
+        mixPostWRow.n_cols <= j) {
       return mixShiftW(i, j);
     }
     double w = 0.0;
-    for (int k = 0; k < nmc; k++) w += mixChainL(i + k * N, j);
+    for (int k = 0; k < nmc; k++) w += mixPostWRow(i + k * N, j);
     return w / nmc;
   }
 
   // msaem: chain k's score and Hessian take the label at that chain's own
-  // posterior mixChainL, not the pooled one, so Louis' E[d1 d1' | eta_k] is
+  // posterior mixPostWRow, not the pooled one, so Louis' E[d1 d1' | eta_k] is
   // m m' + Var with one center (#2280).  The entries that do not depend on the
   // label cancel, as both weights sum to one.
   void mixChainScoreShift(int k, const mat &phi1k, const mat &phi0k, vec &d1logk, mat &d2logk) {
-    if (mixProbRegress) return;
+    if (mixProbRegress || mixPostWRow.n_rows != (unsigned int)(N * nmc)) return;
     const int nb = d1logk.n_elem;
     for (int i = 0; i < N; i++) {
       const rowvec d1 = phi1k.row(i) - mprior_phi1.row(i);
       const rowvec d0 = phi0k.row(i) - mprior_phi0.row(i);
       for (int j = 0; j < nMix; j++) {
-        const double dw = mixChainL(i + k * N, j) - mixShiftW(i, j);
+        const double dw = mixPostWRow(i + k * N, j) - mixShiftW(i, j);
         if (dw == 0.0) continue;
         d1logk += dw * mixSubjScore(i, (unsigned int)j, d1, d0, nb);
         for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
