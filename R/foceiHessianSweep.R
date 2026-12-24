@@ -245,7 +245,7 @@
     (!("m" %in% .fl) || .foceiHessianSweepMultOk(.rev, .hvp, .dl[2])) &&
     if (isTRUE(.j$h2$depMove)) {
       !("s" %in% .fl) ||
-        ((.ssInf || !("i" %in% .fl)) && !("b" %in% .fl && isTRUE(.j$h2$depKinds[["lag"]])))
+        ((.ssInf || ("b" %in% .fl && !("i" %in% .fl))) && !("b" %in% .fl && isTRUE(.j$h2$depKinds[["lag"]])))
     } else {
       !("i" %in% .fl)
     }
