@@ -163,8 +163,8 @@
     "a lag time of a linCmt() model that depends on an eta"
   } else if (.foceiLinCmtHasEvents(data) && !.foceiLinCmtEventsOk()) {
     paste0(
-      "the data hold a reset, replace, multiply or compartment-off record, which the linCmt() sensitivities of the installed ",
-      "rxode2 and rxode2lincmt do not follow (they need nlmixr2/rxode2#2927 and nlmixr2/rxode2lincmt#66)"
+      "the data hold a reset, replace, multiply or compartment-off record, which the linCmt() sensitivities ",
+      "of the installed rxode2 and rxode2lincmt do not follow (they need nlmixr2/rxode2#2927 and nlmixr2/rxode2lincmt#66)"
     )
   } else if (.foceiLinCmtHasInfusion(data) && .laplaceCovVaries(ui, data) && !.foceiLinCmtInfusionCarryOk()) {
     paste0(
