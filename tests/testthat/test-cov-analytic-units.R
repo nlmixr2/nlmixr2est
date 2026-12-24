@@ -35,6 +35,15 @@ nmTest({
     expect_null(.foceiAnalyticDataDecline(.mk("fixed"), .lim, TRUE))
   })
 
+  test_that("a gradient declined at site 101 names why the outer model did not build", {
+    withr::defer(.foceiAnalyticWhyReset())
+    .foceiAnalyticWhyReset()
+    expect_identical(.foceiDeclineReason(101L), "")
+    .foceiAnalyticNote("no derivative of order 3 for 'myUdf'")
+    expect_identical(.foceiDeclineReason(101L), ": no derivative of order 3 for 'myUdf'")
+    expect_identical(.foceiDeclineReason(102L), "")
+  })
+
   test_that(".foceiAnalyticNote() keeps a detail on one line, and NULL clears it", {
     .foceiAnalyticWhyReset()
     expect_null(.foceiAnalyticNote("first line\n  second\tline  "))

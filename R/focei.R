@@ -4137,21 +4137,23 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 
 #' Keep a fit off the second-order `linCmt()` reads that would be silently wrong, and say why
 #'
-#' Covers `fast = TRUE` as well; a conditional Hessian that the user asks for has no other route.
+#' Covers `fast = TRUE` as well.  A conditional Hessian that the user asks for has no other route: an error.
 #' @param ui rxode2 ui, with the fit's control
 #' @param data fit data
 #' @return invisibly NULL; sets the internal control `linCmtReadWhy`
 #' @noRd
 .foceiLinCmtReadsPrepare <- function(ui, data) {
   .ctl <- ui$control
+  .conditional <- identical(.ctl$innerHessian, "conditional") ||
+    (identical(.ctl$detHessian, "conditional") && !isTRUE(.ctl$detHessFd))
   .why <- NULL
   if (
-    isTRUE(.ctl$needOptimHess) &&
-      !isTRUE(as.logical(.ctl$fo)) &&
-      !inherits(.ctl, "impmapControl") &&
-      !identical(.ctl$innerHessian, "conditional")
+    (isTRUE(.ctl$needOptimHess) || .conditional) && !isTRUE(as.logical(.ctl$fo)) && !inherits(.ctl, "impmapControl")
   ) {
     .why <- .foceiLinCmtReadsWhy(ui, data)
+  }
+  if (!is.null(.why) && .conditional) {
+    stop("full conditional Hessian cannot be used: ", .why, "; use laplace or agq", call. = FALSE)
   }
   if (!is.null(.why)) {
     .foceiLlHess2Decline(ui, .why, "linCmt()")

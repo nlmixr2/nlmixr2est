@@ -82,7 +82,7 @@
   length(.in) == 4L && all(is.finite(.in)) && .in[4L] != 0 && all(abs(.in - .after) <= 1e-8 * max(abs(.after)))
 }
 
-#' Do the data hold a reset (EVID 3 or 4), replace (5) or multiply (6) record?
+#' Do the data hold a reset (EVID 3 or 4), replace (5), multiply (6) or classic compartment turn-off (xx30) record?
 #' @param data the fit's data
 #' @return logical; `TRUE` when the data cannot be read
 #' @noRd
@@ -92,8 +92,8 @@
     return(TRUE)
   }
   .evid <- suppressWarnings(as.numeric(.rd[["EVID"]]))
-  # (a classic rxode2 EVID holds the kind in its 10000s: 4 replace, 5 multiply)
-  any(.evid %in% 3:6 | (.evid > 100 & (.evid %/% 10000) %% 10 %in% 4:5), na.rm = TRUE)
+  .classic <- .foceiClassicEvid(.evid)
+  any(.evid %in% 3:6 | .classic$kind %in% 4:5 | .classic$flag == 30, na.rm = TRUE)
 }
 
 #' Do the data hold an infusion?
@@ -106,7 +106,8 @@
     return(TRUE)
   }
   .evid <- suppressWarnings(as.numeric(.rd[["EVID"]]))
-  # (a classic rxode2 EVID holds the kind in its 10000s; 0 is a bolus, as 101 is)
+  # (classic EVIDs: replace (4) and multiply (5) are no infusions; a steady-state constant one (40) has its rate in AMT)
+  .classic <- .foceiClassicEvid(.evid)
   any(
     unlist(lapply(
       .rd[intersect(c("RATE", "DUR"), names(.rd))],
@@ -114,7 +115,7 @@
     )),
     na.rm = TRUE
   ) ||
-    any(.evid > 100 & (.evid %/% 10000) %% 10 != 0, na.rm = TRUE)
+    any(.classic$kind %in% c(1, 2, 6:9) | .classic$flag == 40)
 }
 
 #' Does an eta enter a modeled lag time?
@@ -162,7 +163,7 @@
     "a lag time of a linCmt() model that depends on an eta"
   } else if (.foceiLinCmtHasEvents(data) && !.foceiLinCmtEventsOk()) {
     paste0(
-      "the data hold a reset, replace or multiply record, which the linCmt() sensitivities of the installed ",
+      "the data hold a reset, replace, multiply or compartment-off record, which the linCmt() sensitivities of the installed ",
       "rxode2 and rxode2lincmt do not follow (they need nlmixr2/rxode2#2927 and nlmixr2/rxode2lincmt#66)"
     )
   } else if (.foceiLinCmtHasInfusion(data) && .laplaceCovVaries(ui, data) && !.foceiLinCmtInfusionCarryOk()) {

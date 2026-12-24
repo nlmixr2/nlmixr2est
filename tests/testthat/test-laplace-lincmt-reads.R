@@ -111,6 +111,47 @@ nmTest({
     expect_equal(.l$objf, .fit(.ode, .data(reset = TRUE), FALSE)$objf, tolerance = 1e-6)
   })
 
+  # a second-order solve that fails at one eta only: the second derivative of this zero is NaN at 0, where the
+  # inner search starts
+  test_that("an exact Hessian that failed is tried again at the mode", {
+    rxode2::rxFun("atZero", "x", "double atZero(double x) { return 0.0; }")
+    rxode2::rxFun("atZeroD", "x", "double atZeroD(double x) { return 0.0; }")
+    rxode2::rxFun("atZeroDD", "x", "double atZeroDD(double x) { return x == 0.0 ? 0.0 / 0.0 : 0.0; }")
+    suppressWarnings(rxode2::rxD("atZero", list(function(x) paste0("atZeroD(", x, ")"))))
+    suppressWarnings(rxode2::rxD("atZeroD", list(function(x) paste0("atZeroDD(", x, ")"))))
+    on.exit(
+      for (.f in c("atZero", "atZeroD", "atZeroDD")) {
+        rxode2::rxRmFun(.f)
+      }
+    )
+    .pois <- function(extra) {
+      .f <- function() {
+        ini({
+          tcl <- log(3)
+          tv <- log(25)
+          eta.cl ~ 0.1
+          eta.v ~ 0.08
+        })
+        model({
+          cl <- exp(tcl + eta.cl)
+          v <- exp(tv + eta.v)
+          cp <- linCmt()
+          lam <- cp + 0
+          y ~ dpois(lam)
+        })
+      }
+      body(.f)[[3]][[2]][[5]][[3]] <- extra
+      .f
+    }
+    .d <- .data()
+    .d$DV <- round(.d$DV)
+    .fail <- .fit(.pois(quote(cp + atZero(eta.cl))), .d, FALSE)
+    .ref <- .fit(.pois(quote(cp + 0)), .d, FALSE)
+    expect_equal(.fail$objf, .ref$objf, tolerance = 1e-9)
+    expect_true(.fail$env$nInnerSolves[["hessFd"]] > 0)
+    expect_true(.fail$env$nInnerSolves[["hess2"]] >= .ref$env$nInnerSolves[["hess2"]])
+  })
+
   test_that("a lag time that depends on an eta", {
     .withLag <- function(f) {
       rxode2::model(rxode2::rxode2(f), alag(central) <- exp(-3 + eta.v), append = TRUE)
@@ -120,11 +161,45 @@ nmTest({
     expect_equal(.l$objf, .fit(.withLag(.ode), .data(), FALSE)$objf, tolerance = 1e-5)
   })
 
-  test_that("a classic bolus EVID is no infusion", {
+  test_that("classic EVIDs: which are infusions", {
     .d <- data.frame(ID = 1, TIME = 0:1, EVID = c(101, 0), AMT = c(1, 0))
-    expect_false(.foceiLinCmtHasInfusion(.d))
-    .d$EVID[1] <- 10101
-    expect_true(.foceiLinCmtHasInfusion(.d))
+    # bolus, replace and multiply
+    for (.e in c(101, 40101, 50101)) {
+      .d$EVID[1] <- .e
+      expect_false(.foceiLinCmtHasInfusion(.d))
+    }
+    # rate, duration, modeled rate and a steady-state constant infusion
+    for (.e in c(10101, 20101, 90101, 140)) {
+      .d$EVID[1] <- .e
+      expect_true(.foceiLinCmtHasInfusion(.d))
+    }
+  })
+
+  test_that("classic EVIDs: replace, multiply and compartment-off records are events", {
+    .d <- data.frame(ID = 1, TIME = 0:1, EVID = c(101, 0), AMT = c(1, 0))
+    expect_false(.foceiLinCmtHasEvents(.d))
+    for (.e in c(40101, 50101, 130, 230)) {
+      .d$EVID[1] <- .e
+      expect_true(.foceiLinCmtHasEvents(.d))
+    }
+  })
+
+  test_that("data that cannot be read count as holding events and infusions", {
+    expect_true(.foceiLinCmtHasEvents(NULL))
+    expect_true(.foceiLinCmtHasInfusion(NULL))
+  })
+
+  test_that("a conditional Hessian that the user asks for stops where the packages do not serve the case", {
+    local_mocked_bindings(.foceiLinCmtEventsOk = function() FALSE)
+    .d <- .data(reset = TRUE)
+    expect_error(
+      .nlmixr(.lin, .d, "flaplace", laplaceControl(print = 0L, covMethod = "", calcTables = FALSE)),
+      "conditional Hessian cannot be used"
+    )
+    for (.h in list(list(innerHessian = "conditional"), list(detHessian = "conditional"))) {
+      .ctl <- do.call(laplaceControl, c(list(fast = TRUE, print = 0L, covMethod = "", calcTables = FALSE), .h))
+      expect_error(.nlmixr(.lin, .d, "laplace", .ctl), "conditional Hessian cannot be used")
+    }
   })
 
   test_that("which lag times an eta enters", {
