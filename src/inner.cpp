@@ -14950,6 +14950,13 @@ static bool foceiCovUsable(Environment e, const std::string &X, const arma::mat 
   return true;
 }
 
+// The S twin of foceiCovUsable().  Too few scores (see foceiSNScore()) make S
+// singular, whatever the factorization makes of the noise.
+static bool foceiSUsable(Environment e, std::string &lab, bool &checkSandwich) {
+  const arma::mat S0 = as<arma::mat>(e["S0"]);
+  return foceiSCount(e["S0"]) > (int)S0.n_rows && foceiCovUsable(e, "S", S0, lab, checkSandwich);
+}
+
 // X^{-1} from X = U'U (U upper triangular), through the pseudo-inverse of U, with a
 // warning naming `what`, when U is singular (then true).
 static bool foceiCholInv(const arma::mat &U, arma::mat &Xinv, const char *what) {
@@ -16037,11 +16044,7 @@ NumericMatrix foceiCalcCov(Environment e){
           }
           if (!sHasZero && e.exists("SHasZero")) sHasZero = as<bool>(e["SHasZero"]);
           if (e.exists("cholS")) {
-            // too few scores (see foceiSNScore()): singular, whatever the factorization
-            // makes of the noise
-            const arma::mat S0 = as<arma::mat>(e["S0"]);
-            isPd = foceiSCount(e["S0"]) > (int)S0.n_rows &&
-              foceiCovUsable(e, "S", S0, sstr, checkSandwich);
+            isPd = foceiSUsable(e, sstr, checkSandwich);
             if (!isPd){
               sState = 2;
               op_focei.cur += op_focei.npars*2;
@@ -22252,6 +22255,10 @@ static bool outerColsOfRegistered(int slot, const List &cols) {
   return own.size() > 0 && reg.size() > 0 && own[0] == reg[0];
 }
 
+static bool outerPoolRefused(int slot, const List &cols) {
+  return odeSwapCanPool(slot) != odeDenyNone || !outerColsOfRegistered(slot, cols);
+}
+
 //[[Rcpp::export]]
 RObject vaeOuterSolve_(NumericVector thVals, NumericMatrix ebes, List cols, int cores,
                        double tol = NA_REAL) {
@@ -22261,8 +22268,7 @@ RObject vaeOuterSolve_(NumericVector thVals, NumericMatrix ebes, List cols, int 
   // pool returns odeDenyPoolNotSized, which is the failure the flag was patching
   // (a focei fast fit after a vae grad fit, running against a pool sized for its
   // own inner model).  Refusing here means R can just call and fall through.
-  if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return R_NilValue;
-  if (!outerColsOfRegistered(odeSlotOuter, cols)) return R_NilValue;
+  if (outerPoolRefused(odeSlotOuter, cols)) return R_NilValue;
   // ---- outer ES batch ------------------------------------------------------
   // The augmented model's event ("jump") sensitivities have a different shape
   // than the inner model's, and the shape is a rxode2 process global (loaded
