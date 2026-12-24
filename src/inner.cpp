@@ -3531,6 +3531,8 @@ static inline bool likInner0SensNA(bool predSolve, bool densityOnly, const arma:
     etam.is_finite() && std::isfinite(llik);
 }
 
+double likInner0(double *eta, int id);
+
 // Such a gradient is no slope of 0 (n1qn1 would stop on it without a message): the finite
 // differences of a failed sensitivity solve take this subject, or it fails.
 static inline double likInner0Checked(double *eta, int id, focei_ind *fInd, bool naSens) {
