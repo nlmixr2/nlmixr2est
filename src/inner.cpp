@@ -4573,11 +4573,15 @@ static void penEtaHessAdd(arma::mat &H, int id, double *eta, focei_ind *fInd) {
 }
 
 static void etaHessFallbackWarn() {
-  if (op_focei.nEtaHessFallback.load(std::memory_order_relaxed) > 0) {
-    const int why = op_focei.etaHessWhy.load(std::memory_order_relaxed);
-    warning(why == 0 ? _("exact eta Hessian not finite for %d subjects; used the finite difference") :
-            _("the linCmt() sweep has no exact eta Hessian for %d subjects (%s); used the finite difference"),
-            op_focei.nEtaHessFallback.load(std::memory_order_relaxed), lcSweepWhy(why));
+  const int n = op_focei.nEtaHessFallback.load(std::memory_order_relaxed);
+  if (n <= 0) return;
+  const int why = op_focei.etaHessWhy.load(std::memory_order_relaxed);
+  // a format and its arguments have to match: an argument too many is an error, which would stop the fit
+  if (why == 0) {
+    warning(_("exact eta Hessian not finite for %d subjects; used the finite difference"), n);
+  } else {
+    warning(_("the linCmt() sweep has no exact eta Hessian for %d subjects (%s); used the finite difference"),
+            n, lcSweepWhy(why));
   }
 }
 
