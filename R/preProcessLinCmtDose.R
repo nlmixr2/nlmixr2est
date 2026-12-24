@@ -197,9 +197,11 @@
 #' and the eta carry of the other parameters, which does not follow steady-state records.  The kernel gives no value
 #' after an infusion that is added at steady state (`ss = 2`), or a lagged one at steady state.
 #' @inheritParams .linCmtDoseWrongEta
+#' @param lagged does the model have a lag, estimated or not?
+#' @param llik is the inner model a log-density (`.linCmtDoseLlik()`)?
 #' @return the reason, for the warning, or `NULL`
 #' @noRd
-.linCmtDoseDirsWhy <- function(ui, mod, eta, depends, data) {
+.linCmtDoseDirsWhy <- function(ui, mod, eta, depends, data, lagged, llik) {
   .d <- .rxFoceiCarryPlainEvid(data)
   .d <- .d[.d$EVID != 0, ]
   .inf <- .d$RATE != 0
@@ -214,8 +216,13 @@
   if (!.linCmtDoseHasTerm(ui, eta, .extra)) {
     return("a prediction that is not one linCmt() call")
   }
-  .time <- c("t", "time", "tad", "tafd", "podo")
-  .varies <- c(.time, Filter(function(.cv) .linCmtCarryMayVary(.cv, data), ui$allCovs))
+  .cov <- Filter(function(.cv) .linCmtCarryMayVary(.cv, data), ui$allCovs)
+  # rxode2 compares every covariate of the model between a lagged dose and its landing, read by a dose parameter or
+  # not (rxode2LinCmtDoseCovMoves()); a log-density has DV as a covariate
+  if (lagged && (llik || length(.cov) > 0L)) {
+    return(if (llik) "a log-likelihood beside a lag" else "a covariate changes within a subject")
+  }
+  .varies <- c("t", "time", "tad", "tafd", "podo", .cov)
   .own <- any(depends %in% .varies)
   .slot <- any(.linCmtDoseSlotNames(.extra) %in% .varies)
   if ((.own && (mod != "f" || any(.inf | .ss))) || (.slot && (mod != "f" || any(.ss)))) {
@@ -228,6 +235,16 @@
     return("a covariate changes within a subject")
   }
   NULL
+}
+
+#' Does the inner model of this fit give the log-density of the observations?
+#' @inheritParams .linCmtDoseNoSens
+#' @noRd
+.linCmtDoseLlik <- function(ui, est, control) {
+  grepl("laplace|agq|stieltjes", est) ||
+    isTRUE(control$laplace) ||
+    isTRUE(as.integer(control$nAGQ)[1] > 0L) ||
+    !all(ui$predDf$distribution == "norm")
 }
 
 #' The dose terms of the inner model's prediction, `.rxFoceiLinCmtEventPredExtra()`
@@ -283,6 +300,7 @@
   .served <- .linCmtDoseLagServed(ui, data, est, control)
   .fast <- isTRUE(control$fast) && !(.served && est %in% c("focei", "foce", "focep")) && length(.par$inner) > 0L
   .dirs <- .rxFoceiLinCmtDoseDirs()
+  .llik <- .linCmtDoseLlik(ui, est, control)
   .why <- lapply(stats::setNames(names(.dep), names(.dep)), function(.mod) {
     .theta <- intersect(.dep[[.mod]], .par$theta)
     .eta <- intersect(.dep[[.mod]], .par$eta)
@@ -300,7 +318,7 @@
       return(NULL)
     }
     if (.dirs) {
-      return(.linCmtDoseDirsWhy(ui, .mod, .eta, .dep[[.mod]], data))
+      return(.linCmtDoseDirsWhy(ui, .mod, .eta, .dep[[.mod]], data, "lag" %in% names(.dep), .llik))
     }
     if (.mod %in% c("rate", "dur")) {
       return("linCmt() has none")
