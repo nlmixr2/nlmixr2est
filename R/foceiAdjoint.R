@@ -406,8 +406,14 @@
       if (!isTRUE(rxode2::rxGetControl(x$ui, "fast", FALSE))) "the adjoint gradient needs fast = TRUE"
     },
     trustHessian = function(x) {
+      # main's analytic Hessian needs the full forward grid, unless the sweep Hessian serves the fit
       if (identical(rxode2::rxGetControl(x$ui, "outerTrustHessian", "auto")[1L], "analytic")) {
-        "outerTrustHessian = \"analytic\" is not covered"
+        .p <- .foceiHessianSweepPlan(x$ui)
+        # (the data's facts are read after this table: their refusal is checked when the model is built)
+        .ok <- is.null(.p$why) || identical(.p$why, "the data could not be read")
+        if (!(.foceiHessianSweepOpt(x$ui) && .p$ask && .ok)) {
+          "outerTrustHessian = \"analytic\" is not covered"
+        }
       }
     },
     solver = function(x) {
@@ -953,6 +959,89 @@
   )
 }
 
+#' Is the adjoint gradient of this fit the sweep Hessian's own?
+#'
+#' A trust fit the sweep Hessian serves takes its gradient, Hessian and covariance from the sweep model's forward
+#' solve: the adjoint model's Jacobian companion is never built, and a point the sweep cannot serve stops the adjoint
+#' fit (the forward gradient runs it again).
+#' @param ui model UI holding the fit's control
+#' @return logical(1)
+#' @noRd
+.foceiAdjointSweepOnly <- function(ui) {
+  .p <- .foceiHessianSweepPlan(ui)
+  isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
+    identical(rxode2::rxGetControl(ui, "outerOptTxt", ""), "trust") &&
+    # the Laplace adjoint has no sweep Hessian
+    !.foceiLapAdjScope(ui) &&
+    .p$ask &&
+    is.null(.p$why)
+}
+
+#' The inner model's statements inside an adjoint model
+#'
+#' The adjoint model integrates the inner model's system (the base states and their eta tangents, renamed
+#' `rx_as_<x>_<eta>`) and has its f, R and eta derivatives as outputs, written in other expressions that round
+#' differently, so its solve takes other steps.  To serve as the inner model it takes the inner model's own
+#' statements (equations, dosing modifiers, initial values, outputs; states and temporaries renamed) in place of its
+#' own for the same states: the objective is then the number the inner model gives.
+#' @param inner `rxModelVars()` of the inner model
+#' @param body the adjoint model's statements
+#' @param txt the adjoint model's text (`body` with its parameter, compartment and endpoint lines)
+#' @return the new statements, or `NULL` when the models differ (other outputs, other states) or a statement is of a
+#'   kind that is not moved
+#' @noRd
+.foceiUnifyBody <- function(inner, body, txt) {
+  .mv <- rxode2::rxModelVars(txt)
+  .m <- regmatches(inner$state, regexec("^rx__sens_(.*)_BY_(ETA_[0-9]+_)__$", inner$state))
+  .st <- vapply(
+    seq_along(inner$state),
+    function(.i) {
+      if (length(.m[[.i]]) == 3L) paste0("rx_as_", .m[[.i]][2L], "_", .m[[.i]][3L]) else inner$state[.i]
+    },
+    character(1)
+  )
+  if (!identical(.st, .mv$state) || !any(inner$lhs == "rx_pred_")) {
+    return(NULL)
+  }
+  # an output of the inner model the adjoint model does not have: other endpoints, censoring, a likelihood
+  .has <- sub("^rx__sens_rx_pred__BY_(ETA_[0-9]+_)__$", "rx_f1_\\1", inner$lhs)
+  .has <- sub("^rx__sens_rx_r__BY_(ETA_[0-9]+_)__$", "rx_rvar1_\\1", .has)
+  .has[.has == "rx_pred_"] <- "rx_predf_"
+  .has[.has == "rx_r_"] <- "rx_rvarf_"
+  if (!all(.has %in% .mv$lhs)) {
+    return(NULL)
+  }
+  .split <- function(.x) {
+    .l <- trimws(unlist(strsplit(paste(.x, collapse = "\n"), "\n", fixed = TRUE)))
+    sub(";$", "", .l[nzchar(.l)])
+  }
+  .in <- .split(inner$model[["normModel"]])
+  .in <- .in[!grepl("^(params?|cmt|dvid|mtime|locf|linear|nocb|midpoint)\\(", .in)]
+  .in <- gsub("(ETA|THETA)\\[([0-9]+)\\]", "\\1_\\2_", .in)
+  .lhsRe <- "^((d/dt|f|F|alag|lag|rate|dur)\\([^()]+\\)|[A-Za-z_.][A-Za-z0-9_.]*(\\(0\\))?)[=~]"
+  if (!all(grepl(.lhsRe, .in)) || any(grepl("[{}]|linCmt|delay\\(|past\\(", .in))) {
+    return(NULL)
+  }
+  .target <- function(.l) sub("[=~].*$", "", .l)
+  .out <- .target(.in) %in% c(inner$lhs, "rx_yj_", "rx_lambda_", "rx_hi_", "rx_low_")
+  # the other assignments are temporaries: their own names, apart from the adjoint model's
+  .tmp <- .target(.in)[!.out]
+  .tmp <- unique(.tmp[!grepl("(", .tmp, fixed = TRUE) & !startsWith(.tmp, "rx__")])
+  .from <- c(inner$state, .tmp)
+  .to <- c(.st, sub("^(rx_)?", "rx_in_", .tmp))
+  .words <- gregexpr("[A-Za-z_.][A-Za-z0-9_.]*", .in)
+  regmatches(.in, .words) <- lapply(regmatches(.in, .words), function(.w) {
+    .i <- match(.w, .from)
+    ifelse(is.na(.i), .w, .to[.i])
+  })
+  .own <- .split(rxode2::rxModelVars(paste(body, collapse = "\n"))$model[["normModel"]])
+  .own <- .own[!grepl("^params?\\(", .own)]
+  .own <- .own[!(grepl(.lhsRe, .own) & .target(.own) %in% .target(.in))]
+  # equations where the adjoint model's first one stood (after its temporaries), outputs at the end
+  .i <- max(0L, which(startsWith(.own, "d/dt("))[1L] - 1L, na.rm = TRUE)
+  c(append(.own, .in[!.out], after = .i), .in[.out])
+}
+
 #' The adjoint route's part of the pooled gradient setup
 #'
 #' The lhs column of every covariate scale, the structural thetas' types and the compiled companion with
@@ -961,8 +1050,8 @@
 #' @param ui model UI (the data's facts)
 #' @return list for the C++ loader, or NULL when the companion does not build
 #' @noRd
-.foceiAdjointSetup <- function(am, ui = NULL) {
-  .a <- am$adj
+.foceiAdjointSetup <- function(am, ui = NULL, sweepOnly = FALSE) {
+  .a <- am[["adj"]]
   # a steady-state dose with a modeled rate() / dur(): rxode2 refuses a subject whose infusion is as long as the
   # interval (or longer), and the finite difference that takes over for a refused subject is not exact there
   .fa <- if (!is.null(ui)) rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
@@ -970,7 +1059,12 @@
   .lhs <- rxode2::rxModelVars(am$augMod)$lhs
   .cs <- rep(NA_integer_, length(.a$type))
   .cs[.a$type == 2L] <- match(.a$cs, .lhs)
-  .comp <- .foceiHessianSweepCompanion(am, .a$jacComp$text)
+  # sweepOnly: the sweep Hessian's solve serves every gradient, so the Jacobian companion is not compiled
+  .comp <- if (sweepOnly) {
+    list(trans = character(0), n = 0L)
+  } else {
+    .foceiHessianSweepCompanion(am, .a$jacComp$text)
+  }
   if (is.null(.comp) || is.null(.comp$trans) || anyNA(.cs[.a$type == 2L])) {
     return(NULL)
   }
@@ -987,6 +1081,7 @@
     adjBlk = if (isTRUE(getOption("nlmixr2est.adjointBlocks", TRUE))) as.integer(.a$blk) else integer(0),
     adjTrans = .comp$trans,
     adjN = .comp$n,
+    adjSweepOnly = sweepOnly,
     adjJacRow = as.integer(.a$jacComp$row),
     adjJacCol = as.integer(.a$jacComp$col),
     adjJacVal = as.integer(.a$jacComp$val),
@@ -1098,6 +1193,24 @@
   invisible(NULL)
 }
 
+#' The sweep serves an `adjointGrad = TRUE` fit and no adjoint is run: the polish the flag switched off is given back
+#'
+#' `etaPolish = "none"` is what the adjoint needs; an `etaPolish` the caller passed stays.
+#' @param ui model UI holding the fit's control
+#' @param env the fit environment, whose control is already built
+#' @return invisibly NULL
+#' @noRd
+.foceiAdjointSweepPolish <- function(ui, env) {
+  .pass <- rxode2::rxGetControl(ui, "adjointPassed", NULL)
+  if (is.null(.pass) || !is.null(.pass[["etaPolish"]])) {
+    return(invisible(NULL))
+  }
+  .polish <- suppressWarnings(suppressMessages(do.call(foceiControl, .pass)))$etaPolish
+  rxode2::rxAssignControlValue(ui, "etaPolish", .polish)
+  env$control$etaPolish <- .polish
+  invisible(NULL)
+}
+
 #' Set up an `adjointGrad = TRUE` fit: the data facts, and the forward gradient when the decline table
 #' rules the route out before anything is built
 #' @param ui model UI holding the fit's control
@@ -1142,7 +1255,7 @@
 #' @return the text, extended when the adjoint expansion splits the doses
 #' @noRd
 .foceiAdjointDoseSplit <- function(mod, cmt, env) {
-  .ds <- tryCatch(env$model$outerMeta$adj$doseSplit, error = function(e) NULL)
+  .ds <- tryCatch(env$model$outerMeta[["adj"]]$doseSplit, error = function(e) NULL)
   if (is.null(.ds)) {
     return(paste0(mod, "\n", cmt))
   }
@@ -1153,4 +1266,62 @@
   # (the tangent states declare the dosing modifiers of the adjoint model, so the translation marks the tangent
   # records for the model that solves them, whichever model sizes the pool)
   paste(c(mod, sprintf("d/dt(%s)=0", .ds$states[-seq_along(.st)]), .ds$props, .ds$line, cmt), collapse = "\n")
+}
+
+#' The sweep Hessian's model of an adjointGrad FOCE/FOCEI fit
+#'
+#' The adjoint gradient's model carries the eta directions only, so the sweep runs on the forward model of the
+#' minimal second-order grid, in a slot of its own.  Built only when the fit asks for the Hessian
+#' (`.foceiHessianSweepPlan()`) and the adjoint gradient is in use.
+#' @param ui model UI
+#' @return the model list (`augMod` and its metadata), or `NULL` (the reason is said once)
+#' @noRd
+.foceiAdjointSweepModel <- function(ui) {
+  .caller <- .analyticGradCaller(ui)
+  if (is.na(.caller) || .foceiLLGradInScope(ui, .caller)) {
+    return(NULL)
+  }
+  .dir <- .foceiOuterDirSet(ui, .caller)
+  .plan <- .foceiHessianSweepPlan(ui, .caller)
+  if (!.plan$ask || is.null(.dir) || is.null(.foceiAdjointSplit(ui, .dir))) {
+    return(NULL)
+  }
+  .why <- .plan$why
+  if (is.null(.why) && (length(.dir$covScaled) > 0L || as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L)) {
+    .why <- "a covariate coefficient in closed form or adaptive quadrature is not covered with adjointGrad"
+  }
+  .am <- NULL
+  if (is.null(.why)) {
+    .am <- .foceiAnalyticAugModelDirs(ui, .dir$dirs, minimal = TRUE)
+    .why <- if (is.null(.am) || is.null(.am$hs)) {
+      "the sweep model did not build"
+    } else if (is.null(.foceiHessianSweepSetup(.am))) {
+      "the sweep model's companion did not load"
+    }
+  }
+  if (!is.null(.why)) {
+    .foceiHessianSweepSay(ui, .why)
+    return(NULL)
+  }
+  .am
+}
+
+#' The adjointGrad FOCE/FOCEI sweep model's part of the pooled gradient setup
+#' @param fm the fit's model bundle, as loaded
+#' @param ui model UI
+#' @param sgK the kernel's sigma names
+#' @return list for the C++ loader (`hsCols`, `hsSigCol` and the sweep tables), or NULL
+#' @noRd
+.foceiAdjointSweepSetup <- function(fm, ui, sgK) {
+  if (!inherits(fm$outerSweep, "rxode2") || is.null(fm$outerSweepMeta)) {
+    return(NULL)
+  }
+  .am <- c(list(augMod = fm$outerSweep), fm$outerSweepMeta)
+  .hs <- .foceiHessianSweepSetup(.am)
+  .sig <- match(ui$iniDf$ntheta[match(sgK, ui$iniDf$name)], .am$sigTh)
+  .cols <- tryCatch(.vaeOuterCols(.am), error = function(e) NULL)
+  if (is.null(.hs) || is.null(.cols) || anyNA(.sig)) {
+    return(NULL)
+  }
+  c(.hs, list(hsCols = .cols, hsSigCol = as.integer(.sig)))
 }

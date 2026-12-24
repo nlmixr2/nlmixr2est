@@ -72,7 +72,7 @@
 #' @return nothing (sets the internal control `foceiLinCmtCarryN`)
 #' @noRd
 .foceiNoteLinCmtCarryN <- function(ui, inner) {
-  if (inherits(inner, "rxode2")) {
+  if (inherits(inner, "rxode2") || is.character(inner)) {
     .n <- sum(rxode2::rxModelVars(inner)$flags["linCmtCarry"], na.rm = TRUE)
     rxode2::rxAssignControlValue(ui, "foceiLinCmtCarryN", .n)
   }

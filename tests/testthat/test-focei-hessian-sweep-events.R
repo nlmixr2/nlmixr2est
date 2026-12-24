@@ -219,6 +219,68 @@ nmTest({
     )
   })
 
+  test_that("a modeled lag time, and a bioavailability on an infusion: the sweep serves them and equals main's", {
+    .skip()
+    # the engine fix (rxode2#2685) reports itself as sweepLagPairs
+    .fx <- .nmRxFun(".rxAdjointDoseFixes")
+    skip_if_not(!is.null(.fx) && isTRUE(unname(.fx()["sweepLagPairs"])), "this rxode2 lacks rxode2#2685")
+    # a modeled lag time on a bolus and on an infusion, a bioavailability that reads an eta on an infusion:
+    # these were refused (engine status -4) and fell back to finite differences
+    mk <- function(lines) {
+      .src <- c(
+        "function() {",
+        paste0(
+          "ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; add.sd <- 0.7; prop.sd <- 0.1",
+          if (any(grepl("tlag", lines))) "; tlag <- -1.5",
+          if (any(grepl("tf", lines))) "; tf <- 0.4"
+        ),
+        "  eta.ka ~ 0.6; eta.cl ~ 0.3; eta.l ~ 0.1 })",
+        "model({ ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)",
+        paste0("  ", lines),
+        "  d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center",
+        "  cp <- center / v; cp ~ add(add.sd) + prop(prop.sd) })",
+        "}"
+      )
+      eval(parse(text = paste(.src, collapse = "\n")))
+    }
+    .lag <- mk("alag(depot) <- exp(tlag + eta.l)")
+    .fi <- mk("f(depot) <- 1 / (1 + exp(-(tf + eta.l)))")
+    .both2 <- mk(c("alag(depot) <- exp(tlag + eta.l)", "f(depot) <- 1 / (1 + exp(-(tf + 0.5 * eta.l)))"))
+    .d <- .theo()
+    expect_lt(.both(.d, mod = .lag), 1e-6)
+    .di <- .d
+    .di$RATE <- ifelse(.di$EVID == 1, 160, 0)
+    expect_lt(.both(.di, mod = .lag), 1e-6)
+    expect_lt(.both(.di, mod = .fi), 1e-6)
+    expect_lt(.both(.di, mod = .both2), 1e-6)
+  })
+
+  test_that("a bioavailability that reads an eta on a steady-state bolus: the sweep serves it and equals main's", {
+    .skip()
+    # the engine fix (rxode2#2882) reports itself as sweepSsPruned
+    .fx <- .nmRxFun(".rxAdjointDoseFixes")
+    skip_if_not(!is.null(.fx) && isTRUE(unname(.fx()["sweepSsPruned"])), "this rxode2 lacks rxode2#2882")
+    # second-order steady-state rows for a dose modifier that reads a direction (rxode2: the zero-dynamics tangents
+    # of the pruned grid stay out of the period's (I - M)^-1); this was refused (engine status -4)
+    .src <- c(
+      "function() {",
+      "ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; tf <- 0.4; add.sd <- 0.7; prop.sd <- 0.1",
+      "  eta.ka ~ 0.6; eta.cl ~ 0.3; eta.l ~ 0.1 })",
+      "model({ ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)",
+      "  f(depot) <- 1 / (1 + exp(-(tf + eta.l)))",
+      "  d/dt(depot) <- -ka * depot; d/dt(center) <- ka * depot - cl / v * center",
+      "  cp <- center / v; cp ~ add(add.sd) + prop(prop.sd) })",
+      "}"
+    )
+    .fi <- eval(parse(text = paste(.src, collapse = "\n")))
+    .d <- .theo()
+    .d$SS <- as.integer(.d$EVID == 1)
+    .d$II <- ifelse(.d$EVID == 1, 24, 0)
+    .r <- .both(.d, mod = .fi)
+    expect_gt(.r, 0) # not main's arithmetic: the sweep served it
+    expect_lt(.r, 1e-7)
+  })
+
   test_that("FOCE and AGQ on steady-state data equal main's; a modeled lag time, rate, duration or bioavailability (with infusions) under AGQ equals main's too", {
     .skip()
     .d <- .theo()
@@ -509,18 +571,23 @@ nmTest({
     )
     .dirs <- c("ETA_1_", "ETA_2_", "THETA_2_")
     expect_true(.foceiHessianSweepMultOk(.rev, .dirs, "center"))
-    expect_false(.foceiHessianSweepMultOk(.rev, .dirs, "depot"))
-    expect_false(.foceiHessianSweepMultOk(.rev, .dirs, "center,depot"))
+    # a bioavailability that reads a direction is served when rxode2 says so (nlmixr2/rxode2#2681)
+    .fdep <- .foceiHessianSweepMultFdep()
+    expect_equal(.foceiHessianSweepMultOk(.rev, .dirs, "depot"), .fdep)
+    expect_equal(.foceiHessianSweepMultOk(.rev, .dirs, "center,depot"), .fdep)
     expect_false(.foceiHessianSweepMultOk(.rev, .dirs, NA_character_))
     # a lag time that reads a direction (THETA_5_ is one here)
     expect_false(.foceiHessianSweepMultOk(.rev, c(.dirs, "THETA_5_"), "center"))
+    .lag <- c(.rev, "alag(depot)=exp(ETA_1_)")
+    expect_false(.foceiHessianSweepMultOk(.lag, .dirs, "depot"))
+    expect_true(.foceiHessianSweepMultOk(.lag, .dirs, "center"))
     .u <- rxode2::rxode2(one)
     expect_equal(.foceiMultCmt(.u, c(2, 1, 2)), "center,depot")
     expect_equal(.foceiMultCmt(.u, c("center", " center")), "center")
     expect_true(is.na(.foceiMultCmt(.u, 3)))
     expect_true(is.na(.foceiMultCmt(.u, NULL)))
   })
-  test_that("a multiply record on a compartment whose F and lag read no direction: the sweep Hessian equals main's", {
+  test_that("a multiply record on a compartment whose lag reads no eta: the sweep Hessian equals main's, also when its F reads one", {
     .skip()
     oneF <- function(dose = quote(f(depot) <- exp(0.2 * eta.cl))) {
       .f <- function() {
@@ -556,14 +623,45 @@ nmTest({
     }
     # F reads an eta on the depot, the multiply hits the central compartment
     expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 2), mod = oneF()), 1e-7)
-    # the multiply hits the depot, whose F reads the eta
-    .refused(oneF(), 1)
     # the depot's lag time reads an eta: a multiply on the central compartment is reversed, on the depot it is not
     .lag <- oneF(quote(alag(depot) <- exp(0.1 * eta.cl)))
     expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 2), mod = .lag), 1e-7)
     .refused(.lag, 1)
-    # F reads a theta only
-    .refused(oneF(quote(f(depot) <- exp(0.1 * tv))), 1)
+    .th <- oneF(quote(f(depot) <- exp(0.1 * tv)))
+    if (!.foceiHessianSweepMultFdep()) {
+      # without nlmixr2/rxode2#2681 a multiply on a compartment whose F reads a direction keeps main's Hessian
+      .refused(oneF(), 1)
+      .refused(.th, 1)
+    }
+    skip_if_not(.foceiHessianSweepMultFdep(), "this rxode2 lacks rxode2#2681")
+    # the multiply hits the depot: its factor reads the eta (the costate of the depot gains the tangents' jump)
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 1), mod = oneF()), 1e-7)
+    # a second multiply at an early time, when the depot is large
+    expect_lt(.both(.rec(.rec(.theo(), 5.3, 6, 0.7, 1), 0.5, 6, 0.8, 1), mod = oneF()), 1e-7)
+    # F reads two etas
+    twoF <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(0.2 * eta.cl + 0.3 * eta.ka)
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 1), mod = twoF), 1e-7)
+    # the depot's F reads a theta only
+    expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 1), mod = .th), 1e-7)
   })
   test_that("records the sweep does not cover keep main's Hessian with the message", {
     .skip()
