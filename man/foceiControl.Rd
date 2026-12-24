@@ -1737,7 +1737,7 @@ formula is verified by rxode2's per-subject check (the reversed
 fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 tighter tolerance, and only one that still fails takes the finite
 difference.  The tolerance a subject needed is where its later gradients
-start.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
+start.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
 subjects declined.
 With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
 formed the same way: the log-density is the model output, the adjoint
