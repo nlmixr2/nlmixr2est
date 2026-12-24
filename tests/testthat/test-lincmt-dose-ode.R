@@ -609,7 +609,7 @@ test_that("a kernel with every dose derivative keeps linCmt(), except for the ro
       WT = wt
     )
   }
-  .ode <- function(ui, data) length(.linCmtDoseNoSens(ui, "focei", data)) > 0L
+  .ode <- function(ui, data, est = "focei") length(.linCmtDoseNoSens(ui, est, data)) > 0L
   .tv <- c(70, 75, 80)
   .rate <- c(f = 2, alag = 2, rate = -1, dur = -2)
   for (.p in names(.rate)) {
@@ -623,6 +623,10 @@ test_that("a kernel with every dose derivative keeps linCmt(), except for the ro
     expect_equal(.ode(.ui(.p, "cl"), .d(.rate[[.p]], wt = .tv)), .p != "f", info = .p)
     expect_false(.ode(.ui(.p, "cl"), .d(.rate[[.p]])), info = .p)
     expect_true(.ode(.ui(.p, "p"), .d(.rate[[.p]], wt = .tv)), info = .p)
+  }
+  # the log-density reads DV, which moves between a lagged dose and its landing
+  for (.p in names(.rate)) {
+    expect_equal(.ode(.ui(.p), .d(.rate[[.p]]), "laplace"), .p == "alag", info = .p)
   }
   expect_false(.ode(.ui("f", "p"), .d(wt = .tv)))
   expect_true(.ode(.ui("f", "cl"), .d(ss = 1, wt = .tv)))
