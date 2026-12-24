@@ -283,10 +283,14 @@ test_that("the analytic covariance sees an observation between two moving stops"
   expect_match(near$covMethod, "analytic")
   # (the second standard error was 0.030 with the jumps in the difference)
   expect_equal(se(near)[2], se(fit(0.02, c(50, 50))$fit)[2], tolerance = 0.05)
-  # too close for any step: declined, with the subject
-  close <- fit(2e-6, c(80, 20))
-  expect_match(close$msg, "subject 1: an observation lies between two event times", all = FALSE)
-  expect_no_match(close$fit$covMethod, "analytic")
+  # too close for any step: the differences across both stops, and the subject is named
+  # (differences of the objective gave 0.040 and 0.011 for the second and third)
+  close <- .covSite(".foceiAnalyticSolveSubjectFD3", fit(2e-6, c(80, 20)))
+  expect_match(close$fit$runInfo, "subject 1: observation between two moving event times", all = FALSE)
+  expect_match(close$fit$covMethod, "analytic")
+  expect_equal(se(close$fit)[3], se(fit(0.02, c(80, 20))$fit)[3], tolerance = 0.05)
+  # (the second keeps a few percent from the jumps)
+  expect_equal(se(close$fit)[2], se(fit(0.02, c(80, 20))$fit)[2], tolerance = 0.1)
 })
 
 # every infusion stops 2 h after its start (eta = 0 kept); `near` is the observation next to the stop

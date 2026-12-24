@@ -187,7 +187,6 @@
   .foceiAnalyticWhy$reason <- NULL
   .foceiAnalyticWhy$short <- NULL
   .foceiAnalyticWhy$detail <- NULL
-  .foceiAnalyticWhy$between <- FALSE
   invisible()
 }
 
@@ -662,9 +661,6 @@
       NULL
     }
     if (.batch && is.null(.EsAll)) {
-      if (isTRUE(.foceiAnalyticWhy$between)) {
-        return(.foceiAnalyticFallback("a third-order difference that failed", scope = FALSE))
-      }
       .batch <- FALSE
       .foceiAnalyticNote(NULL)
     }
@@ -682,7 +678,8 @@
           s$times,
           tol = solveTol,
           withR = FALSE,
-          sigSel = .sigSel
+          sigSel = .sigSel,
+          label = ids[i]
         )
       }
       if (is.null(E)) {
@@ -842,9 +839,6 @@
     NULL
   }
   if (.batch && is.null(.EsAll)) {
-    if (isTRUE(.foceiAnalyticWhy$between)) {
-      return(.foceiAnalyticFallback("a third-order difference that failed", scope = FALSE))
-    }
     .batch <- FALSE
     .foceiAnalyticNote(NULL)
   }
@@ -860,7 +854,8 @@
         s$times,
         tol = solveTol,
         withR = TRUE,
-        sigSel = .sigSel
+        sigSel = .sigSel,
+        label = ids[i]
       )
     }
     if (is.null(E)) {
@@ -1104,9 +1099,6 @@
       labels = ids
     )
     if (is.null(.EsAll)) {
-      if (isTRUE(.foceiAnalyticWhy$between)) {
-        return(.foceiAnalyticFallback("a third-order difference that failed", scope = FALSE))
-      }
       # batched solve failed -> per-subject fallback, whose own failure is what to report
       .batch <- FALSE
       .foceiAnalyticNote(NULL)
@@ -1119,7 +1111,7 @@
     E <- if (.batch) {
       .EsAll[[i]]
     } else {
-      .foceiAnalyticSolveSubjectFD3(am, c(th, setNames(eta0, etav)), s$ev, s$times, tol = solveTol)
+      .foceiAnalyticSolveSubjectFD3(am, c(th, setNames(eta0, etav)), s$ev, s$times, tol = solveTol, label = ids[i])
     }
     if (is.null(E)) {
       return(.foceiAnalyticFallback(paste0("subject ", ids[i], ": a failed sensitivity solve"), scope = FALSE))
@@ -3598,7 +3590,8 @@
   .fdEps = 7e-7,
   tol = 1e-10,
   withR = FALSE,
-  sigSel = NULL
+  sigSel = NULL,
+  label = ""
 ) {
   dirs <- aug$dirs
   nd <- length(dirs)
@@ -3712,12 +3705,11 @@
         return(NULL)
       }
       if (is.null(.d[[1L]])) {
-        .foceiAnalyticWhy$between <- TRUE
-        return(.foceiAnalyticNote(
-          "an observation lies between two event times that move with an eta, too close to difference on either side"
-        ))
+        # no side is free of a jump at any step: Shi's two points stay, as without the rule
+        .covWarn(paste0("covariance: subject ", label, ": observation between two moving event times"))
+      } else {
+        .gr <- as.vector(.d[[1L]])
       }
-      .gr <- as.vector(.d[[1L]])
     }
     .T3 <- .foceiAnalyticFD3Store(.T3, li, .foceiAnalyticFD3Unflat(.gr, nobs, nd, nsig, .hasR, .dRsig))
   }
@@ -3844,7 +3836,6 @@
   sigSel = NULL,
   labels = ids
 ) {
-  .foceiAnalyticWhy$between <- FALSE
   dirs <- am$dirs
   nd <- length(dirs)
   neta <- ncol(ebes)
@@ -3898,15 +3889,9 @@
     if (is.null(.d)) {
       return(NULL)
     }
-    .both <- which(vapply(.d, is.null, logical(1)))
-    if (length(.both) > 0L) {
-      # no other difference would do better: the callers decline on this one
-      .foceiAnalyticWhy$between <- TRUE
-      return(.foceiAnalyticNote(paste0(
-        "subject ",
-        labels[.both[1L]],
-        ": an observation lies between two event times that move with an eta, too close to difference on either side"
-      )))
+    # both sides jump for a subject: the callers go on subject by subject
+    if (any(vapply(.d, is.null, logical(1)))) {
+      return(NULL)
     }
     for (i in seq_len(nsub)) {
       .T3[[i]] <- .foceiAnalyticFD3Store(
