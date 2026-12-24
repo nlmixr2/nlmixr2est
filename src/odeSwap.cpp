@@ -698,7 +698,9 @@ bool nmHess2EsFork() {
   OdeSwapEsBatch batch(odeSlotHess2);
   if (!odeSwapEsSlotLive(odeSlotHess2)) return false;
   _odeEsThreadShape.resize((size_t)rxode2EventSensShapeSize());
-  return rxode2EventSensShapeSave(_odeEsThreadShape.data(), (int)_odeEsThreadShape.size()) != 0;
+  if (rxode2EventSensShapeSave(_odeEsThreadShape.data(), (int)_odeEsThreadShape.size()) != 0) return true;
+  _odeEsThreadShape.clear();   // no snapshot: a nested loop must not take this one for one
+  return false;
 #else
   return false;
 #endif
@@ -711,12 +713,15 @@ OdeSwapEsThread::OdeSwapEsThread() {
 #endif
 }
 
-OdeSwapEsThread::~OdeSwapEsThread() {
+// this thread solves under the installed shape again
+static void odeSwapEsThreadOff() {
 #ifdef RXODE2_ES_THREAD_SHAPE
   if (_odeEsThreadOn) _odeThreadShapeFn(NULL, 0);
-  _odeEsThreadOn = false;
 #endif
+  _odeEsThreadOn = false;
 }
+
+OdeSwapEsThread::~OdeSwapEsThread() { odeSwapEsThreadOff(); }
 
 void odeSwapClear(int slot) {
   if (!odeSlotOk(slot)) return;
@@ -752,8 +757,8 @@ void odeSwapClear(int slot) {
 }
 
 void odeSwapClearAll() {
+  odeSwapEsThreadOff();      // (an R error on the main thread skips ~OdeSwapEsThread(); the other threads run theirs)
   _odeEsThreadShape.clear(); // no shape of an earlier fit
-  _odeEsThreadOn = false;    // (a longjmp out of a subject loop skips ~OdeSwapEsThread())
   for (int s = 0; s < odeSlotN; ++s) odeSwapClear(s);
   odeSwapSlotListFree(&_odeModels);
   odeSwapSlotListFree(&_odeTrans);
