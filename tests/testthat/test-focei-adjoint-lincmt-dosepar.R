@@ -229,7 +229,8 @@ test_that("an eta the inner problem has no linCmt() sensitivity to declines the 
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
   # as with an rxode2lincmt without the sensitivities to every dose parameter
-  local_mocked_bindings(.foceiLinCmtInnerDoses = function() FALSE)
+  # (a fit of such a model would be solved as ODEs: that rule is off here)
+  local_mocked_bindings(.foceiLinCmtInnerDoses = function() FALSE, .linCmtDoseNoSens = function(...) NULL)
   .why <- function(pars, doses) {
     .ui <- rxode2::rxode2(.dpModel(1L, 0L, pars))
     .foceiLinCmtInnerDoseWhy(.ui, .foceiAdjointFacts(.ui, .dpData(0L, doses)))
@@ -348,6 +349,7 @@ test_that("a replace or multiply record that a reset cancels leaves the gradient
 
 test_that("the kind of a dose is read from the translated records: DUR = -1 / -2, split doses, classic SS = 3", {
   skip_on_cran()
+  local_mocked_bindings(.foceiLinCmtInnerDoses = function() FALSE)
   .why <- function(f, d) {
     .ui <- rxode2::rxode2(f)
     .foceiLinCmtInnerDoseWhy(.ui, .foceiAdjointFacts(.ui, d))
@@ -387,7 +389,11 @@ test_that("a subject FOCE's solves refuse counts as refused, not only as one its
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
   skip_if_not(.foceiAdjointRxOk(), "rxode2 without the discrete adjoint")
   # the sweep refuses a steady-state dose next to an estimated f() at run time: the early decline is lifted
-  local_mocked_bindings(.foceiLinCmtInnerDoses = function() TRUE, .foceiLinCmtSsDoseWhy = function(ui, facts) NULL)
+  local_mocked_bindings(
+    .foceiLinCmtInnerDoses = function() TRUE,
+    .foceiLinCmtSsDoseWhy = function(ui, facts) NULL,
+    .linCmtDoseNoSens = function(...) NULL
+  )
   .d <- .dpSs3(.dpData(0L, list(c(0, 100, 1, 0))), id = 1L)
   for (.err in c("prop(add.sd)", "add(add.sd)")) {
     .a <- .dpGrad(.dpModel(1L, 0L, c(f = "central"), err = .err), .d, TRUE, est = "foce")

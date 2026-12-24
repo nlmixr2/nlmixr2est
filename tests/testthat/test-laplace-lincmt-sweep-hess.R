@@ -35,10 +35,14 @@ nmTest({
     for (.x in .case) {
       .d <- .lcDoseData(.x[[1]], .x[[2]], .x[[3]])
       .lab <- paste(c(if (.x[[1]]) "oral" else "iv", .x[[2]]), collapse = " ")
-      expect_warning(.a <- .fit(.lcDoseModel(TRUE, .x[[1]], .x[[2]]), .d), NA)
+      # by direction a lag has no derivative beside a log-density, which reads DV at the landing: the ODE form
+      .ode <- .rxFoceiLinCmtDoseDirs() && "alag" %in% .x[[2]]
+      expect_warning(.a <- .fit(.lcDoseModel(TRUE, .x[[1]], .x[[2]]), .d), if (.ode) "solved as ODEs" else NA)
       .b <- .fit(.lcDoseModel(FALSE, .x[[1]], .x[[2]]), .d)
-      # every subject from the sweep, none from differences
-      expect_gte(.a$env$nEtaHessLinCmt, 5L)
+      if (!.ode) {
+        # every subject from the sweep, none from differences
+        expect_gte(.a$env$nEtaHessLinCmt, 5L)
+      }
       expect_equal(.a$objDf$OBJF, .b$objDf$OBJF, tolerance = 1e-7, label = .lab)
       expect_equal(.a$env$phiH, .b$env$phiH, tolerance = 1e-5, label = .lab)
     }
@@ -54,8 +58,8 @@ nmTest({
     .m <- .lcDoseModel(TRUE, FALSE, "dur")
     .a <- .fit(.m, .d)
     expect_identical(.fit(.m, .d, cores = 2L)$objDf$OBJF, .a$objDf$OBJF)
-    # (the analytic gradient has no dur(), so `fast` is turned off and the fit is the default one)
-    expect_identical(.fit(.m, .d, fast = TRUE)$objDf$OBJF, .a$objDf$OBJF)
+    # (the linCmt() form has no analytic gradient for dur(): `fast` is turned off, or the model is solved as ODEs)
+    expect_equal(suppressWarnings(.fit(.m, .d, fast = TRUE))$objDf$OBJF, .a$objDf$OBJF, tolerance = 1e-7)
   })
 
   test_that("what the sweep does not serve keeps the finite difference and says so", {
