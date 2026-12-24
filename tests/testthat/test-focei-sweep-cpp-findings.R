@@ -99,10 +99,12 @@ nmTest({
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
   }
 
+  # (by default a fixed residual error is written into the model as a number, which is what runs here; with
+  # literalFixRes = FALSE the first gradient fails, with and without the sweep)
   for (.fx in c("add", "prop")) {
     local({
       .f <- .fx
-      test_that(paste0("a fixed ", .f, " residual error leaves the sweep Hessian exact"), {
+      test_that(paste0("a fixed (literal) ", .f, " residual error leaves the sweep Hessian exact"), {
         .skipSweep()
         one <- if (.f == "add") .addFixed else .propFixed
         .r <- .hessProbe(one, list(adjointGrad = TRUE, etaPolish = "none"))

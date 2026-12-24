@@ -745,6 +745,14 @@
   modTxt
 }
 
+#' Is a line's right-hand side a number?  (rxode2 applies such an `x(0)` once, not at a steady-state dose)
+#' @param lines model lines
+#' @return logical, one per line
+#' @noRd
+.foceiAdjointIsNumIc <- function(lines) {
+  !is.na(suppressWarnings(as.numeric(sub(";?\\s*$", "", sub("^[^=]*=", "", lines)))))
+}
+
 #' Replace the augmented model by its adjoint expansion
 #'
 #' Renames the eta-sensitivity states (`rx__sens_<x>_BY_<eta>__`) to base states `rx_as_<x>_<eta>`,
@@ -820,7 +828,13 @@
   # lambda(t0)' dX0/dtheta term
   .icState <- sub("^\\s*([A-Za-z0-9_.]+)\\(0\\).*$", "\\1", .lines)
   .isIcBase <- .isIc & .icState %in% .base
-  .rev <- c(.lines[.isOde], .lines[.isDose], .lines[.isIcBase])
+  # A state whose x(0) is an expression is set again at a steady-state dose, and so must its tangents be (rxode2 does
+  # this for rx__sens_ states only): a tangent without a line of its own starts at zero, written as an expression
+  .noIc <- unlist(lapply(intersect(st, .icState[.isIcBase & !.foceiAdjointIsNumIc(.lines)]), function(.x) {
+    paste0("rx_as_", .x, "_", mfDirs)
+  }))
+  .noIc <- setdiff(intersect(.noIc, .base), .icState[.isIc])
+  .rev <- c(.lines[.isOde], .lines[.isDose], .lines[.isIcBase], sprintf("%s(0)=0+0", .noIc))
   # an eta in a bioavailability or lag: the tangent states of the dosed compartments get the dose jump
   .tan <- function(.j, .k) {
     .n <- .ren[.sens(.j, .k)]

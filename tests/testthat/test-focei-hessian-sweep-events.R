@@ -685,4 +685,106 @@ nmTest({
     expect_false(.foceiHessianSweepFacts(NULL, .theo())$evOff)
     expect_false(.foceiHessianSweepFacts(NULL, .rec(.theo(), 5, 6, 0.5, 2))$evBad)
   })
+
+  test_that("a reset that may cut a modeled infusion: the sweep is not used and the Hessian is main's", {
+    .skip()
+    .rateM <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tr <- 4.6
+        add.sd <- 0.7
+        eta.cl ~ 0.2
+        eta.r ~ 0.03
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        rate(center) <- exp(tr + eta.r)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- .theo()
+    .d$AMT[.d$EVID == 1] <- 320
+    .d$CMT <- 2
+    .d$RATE <- ifelse(.d$EVID == 1, -1, 0)
+    # the infusion lasts about 3.2 h: a reset with a bolus at 1.05 h cuts it
+    .r <- .rec(.d, 1.05, 4, 300, 2)
+    .r$RATE[.r$TIME == 1.05] <- 0
+    .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .r, mod = .rateM)
+    .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), .r, mod = .rateM)
+    expect_true(.s$refused)
+    expect_equal(.s$h, .m$h)
+  })
+
+  test_that("data facts: a reset after the start of a modeled infusion of the same subject", {
+    .after <- function(d) .foceiHessianSweepFacts(NULL, d)$resetModInf
+    .d <- .theo()
+    .d$RATE <- ifelse(.d$EVID == 1, -1, 0)
+    expect_false(.after(.d))
+    expect_true(.after(.rec(.d, 1.05, 4, 300, 2)))
+    expect_true(.after(.rec(.d, 30, 3, 0, 2)))
+    # at the start itself (an EVID = 4 first dose) nothing runs yet
+    .d4 <- .d
+    .d4$EVID[.d4$EVID == 1] <- 4
+    expect_false(.after(.d4))
+    # a modeled duration, and the classic EVID of a modeled rate
+    .d2 <- .d
+    .d2$RATE <- ifelse(.d2$EVID == 1, -2, 0)
+    expect_true(.after(.rec(.d2, 1.05, 3, 0, 2)))
+    .dc <- .theo()
+    .dc$EVID[.dc$EVID == 1] <- 90101
+    expect_true(.after(.rec(.dc, 1.05, 3, 0, 2)))
+    # a fixed rate ends at a time the data give
+    .d3 <- .d
+    .d3$RATE <- ifelse(.d3$EVID == 1, 100, 0)
+    expect_false(.after(.rec(.d3, 1.05, 4, 300, 2)))
+    # the reset of one subject cuts nothing of another
+    .o <- .rec(.d, 1.05, 3, 0, 2)
+    .o$RATE[.o$ID == 1] <- 0
+    expect_false(.after(.o[.o$ID == 1 | .o$EVID != 3, ]))
+  })
+
+  test_that("adjointGrad with a custom optimizer: an eta in f() of a modeled-rate infusion has the Hessian", {
+    .skip()
+    .fM <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tf <- -0.2
+        tr <- 4.6
+        add.sd <- 0.7
+        eta.cl ~ 0.2
+        eta.f ~ 0.08
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        f(center) <- exp(tf + eta.f)
+        rate(center) <- exp(tr)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- .theo()
+    .d$AMT[.d$EVID == 1] <- 320
+    .d$CMT <- 2
+    .d$RATE <- ifelse(.d$EVID == 1, -1, 0)
+    .on <- list(nlmixr2est.outerHessianSweep = TRUE)
+    .a <- hess(.on, .d, mod = .fM, adjointGrad = TRUE, etaPolish = "none")
+    # the backward sweep of an rxode2 that reads the tangent states' dose records as events refuses the subject
+    skip_if(isTRUE(grepl("refused subject", .a$err)), "needs the rxode2 repair of the tangent states' dose records")
+    .f <- hess(.on, .d, mod = .fM, adjointGrad = FALSE, etaPolish = "none")
+    expect_true(is.matrix(.a$h) && all(is.finite(.a$h)))
+    expect_equal(.a$h, .f$h, tolerance = 1e-6)
+  })
 })

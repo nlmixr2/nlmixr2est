@@ -49,6 +49,8 @@
   } else if (isTRUE(.f$evOff) && .foceiHessianSweepLagReadsDir(ui)) {
     # (the engine's pair rows are NA there: a lag that reads an eta at an off, on or phantom record)
     "compartment-off or EVID = 7 records with a lag time that reads an eta or an estimated parameter are not covered"
+  } else if (isTRUE(.f$resetModInf)) {
+    "a reset (EVID = 3 or 4) after the start of a modeled rate() or dur() infusion, which it may cut, is not covered"
   } else {
     NULL
   }
@@ -461,11 +463,11 @@
 #' replace and multiply records and steady-state doses (ss = 1 and ss = 2) are covered.  With an older
 #' rxode2 all of them are refused.  `evBad` keeps what the rxode2 of the adjoint gradient needs; the sweep Hessian
 #' serves compartment-off and EVID 7 records when `.foceiHessianSweepOffEvents()` (not with a lag time that reads
-#' an eta or an estimated parameter).
+#' an eta or an estimated parameter).  `resetModInf`: see `.foceiResetAfterModeledInf()`.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evOff, evBad, ss, evPairs, anySs, anyInf, anyMult, multCmt, anySs2, cens), or NULL when the data
-#'   cannot be read (`evOff`: compartment-off or EVID 7 records are in the data)
+#' @return list(evOff, evBad, ss, evPairs, anySs, anyInf, anyMult, multCmt, anySs2, cens, resetModInf), or NULL when
+#'   the data cannot be read (`evOff`: compartment-off or EVID 7 records are in the data)
 #' @noRd
 .foceiHessianSweepFacts <- function(ui, data) {
   .rd <- .foceiEventFrame(data)
@@ -501,6 +503,7 @@
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
     ss = .ss,
     evPairs = .evPairs,
+    resetModInf = .foceiResetAfterModeledInf(.rd, .evid, .whI),
     # for a model whose dosing modifiers read a direction: steady-state doses, infusions, multiply records
     anySs = any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40)),
     anyInf = any(.col("RATE") != 0, na.rm = TRUE) ||
@@ -512,6 +515,35 @@
     anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20)),
     cens = any(.col("CENS") != 0, na.rm = TRUE) || any(is.finite(.col("LIMIT")), na.rm = TRUE)
   )
+}
+
+#' Does a reset come after the start of a modeled infusion of the same subject?
+#'
+#' The sweep's Hessian is wrong when a reset cuts a running infusion with a modeled `rate()` or `dur()` (`RATE`
+#' -1 or -2); where such an infusion ends depends on the parameters, so the data cannot tell that a later reset
+#' falls after it.
+#' @param rd event data frame with upper-case names
+#' @param evid its `EVID` column
+#' @param whI the rate digit of the classic EVIDs (8: modeled duration, 9: modeled rate)
+#' @return logical(1)
+#' @noRd
+.foceiResetAfterModeledInf <- function(rd, evid, whI) {
+  .mod <- logical(length(evid))
+  .mod[!is.na(evid) & evid > 100] <- whI %in% c(8, 9)
+  if ("RATE" %in% names(rd)) {
+    .mod <- .mod | suppressWarnings(as.numeric(rd[["RATE"]])) %in% c(-1, -2)
+  }
+  .reset <- evid %in% c(3, 4)
+  if (!any(.mod) || !any(.reset)) {
+    return(FALSE)
+  }
+  .id <- if ("ID" %in% names(rd)) as.character(rd[["ID"]]) else character(length(evid))
+  .time <- if ("TIME" %in% names(rd)) suppressWarnings(as.numeric(rd[["TIME"]])) else numeric(0)
+  if (length(.time) != length(evid) || anyNA(.time[.mod | .reset])) {
+    return(TRUE) # clock times: the order is not known here
+  }
+  .start <- tapply(.time[.mod], .id[.mod], min)
+  any(.time[.reset] > .start[.id[.reset]], na.rm = TRUE)
 }
 
 #' The states the multiply records hit
