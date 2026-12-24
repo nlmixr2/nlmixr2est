@@ -394,14 +394,13 @@ nmTest({
       assign("control", .ctl, envir = .ui)
       rxUiGet.foceiModelDigest(list(.ui))
     }
-    .trust <- .dg(foceiControl(fast = TRUE, outerOpt = "trust"))
+    # "auto" is BFGS unless nlmixr2est.outerHessianSweep is on, so the analytic Hessian is named here
+    .trust <- .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "analytic"))
+    .bfgs <- .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
     expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c"))))
-    expect_false(identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))))
-    expect_identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb")))
-    expect_identical(
-      .dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")),
-      .dg(foceiControl(fast = TRUE, outerOpt = "trust", outerTrustHessian = "bfgs"))
-    )
+    expect_false(identical(.trust, .bfgs))
+    expect_identical(.trust, .dg(foceiControl(fast = TRUE, outerOpt = "nlminb", outerTrustHessian = "analytic")))
+    expect_identical(.dg(foceiControl(fast = TRUE, outerOpt = "lbfgsb3c")), .bfgs)
   })
 
   test_that("the analytic outer Hessian agrees with finite differences of the analytic gradient, also after a gradient-only fit of the model", {
@@ -428,10 +427,8 @@ nmTest({
       })
     }
     .fit <- function(...) {
-      suppressMessages(suppressWarnings(nlmixr2(
-        .mod, nlmixr2data::theo_sd, "focei",
-        foceiControl(fast = TRUE, print = 0L, calcTables = FALSE, covMethod = "", ...)
-      )))
+      .ctl <- foceiControl(fast = TRUE, print = 0L, calcTables = FALSE, covMethod = "", ...)
+      suppressMessages(suppressWarnings(nlmixr2(.mod, nlmixr2data::theo_sd, "focei", .ctl)))
     }
     .err <- new.env()
     .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {

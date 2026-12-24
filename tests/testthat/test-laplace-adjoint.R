@@ -192,9 +192,9 @@ nmTest({
     expect_gt(abs(.g$adj$gradient[["wtcl"]]), 1e-3)
   })
 
-  # a t endpoint: the closed-form density reads `pi`; the inner model and the second-order inner model are of one
-  # family in an adjoint fit (the objective used to change with the flag: 181.77 -> -419.97)
-  test_that("the Laplace adjoint gradient is the forward Laplace gradient (t endpoint), same objective", {
+  # a t endpoint: the adjoint model does not carry the density's constants, so the route declines it and the
+  # fit keeps the forward objective (the objective used to change with the flag: 181.77 -> -419.97)
+  test_that("a t endpoint declines the Laplace adjoint and keeps the forward objective", {
     .skipAdj()
     .tMod <- function() {
       ini({
@@ -217,39 +217,12 @@ nmTest({
     }
     .d <- nlmixr2data::theo_sd
     .d <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
-    .g <- .grads(.tMod, .d)
-    .expectAdjIsFwd(.g)
-    expect_equal(.g$f1$objf, .fit(.tMod, .d, FALSE)$objf, tolerance = 1e-8)
-  })
-
-  # a t endpoint: the closed-form density reads `pi`; the inner model and the second-order inner model are of one
-  # family in an adjoint fit (the objective used to change with the flag: 181.77 -> -419.97)
-  test_that("the Laplace adjoint gradient is the forward Laplace gradient (t endpoint), same objective", {
-    .skipAdj()
-    .tMod <- function() {
-      ini({
-        tka <- 0.45
-        tcl <- 1
-        tv <- 3.45
-        eta.cl ~ 0.3
-        eta.v ~ 0.1
-        add.sd <- 0.7
-      })
-      model({
-        ka <- exp(tka)
-        cl <- exp(tcl + eta.cl)
-        v <- exp(tv + eta.v)
-        d/dt(depot) <- -ka * depot
-        d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v
-        cp ~ add(add.sd) + dt(5)
-      })
-    }
-    .d <- nlmixr2data::theo_sd
-    .d <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
-    .g <- .grads(.tMod, .d)
-    .expectAdjIsFwd(.g)
-    expect_equal(.g$f1$objf, .fit(.tMod, .d, FALSE)$objf, tolerance = 1e-8)
+    .r <- .fitMsg(.tMod, .d, .ctl(TRUE))
+    .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
+    expect_length(.m, 1L)
+    expect_match(.m, "a t or cauchy endpoint is not covered", fixed = TRUE)
+    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
+    expect_equal(.r$fit$objf, .fit(.tMod, .d, FALSE)$objf, tolerance = 1e-8)
   })
 
   test_that("the Laplace adjoint gradient is the forward Laplace gradient (ll() count endpoint)", {
