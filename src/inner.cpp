@@ -22237,9 +22237,11 @@ static int lhThird(rx_solving_options_ind *ind, const OuterCols &G, const LhSub 
   if (lcLanes(G.lhUsed, S.slot.data(), G.lhNcmt, G.lhOral, lane, th) < 0) return 1;
   lcThirdArgs a = {G.lhNcmt, G.lhOral, 1, th.data(), (int)lane.size(), lane.data(), (int)obsRow.size(), obsRow.data(),
                    nW, w, out, 0, S.slot.data(), order};
-  if (lcThirdFn(ind, &a)) return 0;
+  const size_t n = (size_t)nW * lhLen(a.nLane, order);
+  // a value that is not finite refuses the subject: the matrix products below may skip it beside a 0
+  if (lcThirdFn(ind, &a)) return std::all_of(out, out + n, [](double v) { return std::isfinite(v); }) ? 0 : -1;
   // (3: no record changes the central amount before an observation: the sums are 0)
-  if (a.why == 3) std::fill(out, out + (size_t)nW * lhLen(a.nLane, order), 0.0);
+  if (a.why == 3) std::fill(out, out + n, 0.0);
   return a.why == 3 ? 0 : a.why;
 }
 // df and dR of every observation in the directions, to the second order, into E; R = R(f, sigma)
@@ -22285,8 +22287,9 @@ static bool lhReadBack(rx_solving_options_ind *ind, int cSub, rx_solving_options
   std::vector<double> lhs((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)));
   std::function<void(int, const double *)> grab = [&](int ko, const double *l) { lhReadRow(G, ko, l, S); };
   if (!outerReadE(odeSlotOuter, rx, op, ind, cSub, &rxVaeOuter, G, neta, nobs, lhs.data(), E, &grab)) return false;
-  if (G.lhDose) S.why = lhFill(ind, G, S, obsRow, E);
-  return S.why == 0;
+  if (!G.lhDose) return true;
+  S.why = lhFill(ind, G, S, obsRow, E);
+  return S.why == 0 && outerEFinite(G, E);   // outerReadE() judged E before it was filled
 }
 struct LhFirst {   // a solve of outerSolveFillOne that reads its subject back from the tape
   const OuterCols &C;
@@ -25573,7 +25576,8 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   lcAdjObsArgs a = {G.lcNcmt, G.lcOral, 1, th.data(), m, lane.data(), nobs, obsRow.data(), adjLinSeed, &L,
                     H.data(), p.data(), 0, S.lcSlot.data()};
   const int swept = lcAdjObsFn(ind, &a);
-  if (X.mode.kind == adjPop) { ok = L.seeded; return 0; }   // the eta = 0 solve: its a and dR/deta are read, no sweep
+  // (not finite: the subject is refused)
+  if (X.mode.kind == adjPop) { ok = L.seeded && E.a.is_finite() && E.aR.is_finite() && E.RsigDir.is_finite(); return 0; }  // the eta = 0 solve: its a and dR/deta are read, no sweep
   if (!swept) return 0;
   adjLinSweepTerms(L, H, p);
   const arma::mat grad = L.Q.t();   // [set][eta]

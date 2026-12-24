@@ -78,7 +78,7 @@ struct LcDirs {
     for (int o = 0; o < nobs; ++o) a[o] = -f[o] * dv;
     for (int s = 0; s < m; ++s) {
       const double d = D(s, l) / v;
-      if (d != 0.0) for (int o = 0; o < nobs; ++o) a[o] += g[(size_t)o * m + s] * d;
+      for (int o = 0; o < nobs; ++o) a[o] += g[(size_t)o * m + s] * d;   // d = 0 too: a g not finite stays
     }
   }
   // sum_o b (g_s - C at s = v) for a weight column b, the weight of the slots' second eta derivatives
@@ -115,7 +115,6 @@ struct LcDirs {
     for (int j = 0; j < q; ++j)
       for (int r = 0; r < m; ++r) {
         const double d = D(r, j) / v;
-        if (d == 0.0) continue;
         for (int l = 0; l < q; ++l)
           for (int s = 0; s < m; ++s) Q(l, j) += D(s, l) * H[(size_t)s * m + r] * d;
       }

@@ -489,6 +489,10 @@
       .E$trans$lamD <- lapply(.trLamD, `[`, .keep)
     } # both-sides transform: DV -> tbs(DV) scale
     Es[[i]] <- .foceiFloorRvar(.E)
+    # the same for the variance, its sigma and chain columns (a floored row's are zeroed just above)
+    if (anyNA(Es[[i]][c("f", "a", "A", "R", "aR", "AR", "Rsig", "RsigDir", "Rsig2")], recursive = TRUE)) {
+      return(.foceiAnalyticNote(paste0("subject ", labels[i], ": NA sensitivity reads")))
+    }
   }
   Es
 }
