@@ -254,19 +254,23 @@ nmTest({
       "an eta in a dosing modifier needs an rxode2 whose event jumps move the tangent states",
       "tanJump"
     )
-    # with steady-state doses an eta in a rate or duration is served when rxode2 reports ssInfusionThreads and etaRateDurSs
-    # (and etaRateDurSs2 for SS = 2 doses), else declined
+    # with steady-state doses an eta in a rate or duration is served when rxode2 reports tanJumpSs, or (dosed copies)
+    # ssInfusionThreads and etaRateDurSs (and etaRateDurSs2 for SS = 2 doses), else declined
     .declined(
       .mRe,
       .doseCols(.sim(.mRe), RATE = -1, SS = 1L, II = 24),
       "an eta in a modeled rate or duration with steady-state doses is not covered",
-      c("etaRateDurSs", "ssInfusionThreads")
+      if (.foceiAdjointDoseCaps()[["tanJumpSs"]]) "tanJumpSs" else c("etaRateDurSs", "ssInfusionThreads")
     )
     .declined(
       .mRe,
       .doseCols(.sim(.mRe), RATE = -1, SS = 2L, II = 24),
       "an eta in a modeled rate or duration with steady-state doses is not covered",
-      c("etaRateDurSs", "etaRateDurSs2", "ssInfusionThreads")
+      if (.foceiAdjointDoseCaps()[["tanJumpSs"]]) {
+        "tanJumpSs"
+      } else {
+        c("etaRateDurSs", "etaRateDurSs2", "ssInfusionThreads")
+      }
     )
     .mDe <- .pk("dur(depot) <- exp(tdur + eta.d)", ini = "tdur <- log(1.3); eta.d ~ 0.05")
     .declined(

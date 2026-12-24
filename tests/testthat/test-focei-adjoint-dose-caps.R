@@ -139,7 +139,8 @@ nmTest({
   }
   # an eta in a modeled rate or duration with steady-state doses: served only with all of these (SS = 2 also with the last)
   .ssRateDurCaps <- function(ss2 = FALSE) {
-    all(.foceiAdjointDoseCaps()[c("etaRateDurSs", "ssInfusionThreads", if (ss2) "etaRateDurSs2")])
+    .foceiAdjointDoseCaps()[["tanJumpSs"]] ||
+      all(.foceiAdjointDoseCaps()[c("etaRateDurSs", "ssInfusionThreads", if (ss2) "etaRateDurSs2")])
   }
   .ssDecline <- "an eta in a modeled rate or duration with steady-state doses is not covered"
   .cases <- function() {
@@ -196,9 +197,13 @@ nmTest({
     }
   })
 
-  test_that("a steady-state infusion with an eta in f() stays declined and named", {
+  test_that("a steady-state infusion with an eta in f(): served with tanJumpSs, declined and named without", {
     .skipDisc()
     .mF <- .mod("f(center) <- exp(tf + eta.f)", c(tf = -0.2), paste0(.e0, "; eta.f ~ 0.1"))
+    if (.foceiAdjointDoseCaps()[["tanJumpSs"]]) {
+      .served(.mF, .sim(.mF, .ev(rate = 40, ii = 12, ss = 1)), "focei", "tf")
+      return()
+    }
     .declined(
       .mF,
       .sim(.mF, .ev(rate = 40, ii = 12, ss = 1)),
