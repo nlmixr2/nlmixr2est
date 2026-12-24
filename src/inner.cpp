@@ -3524,6 +3524,24 @@ static inline int likInner0DensityMode() {
   }
 }
 
+// An analytic eta sensitivity that is not a number: lp is NaN at a finite density and eta
+static inline bool likInner0SensNA(bool predSolve, bool densityOnly, const arma::mat &lp,
+                                   const arma::mat &etam, double llik) {
+  return !predSolve && !densityOnly && !op_focei.freezeOde && !lp.is_finite() &&
+    etam.is_finite() && std::isfinite(llik);
+}
+
+// Such a gradient is no slope of 0 (n1qn1 would stop on it without a message): the finite
+// differences of a failed sensitivity solve take this subject, or it fails.
+static inline double likInner0Checked(double *eta, int id, focei_ind *fInd, bool naSens) {
+  if (!naSens) return fInd->llik;
+  fInd->setup = 0;
+  if (!op_focei.canDoFD) return likInner0Fail(fInd);
+  fInd->doFD = 1;
+  op_focei.nEtaSensNA.fetch_add(1, std::memory_order_relaxed);
+  return likInner0(eta, id);
+}
+
 double likInner0(double *eta, int id) {
   rx = getRxSolve_();
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
@@ -4265,11 +4283,7 @@ double likInner0(double *eta, int id) {
         std::copy(&eta[0], &eta[0] + op_focei.neta, etam.begin()); // fill in etam
         // print(wrap(lp));
         // print(wrap(etam));
-        // A sensitivity that is not a number is no slope of 0: n1qn1 would stop on it
-        // without a message.  The finite difference route of a failed sensitivity
-        // solve takes this subject instead.
-        naSens = !predSolve && !densityOnly && !op_focei.freezeOde && !lp.is_finite() &&
-          etam.is_finite() && std::isfinite(fInd->llik);
+        naSens = likInner0SensNA(predSolve, densityOnly, lp, etam, fInd->llik);
         // Finalize eq. #12
         lp = -(lp - curOmegaInv() * etam);
         // Partially finalize #10
@@ -4286,14 +4300,7 @@ double likInner0(double *eta, int id) {
       }
     }
   }
-  if (naSens) {
-    fInd->setup = 0;
-    if (!op_focei.canDoFD) return likInner0Fail(fInd);
-    fInd->doFD = 1;
-    op_focei.nEtaSensNA.fetch_add(1, std::memory_order_relaxed);
-    return likInner0(eta, id);
-  }
-  return fInd->llik;
+  return likInner0Checked(eta, id, fInd, naSens);
 }
 
 // The eta gradient at eta, or NA in every component when likInner0() fails there.  A
@@ -18923,6 +18930,18 @@ static void lagModeFromOption() {
   _lagPi.clear(); _lagPiLast.clear();
 }
 
+// eta slopes that did not come from the sensitivity model, said once a fit
+static void foceiWarnEtaSlopes() {
+  if (op_focei.nEtaFdNoSlope.load(std::memory_order_relaxed) > 0) {
+    warning(_("eta finite differences solved on neither side %d times; slope 0"),
+            op_focei.nEtaFdNoSlope.load(std::memory_order_relaxed));
+  }
+  if (op_focei.nEtaSensNA.load(std::memory_order_relaxed) > 0) {
+    warning(_("eta sensitivity not a number %d times; finite differences used"),
+            op_focei.nEtaSensNA.load(std::memory_order_relaxed));
+  }
+}
+
 //' Fit/Evaluate FOCEi
 //'
 //' This shouldn't be called directly.
@@ -19585,14 +19604,7 @@ Environment foceiFitCpp_(Environment e){
     warning(_("eta Hessian repair changed its diagonal %d times"),
             op_focei.nNearPdDiag.load(std::memory_order_relaxed));
   }
-  if (op_focei.nEtaFdNoSlope.load(std::memory_order_relaxed) > 0) {
-    warning(_("eta finite differences solved on neither side %d times; slope 0"),
-            op_focei.nEtaFdNoSlope.load(std::memory_order_relaxed));
-  }
-  if (op_focei.nEtaSensNA.load(std::memory_order_relaxed) > 0) {
-    warning(_("eta sensitivity not a number %d times; finite differences used"),
-            op_focei.nEtaSensNA.load(std::memory_order_relaxed));
-  }
+  foceiWarnEtaSlopes();
   if (op_focei.nEtaHessFallback.load(std::memory_order_relaxed) > 0) {
     warning(_("exact eta Hessian not finite for %d subjects; used the finite difference"),
             op_focei.nEtaHessFallback.load(std::memory_order_relaxed));
