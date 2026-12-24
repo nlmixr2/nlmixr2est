@@ -245,11 +245,7 @@
     (!("m" %in% .fl) || .foceiHessianSweepMultOk(.rev, .hvp, .dl[2])) &&
     if (isTRUE(.j$h2$depMove)) {
       !("s" %in% .fl) ||
-        (if ("b" %in% .fl) {
-          (.ssInf || !("i" %in% .fl)) && !isTRUE(.j$h2$depKinds[["lag"]])
-        } else {
-          .ssInf
-        })
+        ((.ssInf || !("i" %in% .fl)) && !("b" %in% .fl && isTRUE(.j$h2$depKinds[["lag"]])))
     } else {
       !("i" %in% .fl)
     }
@@ -413,7 +409,13 @@
     # (the classic EVIDs of a lagged steady-state dose: not looked at)
     .ss <- any(.wh0 %in% c(9, 19))
   }
-  .ssK <- .foceiSsKinds(.rd)
+  # (0 where the data have no value)
+  .val <- function(.n) {
+    .v <- if (.n %in% names(.rd)) .col(.n) else rep(0, nrow(.rd))
+    replace(.v, is.na(.v), 0)
+  }
+  .ssV <- .val("SS")
+  .infV <- .val("RATE") != 0 | .val("DUR") != 0
   list(
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
     ss = .ss,
@@ -429,32 +431,10 @@
     anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20)),
     # steady-state doses whose second-order terms rxode2 does not form when a dosing modifier reads a direction:
     # an `ss = 2` bolus, a constant infusion (AMT = 0)
-    ssOther = .ssK[["other"]],
-    ssBolus = .ssK[["bolus"]]
-  )
-}
-
-#' What the steady-state records are, for a model whose dosing modifiers read a direction
-#' @param rd event frame (`.foceiEventFrame()`)
-#' @return named logical: `other` (an `ss = 2` bolus or a constant infusion), `bolus`
-#' @noRd
-.foceiSsKinds <- function(rd) {
-  .col <- function(.n) {
-    .v <- if (.n %in% names(rd)) suppressWarnings(as.numeric(rd[[.n]])) else rep(0, nrow(rd))
-    .v[is.na(.v)] <- 0
-    .v
-  }
-  .ss <- .col("SS")
-  .inf <- .col("RATE") != 0 | .col("DUR") != 0
-  .evid <- .col("EVID")
-  .cls <- .evid > 100
-  .wh0 <- .evid[.cls] %% 100
-  .nrm <- (.evid[.cls] %/% 10000) %% 10 == 0
-  c(
-    other = any(.ss > 0 & ((.ss == 2 & !.inf) | (.inf & .col("AMT") == 0))) ||
+    ssOther = any(.ssV > 0 & ifelse(.infV, .val("AMT") == 0, .ssV == 2)) ||
       any(.wh0 %in% c(13, 40)) ||
-      any(.wh0 %in% c(19, 20) & .nrm),
-    bolus = any(.ss > 0 & !.inf) || any(.wh0 %in% c(9:12, 19, 20) & .nrm)
+      any(.wh0 %in% c(19, 20) & .whI == 0),
+    ssBolus = any(.ssV > 0 & !.infV) || any(.wh0 %in% c(9:12, 19, 20) & .whI == 0)
   )
 }
 
