@@ -7149,6 +7149,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     return(FALSE)
   }
   .ns <- asNamespace("rxode2")
+  if (!exists(".rxEventSensStateLag", envir = .ns, inherits = FALSE)) {
+    return(FALSE)
+  }
   .map <- get(".rxEventSensMap", .ns)(model)
   !is.null(.map) && isTRUE(as.logical(get(".rxEventSensStateLag", .ns)(model, .map)))
 }

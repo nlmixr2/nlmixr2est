@@ -25,6 +25,7 @@ nmTest({
 
   test_that("observations keep their own prediction when an eta step moves a dose past them", {
     skip_on_cran()
+    skip_if_not(exists(".rxSortsAfterNaAlag", envir = asNamespace("rxode2"), inherits = FALSE))
     .sim <- rxode2::rxode2("d/dt(depot) <- -depot; d/dt(central) <- depot - 5/40*central
       alag(depot) <- lg; cp <- central/40 + depot/100")
     # one observation around the lagged dose (.lag = 0.549), for a small (NULL:

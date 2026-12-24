@@ -56,9 +56,8 @@ nmTest({
     f0 <- fit(fast = FALSE)
     expect_equal(fit(fast = TRUE)$objective, f0$objective, tolerance = 1e-8)
     expect_equal(fit(fast = TRUE, adjointGrad = TRUE)$objective, f0$objective, tolerance = 1e-8)
-    # Still open: after a finite-difference eta leg moves a lagged dose past an observation, the
-    # restored solve rows stay in the leg's record order, so the inner objective is slightly off
-    skip("inner etas are inexact when a finite-difference leg reorders the records")
+    # the record order is restored after a finite-difference leg only with an rxode2 that sorts again
+    skip_if_not(exists(".rxSortsAfterNaAlag", envir = asNamespace("rxode2"), inherits = FALSE))
     expect_equal(unname(as.matrix(f0$eta[, -1])), unname(ref), tolerance = 1e-2)
   })
 })

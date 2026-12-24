@@ -15,6 +15,9 @@
 #include "foceiGrad.h"
 #include "logSumExp.h"
 #include "inner.h"
+
+// set by foceiSetup_(): the installed rxode2 has .rxSortsAfterNaAlag
+bool nmKeepRecordOrder = false;
 #include "nmMcmcRng.h"
 #include "nmSeqSeed.h"
 #include "nmProgress.h"
@@ -11898,6 +11901,7 @@ NumericVector foceiSetup_(const RObject &obj,
     mvi = rxode2::rxModelVars_(obj);
   }
   rxOptionsFreeFocei();
+  nmKeepRecordOrder = Environment::namespace_env("rxode2").exists(".rxSortsAfterNaAlag");
   _foceiLik0Theta.clear(); // a point from a previous fit cannot validate this setup
   // Register the inner model as the first peer solver.  Done here (rather than in
   // foceiSetupTheta_, which only sees the model vars) so the whole registry -- and

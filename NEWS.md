@@ -211,9 +211,12 @@
 - A model whose `alag()` reads a state gave a silently wrong `focei` fit: the eta on the lag stayed 0 and the gradient of
   the lag parameter was 0.  Every eta (and, for `nlm`-family fits, every theta) is now finite-differenced for such a model,
   with a message, and `fast = TRUE` and `adjointGrad = TRUE` run the fit of `fast = FALSE`.
-  Still open: the inner objective is slightly off when such a step moves a lagged dose past an observation.
 - `foceiControl(eventSens = "fd")`: a replace, multiply or compartment-off record now resets the inner model's
   sensitivities (needs the matching rxode2).
+- A finite-difference step of an eta that moves a dose past another record (`foceiControl(eventSens = "fd")` with an
+  eta in `alag()`, and an `alag()` that reads a state) left the solved states in the step's record order, so the
+  objective could be silently wrong (also in FOCE, `npag`, `npb` and `vae`).  The record order is now restored with the
+  states (needs the matching rxode2; with an older one nothing changes).
 - `foceiControl(adjointGrad = TRUE)`: fixes a wrong outer gradient with the same eta in `f()` and `dur()` of a modeled-duration infusion, and with a `RATE` or `DUR` column beside a classic `EVID` (rxode2 does not read those).
 - `foceiControl(adjointGrad = TRUE)`: an eta in a dose modifier is served by the adjoint only for combinations of `f()`, `alag()`, `rate()` and `dur()` in one compartment that are checked against the forward gradient; the others (some gave a wrong gradient, e.g. a number as `f()` beside an eta in `alag()`) take the forward gradient, as do a reset (`EVID` 3 or 4) with infusions and such an eta in `f()` / `alag()`, and `rate()` with `dur()` on one compartment with modeled-duration doses.
 - `adjointGrad = TRUE` counts a steady-state constant infusion at a modeled rate (`AMT = 0`,
