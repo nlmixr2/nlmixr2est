@@ -619,7 +619,9 @@ test_that("a kernel with every dose derivative keeps linCmt(), except for the ro
     expect_false(.ode(.u, .d(.rate[[.p]])), info = .p)
     expect_equal(.ode(.u, .d(.rate[[.p]], 1)), .p == "alag", info = .p)
     expect_true(.ode(.u, .d(.rate[[.p]], 2)), info = .p)
-    expect_true(.ode(.u, .d(.rate[[.p]], evid = 4)), info = .p)
+    expect_false(.ode(.u, .d(.rate[[.p]], evid = 4)), info = .p)
+    # a compartment turned off
+    expect_true(.ode(.u, transform(.d(.rate[[.p]]), evid = c(1, 2, 0), cmt = c(1, -1, 1))), info = .p)
     # a covariate that nothing of the linCmt() call reads does not matter; one of the clearance only f() can take
     expect_false(.ode(.u, .d(.rate[[.p]], wt = .tv)), info = .p)
     expect_equal(.ode(.ui(.p, "cl"), .d(.rate[[.p]], wt = .tv)), .p != "f", info = .p)
@@ -635,5 +637,56 @@ test_that("a kernel with every dose derivative keeps linCmt(), except for the ro
   for (.p in c("f", "alag")) {
     expect_false(.ode(.ui(.p), .d(ss = 1)))
     expect_false(.ode(.ui(.p), .d(ss = 2)))
+  }
+})
+
+test_that("a reset, replace or multiply record beside an estimated f() or rate() equals the ODE model", {
+  skip_on_cran()
+  .fit <- function(lin, par, evid) {
+    .m <- eval(parse(
+      text = paste0(
+        "function() {\n ini({ tcl <- -0.1; tv <- 2.3; tp <- ",
+        c(f = -0.2, rate = 3.2)[[par]],
+        "; eta.cl ~ 0.1; eta.p ~ 0.08; add.sd <- 0.4 })\n",
+        " model({ cl <- exp(tcl + eta.cl); v <- exp(tv)\n ",
+        par,
+        "(central) <- exp(tp + eta.p)\n ",
+        if (lin) "cp <- linCmt(cl, v)" else "d/dt(central) <- -cl / v * central\n cp <- central / v",
+        "\n cp ~ add(add.sd) })\n}"
+      )
+    ))
+    .tm <- c(0.83, 2.17, 5.31, 7.37, 13.13, 16.4)
+    .d <- do.call(
+      rbind,
+      lapply(1:3, function(i) {
+        .r <- data.frame(ID = i, TIME = c(0, 10.2, .tm), EVID = c(1, evid, 0 * .tm), CMT = 1, RATE = 0, DV = NA)
+        .r$AMT <- c(100, c(0, 80, 30, 0.5)[evid - 2], 0 * .tm)
+        if (par == "rate") {
+          .r$RATE[.r$EVID %in% c(1, 4)] <- -1
+        }
+        .o <- .r$EVID == 0
+        .r$DV[.o] <- 7 * exp(-0.06 * .tm) + 0.4 * sin(i + .tm)
+        .r[order(.r$TIME), ]
+      })
+    )
+    suppressMessages(suppressWarnings(nlmixr2(
+      .m,
+      .d,
+      "focei",
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        maxOuterIterations = 0L,
+        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
+      )
+    )))
+  }
+  for (.p in c("f", "rate")) {
+    for (.e in 3:6) {
+      .l <- .fit(TRUE, .p, .e)
+      expect_equal(.l$objf, .fit(FALSE, .p, .e)$objf, tolerance = 1e-5, info = paste(.p, .e))
+      expect_equal(rxode2::.rxLinNcmt(.l$ui)[["numLin"]] > 0, .rxFoceiLinCmtDoseDirs(), info = paste(.p, .e))
+    }
   }
 })
