@@ -173,8 +173,10 @@ nmTest({
     expect_equal(.a$fit$env$nOuterFdInd, 0L)
     # the post-fit re-entry is the counted adjoint evaluation, not a forward fallback
     expect_equal(unname(.a$g), as.numeric(.a$fit$env$.gradDirectFirst), tolerance = 1e-8)
-    # the adjoint differs from the forward gradient by its solver error (7e-4 at rtol 1e-5)
-    expect_lt(max(abs(.a$g - .f$g)) / max(abs(.f$g)), 2e-3)
+    # the adjoint differs from the forward gradient by its solver error, which goes to zero with the tolerance.  With
+    # the ETAs held the mu-referenced scores carry it undamped (no H^-1), about 3.5 times the error at the modes:
+    # 2.7e-3 on the upstream runners at rtol 1e-5.  The fault this guards against gave 0.14
+    expect_lt(max(abs(.a$g - .f$g)) / max(abs(.f$g)), 1e-2)
   })
 
   test_that("a subject forced to fail the check is solved again at a tighter tolerance, one that never verifies takes the finite difference", {

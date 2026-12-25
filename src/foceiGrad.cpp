@@ -1196,7 +1196,8 @@ arma::mat foceiRAllFR_(const arma::mat& a, const arma::cube& A, const arma::cube
                        const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv,
                        const arma::mat& ehat, const arma::ivec& obsOffset,
                        const arma::mat& Oi, const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
-                       int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP, int ncores) {
+                       int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP, int ncores, bool held) {
+  FoceiHeldEtas _heldEtas(held);   // of the caller's fit
   const int nsub = (int)ehat.n_rows;
   const int np = ndirP + nom;
   const bool hasDv = (dvSens.n_cols == (unsigned) ndir);
@@ -1470,7 +1471,8 @@ arma::mat foceiRAllFoceFR_(const arma::mat& a, const arma::cube& A, const arma::
                            const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v,
                            const arma::mat& ehat, const arma::ivec& obsOffset,
                            const arma::mat& Oi, const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
-                           int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP, int ncores) {
+                           int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP, int ncores, bool held) {
+  FoceiHeldEtas _heldEtas(held);   // of the caller's fit
   const int nsub = (int)ehat.n_rows;
   const int np = ndirP + nom;
   const bool hasDv = (dvSens.n_cols == (unsigned) ndir);

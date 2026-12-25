@@ -200,6 +200,43 @@ nmTest({
     expect_equal(.g$gradient[["tk"]], (.obj(.tk + .h) - .obj(.tk - .h)) / (2 * .h), tolerance = 1e-3)
   })
 
+  test_that("an inner problem set up outside a fit does not leave ETAs held", {
+    .f <- .fit(.m, "focei", foceiControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L))
+    .r <- function() {
+      suppressMessages(suppressWarnings(foceiCovAnalytic(.f)))$R
+    }
+    .before <- .r()
+    expect_true(is.matrix(.before))
+    # sets up an inner problem at supplied ETAs (maxInnerIterations = 0) with no fit around it
+    suppressMessages(suppressWarnings(foceiLikLoad(.m, .d)))
+    foceiLikUnload()
+    rm(".covAnalytic", envir = .f$env)
+    expect_equal(.r(), .before)
+  })
+
+  test_that("foceiCovAnalytic() of a fit with held ETAs is the covariance at them", {
+    .f <- .fit(.m, "focei", .ctl(foceiControl))
+    .a <- suppressMessages(suppressWarnings(foceiCovAnalytic(.f)))
+    .r <- .fit(
+      .m,
+      "focei",
+      foceiControl(
+        print = 0L,
+        covMethod = "r",
+        covFull = TRUE,
+        calcTables = FALSE,
+        sigdig = 10,
+        maxInnerIterations = 0L,
+        maxOuterIterations = 0L,
+        etaMat = .etas,
+        rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = 1L)
+      )
+    )
+    .nm <- intersect(names(.a$se), rownames(.r$cov))
+    expect_true(all(c("tk", "tv", "add.sd", "prop.sd") %in% .nm))
+    expect_equal(.a$se[.nm], sqrt(diag(.r$cov))[.nm], tolerance = 0.01)
+  })
+
   test_that("covMethod = 'analytic' with held etas is the covariance at those etas (#2510)", {
     .one <- function() {
       ini({
