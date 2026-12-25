@@ -22,6 +22,8 @@ nmTest({
       cp ~ add(add.sd) + prop(prop.sd)
     })
   }
+  # at the default tolerance the noise of the solves moves R by up to 3e-5, and by a different amount on each machine
+  .tight <- rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
   .covSweepFit <- function(sweep, ...) {
     withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
       suppressWarnings(nlmixr(
@@ -68,8 +70,6 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.covSweepOk())
-    # tight solves: at the default tolerance the two fits stop at points 1e-4 apart (rounding of the solves), which moves R by 2e-5
-    .tight <- rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
     .sw <- .covSweepFit(TRUE, covMethod = "r,s", rxControl = .tight)
     .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, rxControl = .tight)
     expect_true(isTRUE(.sw$env$covRSweep))
@@ -112,11 +112,18 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.covSweepOk())
     for (.foce in c("nonmem", "foce+")) {
-      .sw <- .covSweepFit(TRUE, covMethod = "r,s", interaction = FALSE, foce = .foce)
-      .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, interaction = FALSE, foce = .foce)
+      .sw <- .covSweepFit(TRUE, covMethod = "r,s", interaction = FALSE, foce = .foce, rxControl = .tight)
+      .gr <- .covSweepFit(
+        FALSE,
+        covMethod = "r,s",
+        covGrad = TRUE,
+        interaction = FALSE,
+        foce = .foce,
+        rxControl = .tight
+      )
       expect_true(isTRUE(.sw$env$covRSweep), info = .foce)
       expect_identical(.sw$env$covRSource, "sweep", info = .foce)
-      .sw <- .covSweepAt(.gr, interaction = FALSE, foce = .foce)
+      .sw <- .covSweepAt(.gr, interaction = FALSE, foce = .foce, rxControl = .tight)
       expect_true(isTRUE(.sw$env$covRSweep), info = .foce)
       .expectSameR(.sw, .gr, info = .foce)
       expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-4, info = .foce)
@@ -161,7 +168,15 @@ nmTest({
           .covSweepModel,
           nlmixr2data::theo_sd,
           "agq",
-          agqControl(print = 0, fast = TRUE, nAGQ = 2L, outerOpt = "trust", covMethod = "r,s", ...)
+          agqControl(
+            print = 0,
+            fast = TRUE,
+            nAGQ = 2L,
+            outerOpt = "trust",
+            covMethod = "r,s",
+            rxControl = .tight,
+            ...
+          )
         ))
       })
     }
@@ -169,8 +184,8 @@ nmTest({
     .gr <- .agq(FALSE, covGrad = TRUE)
     expect_true(isTRUE(.sw$env$covRSweep))
     expect_identical(.sw$env$covRSource, "sweep")
-    # at one point; covGrad re-converges the modes at its differencing step 1e-3, which costs about 3e-6 here
-    .sw <- .covSweepAt(.gr, nlmixr2, agqControl, "agq", nAGQ = 2L)
+    # at one point; covGrad re-converges the modes at its differencing step 1e-3, which costs about 2e-6 here
+    .sw <- .covSweepAt(.gr, nlmixr2, agqControl, "agq", nAGQ = 2L, rxControl = .tight)
     expect_true(isTRUE(.sw$env$covRSweep))
     .expectSameR(.sw, .gr, tol = 1e-5)
     expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-3)
@@ -193,12 +208,22 @@ nmTest({
           .free$finalUi,
           nlmixr2data::theo_sd,
           "agq",
-          agqControl(print = 0, fast = TRUE, nAGQ = 2L, outerOpt = "trust", covMethod = "r,s", llikLow = -9, ...)
+          agqControl(
+            print = 0,
+            fast = TRUE,
+            nAGQ = 2L,
+            outerOpt = "trust",
+            covMethod = "r,s",
+            llikLow = -9,
+            rxControl = .tight,
+            ...
+          )
         ))
       })
     }
-    .sw <- .agq(TRUE)
     .gr <- .agq(FALSE, covGrad = TRUE)
+    # at one point: the clamp makes the objective jump, and two fits can stop in different optima
+    .sw <- .covSweepAt(.gr, nlmixr2, agqControl, "agq", nAGQ = 2L, llikLow = -9, rxControl = .tight)
     # the clamp is active at the estimates
     expect_gt(abs(.sw$objf - .free$objf), 1)
     expect_true(isTRUE(.sw$env$covRSweep))

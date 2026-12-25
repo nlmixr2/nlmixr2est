@@ -53,6 +53,29 @@ test_that("estimated parameters that cannot reach the objective are found (#1382
   }
   expect_equal(.unused(used), character(0))
 
+  # a dosing parameter of a linCmt() compartment reaches the prediction too
+  usedLin <- function() {
+    ini({
+      tcl <- 1
+      tv <- 3.45
+      tka <- 0.45
+      tlag <- -1
+      tdead <- 1
+      eta.cl ~ 0.3
+      add.sd <- 0.7
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv)
+      ka <- exp(tka)
+      alag(depot) <- exp(tlag)
+      dead <- tdead
+      cp <- linCmt()
+      cp ~ add(add.sd)
+    })
+  }
+  expect_equal(.unused(usedLin), "tdead")
+
   # a theta and an eta behind an intermediate nothing reads; fixed ones are skipped
   chain <- function() {
     ini({
