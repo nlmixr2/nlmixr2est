@@ -72,7 +72,7 @@
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
 
-- AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
+- AGQ fits with a finite `llikLow`/`llikHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).
 - Fitting now warns when a `logitNorm()`/`probitNorm()` endpoint (alone or with
@@ -82,11 +82,22 @@
 
 - The exact outer Hessian of `outerOpt = "trust"` (main's and the one-sweep one,
   `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
-  `agqLow`/`agqHi`, and with the option the covariance takes its R from the sweep
+  `llikLow`/`llikHi`, and with the option the covariance takes its R from the sweep
   too.  These fits used to have no exact Hessian (#1835).
+
+- AGQ without interaction (`agqControl(interaction = FALSE)`) and an additive
+  error, whose objective is the FOCEI-AGQ one, now gets the analytic outer
+  gradient, the exact outer Hessian of `outerOpt = "trust"` and the one-sweep
+  Hessian.  An error that moves with eta keeps finite differences (#1835).
+
 - A `logitNorm()`/`probitNorm()` + `boxCox()` endpoint (lambda not fixed at 1)
   also warns on uncensored DV at or below the midpoint of its bounds, where the
   logit/probit value Box-Cox is applied to is not positive (#2038).
+
+- The log-likelihood clamp of the quadrature methods is now `llikLow`/`llikHi`,
+  names that do not depend on the method, instead of `agqLow`/`agqHi`.  The old
+  names still work and warn.  A finite bound is now an error for a method that
+  does not apply it (FOCE, FOCEI, imp, ...); it used to be ignored (#1835).
 
 ## Performance
 
@@ -208,6 +219,9 @@
 
 ## Bug fixes
 
+- `fast = TRUE` Laplace (`nAGQ = 1`) with a clamp (`llikLow`/`llikHi`) that binds
+  used the gradient of the unclamped objective, and `covMethod = "analytic"` its
+  covariance; both now use finite differences (#1835).
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
@@ -751,7 +765,7 @@
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, another solver, a `linCmt()` model (by design: the sweep needs an ODE solve, and solving the model as ODEs instead was no faster for one- and two-compartment models), compartment-off or EVID 7 records, a dosing modifier thatw
+  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction and with an error other than additive, AGQ with a clamped grid, another solver, a `linCmt()` model (by design: the sweep needs an ODE solve, and solving the model as ODEs instead was no faster for one- and two-compartment models), compartment-off or EVID 7 records, a dosing modifier that
   reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
   time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
   With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with

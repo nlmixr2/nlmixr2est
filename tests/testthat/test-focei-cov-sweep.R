@@ -191,7 +191,7 @@ nmTest({
     expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-3)
   })
 
-  test_that("AGQ with an agqLow clamp takes R from the sweep too", {
+  test_that("AGQ with an llikLow clamp takes R from the sweep too", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.covSweepOk())
@@ -214,7 +214,7 @@ nmTest({
             nAGQ = 2L,
             outerOpt = "trust",
             covMethod = "r,s",
-            agqLow = -9,
+            llikLow = -9,
             rxControl = .tight,
             ...
           )
@@ -223,7 +223,7 @@ nmTest({
     }
     .gr <- .agq(FALSE, covGrad = TRUE)
     # at one point: the clamp makes the objective jump, and two fits can stop in different optima
-    .sw <- .covSweepAt(.gr, nlmixr2, agqControl, "agq", nAGQ = 2L, agqLow = -9, rxControl = .tight)
+    .sw <- .covSweepAt(.gr, nlmixr2, agqControl, "agq", nAGQ = 2L, llikLow = -9, rxControl = .tight)
     # the clamp is active at the estimates
     expect_gt(abs(.sw$objf - .free$objf), 1)
     expect_true(isTRUE(.sw$env$covRSweep))

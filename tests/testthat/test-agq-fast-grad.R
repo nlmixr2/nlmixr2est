@@ -121,7 +121,7 @@ nmTest({
     expect_null(.foceiGradDirect(.fs))
   })
 
-  test_that("an active agqLow/agqHi clamp: the analytic AGQ gradient matches central differences", {
+  test_that("an active llikLow/llikHi clamp: the analytic AGQ gradient matches central differences", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .mod <- function() {
@@ -159,7 +159,7 @@ nmTest({
     }
     .objf0 <- .fitAt()$objf
     # the node log-weights of theo_sd lie around -15 to -20 here: each bound clamps some of them
-    for (.args in list(list(agqLow = -15), list(agqHi = -19), list(agqLow = -17, agqHi = -14))) {
+    for (.args in list(list(llikLow = -15), list(llikHi = -19), list(llikLow = -17, llikHi = -14))) {
       .f <- do.call(.fitAt, .args)
       expect_gt(abs(.f$objf - .objf0), 0.1)
       .g <- nlmixr2ObjGrad(.f)
@@ -193,6 +193,150 @@ nmTest({
         )
       )
       expect_equal(unname(.g$gradient), unname(.fd), tolerance = 1e-5)
+    }
+  })
+
+  test_that("AGQ without interaction and an additive error: FOCEI-AGQ's objective and analytic gradient", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        wcl <- 0.3
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl + wcl * log(WT / 70))
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    # FOCE-AGQ takes no eta polish, so FOCEI-AGQ is compared without it too
+    .fitAt <- function(interaction) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        .mod,
+        nlmixr2data::theo_sd,
+        "agq",
+        .ctl(
+          nAGQ = 3L,
+          fast = TRUE,
+          sigdig = 8L,
+          interaction = interaction,
+          etaPolish = "none",
+          rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11, atolSens = 1e-11, rtolSens = 1e-11)
+        )
+      )))
+    }
+    .foce <- .fitAt(FALSE)
+    .focei <- .fitAt(TRUE)
+    expect_equal(.foce$objf, .focei$objf, tolerance = 1e-8)
+    .g <- nlmixr2ObjGrad(.foce)
+    expect_gt(attr(.g, "nAnalyticGradDirect"), 0)
+    expect_equal(.g$gradient, nlmixr2ObjGrad(.focei)$gradient, tolerance = 1e-8)
+    .th <- .foce$theta
+    .fd <- vapply(
+      names(.th),
+      function(nm) {
+        h <- 1e-4 * max(abs(.th[[nm]]), 1)
+        .p <- .th
+        .p[nm] <- .p[nm] + h
+        .m <- .th
+        .m[nm] <- .m[nm] - h
+        (nlmixr2ObjGrad(.foce, theta = .p)$objective - nlmixr2ObjGrad(.foce, theta = .m)$objective) / (2 * h)
+      },
+      numeric(1)
+    )
+    expect_equal(unname(.g$gradient[names(.th)]), unname(.fd), tolerance = 1e-5)
+    # foce+ keeps R live, which an additive error does not move either
+    .plus <- suppressMessages(suppressWarnings(nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      "agq",
+      .ctl(
+        nAGQ = 3L,
+        fast = TRUE,
+        sigdig = 8L,
+        interaction = FALSE,
+        foce = "foce+",
+        etaPolish = "none",
+        rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11, atolSens = 1e-11, rtolSens = 1e-11)
+      )
+    )))
+    expect_equal(.plus$objf, .focei$objf, tolerance = 1e-8)
+    .gp <- nlmixr2ObjGrad(.plus)
+    expect_gt(attr(.gp, "nAnalyticGradDirect"), 0)
+    expect_equal(.gp$gradient, .g$gradient, tolerance = 1e-6)
+  })
+
+  test_that("AGQ without interaction whose variance moves with eta keeps finite differences", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # a proportional error: refused when the model is set up
+    .prop <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        prop.sd <- 0.1
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ prop(prop.sd)
+      })
+    }
+    # an additive sd that reads an eta: refused at run time (dR/deta is not zero)
+    .etaSd <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.sd ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        sd <- add.sd * exp(eta.sd)
+        cp <- center / v
+        cp ~ add(sd)
+      })
+    }
+    for (.m in list(.prop, .etaSd)) {
+      .f <- suppressMessages(suppressWarnings(nlmixr2(
+        .m,
+        nlmixr2data::theo_sd,
+        "agq",
+        .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE)
+      )))
+      expect_null(.foceiGradDirect(.f))
+      # the FOCE-AGQ objective: the FOCEI eta polish does not move its modes
+      .n <- suppressMessages(suppressWarnings(nlmixr2(
+        .m,
+        nlmixr2data::theo_sd,
+        "agq",
+        .ctl(nAGQ = 2L, fast = TRUE, interaction = FALSE, etaPolish = "none")
+      )))
+      expect_equal(.f$objf, .n$objf, tolerance = 1e-8)
     }
   })
 

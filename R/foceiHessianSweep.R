@@ -84,9 +84,10 @@
     "the installed rxode2 does not provide the sweep (pair quadratures)"
   } else if (
     as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
-      as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 0L
+      as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 0L &&
+      !.foceiAgqFoceAsFocei(ui)
   ) {
-    "AGQ without interaction is not covered"
+    "AGQ without interaction is covered only with an additive error"
   } else if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
     "the conditional determinant Hessian is not covered"
   } else {
