@@ -31,4 +31,19 @@ nmTest({
     unlink(list.files(rxode2::rxTempDir(), "^focei-.*[.]rds$", full.names = TRUE))
     expect_equal(fit()$objective, first$objective)
   })
+
+  test_that("a model that cannot be loaded stops instead of being bound", {
+    .m <- structure(list(), class = "rxode2")
+    .n <- 0L
+    testthat::local_mocked_bindings(
+      rxLoad = function(obj) {
+        .n <<- .n + 1L
+        .n < 2L
+      },
+      .package = "rxode2"
+    )
+    expect_no_error(.nlmixr2estLoadModels(list(a = .m, b = NULL, c = "text")))
+    expect_equal(.n, 1L)
+    expect_error(.nlmixr2estLoadModels(list(.m)), "could not be loaded")
+  })
 })

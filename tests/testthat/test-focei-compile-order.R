@@ -2,12 +2,7 @@
 # (rxode2.compile.async) overlaps that work instead of trailing it.
 nmTest({
   test_that("the events FD model is compiled before the outer model is built", {
-    # a random constant in model() makes the model new: no bundle cached by an earlier fit of the session is reused
-    # (the cache key holds the model lines, not the initial estimates)
-    .k <- signif(runif(1, 1, 2), 8)
-    .f <- eval(parse(
-      text = paste0(
-        "function() {
+    .mod <- function() {
       ini({
         tka <- 0.45
         tcl <- 1
@@ -23,27 +18,26 @@ nmTest({
         v <- exp(tv + eta.v)
         d/dt(depot) <- -ka * depot
         d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v * ",
-        .k,
-        "
+        cp <- center / v
         cp ~ add(add.sd)
       })
-    }"
-      ),
-      keep.source = TRUE
-    ))
+    }
+    .cacheFile <- withr::local_tempfile(fileext = ".rds")
     .roles <- character()
-    .orig <- nlmixr2est:::.nlmixr2estRxode2
+    .orig <- .nlmixr2estRxode2
     testthat::local_mocked_bindings(
       .nlmixr2estRxode2 = function(txt, role = NA_character_, ...) {
         .roles <<- c(.roles, role)
         .orig(txt, role, ...)
       },
+      # empty caches, so both models are built whatever the session fitted before
+      rxUiGet.foceiModelCache = function(x, ...) .cacheFile,
+      .foceiAnalyticAugCache = new.env(parent = emptyenv()),
       .package = "nlmixr2est"
     )
     suppressMessages(suppressWarnings(
       nlmixr2(
-        .f,
+        .mod,
         nlmixr2data::theo_sd,
         "focei",
         foceiControl(fast = TRUE, print = 0L, maxOuterIterations = 0L, covMethod = "")
