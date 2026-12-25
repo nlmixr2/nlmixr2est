@@ -40,6 +40,13 @@
   `options(nlmixr2est.outerHessianSweep = FALSE)` leaves the sweep out altogether.  A requested
   `covMethod = "analytic"` stays analytic; only `options(nlmixr2est.outerHessianSweep = TRUE)` replaces it.
 
+- A repeated `nlmixr2ObjGrad()` call (and other refits of the same model) reuses the gradient
+  models built on request instead of building them again, which about halves the time per call of
+  a Laplace fit with `adjointGrad = TRUE`.
+
+- A Laplace, `t()`, `cauchy()` or `dnorm()` fit with `adjointGrad = TRUE` no longer generates its inner
+  models a second time at the start of the fit.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
@@ -258,6 +265,11 @@
   already did their classic `EVID` form.  rxode2's pair rows ignore the lag in the steady-state
   period (nlmixr2/rxode2#2224), so with a constant `alag()` the Hessian was wrong by up to 28%.
   The fit keeps the other exact Hessian.
+
+- R no longer crashes (segfault) when a fit uses a compiled model kept in the session whose library was
+  unloaded, e.g. the same `fast = TRUE` fit again after `rxode2::rxClean()`: every model is loaded before the
+  C++ set-up binds it.
+
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the

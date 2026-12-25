@@ -2328,11 +2328,15 @@
 #' The adjoint gradient and the outer Hessian sweep drop the shared definitions from their companion models
 #' (nlmixr2/nlmixr2est#2217), so an adjoint fit, and a fit the sweep serves (by default one with `fast = TRUE`),
 #' keep the unshared text.
+#'
+#' A `linCmt()` model keeps it too: the shared writer never makes a temporary of an expression holding a `linCmtB()`
+#' call, while `rxOptExpr()` shares the calls that only read the record's state.
 #' @param ui model UI holding the fit's control
 #' @return logical
 #' @noRd
 .foceiOuterShare <- function(ui) {
   isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE)) &&
+    !.foceiUsesLinCmt(ui) &&
     !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
     !isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
     !.foceiHessianSweepServes(ui) &&
