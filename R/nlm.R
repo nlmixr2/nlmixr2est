@@ -391,6 +391,45 @@ getValidNlmixrCtl.nlm <- function(control) .getValidCtl(control, "nlmControl", "
   })
 }
 
+#' Log-Jacobian of an endpoint's DV transform, as model code
+#'
+#' rxode2 scores the transformed DV (`llikNorm(rxTBS(DV, ...), ...)`) and FOCEi adds
+#' the Jacobian afterwards (`tbsLik`).  A method that minimizes the model's own
+#' log-density has to carry `log|d rxTBS / d DV|` in it, or a transform parameter
+#' such as a boxCox lambda is estimated from the wrong density.
+#'
+#' @param pred1 the endpoint's `predDf` row
+#' @return the quoted term, or `NULL` when the endpoint has no transform
+#' @noRd
+.tbsJacobianTerm <- function(pred1) {
+  if (
+    paste(pred1$transform) == "untransformed" ||
+      !(paste(pred1$distribution) %in% c("norm", "dnorm", "t", "cauchy"))
+  ) {
+    return(NULL)
+  }
+  quote(log(rxTBSd(DV, rx_lambda_, rx_yj_, rx_low_, rx_hi_)))
+}
+
+#' Add the DV transform's log-Jacobian to the nlm log-density lines
+#'
+#' A row's M3/M4 censored score replaces `rx_pred_` (src/nlm.cpp), so a censored
+#' probability carries no Jacobian.
+#'
+#' @param errLines `rxGetDistributionFoceiLines()` output, one element per endpoint
+#' @param predDf the model's `predDf`
+#' @return `errLines` with the Jacobian added to each transformed endpoint
+#' @noRd
+.nlmAddTbsJacobian <- function(errLines, predDf) {
+  lapply(seq_along(errLines), function(i) {
+    .jac <- .tbsJacobianTerm(predDf[i, ])
+    if (is.null(.jac)) {
+      return(errLines[[i]])
+    }
+    c(errLines[[i]], list(bquote(rx_pred_ ~ rx_pred_ + .(.jac))))
+  })
+}
+
 #' @export
 rxUiGet.nlmModel0 <- function(x, ...) {
   .ui <- rxode2::rxUiDecompress(x[[1]])
@@ -421,7 +460,7 @@ rxUiGet.nlmModel0 <- function(x, ...) {
     # as in rxUiGet.foceiModel0: a pruned endpoint must not leave rx_rll_ at 0
     .prefix <- c(.prefix, list(quote(rx_rll_ ~ 1)))
   }
-  .errLines <- rxGetDistributionFoceiLines(.ui)
+  .errLines <- .nlmAddTbsJacobian(rxGetDistributionFoceiLines(.ui), .predDf)
   .nlmFamilyModel0(.ui, .errLines, .prefix, quote(rx_pred_ <- -rx_pred_))
 }
 attr(rxUiGet.nlmModel0, "rstudio") <- quote(rxModelVar({}))
