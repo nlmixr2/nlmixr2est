@@ -7,11 +7,13 @@
 #' returned again, so solving through it crashed R.
 #'
 #' @param models list of models; elements that are not rxode2 models are skipped
-#' @return nothing
+#' @return nothing; an error when a model cannot be loaded, since binding it would crash R
 #' @noRd
 .nlmixr2estLoadModels <- function(models) {
   for (.m in models) {
-    if (inherits(.m, "rxode2")) rxode2::rxLoad(.m)
+    if (inherits(.m, "rxode2") && !isTRUE(rxode2::rxLoad(.m))) {
+      stop("a compiled model of the fit could not be loaded", call. = FALSE)
+    }
   }
   invisible()
 }
