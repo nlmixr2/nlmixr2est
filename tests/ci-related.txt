@@ -11,3 +11,5 @@
 # shared Newton and trust steps
 ^src/(newtonStep|trustHessianUpdate)\.h$ (^|-)(newton|trust)(-|$)
 ^R/trust\.R$ (^|-)trust(-|$)
+# the records without a DV the nlm family, nlme and augPred() solve
+^R/(nlm|nlmShared|nlme|nls|augPred)\.R$ ^(missing-dv-covariate|record-lag-fit|mtime(-fit)?)$
