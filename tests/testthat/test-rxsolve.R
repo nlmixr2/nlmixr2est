@@ -137,6 +137,34 @@ nmTest({
     expect_true(any(grepl("from the number of subjects", .acc$msg, fixed = TRUE)))
     expect_equal(length(unique(.sim$sim.id)), 2L)
   })
+
+  test_that("solving a fit without a covariance matrix warns instead of using thetaMat", {
+    skip_if(is.null(one.compartment.fit.saem))
+    .orig <- .simInfo
+    local_mocked_bindings(
+      .simInfo = function(object) {
+        .si <- .orig(object)
+        .si$thetaMat <- NULL
+        .si
+      }
+    )
+    .acc <- new.env(parent = emptyenv())
+    .acc$msg <- character(0)
+    withCallingHandlers(
+      .sim <- rxode2::rxSolve(one.compartment.fit.saem, .simInfoEv(), nStud = 2),
+      message = function(m) {
+        .acc$msg <- c(.acc$msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      },
+      warning = function(w) {
+        .acc$warn <- c(.acc$warn, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }
+    )
+    expect_false(any(grepl("population uncertainty", .acc$msg, fixed = TRUE)))
+    expect_true(any(grepl("no covariance matrix", .acc$warn, fixed = TRUE)))
+    expect_equal(length(unique(.sim$sim.id)), 2L)
+  })
 })
 
 test_that(".predictZeroNestedEtas() zeroes every eta of a nested omega", {
