@@ -2522,12 +2522,22 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 #' @param timeSwitch when `TRUE` (a sensitivity load), a comparison of time
 #'   with an expression of the parameters is declared a moving `mtime()` in
 #'   the generated models (needs an rxode2 whose `rxS()` takes `timeSwitch`)
+#' @param linCmtLag when `TRUE`, the lag of the `linCmt()` doses is an argument
+#'   of `linCmtB()`, so its derivatives exist (needs an rxode2 whose `rxS()`
+#'   takes `linCmtLag`).  Not for the inner eta gradient, which adds the lag
+#'   itself and would count it twice.
 #' @return symengine environment from `rxode2::rxS()` with `rx_r_` coerced to
 #'   a symengine object when needed
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.loadSymengine <- function(newmod, promoteLinSens = TRUE, fullModel = FALSE, timeSwitch = promoteLinSens) {
+.loadSymengine <- function(
+  newmod,
+  promoteLinSens = TRUE,
+  fullModel = FALSE,
+  timeSwitch = promoteLinSens,
+  linCmtLag = FALSE
+) {
   if (.getRxPredLlikOption()) {
     if (fullModel) {
       .malert("loading full llik model into {.pkg symengine} environment...")
@@ -2561,6 +2571,9 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   }
   if (.tsw) {
     .args$timeSwitch <- TRUE
+  }
+  if (isTRUE(linCmtLag)) {
+    .args$linCmtLag <- TRUE
   }
   .ret <- do.call(rxode2::rxS, .args)
   if (inherits(.ret$rx_r_, "numeric")) {
@@ -2647,7 +2660,17 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
 
 #' @export
 rxUiGet.loadPruneSens <- function(x, ...) {
-  .s <- .foceiPruneLoadCached(x)
+  .foceiLoadPruneSens(x)
+}
+
+#' The loaded sensitivity model of a fit
+#' @param x list of (ui, exact)
+#' @param linCmtLag carry an estimated `linCmt()` lag that has a derivative
+#'   as a `linCmtB()` argument (see `.loadSymengine()`)
+#' @return a new symengine environment
+#' @noRd
+.foceiLoadPruneSens <- function(x, linCmtLag = FALSE) {
+  .s <- .foceiPruneLoadCached(x, linCmtLag && .foceiLinCmtLagServed(x[[1]]))
   # one pruning decision per fit: every inner/outer build starts from this env
   .s$..nmSensPrune <- .foceiSensPrune(x[[1]])
   .s
@@ -2659,15 +2682,17 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' It is memoised for the session (not on the ui, which is saved with the fit) and every caller gets its own
 #' shallow copy: the callers assign into the environment, and the symengine values in it are immutable.
 #' @param x list of (ui, exact)
+#' @param linCmtLag see `.loadSymengine()`
 #' @return a new symengine environment
 #' @noRd
-.foceiPruneLoadCached <- function(x) {
+.foceiPruneLoadCached <- function(x, linCmtLag = FALSE) {
   .ui <- x[[1]]
   .id <- .nmUiId(.ui)
   .key <- if (!is.null(.id)) {
     tryCatch(
       digest::digest(list(
         .id,
+        linCmtLag,
         .ui$lstExpr,
         .ui$iniDf,
         # the residual zero guard of foceiModel0 (.foceiZeroGuard)
@@ -2685,7 +2710,7 @@ rxUiGet.loadPruneSens <- function(x, ...) {
     )
   }
   .hit <- .nmSessionMemo("pruneCache", .key, 4L, function() {
-    .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE)
+    .loadSymengine(.foceiPrune(x), promoteLinSens = TRUE, linCmtLag = linCmtLag)
   })
   .ret <- list2env(as.list.environment(.hit, all.names = TRUE), parent = parent.env(.hit))
   attributes(.ret) <- attributes(.hit)
@@ -3191,18 +3216,23 @@ attr(rxUiGet.foceiThetaS, "rstudio") <- emptyenv()
 #' drops.  Because the mean is linear in e_{i-1}, D(rx_pred_, rx_arEp_) = phi =
 #' rx_arPhi_<var> exactly, so the missing analytic term is simply
 #'   d(f)/deta_n -= rx_arPhi_<var> * lag0(d(rx_pred_f_)/d(eta_n), 1)
-#' (since d(rx_arEp)/deta = -lag0(d(pred_struct)/deta), pred_struct = rx_pred_f_,
-#' identity DV transform).  No symengine derivative of rx_pred_ is needed -- phi
-#' is the known rx_arPhi_ symbol -- so nothing poisons the evaluator.  The
+#' (since d(rx_arEp)/deta = -lag0(d(pred_struct)/deta), pred_struct the structural
+#' prediction on the residual's scale).  No symengine derivative of rx_pred_ is needed
+#' for phi, the known rx_arPhi_ symbol -- so nothing poisons the evaluator.  The
 #' structural-prediction eta-sensitivities are emitted ahead of rx_pred_ (real
-#' lhs, lag()-referenced) so they do not shift the FOCEi column block.  Single AR
-#' endpoint, identity DV transform only; a no-op otherwise.
+#' lhs, lag()-referenced) so they do not shift the FOCEi column block.  One term
+#' per AR endpoint (D() of rx_pred_ keeps each to its endpoint's records);
+#' a no-op without ar().
 #' @noRd
 #' @author Matthew L. Fidler
-.rxFoceiArEtaCorrect <- function(.s, .grd, extraF = NULL) {
+.rxFoceiArEtaCorrect <- function(.s, .grd, extraF = NULL, ui = NULL) {
   .vars <- ls(envir = .s)
   .arEp <- .vars[grepl("^rx_arEp_", .vars)]
-  if (length(.arEp) != 1L || !exists("rx_pred_f_", envir = .s)) {
+  # an older rxode2 (only reached after a saem fit) has no state of each endpoint to differentiate
+  if (length(.arEp) > 1L && !.nlmixr2estRxode2HasArEndpoints()) {
+    return(NULL)
+  }
+  if (length(.arEp) == 0L || !exists("rx_pred_f_", envir = .s)) {
     return(NULL)
   }
   # D(rx_pred_, rx_arEp_) = phi in the norm form (mean is linear in e_prev), so
@@ -3210,35 +3240,50 @@ attr(rxUiGet.foceiThetaS, "rstudio") <- emptyenv()
   # assign() returns its value; eval() of the "assign(..envir=.s)" string yields
   # the Basic (get() is masked here).  Keep the temp name neutral (no trailing
   # "_", no "Dmean" substring).
-  .phiBasic <- eval(parse(
-    text = paste0(
-      "assign(\"rxArDmpVar\", with(.s, D(rx_pred_, ",
-      .arEp,
-      ")), envir=.s)"
-    )
-  ))
-  # S_n = d(rx_pred_f_)/d(eta_n) is lag()-free, so rxFromSE() it inline.
+  .phiBasic <- lapply(.arEp, function(.ep) {
+    eval(parse(text = paste0("assign(\"rxArDmpVar\", with(.s, D(rx_pred_, ", .ep, ")), envir=.s)")))
+  })
+  # S_n = d(structural rx_pred_)/d(eta_n) is lag()-free, so rxFromSE() it inline.
+  # Untransformed it is rx_pred_f_; a transformed endpoint needs rx_pred_ on the
+  # residual's scale, i.e. without its phi*e_{i-1}.
+  .struct <- "rx_pred_f_"
+  if (any(ui$predDf$transform != "untransformed")) {
+    .struct <- "rx_arStruct_"
+    .s$rx_arStruct_ <- Reduce(function(.e, .ep) symengine::subs(.e, symengine::Symbol(.ep), 0), .arEp, .s$rx_pred_)
+  }
   .snNames <- character(nrow(.grd))
   .snText <- character(nrow(.grd))
   .lag <- .s$..lagEta
   for (.n in seq_len(nrow(.grd))) {
     .snNames[.n] <- gsub("rx_pred_", "rx_pred_f_", .grd[.n, "dfe"], fixed = TRUE)
     if (is.null(.lag)) {
-      .calc <- gsub("rx_pred_", "rx_pred_f_", .grd[.n, "calc"], fixed = TRUE)
+      .calc <- gsub("rx_pred_", .struct, .grd[.n, "calc"], fixed = TRUE)
       .snBasic <- eval(parse(text = .calc))
     } else {
       # chained through lagged calculated variables (#1176)
-      .snBasic <- .lag$dfe(.s$rx_pred_f_, sub("^.*_BY_(ETA_[0-9]+_)__$", "\\1", .snNames[.n]))
+      .snBasic <- .lag$dfe(.s[[.struct]], sub("^.*_BY_(ETA_[0-9]+_)__$", "\\1", .snNames[.n]))
     }
     .snBasic <- .foceiAddExtraF(.snBasic, extraF, .snNames[.n])
     .snText[.n] <- .foceiLagTxt(.lag, .snBasic, .snNames[.n])
   }
-  assign("..arEtaSens", paste0(.snNames, "=", .snText), envir = .s)
+  # the records that update each rx_arE_ (.rxArEstPrevLines())
+  .obs <- rep("rx__isObs__", length(.arEp))
+  .carry <- lapply(seq_along(.arEp), function(.i) paste0("rx_arSn_", .i, "_", seq_along(.snNames), "_"))
+  if (length(ui$predDf$line) > 1L) {
+    .var <- gsub("[^A-Za-z0-9]", "_", ui$predDf$var)
+    .cmt <- ui$predDf$cmt[match(sub("^rx_arEp_", "", .arEp), .var)]
+    .obs <- paste0(.obs, "*(CMT==", .cmt, ")")
+  }
+  .carryLines <- unlist(lapply(seq_along(.arEp), function(.i) {
+    paste0(.carry[[.i]], "=", .obs[.i], "*", .snNames, "+(1-", .obs[.i], ")*lag0(", .carry[[.i]], ",1)")
+  }))
+  assign("..arEtaSens", c(paste0(.snNames, "=", .snText), .carryLines), envir = .s)
   # phi contains lag0()/lag(), so its rxFromSE poisons later get()/[[ -- do it
   # LAST; only vectorized base ops (paste0) follow.
-  .phi <- rxode2::rxFromSE(.phiBasic)
-  # d(rx_arEp)/deta = -lag0(d(pred_struct)/deta); missing term = -phi*lag0(S_n)
-  paste0("-(", .phi, ")*lag0(", .snNames, ",1)")
+  .phi <- lapply(.phiBasic, function(.p) rxode2::rxFromSE(.p))
+  # d(rx_arEp)/deta = -lag0(carried d(pred_struct)/deta)
+  .terms <- Map(function(.p, .c) paste0("-(", .p, ")*lag0(", .c, ",1)"), .phi, .carry)
+  do.call(paste0, .terms)
 }
 
 #' Structural-prediction eta sensitivities for the censored llik endpoint
@@ -3326,7 +3371,7 @@ rxUiGet.foceiHdEta <- function(x, ...) {
   .linCmtExtraF <- .rxFoceiLinCmtEventPredFExtra(.s, .linCmtExtraPred)
   .arCorr <- NULL
   if (isTRUE(rxode2::rxHasAr(x[[1]]))) {
-    .arCorr <- .rxFoceiArEtaCorrect(.s, .grd, .linCmtExtraF)
+    .arCorr <- .rxFoceiArEtaCorrect(.s, .grd, .linCmtExtraF, x[[1]])
   }
   # M2/M3/M4 censoring for a llik-forced endpoint (#992) needs the STRUCTURAL
   # d(f)/d(eta) as well; same pre-apply ordering as the AR(1) correction.
@@ -3924,6 +3969,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' A modeled bioavailability or initial amount counts too: neither `f()` nor
 #' `cmt(0)` is a `linCmtB()` argument, so their second derivatives would read a
 #' finite 0 instead of falling back.
+#' The same holds for an estimated rate or duration of a dose, and for an
+#' estimated lag outside `.foceiLinCmtLagServed()`.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
@@ -3931,7 +3978,134 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .foceiUsesLinCmt(ui) &&
     (!.foceiLinCmtHasSecondOrder() ||
       .foceiLinCmtDoseModeled(ui, "f") ||
-      .foceiLinCmtIniModeled(ui))
+      .foceiLinCmtIniModeled(ui) ||
+      !is.null(.foceiLinCmtTimingWhy(ui)))
+}
+
+#' Does the installed rxode2 differentiate the lag of a `linCmt()` dose?
+#'
+#' The lag is a trailing, solve-ignored argument of `linCmtB()` there
+#' (`rxS(linCmtLag=)`), and its derivative maps to rxode2lincmt's lag reads.
+#' @return logical
+#' @noRd
+.foceiLinCmtHasLagChain <- function() {
+  "linCmtLag" %in% names(formals(rxode2::rxS))
+}
+
+#' What the dose modifiers of the `linCmt()` compartments depend on
+#' @param ui rxode2 ui
+#' @return `.linCmtDoseDepends()` of those compartments; empty without `linCmt()`
+#' @noRd
+.foceiLinCmtDoseSyms <- function(ui) {
+  if (!.foceiUsesLinCmt(ui)) {
+    return(list())
+  }
+  .linCmtDoseDepends(ui, tryCatch(rxode2::.rxLinCmt(ui), error = function(e) c("depot", "central")))
+}
+
+#' Names whose value changes between the records of a subject
+#'
+#' The one list for every rule that asks whether a dose parameter or a `linCmt()` parameter is constant within a
+#' subject: the time, the functions of the time and of the dose history, and the covariates that vary.
+#' @param tv covariates that vary within a subject
+#' @return character, as [.foceiExprNames()] writes them
+#' @noRd
+.foceiVaryNames <- function(tv = character(0)) {
+  .fn <- c(
+    # the functions rxode2 itself treats as time-varying
+    get0(".rxToSEDualVarFunction", envir = asNamespace("rxode2"), inherits = FALSE),
+    c("tad", "tad0", "tafd", "tafd0", "tlast", "tlast0", "tfirst", "tfirst0", "dosenum", "podo", "podo0"),
+    c("dose", "dose0", "lag", "lag0", "lead", "diff", "first", "last", "mtime")
+  )
+  # rxS(pkTime = TRUE) loads a PK-type `t` as rx_time_pk
+  unique(c("t", "time", .rxFoceiCarryTimeSyms, "newind", "NEWIND", "rxFlag", paste0(.fn, "()"), tv))
+}
+
+#' Does an expression change between the records of a subject?
+#' @param e expression
+#' @inheritParams .foceiVaryNames
+#' @return logical
+#' @noRd
+.foceiVaries <- function(e, tv = character(0)) any(.foceiExprNames(e) %in% .foceiVaryNames(tv))
+
+#' The variables, and the functions as `"fun()"`, of an expression
+#' @param e expression
+#' @return character
+#' @noRd
+.foceiExprNames <- function(e) {
+  .all <- table(all.names(e))
+  .var <- table(all.names(e, functions = FALSE))
+  .n <- .var[match(names(.all), names(.var))]
+  .n[is.na(.n)] <- 0L
+  c(names(.var), if (any(.all > .n)) paste0(names(.all)[.all > .n], "()"))
+}
+
+#' The parameters a fit moves: every eta, and the thetas that are not fixed
+#'
+#' An eta with a fixed variance still has its individual values estimated.
+#' @param ui rxode2 ui
+#' @return character
+#' @noRd
+.foceiMovingPars <- function(ui) {
+  .ini <- ui$iniDf
+  .ini$name[!is.na(.ini$neta1) | !(.ini$fix %in% TRUE)]
+}
+
+#' Can the lag of the `linCmt()` doses be differentiated?
+#'
+#' The lag argument of `linCmtB()` stands for one lag per subject: its chain
+#' rule takes the derivative of the lag at the observation for every dose.
+#' @param ui rxode2 ui; without `foceiConstCovs` in its control every covariate
+#'   counts as one that changes within a subject
+#' @return `list(est, why)`: does an estimated parameter drive the lag, and if
+#'   so the reason it has no derivative (`NULL` when it has one)
+#' @noRd
+.foceiLinCmtLag <- function(ui) {
+  .dep <- .foceiLinCmtDoseSyms(ui)
+  if (!any(.foceiMovingPars(ui) %in% .dep$lag)) {
+    return(list(est = FALSE))
+  }
+  .const <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
+  .vary <- intersect(.dep$lag, .foceiVaryNames(setdiff(ui$allCovs, .const)))
+  .why <- if (!.foceiLinCmtHasLagChain()) {
+    "an estimated lag needs an rxode2 with rxS(linCmtLag=)"
+  } else if (length(attr(.dep, "cmt")$lag) > 1L) {
+    "both the depot and the central compartment have a lag"
+  } else if (length(.vary) > 0L) {
+    paste0("an estimated lag depends on '", paste(.vary, collapse = "', '"), "', which may change within a subject")
+  }
+  list(est = TRUE, why = .why)
+}
+
+#' Does `linCmt()` have every derivative of the estimated lag?
+#'
+#' The one place that decides between `linCmt()` and another route for an
+#' estimated lag: `TRUE` when the lag is constant within a subject, one
+#' compartment is lagged and no estimated parameter is in `rate()` or `dur()`.
+#' The constant covariates must be known (`.foceiNoteConstCovs()`).
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtLagServed <- function(ui) {
+  .foceiLinCmtLag(ui)$est && is.null(.foceiLinCmtTimingWhy(ui))
+}
+
+#' Why an estimated dose timing parameter of a `linCmt()` model has no analytic gradient
+#'
+#' The augmented outer model has no derivative of `linCmtB()` with respect to a
+#' dose rate or duration, so the analytic gradient column of such a parameter would
+#' be a silent 0 (and its mixed second-order terms are not emitted either).  The
+#' lag has one in the cases of `.foceiLinCmtLag()`.  Fixed thetas are constants
+#' and stay analytic.
+#' @param ui rxode2 ui
+#' @return the reason, or `NULL`
+#' @noRd
+.foceiLinCmtTimingWhy <- function(ui) {
+  .dep <- .foceiLinCmtDoseSyms(ui)
+  if (any(.foceiMovingPars(ui) %in% c(.dep$rate, .dep$dur))) {
+    return("an estimated rate or duration")
+  }
+  .foceiLinCmtLag(ui)$why
 }
 
 #' Does a `linCmt()` model set an initial amount, `cmt(0)`, on a `linCmt()`
@@ -3965,9 +4139,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 
 #' Does a `linCmt()` model put a modeled lag, rate or duration on its doses?
 #'
-#' The second-order `linCmt()` reads are `NA` for those doses (the kernel
-#' does not follow them yet, nlmixr2/rxode2lincmt#19), so the full
-#' conditional Hessian, which has no finite-difference fallback, refuses them.
+#' The eta-space second-order carry does not follow those doses
+#' (nlmixr2/rxode2lincmt#19), so the full conditional Hessian, which has no
+#' finite-difference fallback, refuses them.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
@@ -4152,6 +4326,23 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     all(.rxFoceiLinCmtCarryInterp(ui, ui$allCovs) %in% c("locf", "nocb"))
 }
 
+#' The prediction the exact log-likelihood inner Hessian differentiates twice
+#'
+#' A lag of the `linCmt()` doses is in `rx_pred_` only when the model is loaded
+#' with it: the inner model's own gradient adds the lag term separately, which
+#' the second derivatives would miss.
+#' @param x list of (ui, exact)
+#' @return the symengine prediction, or `NULL` for the `rx_pred_` of the inner model
+#' @noRd
+.foceiHdEta2Pred <- function(x) {
+  .llik <- !.getRxPredLlikOption() && .foceiOuterLlik(x[[1]])
+  if (!.llik && !.foceiLinCmtLagServed(x[[1]])) {
+    return(NULL)
+  }
+  .load <- function() get("rx_pred_", .foceiLoadPruneSens(x, linCmtLag = TRUE))
+  if (.llik) .foceiWithLlik(.load()) else .load()
+}
+
 #' Add the second-order eta expansion ([.foceiAddHdEta2]) to an inner-model symengine env
 #' when the fit is a `fast=TRUE` (or `llHess2`) log-likelihood / generalized endpoint, so the inner model
 #' carries `d2(logLik)/deta2` (`rx__d2pred_i_j__`) and `calcEtaHessian` assembles the exact
@@ -4195,10 +4386,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       .foceiAddHdEta2(
         .s,
         .conditional,
-        # a dnorm/t/cauchy endpoint: rx_pred_ here is f; take the closed-form log-density
-        pred = if (.ll && !.getRxPredLlikOption() && .foceiOuterLlik(.ui)) {
-          get("rx_pred_", .foceiWithLlik(rxUiGet.loadPruneSens(x)))
-        },
+        pred = if (.ll) .foceiHdEta2Pred(x),
         fallback = .fallback
       )
     } else if (.foceiCarryHasHdEta2(.ui, .s$..linCmtCarryPairs)) {
@@ -4429,6 +4617,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       .lambda,
       .hi,
       .low,
+      .s$..linCmtDoseW,
       .lagDefs,
       .s$..lagSens,
       .arEtaSens,
@@ -4465,6 +4654,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         .lambda,
         .hi,
         .low,
+        .s$..linCmtDoseW,
         .lagDefs,
         .s$..lagSens,
         .arEtaSens,
@@ -4495,6 +4685,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     .lambda,
     .hi,
     .low,
+    .s$..linCmtDoseW,
     .lagDefs,
     .s$..lagSens,
     .arEtaSens,
@@ -5641,7 +5832,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
   ## Version 29: a bundle without the second-order model says why, and its reason covers the dosing modifiers.
-  .cacheFormat <- 29L
+  ## Version 35: the outer model and the exact ll() inner Hessian of a linCmt() model carry the estimated lag.
+  .cacheFormat <- 35L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -5665,6 +5857,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     if (.conditional) "conditionalInner1",
     # (the default Laplace route may leave the second-order model out, a requested conditional Hessian not)
     if (isTRUE(rxode2::rxGetControl(.ui, "detHessFd", FALSE))) "detHessFd",
+    if (.rxFoceiLinCmtDoseDirs()) "linCmtDoseDirs2",
     .ui$predDfFocei$distribution,
     all(is.na(.iniDf$neta1)),
     .combSens,
@@ -7138,6 +7331,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   if (inherits(data, "data.frame")) {
     env$origData <- as.data.frame(data[, names(data), drop = FALSE])
+    # numbered as the ODE form of a linCmt() model (.linCmtAsOde()); NULL otherwise
+    attr(env$origData, "linCmtOde") <- attr(data, "linCmtOde")
   } else {
     env$origData <- as.data.frame(data)
   }
@@ -7391,7 +7586,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       rxode2::rxEventSensLoadModel(.esInner),
       error = function(e) FALSE
     )
-    .foceiEventSensWarn(.esLoaded, .ret$model, .eventSens)
+    # a pure linCmt() model has no jump shape: linCmtB() gives its dose sensitivities
+    if (!.foceiUsesLinCmt(.ret$ui) || .uiIsMixedLinCmtOde(.ret$ui)) {
+      .foceiEventSensWarn(.esLoaded, .ret$model, .eventSens)
+    }
     if (isTRUE(.esLoaded)) {
       ## Tell the C++ core which model the event path is now bound to.  handle_evid
       ## sizes its scratch from the effective neq but calls the INSTALLED model's
@@ -7891,6 +8089,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .optimHess <- FALSE
   }
   .control$needOptimHess <- .optimHess
+  # a linCmt() lag with a covariate stays analytic only when the data keeps it constant (.foceiLinCmtLag())
+  if (isTRUE(.control$fast) && .foceiUsesLinCmt(.ui)) {
+    .foceiNoteConstCovs(.ui, env$data)
+  }
   if (.control$needOptimHess) {
     .control$interaction <- 0L
     # innerOpt="auto" resolves to n1qn1 here, which cannot honor a quasi-Newton
@@ -7941,7 +8143,14 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # cannot be built -- downgrade fast once here (plain focei gradient) instead of
   # re-attempting the symengine build on every outer-gradient call.
   if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
-    .minfo("linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+    .why <- .foceiLinCmtTimingWhy(.ui)
+    .minfo(
+      paste0(
+        "linCmt() model: the analytic 'fast' gradient does not apply",
+        if (is.null(.why)) "" else paste0(" (", .why, ")"),
+        " -- using fast = FALSE"
+      )
+    )
     .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
   }

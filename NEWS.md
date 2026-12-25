@@ -1,5 +1,34 @@
 # nlmixr2est (development version)
 
+## Bug fixes
+
+- An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
+  model returned a wrong objective).  The subject takes finite differences and the fit says so.
+
+- `ar()` with two or more endpoints: `focei`, `foce`, `laplace`, `agq` and `impmap` stopped when one endpoint had
+  `ar()` beside another, and with `ar()` on two endpoints used an eta gradient without the correlation.  This needs
+  the matching rxode2 repair, which keeps each endpoint's previous residual; with an older rxode2 a model with
+  `ar()` and several endpoints now stops and asks for an update (`saem` still fits it).
+- `ar()` on a transformed endpoint (e.g. `lnorm()`): the eta gradient used the untransformed prediction.
+- `ar()` with the FOCEi family: the eta gradient at an observation after a dose or `evid=2` record used the previous
+  record's prediction instead of the previous observation's, so the individual estimates were off (ODE models too).
+
+- A `linCmt()` parameter that a random effect moves differently from record to record, through `t`, `tad()`,
+  `dosenum()`, `tlast()` and the like, or through a random effect shared by two parameters that change with a covariate,
+  gave wrong individual estimates and a wrong objective.  Such a model is now solved as ODEs, with a message.  One rule
+  decides this, and which dose parameters need the ODEs, for every estimation method (`"foceif"` as `fast = TRUE`).
+
+- `foceiControl(fast = TRUE)`: the gradient of a typical value or covariate effect was wrong when `dosenum()`, `tlast()`
+  or a similar function stood in the parameter (ODE models too): it was taken as constant within a subject.
+
+- FOCEi family with `linCmt()`: a random effect on `rate()` or `dur()` had a sensitivity of 0, one on `f()` a wrong one
+  for infusions given by their rate, and one on `alag()` none with a steady-state infusion, so the individual estimates
+  and the objective were wrong or the fit stopped.  They now equal those of the same model written as ODEs.  This needs an
+  rxode2 and rxode2lincmt with the dose sensitivities (`linCmtB(which1 = -16)`).
+  With an rxode2lincmt that reports `"doseDirs"`, a covariate or an occasion on `alag()`, or an additive term in a
+  dose parameter, may differ between the doses.  The derivative is taken on the row where the dose acts, so such a
+  covariate must not change between a lagged dose's data time and the time it is given.
+
 ## New features
 
 - A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the

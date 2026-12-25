@@ -234,7 +234,9 @@ nmTest({
       )
     )
     .ns <- asNamespace("nlmixr2est")
-    expect_true("rxUiGet.loadPruneSens" %in% .covAnalyticNamedFns(".foceiAnalyticAugModelDirs", .ns))
+    expect_true("rxUiGet.loadPruneSens" %in% .covAnalyticNamedFns(".foceiMuRefROnly", .ns))
+    # the model build asks for the lag, so it calls the loader and not the ui property
+    expect_true(".foceiLoadPruneSens" %in% .covAnalyticNamedFns(".foceiAnalyticAugModelDirs", .ns))
   })
 
   test_that("the closure walk stops at a leaf and follows a call by name", {

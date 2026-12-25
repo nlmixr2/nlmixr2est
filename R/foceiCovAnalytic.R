@@ -2247,8 +2247,9 @@
   .covMap[vapply(
     .covMap,
     function(.m) {
-      .v <- all.vars(parse(text = .m$scale)[[1]])
-      length(.v) > 0L && all(.v %in% .constCovs)
+      .e <- str2lang(.m$scale)
+      .v <- all.vars(.e)
+      length(.v) > 0L && all(.v %in% .constCovs) && !.foceiVaries(.e)
     },
     logical(1)
   )]
@@ -2324,11 +2325,15 @@
 #'
 #' The adjoint gradient and the outer Hessian sweep drop the shared definitions from their companion models
 #' (nlmixr2/nlmixr2est#2217), so a fit asking for either keeps the unshared text.
+#'
+#' A `linCmt()` model keeps it too: the shared writer never makes a temporary of an expression holding a `linCmtB()`
+#' call, while `rxOptExpr()` shares the calls that only read the record's state.
 #' @param ui model UI holding the fit's control
 #' @return logical
 #' @noRd
 .foceiOuterShare <- function(ui) {
   isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE)) &&
+    !.foceiUsesLinCmt(ui) &&
     !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
     !isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
     "share" %in% names(formals(rxode2::.rxSens)) &&
@@ -2479,7 +2484,11 @@
   .res <- tryCatch(
     {
       # dnorm/t/cauchy on the ll() route: rx_pred_ is the closed-form log-density
-      .s <- if (isTRUE(llik)) .foceiWithLlik(ui$loadPruneSens) else ui$loadPruneSens
+      .s <- if (isTRUE(llik)) {
+        .foceiWithLlik(.foceiLoadPruneSens(list(ui), linCmtLag = TRUE))
+      } else {
+        .foceiLoadPruneSens(list(ui), linCmtLag = TRUE)
+      }
       .st <- rxode2::rxStateOde(.s)
       .dl <- .foceiDelayLagParams(.s)
       if (any(c(paste0("THETA_", .dl$theta, "_"), paste0("ETA_", .dl$eta, "_")) %in% dirs)) {

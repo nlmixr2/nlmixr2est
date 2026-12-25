@@ -20,13 +20,18 @@
 test_that("f()/alag() etas on a time-varying kernel become carry pairs", {
   skip_if_not(.carryJumpCapable())
   p <- .foceiLinCmtCarryPairs(.carryUiJump())
-  expect_equal(nrow(p), 3L)
-  # eta.cl: slot channel; eta.f: event-only (F depends on wt through
-  # dlnF); eta.lag: event-only (lag on a time-varying kernel)
-  expect_equal(p$slot, c(1L, NA, NA))
+  # eta.cl: slot channel; eta.f: event-only (F depends on wt through dlnF)
+  expect_equal(p$slot[1:2], c(1L, NA))
   expect_true(all(is.na(p$fD[-2])) && !is.na(p$fD[2]))
-  expect_true(all(is.na(p$lagD[-3])) && !is.na(p$lagD[3]))
   expect_equal(p$fCmt[2], "depot")
+  if (.rxFoceiLinCmtDoseDirs()) {
+    # eta.lag: the kernel's own dose sensitivity follows the covariate
+    expect_equal(nrow(p), 2L)
+    return(invisible())
+  }
+  # eta.lag: event-only (lag on a time-varying kernel)
+  expect_equal(nrow(p), 3L)
+  expect_true(all(is.na(p$lagD[-3])) && !is.na(p$lagD[3]))
   expect_equal(p$lagCmt[3], "depot")
 })
 
@@ -54,6 +59,19 @@ test_that("a multiplicative f() with a covariate is exact without the carry", {
   }
   p <- .foceiLinCmtCarryPairs(suppressMessages(nlmixr2est::nlmixr2(mod)))
   expect_equal(nrow(p), 0L)
+  # each dose has its own f(), so only the relative derivative is right
+  ev <- .carryEv()
+  ev$cmt <- 1
+  expect_gt(length(unique(ev$wt)), 1L)
+  .p <- c(
+    "THETA[1]" = log(2),
+    "THETA[2]" = log(20),
+    "THETA[3]" = log(1.2),
+    "THETA[4]" = -0.5,
+    "THETA[5]" = 0.5,
+    "ETA[1]" = 0.1
+  )
+  expect_lt(max(.carryJumpFd(mod, .p, ev)$err), 1e-6)
 })
 
 test_that("a lag on a constant kernel keeps the #920 term (no pair)", {
@@ -111,13 +129,14 @@ test_that("the jump block is emitted with the pin, amounts/lag trackers and indi
   expect_true(grepl(", -8, 0,", txt, fixed = TRUE))
   expect_true(grepl("rx_lcCarryPin_~", txt, fixed = TRUE))
   expect_true(grepl("rx_lcCarryD0_~(rx_lcCarryA0_-rx_lcCarryPA0_)", txt, fixed = TRUE))
-  expect_true(grepl("rx_lcCarryDel_~ifelse(", txt, fixed = TRUE))
-  expect_true(grepl("rx_lcCarryKP1_~", txt, fixed = TRUE))
   expect_true(grepl("rx_lcCarryUA0_~", txt, fixed = TRUE))
-  expect_true(grepl("rx_lcCarryUL0_~", txt, fixed = TRUE))
   expect_equal(lengths(regmatches(txt, gregexpr("rx_lcCarryAdv_~", txt))), 1L)
   expect_true(grepl("rx__sens_rx_pred__BY_ETA_2___=rx_lcCarryS1r1_/", txt))
-  expect_true(grepl("rx__sens_rx_pred__BY_ETA_3___=rx_lcCarryS2r1_/", txt))
+  # the lag's trackers, without the kernel's own dose sensitivities
+  .lag <- !.rxFoceiLinCmtDoseDirs()
+  for (.v in c("rx_lcCarryDel_~ifelse(", "rx_lcCarryKP1_~", "rx_lcCarryUL0_~", "BY_ETA_3___=rx_lcCarryS2r1_/")) {
+    expect_equal(grepl(.v, txt, fixed = TRUE), .lag, label = .v)
+  }
 })
 
 test_that("a model with no jump channel emits no pin or trackers", {
@@ -127,6 +146,17 @@ test_that("a model with no jump channel emits no pin or trackers", {
   expect_false(grepl("rx_lcCarryA0_", txt, fixed = TRUE))
 })
 
+# exact, or NA where the kernel refuses: by direction it has no derivative for a dose whose landing reads other
+# covariates than its record (a fit solves such a model as ODEs, .linCmtDoseDirsWhy())
+.expectLagErr <- function(err, label) {
+  if (.rxFoceiLinCmtDoseDirs()) {
+    err <- err[!is.na(err)]
+  } else {
+    expect_false(anyNA(err), label = label)
+  }
+  expect_true(all(err < 1e-6), label = label)
+}
+
 test_that("f()+alag()+covariate gradients match FD for every eta; naive fails cl and lag", {
   skip_if_not(.carryJumpCapable())
   ev <- .carryEv()
@@ -135,16 +165,21 @@ test_that("f()+alag()+covariate gradients match FD for every eta; naive fails cl
   expect_lt(max(rC$err), 1e-6)
   rN <- .carryJumpFd(.carryModJump, .carryJumpPars, ev, carry = "none")
   expect_gt(rN$err[1], 1e-3)
-  expect_gt(rN$err[3], 1e-3)
+  # the lag's own read follows the covariate; -9 did not
+  if (.rxFoceiLinCmtDoseDirs()) {
+    expect_lt(rN$err[3], 1e-6)
+  } else {
+    expect_gt(rN$err[3], 1e-3)
+  }
   # locf and midpoint read each covariate over its interval, the lag's
   # kernel term included; with wt stepping at doses and between them
   evObs <- ev
   evObs$wt <- ifelse(evObs$time < 10, 70, ifelse(evObs$time < 27, 85, 100))
   for (.i in c("locf", "midpoint")) {
     rL <- .carryJumpFd(.carryModJump, .carryJumpPars, ev, interp = .i)
-    expect_lt(max(rL$err), 1e-6, label = .i)
+    .expectLagErr(rL$err, .i)
     rL <- .carryJumpFd(.carryModJump, .carryJumpPars, evObs, interp = .i)
-    expect_lt(max(rL$err), 1e-6, label = paste(.i, "wt between doses"))
+    .expectLagErr(rL$err, paste(.i, "wt between doses"))
   }
 })
 
@@ -162,7 +197,7 @@ test_that("a lagged dose's data time splits its intervals as rxode2 reads them",
     .p["THETA[5]"] <- log(.lag)
     for (.i in c("nocb", "locf", "midpoint")) {
       rL <- .carryJumpFd(.carryModJump, .p, evObs, interp = .i)
-      expect_lt(max(rL$err), 1e-6, label = paste(.i, "lag", .lag))
+      .expectLagErr(rL$err, paste(.i, "lag", .lag))
     }
   }
 })
@@ -203,5 +238,10 @@ test_that("an additive f() shape with a covariate needs the carry and matches FD
   rC <- .carryJumpFd(mod, pars, ev)
   expect_lt(max(rC$err), 1e-6)
   rN <- .carryJumpFd(mod, pars, ev, carry = "none")
-  expect_gt(max(rN$err), 1e-3)
+  # by direction each dose has the derivative of its own record
+  if (.rxFoceiLinCmtDoseDirs()) {
+    expect_lt(max(rN$err), 1e-6)
+  } else {
+    expect_gt(max(rN$err), 1e-3)
+  }
 })
