@@ -342,10 +342,146 @@ nlmixr2LikPenaltyUdf <- function(spec) {
     vapply(.specs, function(s) if (is.na(s$inObjf)) NA_integer_ else as.integer(s$inObjf), integer(1))
   )
   .Call(`_nlmixr2est_likPenaltyThetaTr`, .tr$type, .tr$lower, .tr$upper)
+  .likPenaltyOmegaMapNest(env)
   nlmixr2global$likPenaltyActive <- TRUE
   nlmixr2global$likPenaltySpecs <- .specs
   nlmixr2global$likPenaltyLevel <- .level
   TRUE
+}
+
+#' Map the user's ini() etas onto the shared IOV rewrite's omega
+#'
+#' The rewrite (`.uiApplyIov()`) estimates an occasion variance as a magnitude
+#' theta times unit-variance etas, or as a repeated omega block; a penalty
+#' still reads one variance per ini() eta.  saem hands the penalty the user's
+#' omega itself (`.saemLikPenaltyOmegaMap()`); the map of its two-level rewrite
+#' serves the nested focei fits, and its collapsed one has none.
+#' @param ui the estimated (possibly rewritten) ui
+#' @param thetaNames theta names in theta order
+#' @return `NULL` without the rewrite, or a list of `nEst` (estimated omega
+#'   dimension) and, per ini() eta, `slot` and `theta` (0-based, -1 for none),
+#'   `xform` (0 sd, 1 var, 2 logsd, 3 logvar) and `fac` (the variance
+#'   multiplier used without a theta); `etas` names the estimated etas
+#'   and `thetaName` the magnitude thetas
+#' @noRd
+.likPenaltyOmegaMap <- function(ui, thetaNames) {
+  .scale <- .uiIovEnv$iovScale
+  if (!is.null(.uiIovEnv$iovTwoLevel)) {
+    # pooled occasion etas carry the variance themselves
+    .scale <- lapply(.uiIovEnv$iovTwoLevel, function(e) list(eta = e[1], xform = "sd", fac = 1))
+  }
+  .orig <- .uiIovEnv$ui
+  if (length(.scale) == 0L || !inherits(.orig, "rxUi") || !is.null(.uiIovEnv$iovCollapsed)) {
+    return(NULL)
+  }
+  .est <- .likPenaltyEtaNames(ui$iniDf)
+  .eta <- vapply(.scale, function(s) s$eta, character(1))
+  # the IOV state is process-global; use it only for the ui it rewrote
+  if (!all(.uiIovEnv$iovDrop %in% .est)) {
+    return(NULL)
+  }
+  .nm <- .likPenaltyEtaNames(.orig$iniDf)
+  .occ <- .nm %in% names(.scale)
+  .slot <- match(ifelse(.occ, .eta[.nm], .nm), .est)
+  # a fixed magnitude may be a literal in the model, with no theta left
+  .theta <- ifelse(.occ, match(.nm, thetaNames), NA_integer_)
+  .xform <- .fac <- rep(0, length(.nm))
+  .fac[!.occ] <- 1
+  .fac[.occ] <- vapply(.scale[.nm[.occ]], function(s) as.double(s$fac), double(1))
+  .xform[.occ] <- vapply(
+    .scale[.nm[.occ]],
+    function(s) match(s$xform, c("sd", "var", "logsd", "logvar")) - 1,
+    double(1)
+  )
+  .zero <- function(x) {
+    x <- as.integer(x) - 1L
+    x[is.na(x)] <- -1L
+    x
+  }
+  list(
+    nEst = length(.est),
+    slot = .zero(.slot),
+    theta = .zero(.theta),
+    xform = as.integer(.xform),
+    fac = .fac,
+    etas = .est,
+    thetaName = ifelse(.occ, .nm, NA_character_)
+  )
+}
+
+#' Install an omega map, or clear it
+#' @param map `.likPenaltyOmegaMap()`, or `NULL` for none
+#' @return nothing
+#' @noRd
+.likPenaltyOmegaMapSet <- function(map) {
+  if (is.null(map)) {
+    .Call(`_nlmixr2est_likPenaltyOmegaMap`, 0L, integer(0), integer(0), integer(0), double(0))
+  } else {
+    .Call(`_nlmixr2est_likPenaltyOmegaMap`, map$nEst, map$slot, map$theta, map$xform, map$fac)
+  }
+  nlmixr2global$likPenaltyOmMap <- map
+  invisible()
+}
+
+#' Give an estimation the omega map of its own ui
+#'
+#' A nested fit (an imp fit's objective, a covariance refit) runs its own IOV
+#' rewrite, whose magnitude scale and theta order can differ from the outer
+#' fit's.  One that starts from an already rewritten ui keeps the outer map,
+#' with its thetas matched again by name; so does `setOfv()` on a finished fit
+#' (`.likPenaltyOmegaMapWith()`).
+#' @param env estimation environment
+#' @return the outer map, for `.likPenaltyOmegaMapSet()` on exit
+#' @noRd
+.likPenaltyOmegaMapNest <- function(env) {
+  .outer <- nlmixr2global$likPenaltyOmMap
+  .ui <- get("ui", envir = env)
+  .thetaNames <- .likPenaltyThetaIni(.ui)$name
+  .map <- .likPenaltyOmegaMap(.ui, .thetaNames)
+  if (is.null(.map) && !is.null(.outer) && identical(.likPenaltyEtaNames(.ui$iniDf), .outer$etas)) {
+    .map <- .outer
+    .t <- match(.map$thetaName, .thetaNames)
+    .map$theta <- ifelse(is.na(.t), -1L, .t - 1L)
+  }
+  .likPenaltyOmegaMapSet(.map)
+  .outer
+}
+
+#' Evaluate a fit of an already rewritten ui under its omega map
+#' @param map the map the fit kept (`iovTables$penMap`), or `NULL`
+#' @param expr expression running the fit
+#' @return the value of `expr`
+#' @noRd
+.likPenaltyOmegaMapWith <- function(map, expr) {
+  if (!is.null(map)) {
+    .old <- nlmixr2global$likPenaltyOmMap
+    on.exit(nlmixr2global$likPenaltyOmMap <- .old, add = TRUE)
+    nlmixr2global$likPenaltyOmMap <- map
+  }
+  expr
+}
+
+#' The user's omega, in ini() eta order, from the shared IOV rewrite's
+#'
+#' R twin of `penOmUser()` (src/likPenalty.cpp).
+#' @param omega the estimated omega
+#' @param map `.likPenaltyOmegaMap()`
+#' @param theta named natural-scale thetas
+#' @return matrix with one row and column per ini() eta
+#' @noRd
+.likPenaltyOmegaUser <- function(omega, map, theta) {
+  .f <- map$fac
+  # by name: a fixed theta literal in the estimated ui is back in the fit's
+  for (.k in which(map$thetaName %in% names(theta))) {
+    .t <- theta[[map$thetaName[.k]]]
+    .f[.k] <- switch(map$xform[.k] + 1L, .t^2, abs(.t), exp(2 * .t), exp(.t))
+  }
+  .n <- length(.f)
+  .ret <- matrix(0, .n, .n)
+  .w <- which(map$slot >= 0L)
+  .s <- map$slot[.w] + 1L
+  .ret[.w, .w] <- omega[.s, .s, drop = FALSE]
+  .ret * tcrossprod(sqrt(.f))
 }
 
 #' Bounded-transform map of the estimated thetas
@@ -390,6 +526,7 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   nlmixr2global$likPenaltyActive <- NULL
   nlmixr2global$likPenaltySpecs <- NULL
   nlmixr2global$likPenaltyLevel <- NULL
+  nlmixr2global$likPenaltyOmMap <- NULL
   invisible()
 }
 
@@ -459,6 +596,12 @@ nlmixr2LikPenaltyUdf <- function(spec) {
   }
   if (!is.matrix(.om)) {
     .om <- matrix(numeric(0), 0, 0)
+  }
+  # a method that keeps the IOV rewrite on its fit (emvi, fbvi, vae); its
+  # nested refits have cleared .uiIovEnv by now, so use the activated map
+  .map <- nlmixr2global$likPenaltyOmMap
+  if (!is.null(.map) && identical(.etaNames, .map$etas) && nrow(.om) == .map$nEst) {
+    .om <- .likPenaltyOmegaUser(.om, .map, .thetaV)
   }
   .r <- .Call(`_nlmixr2est_likPenaltyEval`, as.double(.thetaV), .etaM, .om, .nobs)
   .specs <- nlmixr2global$likPenaltySpecs

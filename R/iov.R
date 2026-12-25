@@ -581,6 +581,7 @@ nlmixr2iovVarSd <- function(val) {
       # NEXT model's finalize read estimates off a block that is not there
       .uiIovEnv$iovMethod <- NULL
       .uiIovEnv$iovMaster <- list()
+      .uiIovEnv$iovScale <- list()
       return(NULL)
     }
     warning(.why, "; used iovMethod='theta'", call. = FALSE)
@@ -592,6 +593,7 @@ nlmixr2iovVarSd <- function(val) {
   .uiIovEnv$iovTwoLevel <- NULL
   .uiIovEnv$iovCollapsed <- NULL
   .uiIovEnv$iovMaster <- list()
+  .uiIovEnv$iovScale <- list()
   .xform <- control$iovXform
   if (length(.xform) != 1) {
     .xform <- "sd"
@@ -864,6 +866,12 @@ nlmixr2iovVarSd <- function(val) {
           }
           .curTheta$name <- v
           .uiIovEnv$iovVars <- c(.uiIovEnv$iovVars, v)
+          # how a penalty reads this variance (.likPenaltyOmegaMap())
+          .uiIovEnv$iovScale[[v]] <- list(
+            eta = paste0("rx.", v, ".", .lvls[[l1]][1]),
+            xform = .xf1,
+            fac = if (.m1 == "omega") 1 else .est
+          )
           if (.m1 != "omega") {
             ## in "omega" mode the magnitude is fixed at one
             ## above and the user's `fix` belongs to the
@@ -1683,6 +1691,8 @@ nlmixr2iovVarSd <- function(val) {
       omega = .env$omega,
       models = .models,
       mu2Models = .mu2Models,
+      # how a likelihood penalty reads this ui's omega
+      penMap = nlmixr2global$likPenaltyOmMap,
       # the columns the finalizers drop from, and rename in, the fit's table
       drop = .uiIovEnv$iovDrop,
       dropRx = !is.null(.uiIovEnv$iovCollapsed),

@@ -1831,6 +1831,9 @@
   omega in `ini()` eta order: one occasion variance rather than one per
   level, and for `iovMethod = "collapsed"` the between-subject and occasion
   variances rather than the collapsed per-occasion block (#1591).
+- An omega-dependent population penalty now moves an IOV occasion variance under
+  `est = "focei"` and the other methods sharing its IOV handling.  The penalty used to read
+  the occasion etas' fixed unit variances, so it only shifted the objective (#1809).
 - `est = "saem"`'s Gaussian-quadrature objective was `Inf`, and the residual
   error's linearized standard error missing, for a proportional-only error when
   an observation's prediction was 0 (for example a concentration at the dose

@@ -13,3 +13,5 @@
 ^R/trust\.R$ (^|-)trust(-|$)
 # the records without a DV the nlm family, nlme and augPred() solve
 ^R/(nlm|nlmShared|nlme|nls|augPred)\.R$ ^(missing-dv-covariate|record-lag-fit|mtime(-fit)?)$
+# likelihood penalties, and the IOV rewrite whose omega they read (#1809)
+^(src/likPenalty\w*\.(cpp|h)|R/(likPenalty\w*|iov)\.R)$ ^lik-penalty(-|$)
