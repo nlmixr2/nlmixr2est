@@ -234,6 +234,11 @@
   `alag()` of a lagged `SS = 3` infusion written that way gave a silently wrong adjoint
   gradient.  The adjoint also counts an `SS = 3` constant infusion (`AMT = 0`) as a dose.
 
+- `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
+  missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
+  `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
+  covariates FOCEi and `rxSolve()` read.
+- `augPred()` of a model with `mtime()` no longer stops with "'amt' value NA for dose event".
 - The warning that a mixed `linCmt()` + ODE model is solved as ODEs no longer says this is slower: in timed
   FOCEi and Laplace fits the ODE form was the faster one.  Estimates and objective are unchanged.
 
