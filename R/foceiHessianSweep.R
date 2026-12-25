@@ -248,23 +248,19 @@
   .j <- .x$jacComp
   # a dosing modifier that reads a direction has second-order event terms.  The engine forms them for
   # boluses when only bioavailabilities read one (`depBolus`), and for boluses and infusions when no modifier
-  # reads a state and the equations do not read time (`depMove`).  At steady state then: an `ss = 1` bolus
-  # (`b`) whose lag time reads no direction and, with an rxode2 that reports `sweepSsInf`, infusions
-  # (`ss = 2` included), but no dose it does not form (`x`).  A multiply record only on compartments whose
-  # bioavailability and lag time read no direction (the engine refuses the others mid-fit, when main's
-  # Hessian can no longer serve it).
+  # reads a state and the equations do not read time (`depMove`): then not at steady state, but for a bolus
+  # whose lag time reads no direction.  A multiply record only on compartments whose bioavailability and lag time
+  # read no direction (the engine refuses the others mid-fit, when main's Hessian can no longer serve it).  Never
+  # with ss = 2 doses.  (`"jump"`: rxode2 forms the rows of every record, so only the modifier rows are asked for)
   .dl <- if (is.na(doses)) NA_character_ else strsplit(doses, ";", fixed = TRUE)[[1]]
   .fl <- if (is.na(doses)) NULL else strsplit(.dl[1], "", fixed = TRUE)[[1]]
-  .ssInf <- isTRUE(.j$h2$depMove) && !("x" %in% .fl) && .foceiAdjointDoseCaps()[["sweepSsInf"]]
-  # (`"jump"`: rxode2 forms the rows of every record, so only the companion's modifier rows are asked for)
   .bio <- isTRUE(.j$h2$depBolus) &&
     !is.na(doses) &&
     (doses == "jump" ||
-      (.ssInf || !("2" %in% .fl)) &&
+      !("2" %in% .fl) &&
         (!("m" %in% .fl) || .foceiHessianSweepMultOk(.rev, .hvp, .dl[2])) &&
         if (isTRUE(.j$h2$depMove)) {
-          !("s" %in% .fl) ||
-            ((.ssInf || ("b" %in% .fl && !("i" %in% .fl))) && !("b" %in% .fl && isTRUE(.j$h2$depKinds[["lag"]])))
+          !("s" %in% .fl) || (!("i" %in% .fl) && !isTRUE(.j$h2$depKinds[["lag"]]))
         } else {
           !("i" %in% .fl)
         })
@@ -428,13 +424,6 @@
     # (the classic EVIDs of a lagged steady-state dose: not looked at)
     .ss <- any(.wh0 %in% c(9, 19))
   }
-  # (0 where the data have no value)
-  .val <- function(.n) {
-    .v <- if (.n %in% names(.rd)) .col(.n) else rep(0, nrow(.rd))
-    replace(.v, is.na(.v), 0)
-  }
-  .ssV <- .val("SS")
-  .infV <- .val("RATE") != 0 | .val("DUR") != 0
   list(
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
     ss = .ss,
@@ -447,13 +436,7 @@
       any(!(.wh0 %in% c(1, 10))),
     anyMult = any(.evid == 6) || any(.whI == 5),
     multCmt = if (any(.whI == 5)) NA_character_ else .foceiMultCmt(ui, .cmt[!is.na(.evid) & .evid == 6]),
-    anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20)),
-    # steady-state doses whose second-order terms rxode2 does not form when a dosing modifier reads a direction:
-    # an `ss = 2` bolus, a constant infusion (AMT = 0)
-    ssOther = any(.ssV > 0 & ifelse(.infV, .val("AMT") == 0, .ssV == 2)) ||
-      any(.wh0 %in% c(13, 40)) ||
-      any(.wh0 %in% c(19, 20) & .whI == 0),
-    ssBolus = any(.ssV > 0 & !.infV) || any(.wh0 %in% c(9:12, 19, 20) & .whI == 0)
+    anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20))
   )
 }
 
@@ -568,8 +551,7 @@
 #' What the fit's doses are, for a sweep model whose dosing modifiers read a direction
 #' @param ui model UI holding the fit's control (the data facts of a trust fit that asks for the sweep)
 #' @return `"jump"` when rxode2 forms the rows (`.foceiHessianSweepJump()`), else letters `m` (multiply records),
-#'   `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions),
-#'   `x` (`ssOther`), `b` (`ssBolus`), then
+#'   `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), then
 #'   `;` and the multiplied states when they are known; `NA` when
 #'   the data facts are not known or the installed rxode2's pair rows do not cross event records
 #' @noRd
@@ -587,8 +569,6 @@
     if (isTRUE(.f$anySs2)) "2",
     if (isTRUE(.f$anySs)) "s",
     if (isTRUE(.f$anyInf)) "i",
-    if (isTRUE(.f$ssOther)) "x",
-    if (isTRUE(.f$ssBolus)) "b",
     if (isTRUE(.f$anyMult) && !is.na(.f$multCmt)) paste0(";", .f$multCmt)
   )
 }

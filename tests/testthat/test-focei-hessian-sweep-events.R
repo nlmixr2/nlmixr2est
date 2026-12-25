@@ -206,7 +206,7 @@ nmTest({
 
   test_that("steady-state infusions whose bioavailability or duration reads an eta: the sweep Hessian equals main's", {
     .skip()
-    skip_if_not(.foceiAdjointDoseCaps()[["sweepSsInf"]])
+    skip_if_not(.foceiHessianSweepJump())
     ssM <- function() {
       ini({
         tka <- 0.45
@@ -271,16 +271,6 @@ nmTest({
     .d$SS <- as.integer(.dose)
     .d$RATE <- ifelse(.dose, 100, 0)
     expect_lt(.both(.d, mod = lagM), 1e-7)
-    # what rxode2 does not form next to such a modifier: an ss = 2 bolus, a constant infusion
-    expect_false(.foceiHessianSweepFacts(NULL, .d)$ssOther)
-    .d$RATE <- 0
-    .d$SS <- ifelse(.dose, 2, 0)
-    expect_true(.foceiHessianSweepFacts(NULL, .d)$ssOther)
-    .d$SS <- as.integer(.dose)
-    expect_false(.foceiHessianSweepFacts(NULL, .d)$ssOther)
-    .d$RATE <- ifelse(.dose, 10, 0)
-    .d$AMT <- 0
-    expect_true(.foceiHessianSweepFacts(NULL, .d)$ssOther)
   })
 
   test_that("FOCE and AGQ on steady-state data equal main's; a modeled lag time, rate, duration or bioavailability (with infusions) under AGQ equals main's too", {
@@ -468,8 +458,7 @@ nmTest({
   })
   test_that("with rxode2's jump rule the sweep Hessian serves every dosing record and modifier", {
     .skip()
-    .fix <- .nmRxFun(".rxAdjointDoseFixes")
-    skip_if_not(!is.null(.fix) && isTRUE(unname(.fix()["sweepJumpRule"])))
+    skip_if_not(.foceiHessianSweepJump())
     lagF <- function(f = quote(f(depot) <- exp(0.2 * eta.cl))) {
       .f <- function() {
         ini({
