@@ -30,12 +30,12 @@
 #' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
 #' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
 #' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`,
-#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any
-#' change here.
+#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`, `sens2DoseCopy`), and that row stops
+#' declining without any change here.
 #' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`,
 #'   `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
-#'   `etaFRateDurTied`
+#'   `etaFRateDurTied`, `sens2DoseCopy`
 #' @noRd
 .foceiAdjointDoseCaps <- function() {
   .k <- c(
@@ -52,7 +52,8 @@
     "etaFixedRateF",
     "etaFRateDur",
     "etaLagInfRetrans",
-    "etaFRateDurTied"
+    "etaFRateDurTied",
+    "sens2DoseCopy"
   )
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
@@ -636,9 +637,11 @@
 #' @param mfDirs eta directions with integrated state sensitivities
 #' @param tan function(state, eta direction) giving the tangent state, `NA` when there is none
 #' @param facts `.foceiAdjointFacts()`
+#' @param lap the Laplace route's contracted states and weights, `list(sg = function(state), weight = function(k, l))`:
+#'   they get the second-order dose jump too
 #' @return list(lines), or the reason this model is not covered
 #' @noRd
-.foceiAdjointDoseJumps <- function(base, dose, mfDirs, tan, facts) {
+.foceiAdjointDoseJumps <- function(base, dose, mfDirs, tan, facts, lap = NULL) {
   .d <- dose[grepl("^\\s*(f|alag|lag|rate|dur)\\(", dose)]
   if (!any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) {
     return(list(lines = character(0)))
@@ -651,14 +654,19 @@
   if (is.null(.f)) {
     return("the installed rxode2 does not jump the tangents at a dose")
   }
-  .r <- tryCatch(.f(paste(base, collapse = "\n"), mfDirs[startsWith(mfDirs, "ETA_")], tan, .kind), error = function(e) {
-    NULL
-  })
+  .args <- list(paste(base, collapse = "\n"), mfDirs[startsWith(mfDirs, "ETA_")], tan, .kind)
+  if (!is.null(lap)) {
+    if (!"contracted" %in% names(formals(.f))) {
+      return("the installed rxode2 does not form the second-order dose jump")
+    }
+    .args <- c(.args, list(contracted = lap$sg, weight = lap$weight, covs = as.character(facts$tv)))
+  }
+  .r <- tryCatch(do.call(.f, .args), error = function(e) NULL)
   if (is.null(.r)) {
     return("the dose jump of the tangents could not be built")
   }
   if (!is.null(.r$why)) {
-    return(paste0(.r$why, " (an eta in a bioavailability or lag)"))
+    return(paste0(.r$why, " (an eta in a dosing modifier)"))
   }
   .foceiAdjointTangentConst(.r, dose, .kind, facts$dose)
 }
@@ -746,9 +754,20 @@
 #' @param split `.foceiAdjointSplit()`
 #' @param mtime the model's generated `mtime()` lines
 #' @param outs names of the seeded outputs (`NULL`: the kernel's f, R and their eta derivatives)
+#' @param lap the Laplace route's contracted states (`rx_sg_<x>`) and weight names, see `.foceiAdjointDoseJumps()`
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0), outs = NULL) {
+.foceiAdjointBody <- function(
+  modTxt,
+  st,
+  mfDirs,
+  dose,
+  pastLines,
+  split,
+  mtime = character(0),
+  outs = NULL,
+  lap = NULL
+) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
@@ -790,7 +809,16 @@
     .n <- .ren[.sens(.j, .k)]
     if (is.na(.n) || !.n %in% .base) NA_character_ else unname(.n)
   }
-  .jump <- .foceiAdjointDoseJumps(c(.lines[.isOde][.base %in% st], dose), dose, mfDirs, .tan, split$facts)
+  .lapJ <- if (!is.null(lap)) {
+    list(
+      sg = function(.j) {
+        .n <- paste0("rx_sg_", .j)
+        if (.n %in% .base) .n else NA_character_
+      },
+      weight = lap$weight
+    )
+  }
+  .jump <- .foceiAdjointDoseJumps(c(.lines[.isOde][.base %in% st], dose), dose, mfDirs, .tan, split$facts, .lapJ)
   if (is.character(.jump)) {
     return(.jump)
   }
@@ -858,7 +886,7 @@
       states = .x$st,
       line = .jump$lines[1L],
       # which dosing modifiers each tangent state declares (the values are irrelevant to the translation)
-      props = sub("=.*$", "=1", grep("^\\s*(f|alag|rate|dur)\\(rx_as_", .jump$lines, value = TRUE))
+      props = sub("=.*$", "=1", grep("^\\s*(f|alag|rate|dur)\\(rx_(as|sg)_", .jump$lines, value = TRUE))
     )
   }
   # the tangent states of the split come before the endpoints in the translation: dvid() would not follow

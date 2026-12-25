@@ -38,6 +38,13 @@
   `alag()`, `rate()` or `dur()` over the records into that compartment, so a bolus
   into one compartment and an infusion into another (without steady state) no
   longer declines to the forward gradient (#1880).
+- The Laplace `adjointGrad = TRUE` gradient covers an eta in a modeled `dur()`
+  (without steady-state doses): the contracted second-order states get
+  rxode2's second-order dose jump (#1844).  With an rxode2 whose dose copies
+  carry a stop term quadratic in the dose, an eta in a modeled `rate()` is
+  covered the same way (#2258).  An eta in a modeled `f()` or `alag()` of a
+  bolus is covered too, with an rxode2 that keeps the contracted states' dose
+  copies out of the inner Hessian model (#1891).
 - `est="saem"` accepts `ini({})` priors (#1988).  The prior is a population
   likelihood penalty (`-2 log p`), so the mu-referenced, non-mu and
   residual-error M-steps and the objective all honor it, giving a MAP
@@ -742,6 +749,19 @@
   lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy` or transformed
   endpoints, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
   and say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
+  objective.
+
+- `foceiControl(adjointGrad = TRUE)` also forms the exact Laplace gradient of `est = "laplace"` fits and of `ll()` /
+  `dpois()`-type count endpoints from the discrete adjoint.  The log-density is the model output; one solve of the
+  second-order eta model of the inner Hessian (the states `innerHess2` already carries, so the two share the solve
+  pool) and one backward sweep give the inner Hessian, `W = -H^-1/2`, the log-determinant derivative and the gradient
+  of every structural parameter (residual and distribution parameters included).  The eta predictor of the warm start
+  is the true `d eta-hat / d theta`.  A subject whose reversal passes through steps past the solver's stability limit
+  is verified by rxode2's per-subject check, or solved again at 10 to 100000 times tighter tolerance with the same
+  solver (the mechanism of the FOCEI route, one implementation); only a subject that still fails makes the fit start
+  again on the forward gradient, said once.  A modeled bioavailability, lag, rate or duration, steady state,
+  censoring, `linCmt()`, `delay()`, a `t` or `cauchy` endpoint, AGQ and another solver keep the forward gradient and
+  say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
   objective.
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom

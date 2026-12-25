@@ -67,9 +67,27 @@ NULL
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
     doseMod = function(x) {
-      # a dosing modifier that reads an eta moves the second-order state at the dose: not formed
-      if (any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", x$dose))) {
-        "an eta in a bioavailability, lag, rate or duration is not covered"
+      # an eta in a dosing modifier moves the second-order state at the dose: rxode2 forms that jump
+      # (.foceiAdjointDoseJumps(), which declines what the installed rxode2 does not form)
+      .eta <- function(.fn) {
+        any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", x$dose[grepl(paste0("^\\s*(", .fn, ")\\("), x$dose)]))
+      }
+      # the inner models must ignore the copies' records: they do with the jump event sensitivities only
+      if (
+        .eta("f|alag|lag|rate|dur") &&
+          !is.null(x$ui) &&
+          identical(as.character(rxode2::rxGetControl(x$ui, "eventSens", "jump")), "fd")
+      ) {
+        return("an eta in a dosing modifier with eventSens = \"fd\" is not covered")
+      }
+      # (the copies of the second-order jump are not built for steady-state records)
+      if (.eta("f|alag|lag|rate|dur") && (isTRUE(x$facts$anySs) || isTRUE(x$facts$ss))) {
+        return("an eta in a dosing modifier with steady-state doses is not covered")
+      }
+      # the bolus copies of the contracted states land in the inner Hessian model's second-order states unless rxode2
+      # ignores them there
+      if (.eta("f|alag|lag") && !.foceiAdjointDoseCaps()[["sens2DoseCopy"]]) {
+        "an eta in a bioavailability or lag needs a newer rxode2"
       }
     },
     pkTime = function(x) {
@@ -184,7 +202,10 @@ NULL
   if (is.null(.pastLines)) {
     .pastLines <- character(0)
   }
-  .why <- .foceiLapAdjDeclines("text", list(lines = character(0), dose = .dose, pastLines = .pastLines))
+  .why <- .foceiLapAdjDeclines(
+    "text",
+    list(lines = character(0), dose = .dose, pastLines = .pastLines, facts = split$facts, ui = ui)
+  )
   if (!is.null(.why)) {
     return(.foceiAnalyticNote(.why))
   }
@@ -348,7 +369,8 @@ NULL
     .dose,
     .pastLines,
     split,
-    outs = names(.outs)
+    outs = names(.outs),
+    lap = list(weight = function(.k, .l) sprintf("rx_lw_%d_%d_", match(.k, .eta), match(.l, .eta)))
   )
   if (is.character(.adj)) {
     return(.foceiAnalyticNote(.adj))
