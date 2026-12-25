@@ -29,22 +29,34 @@ nmTest({
     sim <- rxode2::rxode2("ka<-exp(0.05); cl<-exp(1.65+ecl); v<-exp(3.65); lg<-exp(-0.65+elag)
       d/dt(depot) <- -ka*depot; d/dt(central) <- ka*depot - cl/v*central
       alag(depot) <- lg + 0.02*central; cp <- central/v")
-    dat <- do.call(rbind, lapply(1:3, function(i) {
-      ev <- rxode2::et(amt = 100, ii = 8, addl = 1, cmt = "depot") |> rxode2::et(.tm)
-      s <- rxode2::rxSolve(sim, c(ecl = 0.2 * (i - 2), elag = 0.3 * (2 - i)), ev, returnType = "data.frame")
-      dv <- s$cp + 0.1 * cos(seq_along(s$cp))
-      rbind(
-        data.frame(ID = i, TIME = c(0, 8), DV = NA, AMT = 100, EVID = 1, CMT = 1),
-        data.frame(ID = i, TIME = s$time, DV = dv, AMT = 0, EVID = 0, CMT = 2)
-      )
-    }))
+    dat <- do.call(
+      rbind,
+      lapply(1:3, function(i) {
+        ev <- rxode2::et(amt = 100, ii = 8, addl = 1, cmt = "depot") |> rxode2::et(.tm)
+        s <- rxode2::rxSolve(sim, c(ecl = 0.2 * (i - 2), elag = 0.3 * (2 - i)), ev, returnType = "data.frame")
+        dv <- s$cp + 0.1 * cos(seq_along(s$cp))
+        rbind(
+          data.frame(ID = i, TIME = c(0, 8), DV = NA, AMT = 100, EVID = 1, CMT = 1),
+          data.frame(ID = i, TIME = s$time, DV = dv, AMT = 0, EVID = 0, CMT = 2)
+        )
+      })
+    )
     list(sim = sim, dat = dat[order(dat$ID, dat$TIME), ])
   }
   .fit <- function(dat, ...) {
-    suppressMessages(nlmixr2est::nlmixr2(.mod, dat, "focei", nlmixr2est::foceiControl(
-      print = 0L, calcTables = FALSE, covMethod = "", maxOuterIterations = 0L,
-      rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11), ...
-    )))
+    suppressMessages(nlmixr2est::nlmixr2(
+      .mod,
+      dat,
+      "focei",
+      nlmixr2est::foceiControl(
+        print = 0L,
+        calcTables = FALSE,
+        covMethod = "",
+        maxOuterIterations = 0L,
+        rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11),
+        ...
+      )
+    ))
   }
 
   test_that("focei with an alag() that reads a state differences every eta and matches the subject's own optimum", {
@@ -55,8 +67,14 @@ nmTest({
       o1 <- dat[dat$ID == i & dat$EVID == 0, ]
       ev <- rxode2::et(amt = 100, ii = 8, addl = 1, cmt = "depot") |> rxode2::et(o1$TIME)
       obj <- function(e) {
-        s <- rxode2::rxSolve(d$sim, c(ecl = e[[1]], elag = e[[2]]), ev, atol = 1e-11, rtol = 1e-11,
-                             returnType = "data.frame")
+        s <- rxode2::rxSolve(
+          d$sim,
+          c(ecl = e[[1]], elag = e[[2]]),
+          ev,
+          atol = 1e-11,
+          rtol = 1e-11,
+          returnType = "data.frame"
+        )
         sum((o1$DV - s$cp)^2) / 0.17^2 + e[[1]]^2 / 0.04 + e[[2]]^2 / 0.09
       }
       o <- stats::optim(c(0, 0), obj, control = list(reltol = 1e-14, maxit = 2000))
@@ -67,8 +85,11 @@ nmTest({
     expect_equal(.fit(dat, fast = TRUE)$objective, f0$objective, tolerance = 1e-8)
     expect_equal(.fit(dat, fast = TRUE, adjointGrad = TRUE)$objective, f0$objective, tolerance = 1e-8)
     # the conditional Hessians need analytic eta sensitivities, which such a model does not have
-    expect_equal(.fit(dat, fast = TRUE, innerHessian = "conditional", innerOpt = "trust")$objective, f0$objective,
-                 tolerance = 1e-5)
+    expect_equal(
+      .fit(dat, fast = TRUE, innerHessian = "conditional", innerOpt = "trust")$objective,
+      f0$objective,
+      tolerance = 1e-5
+    )
   })
 
   test_that("without such an rxode2 an alag() that reads a state warns and leaves its etas at 0", {
