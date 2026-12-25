@@ -20,7 +20,9 @@
   eval(parse(
     text = paste0(
       "function() {\n ini({\n tka <- log(1.2); tcl <- log(4.2); tv <- log(38); tlag <- log(0.55)\n",
-      " add.sd <- 0.1; prop.sd <- 0.15\n eta.ka ~ 0.04; eta.v ~ 0.04; eta.d ~ 0.04\n })\n model({\n",
+      " add.sd <- 0.1; prop.sd <- 0.15\n eta.ka ~ 0.04; eta.v ~ 0.04\n",
+      if (any(grepl("eta.d", dose, fixed = TRUE))) " eta.d ~ 0.04\n",
+      " })\n model({\n",
       paste(.lines, collapse = "\n"),
       "\n })\n}"
     )
