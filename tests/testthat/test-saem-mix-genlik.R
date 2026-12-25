@@ -31,9 +31,12 @@ nmTest({
     # the mixture chains were scored against a zero loss, so every proposal
     # was rejected and nothing moved until the numerical refinement began;
     # soft EM, so the mixture probability is estimated rather than fixed
-    for (.ctl in list(list(mixProbMethod = "regularized"), list(mixSampleMethod = "msaem"))) {
+    for (.ctl in list(
+      list(mixProbMethod = "regularized"),
+      list(mixSampleMethod = "msaem", mixProbMethod = "regularized")
+    )) {
       .ph <- do.call(.genLikMixFit, .ctl)$parHistData
-      .info <- paste(names(.ctl), unlist(.ctl))
+      .info <- paste(names(.ctl), unlist(.ctl), collapse = ", ")
       expect_gt(length(unique(.ph[["V(eta.cl)"]][1:5])), 1L, label = .info)
       expect_gt(length(unique(.ph[["p1"]][1:5])), 1L, label = .info)
     }
