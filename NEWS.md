@@ -7,7 +7,9 @@
   sweep over the solves, as `est = "focei"` already did: `outerOpt = "trust"` with `outerTrustHessian = "analytic"`
   uses it, and so does the covariance step (R and S).  A model the sweep does not cover says why at set-up and keeps
   the finite-difference Hessian.  The objective and the gradient are unchanged.  Censored Gaussian observations
-  (M2 / M3 / M4) are covered with the forward gradient as well as with `adjointGrad = TRUE` (#1871).
+  (M2 / M3 / M4) are covered with the forward gradient as well as with `adjointGrad = TRUE`, and so are censored
+  observations of transformed Gaussian (`lnorm`, `boxCox`, ... with a fixed lambda), `t()` and `cauchy()`
+  endpoints (#1871).
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
@@ -78,6 +80,12 @@
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
 
+- The censored `fast = TRUE` gradient also covers `t()` / `cauchy()`
+  endpoints with a fixed df and transformed endpoints (`lnorm`, `boxCox`,
+  `yeoJohnson`, `logitNorm`, `probitNorm`, ...) with a fixed lambda, alone or
+  mixed with Gaussian endpoints, and models that mix these with other `ll()`
+  endpoints (`pois()`, ...), whose censored rows stay uncensored as in the
+  objective (#1911).
 - AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).

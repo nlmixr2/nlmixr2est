@@ -86,7 +86,7 @@
     "the installed rxode2 does not provide the sweep (pair quadratures)"
   } else if (.ll) {
     .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
-    .foceiLapAdjDecline(list(ui = ui, dir = dirLL, facts = .facts), skip = c("trustHessian", "etaPolish"))
+    .foceiLapAdjDecline(list(ui = ui, dir = dirLL, facts = .facts), skip = .foceiLapSweepSkip)
   } else if (!.foceiHessianSweep()) {
     "the installed rxode2 does not provide the sweep (pair quadratures)"
   } else if (

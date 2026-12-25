@@ -7706,11 +7706,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # out-of-scope cases (censoring, nAGQ>1, IOV), where the augmented `..outer` model
     # cannot supply the gradient and the fit uses finite
     # differences.  (linCmt() models are downgraded below.)
-    # Censored data only stays fast when every endpoint is an untransformed Gaussian
-    # (.foceiLapCensOk): the outer model then carries the prediction and variance of a
-    # censored row (#1902), and the Laplace adjoint (adjointGrad) seeds the censored
-    # density itself.  `.foceiLLGradInScope()` only sees the model, so the data
-    # is checked here.
+    # Censored data only stays fast when the outer model can carry the prediction and
+    # variance of a censored row (.foceiLapCensOk: a Gaussian or t/Cauchy endpoint,
+    # #1902/#1911).  `.foceiLLGradInScope()` only sees the model, so the data is checked here.
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
