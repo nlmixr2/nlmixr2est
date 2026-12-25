@@ -27,6 +27,7 @@
 #'   for `"newuoa"`, and `fun` cannot be an `outerOptFallback`
 #' @param requires packages `fun` needs; checked when the control is built
 #' @return the names of the registered outer optimizers, invisibly
+#' @md
 #' @export
 #' @examples
 #'
