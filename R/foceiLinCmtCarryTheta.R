@@ -16,7 +16,8 @@
 #   d(rx_pred_)/d(THETA_k_) = d(outer)/d(rx_lcConc_) * d(rx_lcConc_)/d(THETA_k_)
 #                             + d(outer)/d(THETA_k_)|rx_lcConc_ fixed
 #
-# where outer is rx_pred_ with the call replaced by the symbol, the first
+# where outer is rx_pred_ with the call replaced by the symbol (`predSym` of
+# .rxFoceiCarryPredCall(), which the FOCEi inner model uses too), the first
 # factor is an ordinary symengine partial, the carried concentration
 # sensitivity comes from the unchanged carry emission, and the last term is
 # the direct dependence (a theta that also sits in the residual sd).
@@ -27,50 +28,6 @@
 # under a time-varying covariate, and saem.cpp consumes no symbolic
 # sensitivity.  All intermediates are `~` so the population methods'
 # positional lhs layout (rx_pred_ then the theta columns) is unchanged.
-
-#' Every linCmtB() call inside a symengine expression
-#' @noRd
-.rxCarryFindLinCmtB <- function(expr, acc = list()) {
-  .nm <- tryCatch(symengine::get_name(expr), error = function(e) "")
-  if (identical(.nm, "linCmtB")) {
-    return(c(acc, list(expr)))
-  }
-  .a <- tryCatch(symengine::get_args(expr), error = function(e) NULL)
-  if (!is.null(.a)) {
-    for (.i in seq_along(.a)) {
-      acc <- .rxCarryFindLinCmtB(.a[[.i]], acc)
-    }
-  }
-  acc
-}
-
-#' Factor the single 15-argument linCmtB() call out of rx_pred_
-#'
-#' @return list(call, args, outer) -- the call, its arguments, and rx_pred_
-#'   with the call replaced by the symbol rx_lcConc_ -- or NULL when
-#'   rx_pred_ does not contain exactly one structural call
-#' @noRd
-.rxCarryFactorPred <- function(s) {
-  if (!exists("rx_pred_", envir = s, inherits = FALSE)) {
-    return(NULL)
-  }
-  .pred <- get("rx_pred_", envir = s, inherits = FALSE)
-  .calls <- .rxCarryFindLinCmtB(.pred)
-  if (length(.calls) != 1L) {
-    return(NULL)
-  }
-  .args <- symengine::get_args(.calls[[1]])
-  if (length(.args) != 15L) {
-    return(NULL)
-  }
-  # the structural (value) call has which1 = which2 = -1
-  .w <- suppressWarnings(as.numeric(c(paste(.args[[6]]), paste(.args[[7]]))))
-  if (any(is.na(.w)) || any(.w != -1)) {
-    return(NULL)
-  }
-  .outer <- symengine::subs(.pred, .calls[[1]], symengine::S("rx_lcConc_"))
-  list(call = .calls[[1]], args = .args, outer = .outer)
-}
 
 #' The iniDf name of THETA_k_
 #' @noRd
@@ -157,6 +114,7 @@
     x[[1]]$allCovs,
     .rxFoceiLinCmtCarryInterp(x[[1]], x[[1]]$allCovs)
   )
+  attr(.pairs, "carrySsPart") <- .rxFoceiLinCmtCarrySsPartOn(x[[1]])
   list(pairs = .pairs, fp = .fp)
 }
 
@@ -173,7 +131,8 @@
   if (length(.rxode2stateOdeNoOutput(s)) > 0L) {
     return(NULL)
   }
-  .fp <- .rxCarryFactorPred(s)
+  # the same call several times over (an ifelse() per endpoint) is one call
+  .fp <- .rxFoceiCarryPredCall(s)
   if (is.null(.fp)) {
     return(NULL)
   }
@@ -230,9 +189,9 @@
     .lines <- c(paste0("rx_lcConc_~", rxode2::rxFromSE(.callRepr)), .lines)
   }
   .S <- symengine::S
-  .dcRepr <- paste(symengine::D(fp$outer, .S("rx_lcConc_")))
+  .dcRepr <- paste(symengine::D(fp$predSym, .S("rx_lcConc_")))
   .out <- paste0("(", rxode2::rxFromSE(.dcRepr), ")*", .tmp)
-  .dt <- symengine::D(fp$outer, .S(pairs$eta[w]))
+  .dt <- symengine::D(fp$predSym, .S(pairs$eta[w]))
   if (!.rxFoceiCarryIsZero(.dt)) {
     .dtRepr <- paste(.dt)
     .out <- paste0(.out, "+(", rxode2::rxFromSE(.dtRepr), ")")

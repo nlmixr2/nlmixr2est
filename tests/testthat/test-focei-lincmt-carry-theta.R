@@ -127,7 +127,7 @@ test_that("theta-side carry eligibility keeps bias-to-false rules", {
   ui <- suppressMessages(nlmixr2est::nlmixr2(modExp))
   s <- suppressMessages(ui$nlmThetaS)
   thetaVars <- paste0("THETA_", seq_len(s$..maxTheta), "_")
-  fp <- .rxCarryFactorPred(s)
+  fp <- .rxFoceiCarryPredCall(s)
   expect_false(is.null(fp))
   pairs <- .rxCarryThetaEligible(list(ui), s, thetaVars, fp)
   # two estimated thetas share the cl slot, so BOTH are rejected (one
@@ -152,7 +152,30 @@ test_that("theta-side carry eligibility keeps bias-to-false rules", {
   ui2 <- suppressMessages(nlmixr2est::nlmixr2(modExpFix))
   s2 <- suppressMessages(ui2$nlmThetaS)
   thetaVars2 <- paste0("THETA_", seq_len(s2$..maxTheta), "_")
-  fp2 <- .rxCarryFactorPred(s2)
+  fp2 <- .rxFoceiCarryPredCall(s2)
   pairs2 <- .rxCarryThetaEligible(list(ui2), s2, thetaVars2, fp2)
   expect_true("tcl" %in% pairs2$etaName)
+})
+
+test_that("a model without etas fits with linear covariate interpolation", {
+  skip_on_cran()
+
+  mod <- function() {
+    ini({
+      tv <- log(3)
+      sd <- 0.3
+    })
+    model({
+      v <- exp(tv)
+      d/dt(central) <- -0.05 * wt * central
+      cp <- central / v
+      cp ~ add(sd)
+    })
+  }
+  d <- data.frame(id = rep(1:4, each = 4), time = rep(0:3, 4), evid = rep(c(1, 0, 0, 0), 4))
+  d$amt <- 10 * d$evid
+  d$wt <- 1 + d$time / 10
+  d$dv <- ifelse(d$evid == 1, 0, 3 * exp(-0.05 * d$time))
+  ctl <- nlmControl(print = 0L, rxControl = rxode2::rxControl(covsInterpolation = "linear"))
+  expect_error(suppressMessages(suppressWarnings(nlmixr2(mod, d, "nlm", ctl))), NA)
 })

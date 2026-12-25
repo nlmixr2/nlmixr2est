@@ -122,6 +122,13 @@
   # the inner model's linCmt() carry states, declared by the
   # augmented models too (.foceiLinCmtCarryPad())
   "foceiLinCmtCarryN",
+  # TRUE when the data has steady-state records and rxode2lincmt's direction
+  # carry cannot follow them: no outer gradient through the carry
+  "foceiLinCmtSsNoGrad",
+  # whether the data has steady-state records, so the carry reads their part
+  "foceiLinCmtSs",
+  # etas the inner problem differences: the data's records turned their carry off
+  "foceiLinCmtFdEta",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
   "outerOptDefault",

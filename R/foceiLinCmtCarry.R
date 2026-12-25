@@ -42,11 +42,14 @@
 # its own previous invocation time (rxode2 side) because ind->tprior is
 # stale in the post-solve lhs pass.
 #
+# Steady-state dose rows (an ss column or classic EVIDs) keep the carry: the
+# -5 advance restarts there, and the part of J_i the steady state brought
+# (which1=-15) takes the row's own g_i instead of the interval's.  The
+# objective equals the ODE model's.  The outer gradient through the direction
+# carry needs rxode2lincmt#67 (.rxFoceiLinCmtCarrySsCapable()); without it
+# that gradient is declined.
+#
 # Known limitations (documented, all bias to the status quo):
-# - Steady-state (ss) dose rows: the carry recurrence does not model the
-#   SS fixed-point reset, so a regimen with ss doses on a carry-eligible
-#   model can still be wrong -- same build-time-cannot-see-data class as
-#   rxode2#1236/#1237; foceiControl(linCmtSensCarry="none") is the opt-out.
 # - covsInterpolation="linear": cannot be represented by linCmt()'s
 #   one-sample-per-row evaluation; the build skips substitution, and the
 #   fit path (.foceiFamilyReturn) errors when the data confirms the
@@ -135,6 +138,21 @@
         )
       )
       .terms <- c(.terms, paste0(.g, "*", .dloc))
+      if (!is.null(cx$covInterval) && cx$ssPart) {
+        # a steady state on this row is solved with the row's own parameters,
+        # not the interval's
+        .terms <- c(
+          .terms,
+          paste0(
+            "(rx_lcCarryGr",
+            .p,
+            "_-",
+            .g,
+            ")*",
+            .rxFoceiLinCmtCarryCall(cx$pfx, -15L, .r + cx$m * .kcol, cx$trans, cx$zero)
+          )
+        )
+      }
     }
     if (!is.na(pairs$fD[w])) {
       .terms <- c(.terms, paste0("rx_lcCarryD", .r, "_*", .f))
@@ -142,13 +160,11 @@
     if (!is.na(pairs$lagD[w])) {
       .terms <- c(
         .terms,
-        paste0(
-          "rx_lcCarryKP",
-          .r,
-          "_*",
-          .lg,
-          "*(rx_lcCarryDel_-rx_lcCarryDelP_)"
-        )
+        if (.rxFoceiLinCmtCarrySsLagOn(cx)) {
+          paste0(.lg, "*(rx_lcCarryKPd", .r, "_*rx_lcCarryDel_-rx_lcCarryKP", .r, "_*rx_lcCarryDelP_)")
+        } else {
+          paste0("rx_lcCarryKP", .r, "_*", .lg, "*(rx_lcCarryDel_-rx_lcCarryDelP_)")
+        }
       )
     }
     .z7[3] <- paste(.terms, collapse = "+") # -7's added value rides in the p2 slot

@@ -12,6 +12,31 @@
   exists("linCmtCarryLiveTest", envir = asNamespace("rxode2"), inherits = FALSE)
 }
 
+#' Does the loaded rxode2lincmt's direction carry (which1 = -30 .. -34) follow
+#' steady-state records (nlmixr2/rxode2lincmt#67)?  Detected by the
+#' steady-state argument its test driver gained with it.
+#' @noRd
+.rxFoceiLinCmtCarrySsCapable <- function() {
+  requireNamespace("rxode2lincmt", quietly = TRUE) &&
+    "ssIn" %in% names(formals(get0(".linCmtEtaCarrySim", envir = asNamespace("rxode2lincmt"), ifnotfound = identity)))
+}
+
+#' Does the loaded rxode2lincmt read the part of the Jacobian a steady state
+#' brought (which1 = -15), and restart the -5 advance there?
+#' @noRd
+.rxFoceiLinCmtCarrySsPartCapable <- function() {
+  requireNamespace("rxode2lincmt", quietly = TRUE) &&
+    exists(".linCmtCarrySsPart", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
+}
+
+#' Does this build emit the which1 = -15 term?  Not for data known to have no
+#' steady-state record (`foceiLinCmtSs`, set from the fit's data), where every
+#' such read is 0; a build without data does.
+#' @noRd
+.rxFoceiLinCmtCarrySsPartOn <- function(ui) {
+  !isFALSE(rxode2::rxGetControl(ui, "foceiLinCmtSs", NULL)) && .rxFoceiLinCmtCarrySsPartCapable()
+}
+
 #' Does the loaded rxode2 have the fast-path pin (which1=-8) an event jump
 #' needs?  Detected via linCmtCarrySentinelMax(), added with it.
 #' @noRd
@@ -134,6 +159,7 @@
     x[[1]]$allCovs,
     .rxFoceiLinCmtCarryInterp(x[[1]], x[[1]]$allCovs)
   )
+  attr(.pairs, "carrySsPart") <- .rxFoceiLinCmtCarrySsPartOn(x[[1]])
   .pairs
 }
 

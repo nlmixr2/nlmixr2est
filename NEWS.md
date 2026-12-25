@@ -208,6 +208,64 @@
 
 ## Bug fixes
 
+- `linCmt()` fits with a lagged dose and a covariate that changes at that dose's record had
+  approximate etas and objective (for example 417.27 where the ODE model gives 417.37), without a
+  message.  The FOCEi, importance sampling and nlm record walks left out the hidden record rxode2
+  puts at the dose's own time, where the covariate changes.  `lag()` of a calculated variable
+  missed it too.  A lagged `ss = 2` dose is exact now too.
+
+- `est = "laplace"` stops, as `est = "focei"` does, when no subject's likelihood has an eta derivative.  A `linCmt()`
+  model with an eta in `f()` and an `ss = 2` dose returned an objective without meaning (for example 1140.74 where the
+  ODE model gives 581.87), without a message.  Such a model is now solved as ODEs; where it cannot be (data that
+  number the compartments), both say that `linCmt()` has no sensitivity to `f()` for such a dose and name the ODE form.
+
+- `linCmt()` models with a time-varying covariate and `evid = 2` records: the sensitivity carry is
+  off for them, and the FOCEi family now differences those etas, so the objective is the ODE
+  model's (it was only approximate).
+
+- `linCmt()` models with a time-varying covariate and steady-state doses (`fast = TRUE`):
+  - Records coded with classic event ids (for example `EVID = 110`) had a silently wrong outer
+    gradient, and in some data a wrong objective or "Could not fit data" (for example an IV model
+    with `EVID = 111`, a steady state that starts from the current amounts).  Both now match.
+  - Records coded with an `SS` column switched the sensitivity carry off, so the objective was
+    only approximate.  It now equals the ODE model's (for example 77.65 is corrected to 76.80),
+    so such fits give different results than before.
+  - This needs an rxode2lincmt with nlmixr2/rxode2lincmt#67, and for `ss = 2` an rxode2 with
+    nlmixr2/rxode2#2923.  With an older one the carry is off for such data, classic event ids
+    included: the FOCEi family differences those etas instead, without an analytic gradient, and
+    says that its objective is approximate.
+  - The nlm family and `nls` had the same wrong gradient after a steady-state dose.  It is now
+    exact; with an older rxode2lincmt or rxode2 they use finite differences there and say so.
+  - A `linCmt()` model without etas with an `ss = 2` dose stopped with "cannot identify
+    parameters for sensitivity analysis".
+  - `est = "laplace"` with `fast = TRUE` stopped, or returned a wrong objective, when rxode2
+    reached the steady state by iteration: the second-order carry reads nothing there, and the
+    eta Hessian is now differenced for those subjects.
+  - `est = "nlm"` and the other methods of its family crashed R with `linCmt()`, a covariate and
+    a steady-state dose.  The repair is in nlmixr2/rxode2#2923.
+  - The check of rxode2 for an `ss = 2` dose no longer moves the random number streams.
+
+- `est = "saem"` took the first output of its model for the prediction.  In a model that reads `lag()`, `lag0()`
+  or `diff()` of a calculated variable that output is the calculated variable, so the estimates were wrong
+  without a message.  The prediction is now found by name, and such a variable is also evaluated at the dose and
+  `EVID = 2` records, as `rxSolve()` does.  A `tte()` endpoint with a covariate on the hazard had the same fault.
+  Fits of other models are unchanged.
+- `est = "nlme"` now defines such a variable in its model instead of stopping with "required for solving".
+
+- `covsInterpolation = "linear"` no longer stops a model without etas (`nlm` and its family, or `focei`)
+  with "cannot identify parameters for sensitivity analysis".
+
+- `nlm` and the other optimizers of that family gave a wrong gradient for a
+  `linCmt()` model with several endpoints and a covariate on a parameter that
+  changes over time: the one `linCmt()` call, written once per endpoint, was taken
+  for several, so the sensitivity was not carried from record to record.
+
+- With several endpoints, `est = "nlminb"` could return the initial estimates: its
+  objective, which comes from the prediction model, was 0 because that model read
+  the endpoint (`CMT`) column in the numbering of the sensitivity model.  The
+  gradient of a finite-differenced `f()`, `alag()`, `rate()` or `dur()` parameter
+  (`eventSens = "fd"`) was 0 for the same reason.
+
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the

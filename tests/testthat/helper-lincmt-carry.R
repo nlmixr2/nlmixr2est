@@ -301,3 +301,74 @@
   .s <- suppressWarnings(rxode2::rxSolve(.m, .ev, returnType = "data.frame"))
   isTRUE(all.equal(.s$r0[.s$time == 3], .s$r0[.s$time == 1]))
 }
+
+# linCmt() or the same model as ODEs, for the steady-state tests: the lines `par` set cl, v and, for
+# `cmt` = "2" q and v2, "depot" ka; `mod` are lines after the prediction (alag(), f())
+.carrySsMod <- function(lin, ini, par, cmt = "1", mod = NULL) {
+  ode <- switch(
+    cmt,
+    "1" = "d/dt(central) <- -cl / v * central",
+    "2" = "d/dt(central) <- -(cl + q) / v * central + q / v2 * p1\nd/dt(p1) <- q / v * central - q / v2 * p1",
+    depot = "d/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - cl / v * central"
+  )
+  pred <- if (lin) "cp <- linCmt()" else c(ode, "cp <- central / v")
+  txt <- c("function() {", "ini({", ini, "})", "model({", par, pred, mod, "cp ~ add(add.sd)", "})", "}")
+  eval(parse(text = txt), globalenv())
+}
+
+# `n` subjects with the dose records `dose` (time, amt, ii, ss) and observations at `tobs`; `dv(i)` and
+# `wt(i, time)` give a subject's observations and weight, `classic` the event ids instead of the ss column
+.carrySsDat <- function(n, dose, tobs, dv, wt, classic = FALSE) {
+  one <- function(i) {
+    x <- data.frame(
+      id = i,
+      time = c(dose$time, tobs),
+      evid = rep(c(1, 0), c(nrow(dose), length(tobs))),
+      amt = c(dose$amt, 0 * tobs),
+      ii = c(dose$ii, 0 * tobs),
+      ss = c(dose$ss, 0 * tobs),
+      dv = c(0 * dose$time, dv(i))
+    )
+    x$wt <- wt(i, x$time)
+    if (classic) {
+      x$evid <- ifelse(x$evid == 0, 0, c(101, 110, 120)[x$ss + 1])
+      x$ss <- NULL
+    }
+    x[order(x$time), ]
+  }
+  do.call(rbind, lapply(seq_len(n), one))
+}
+
+# A fit at the initial estimates, solved to `tol`; `rx` are more rxControl() arguments
+.carrySsFit <- function(mod, data, est = "focei", ..., tol = 1e-12, rx = list()) {
+  rx <- c(list(atol = tol, rtol = tol, ssAtol = tol, ssRtol = tol), rx)
+  control <- list(
+    print = 0L,
+    covMethod = "",
+    calcTables = FALSE,
+    maxOuterIterations = 0L,
+    ...,
+    rxControl = do.call(rxode2::rxControl, rx)
+  )
+  control <- do.call(switch(est, focei = nlmixr2est::foceiControl, laplace = nlmixr2est::laplaceControl), control)
+  suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(mod, data, est = est, control = control)))
+}
+
+# without etas: weight on cl and v or no covariate, and one subject whose second dose has `ss`
+.carryNoEtaMod <- function(wt = TRUE) {
+  .carrySsMod(
+    TRUE,
+    "tcl <- 0.1; tv <- 2.3; add.sd <- 0.5",
+    if (wt) "cl <- exp(tcl) * (wt / 70)^0.75; v <- exp(tv) * (wt / 70)^0.9" else "cl <- exp(tcl); v <- exp(tv)"
+  )
+}
+.carryNoEtaDat <- function(ss) {
+  tobs <- c(1, 4, 8, 13, 15, 19, 26)
+  .carrySsDat(
+    1,
+    data.frame(time = c(0, 12), amt = 100, ii = c(0, 12), ss = c(0, ss)),
+    tobs,
+    function(i) 9 * exp(-0.07 * (tobs %% 12)),
+    function(i, time) 60 * (1 + 0.02 * time)
+  )
+}

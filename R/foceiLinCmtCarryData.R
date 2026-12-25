@@ -233,6 +233,17 @@
   .dose
 }
 
+#' Does an alag() pair meet the data's added steady states?
+#'
+#' Without the carry the lag has no derivative at an ss = 2 record and the fit
+#' stops, so the approximate carry of an older rxode2lincmt or rxode2 is kept.
+#' @param constCovs covariates constant within every subject of the data
+#' @noRd
+.rxFoceiCarryLagSs2 <- function(pairs, data, constCovs = NULL) {
+  .lag <- pairs[!is.na(pairs$lagD), , drop = FALSE]
+  nrow(.lag) > 0L && !all(.rxFoceiLinCmtCarryConstPairs(.lag, constCovs)) && .rxFoceiLinCmtHasSs2(data)
+}
+
 #' Fit-time data check for jump pairs: every dose must enter the modified
 #' compartment, and a lag pair or a covariate-driven F pair needs a
 #' bolus-only regimen.  Returns NULL when fine, else a short reason.

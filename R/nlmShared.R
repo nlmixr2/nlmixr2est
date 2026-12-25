@@ -758,6 +758,7 @@
   .ui <- env$ui
   .control <- .ui$control
   .data <- env$data
+  .nlmFamilyLinCmtSs(.ui, .data)
   .ret <- new.env(parent = emptyenv())
   .ret$table <- env$table
   nlmixrWithTiming("setup", {
@@ -836,6 +837,27 @@
   .env <- .ret$env
   .env$method <- method
   .ret
+}
+
+#' Tell the nlm-family model build about the data's steady-state records
+#'
+#' Sets `foceiLinCmtSs` (the linCmt() carry reads a steady state's own part)
+#' and `linCmtSsFd`: the loaded rxode2 or rxode2lincmt cannot follow them and
+#' a covariate may change within a subject, so a carried gradient would be
+#' wrong.
+#' @param ui rxode2 ui with its control
+#' @param data the fit's data
+#' @return nothing, called for side effects
+#' @noRd
+.nlmFamilyLinCmtSs <- function(ui, data) {
+  if (!.foceiUsesLinCmt(ui) || length(ui$allCovs) == 0L) {
+    return(invisible())
+  }
+  .ss <- rxode2:::.rxEventsHaveSs(data)
+  rxode2::rxAssignControlValue(ui, "foceiLinCmtSs", .ss)
+  .fd <- .ss && !.rxFoceiLinCmtCarrySsServed(data) && .linCmtCarryMayVary(ui$allCovs, as.data.frame(data))
+  rxode2::rxAssignControlValue(ui, "linCmtSsFd", .fd)
+  invisible()
 }
 
 #' Hand the nlm problem its likelihood-penalty theta map

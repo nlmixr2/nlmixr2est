@@ -569,6 +569,8 @@ void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
   // releasing it after nlmSolvePred() would read the predictions back at the sensitivity
   // model's stride.  Same discipline as the inline pred fallback in likInner0.
   OdeSwapScope neqGuard(odeSlotPred, ind, op);
+  // the data were translated for the sensitivity model: read the endpoint column in the pred model's numbering
+  OdeSwapCmtScope cmtGuard(odeSlotPred, op, ind);
   iniSubjectE(id, 1, ind, op, rx, rxPred.update_inis);
   nlmSolvePred(id);
   // the walk replays the doses and time shifts from a reset subject, as

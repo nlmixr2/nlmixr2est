@@ -224,3 +224,99 @@ nmTest({
     expect_lt(abs(fL$objf - fO$objf), 0.01)
   })
 })
+
+test_that("laplace, fast = TRUE, steady-state doses and a changing covariate: the ODE model's objective", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  # the second-order inner model reads the prediction again after the carry's
+  # calls, within one solver step
+  mod <- function(lin) {
+    .carrySsMod(
+      lin,
+      "tcl <- -0.1; tv <- 2.3; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.7",
+      "cl <- exp(tcl + eta.cl + 0.75 * log(wt / 70)); v <- exp(tv + eta.v + 0.9 * log(wt / 70))"
+    )
+  }
+  tobs <- c(1, 3, 5, 7.3, 9, 13, 16, 24)
+  dat <- function(ss, classic) {
+    .carrySsDat(
+      4,
+      data.frame(time = c(0, 6), amt = c(60, 100), ii = c(0, 12), ss = c(0, ss)),
+      tobs,
+      function(i) 8 * exp(-0.08 * tobs) * (1 + 0.05 * i),
+      function(i, time) (60 + 3 * i) * (1 + 0.02 * time),
+      classic
+    )
+  }
+  fit <- function(lin, d) {
+    .carrySsFit(
+      mod(lin),
+      d,
+      "laplace",
+      fast = TRUE,
+      outerOpt = "nlminb",
+      sigdig = 8,
+      maxInnerIterations = 500L,
+      rx = list(maxSS = 5000L)
+    )
+  }
+  for (ss in 1:2) {
+    d <- dat(ss, FALSE)
+    if (!.rxFoceiLinCmtCarrySsServed(d)) {
+      next
+    }
+    o <- fit(FALSE, d)
+    for (classic in c(FALSE, TRUE)) {
+      f <- fit(TRUE, dat(ss, classic))
+      lab <- paste("ss", ss, "classic", classic)
+      expect_equal(f$objective, o$objective, tolerance = 1e-6, label = lab)
+      expect_equal(.foceiGradDirect(f), .foceiGradDirect(o), tolerance = 1e-4, label = lab)
+    }
+  }
+  expect_true(TRUE)
+})
+
+test_that("an eta in f() with an ss = 2 dose: focei and laplace fit as the ODE model", {
+  skip_on_cran()
+  tobs <- c(1, 3, 5, 7.3, 9, 13, 16, 24)
+  dat <- function(ss, classic = FALSE) {
+    .carrySsDat(
+      3,
+      data.frame(time = c(0, 6), amt = c(60, 100), ii = c(0, 12), ss = c(0, ss)),
+      tobs,
+      function(i) 8 * exp(-0.08 * tobs) * (1 + 0.05 * i),
+      function(i, time) 70,
+      classic
+    )
+  }
+  d <- dat(2)
+  fit <- function(lin, data, est, fast = FALSE) {
+    mod <- .carrySsMod(
+      lin,
+      "tcl <- -0.1; tv <- 2.3; tf <- -0.2; eta.cl ~ 0.1; eta.f ~ 0.06; add.sd <- 0.7",
+      "cl <- exp(tcl + eta.cl); v <- exp(tv)",
+      mod = "f(central) <- exp(tf + eta.f)"
+    )
+    .carrySsFit(mod, data, est, fast = fast, sigdig = 6, tol = 1e-10, rx = list(maxSS = 5000L))
+  }
+  cases <- list(
+    list("focei", d, FALSE),
+    list("laplace", d, FALSE),
+    list("laplace", d, TRUE),
+    list("laplace", dat(2, classic = TRUE), FALSE)
+  )
+  for (case in cases) {
+    # solved as ODEs, or by an rxode2lincmt that has the sensitivity
+    f <- fit(TRUE, case[[2]], case[[1]], case[[3]])
+    o <- fit(FALSE, d, case[[1]], case[[3]])
+    expect_equal(f$objective, o$objective, tolerance = 1e-6)
+    expect_equal(as.matrix(f$eta[, -1]), as.matrix(o$eta[, -1]), tolerance = 1e-4)
+  }
+  # a replacing steady state is served
+  d <- dat(1)
+  expect_equal(
+    fit(TRUE, d, "laplace")$objective,
+    fit(FALSE, d, "laplace")$objective,
+    tolerance = 1e-4
+  )
+})

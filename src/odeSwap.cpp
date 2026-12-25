@@ -63,7 +63,7 @@ struct OdeModelReg {
   // count.  Peers sharing one pooled event table therefore need the raw value
   // rebased by the difference; nSens is recorded here so that can be done
   // without going back to R.
-  int nSens = 0;      // length(rxModelVars(obj)$sens)
+  int nSens = 0;      // length(rxModelVars(obj)$sens) plus the linCmt() carry states
   int nTan = 0;       // adjoint model: tangent states rx_as_* (base states, not physical compartments)
   // rxModelVars(obj)$flags["ndiff"]: which linCmtB() structural-parameter
   // derivatives THIS model's calc_lhs actually calls linCmtB(which1=-2, ...)
@@ -208,12 +208,13 @@ static bool odeSwapTextReads(const std::string &txt, const std::string &nm) {
 bool nmTextReads(std::string txt, std::string nm) { return odeSwapTextReads(txt, nm); }
 
 // the number of tangent states rx_as_* of the model
-static int odeSwapCountTan(const List &mv) {
-  int nTan = 0;
+static int odeSwapCountStates(const List &mv, const char *prefix) {
+  int n = 0;
+  const size_t len = std::strlen(prefix);
   CharacterVector st = as<CharacterVector>(mv["state"]);
   for (int i = 0; i < st.size(); ++i)
-    if (std::strncmp(CHAR(STRING_ELT(st, i)), "rx_as_", 6) == 0) nTan++;
-  return nTan;
+    if (std::strncmp(CHAR(STRING_ELT(st, i)), prefix, len) == 0) n++;
+  return n;
 }
 // which of the model's parameters its text reads (a constant folded to a literal is declared but read by nothing)
 static void odeSwapReadPars(OdeModelReg &m, const List &mv) {
@@ -255,7 +256,9 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
     as<CharacterVector>(mv["sens"]).size() : 0;
   // the adjoint model's tangent states (rx_as_*) are base states for rxode2 (nSens stays 0, the
   // endpoint compartments are numbered against that) but not physical compartments
-  m.nTan = odeSwapCountTan(mv);
+  m.nTan = odeSwapCountStates(mv, "rx_as_");
+  // rxode2 numbers the linCmt() carry states with the sensitivities, although $sens does not list them
+  m.nSens += odeSwapCountStates(mv, "rx__carry_");
   // linCmtB() Jacobian-cache flag (see the struct comment).  named lookup
   // ("ndiff", not a positional RxMvFlag_ndiff index) so this tracks whatever
   // rxode2 calls the element; absent entirely on an older rxode2 or a model
