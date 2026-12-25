@@ -477,7 +477,7 @@ nmTest({
     expect_equal(.r$AR[1, , ], rbind(c(0.02, 0.2, 0.4), c(0.2, 0.3, 0.05), c(0.4, 0.05, 0.6)), tolerance = 1e-12)
   })
 
-  test_that(".foceiAnalyticFD3Alloc(), Store() and Central() keep each slot apart", {
+  test_that(".foceiAnalyticFD3Alloc() and Store() keep each slot apart", {
     .t <- .foceiAnalyticFD3Alloc(2L, 2L, 1L, 1L, TRUE, TRUE)
     expect_identical(names(.t), c("Ath", "AthR", "RsigDirEta", "Rsig2Eta"))
     expect_identical(dim(.t$RsigDirEta), c(2L, 2L, 1L, 1L))
@@ -495,9 +495,62 @@ nmTest({
       rep(c(1, 2, 3, 4), each = 2)
     )
     expect_identical(c(.t$Ath[, 1, , ], .t$AthR[, 1, , ]), rep(0, 4))
-    # x^3 at 1: the central difference at h is 3 + h^2
-    .s <- function(h) list(Ep = list(list(A = (1 + h)^3)), Em = list(list(A = (1 - h)^3)), h = h)
-    expect_equal(.foceiAnalyticCentral(.s(0.1), 1L, "A"), 3 + 0.1^2, tolerance = 1e-12)
+  })
+
+  test_that("foceiDiffRows_() uses one side of a jump for the whole observation", {
+    .h <- 0.01
+    # columns: exp(x), a value that jumps by 0.2 past x = c, one that only changes slope there
+    .f <- function(x, c, s = 1) cbind(exp(x), exp(x) + 0.2 * (s * x > c), 1 + x + 0.5 * pmax(s * x - c, 0))
+    .at <- function(x, f) do.call(rbind, lapply(seq_along(f), function(.i) f[[.i]](x)))
+    # no event, one just above the centre, one between h/2 and h, one just below
+    .fs <- list(
+      function(x) .f(x, 1),
+      function(x) .f(x, 1e-7),
+      function(x) .f(x, 0.007),
+      function(x) .f(x, 1e-7, -1)
+    )
+    .v <- lapply(c(0, .h, -.h, .h / 2, -.h / 2), .at, f = .fs)
+    .d <- foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], .h, 1e-7, .v[[4]], .v[[5]])
+    expect_equal(.d, matrix(1, 4, 3), tolerance = 1e-4)
+    expect_equal(.d[1, ], rep(1, 3), tolerance = 1e-9)
+    expect_null(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], .h, 1e-7))
+    .one <- lapply(.v, function(.x) .x[1, , drop = FALSE])
+    expect_false(is.null(foceiDiffRows_(.one[[1]], .one[[2]], .one[[3]], .h, 1e-7)))
+    # equal jumps on both sides cancel in p - 2 at + m
+    .equal <- function(x) matrix(1 + x + 0.2 * (x > 1e-4) - 0.2 * (x < -1e-4), 1)
+    expect_null(foceiDiffRows_(.equal(0), .equal(1e-3), .equal(-1e-3), 1e-3, 1e-7))
+    # one or two jumps of any relative size, at, near and far from the centre: right or refused
+    for (.b in c(1, 0.95, 0.5, 0, -0.5, -1)) {
+      for (.up in c(1e-7, 2e-4, 7e-4, 2)) {
+        for (.dn in c(1e-7, 2e-4, 7e-4, 2)) {
+          .two <- function(x) matrix(exp(x) + 0.2 * (x > .up) + 0.2 * .b * (x < -.dn), 1)
+          .w <- lapply(c(0, 1e-3, -1e-3, 5e-4, -5e-4), .two)
+          .e <- foceiDiffRows_(.w[[1]], .w[[2]], .w[[3]], 1e-3, 1e-7, .w[[4]], .w[[5]])
+          expect_true(is.null(.e) || abs(.e - 1) < 1e-4, info = paste(.b, .up, .dn))
+        }
+      }
+    }
+    # a non-finite value is left for the caller to name
+    .na <- .one[[2]]
+    .na[1, 1] <- NA
+    expect_false(is.null(foceiDiffRows_(.one[[1]], .na, .one[[3]], .h, 1e-7)))
+    expect_true(anyNA(foceiDiffRows_(.one[[1]], .na, .one[[3]], .h, 1e-7, .one[[4]], .one[[5]])))
+    # values that are all 0 at the centre: a jump on one side, and smooth curves
+    .zero <- function(f) {
+      .v <- lapply(c(0, 1e-3, -1e-3, 5e-4, -5e-4), function(x) cbind(f(x), 0))
+      expect_null(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-7))
+      foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-7, .v[[4]], .v[[5]])[1, ]
+    }
+    for (.at in c(1e-7, 2e-4, 7e-4)) {
+      expect_equal(.zero(function(x) 0.2 * (x > .at)), c(0, 0), info = .at)
+      expect_equal(.zero(function(x) sin(x) - 0.2 * (x < -.at)), c(1, 0), tolerance = 1e-5, info = .at)
+    }
+    expect_equal(.zero(sin), c(1, 0), tolerance = 1e-8)
+    expect_equal(.zero(function(x) 1e-6 * expm1(x)), c(1e-6, 0), tolerance = 1e-6)
+    # an event on each side leaves no side to use
+    .two <- function(x) matrix(exp(x) + 0.2 * (x > 1e-3) - 0.1 * (x < -1e-3), 1)
+    .v <- lapply(c(0, .h, -.h, .h / 2, -.h / 2), .two)
+    expect_null(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], .h, 1e-7, .v[[4]], .v[[5]]))
   })
 
   test_that(".foceiAnalyticRouteA() counts Rsig columns only for a caller that dropped sigmas", {

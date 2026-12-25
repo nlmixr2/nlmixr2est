@@ -204,6 +204,19 @@ sqrtm <- function(m) {
     .Call(`_nlmixr2est_sqrtm`, m)
 }
 
+#' Differences next to a moving event for the analytic covariance (`DiffPoints`)
+#'
+#' @param at,p,m values at the centre, +h and -h, observations in rows
+#' @param h the step
+#' @param noise the relative noise of the solves
+#' @param p2,m2 values at +h/2 and -h/2, or `NULL`
+#' @return the derivatives at the centre: central without `p2`, and `NULL` when a jump may lie between
+#'   the two points; with `p2` one side per observation, and `NULL` when both sides of one hold a jump
+#' @noRd
+foceiDiffRows_ <- function(at, p, m, h, noise, p2 = NULL, m2 = NULL) {
+    .Call(`_nlmixr2est_foceiDiffRows_`, at, p, m, h, noise, p2, m2)
+}
+
 #' Fit/Evaluate FOCEi
 #'
 #' This shouldn't be called directly.
