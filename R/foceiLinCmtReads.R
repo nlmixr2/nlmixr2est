@@ -30,17 +30,14 @@
     .call <- function(w1, w2) {
       sprintf("linCmtB(rx__PTR__, t, 2, 1, 1, %d, %d, 1, cl, v, 0, 0, 0, 0, ka)", w1, w2)
     }
-    .m <- rxode2::rxode2(paste(
-    c(
-      "cl <- 2",
-      "v <- 20",
-      "ka <- 1",
-      paste0("cp <- ", .call(-1L, -1L)),
-      paste0("d1 <- ", .call(-2L, 0L)),
-      paste0("d2 <- ", .call(-21L, 0L))
-    ),
-    collapse = "\n"
-  ))
+    .m <- rxode2::rxode2(paste0(
+      "cl <- 2\nv <- 20\nka <- 1\ncp <- ",
+      .call(-1L, -1L),
+      "\nd1 <- ",
+      .call(-2L, 0L),
+      "\nd2 <- ",
+      .call(-21L, 0L)
+    ))
     .one <- function(id, evid, amt) {
       data.frame(id = id, time = c(0, 1, 6, 9), evid = c(1, 0, evid, 0), amt = c(100, 0, amt, 0), cmt = 2)
     }

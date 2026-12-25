@@ -74,26 +74,18 @@ nmTest({
     do.call(
       rbind,
       lapply(seq_len(n), function(i) {
-        .dose <- data.frame(ID = i, TIME = 0, DV = 0, AMT = 320, EVID = 1L, CMT = 1L, RATE = 0, SS = 0, II = 0)
         .k <- i %% 4L
-        if (.k == 1L) {
-          .dose$CMT <- 2L
-        }
-        if (.k == 1L) {
-          .dose$RATE <- 80
-        }
-        if (.k == 2L) {
-          .dose$CMT <- 2L
-        }
-        if (.k == 2L) {
-          .dose$RATE <- modeled
-        }
-        if (.k == 3L) {
-          .dose$SS <- 1
-        }
-        if (.k == 3L) {
-          .dose$II <- 12
-        }
+        .dose <- data.frame(
+          ID = i,
+          TIME = 0,
+          DV = 0,
+          AMT = 320,
+          EVID = 1L,
+          CMT = if (.k %in% 1:2) 2L else 1L,
+          RATE = c(0, 80, modeled, 0)[.k + 1L],
+          SS = as.numeric(.k == 3L),
+          II = if (.k == 3L) 12 else 0
+        )
         .obs <- data.frame(ID = i, TIME = .t, DV = 0, AMT = 0, EVID = 0L, CMT = 2L, RATE = 0, SS = 0, II = 0)
         .obs$DV <- pmax(
           8 * (exp(-0.09 * .t) - exp(-1.35 * .t)) * exp(rnorm(1, 0, 0.2)) + rnorm(length(.t), 0, 0.5),
