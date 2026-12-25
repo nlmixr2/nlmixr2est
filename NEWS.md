@@ -553,6 +553,12 @@
   thetas such as `tka` and `tv` behind `linCmt()` stay on the non-mu theta
   refinement; their temporary etas had absorbed residual variability, so the
   fit matches FOCEi again (#1812).
+- The full (`covFull = TRUE`, the default) finite-difference R matrix at the estimates threw
+  away every Gill step search, whose slope test cannot pass where the gradient is
+  zero, and fell back to a step-doubling search that stopped on noise.  Its
+  standard errors could be 5-20% off the analytic ones; the Gill steps are now
+  kept, and the full S matrix takes 5-point differences at them (#2101).
+
 - `foceiControl(adjointGrad = TRUE)` with an eta in a bioavailability and a
   constant lag (or a constant modeled duration of an infusion) gave a silently
   wrong gradient: the eta tangent's dose copy ran without that lag or duration.

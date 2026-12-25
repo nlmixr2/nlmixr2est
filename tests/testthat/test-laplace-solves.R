@@ -116,7 +116,16 @@ nmTest({
       .base,
       .d,
       "laplace",
-      laplaceControl(print = 0L, covMethod = "r", calcTables = FALSE, maxOuterIterations = 0L, sigdig = 3)
+      # steps 10 times smaller than the Gill default: there the mixed stencil's O(h^2)
+      # truncation along this direction is about 2e-4, as large as an unpolished leg error
+      laplaceControl(
+        print = 0L,
+        covMethod = "r",
+        calcTables = FALSE,
+        maxOuterIterations = 0L,
+        sigdig = 3,
+        gillRtol = 1.5e-10
+      )
     )
     .R <- .fit$env$.fdFullR
     .v <- c(0, .th[["t2"]], -.th[["t3"]], 0)
