@@ -585,10 +585,14 @@ nmTest({
     }
     .x$facts$anySs2 <- FALSE
     .x$facts$cens <- TRUE
-    .x$ui <- list(predDfFocei = data.frame(distribution = "t", transform = "untransformed"))
-    expect_match(.foceiLapAdjTable$control$censoring(.x), "censored", fixed = TRUE)
-    .x$ui <- list(predDfFocei = data.frame(distribution = "dnorm", transform = "untransformed"))
+    # (an environment, as a ui is: the check reads nAGQ from its control)
+    .x$ui <- new.env()
+    .x$ui$predDfFocei <- data.frame(distribution = "t", transform = "untransformed")
+    expect_match(.foceiLapAdjTable$control$censoring(.x), "non-Gaussian", fixed = TRUE)
+    .x$ui$predDfFocei <- data.frame(distribution = "dnorm", transform = "untransformed")
     expect_null(.foceiLapAdjTable$control$censoring(.x))
+    .x$ui$control <- list(nAGQ = 3L)
+    expect_match(.foceiLapAdjTable$control$censoring(.x), "nAGQ > 1", fixed = TRUE)
     .x$facts$evBad <- TRUE
     expect_match(.foceiLapAdjTable$control$events(.x), "replace, multiply", fixed = TRUE)
     # the weights are the exact inner Hessian's: a conditional log-determinant keeps the forward gradient
