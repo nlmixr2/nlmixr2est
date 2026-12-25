@@ -203,14 +203,71 @@
   .eq[!duplicated(vapply(.eq, symengine::get_str, ""))]
 }
 
-# the step functions a log-density can carry (the zero residual-variance guard of #1625 is an ifelse() of them)
-.foceiLapEvalFuns <- list(
+# rxode2's comparisons as symengine writes them (e.g. the residual zero guard, #1625), for
+# evaluating a log-density at numbers
+.foceiLapEvalEnv <- list(
   pi = pi,
-  rxLeq = function(a, b) as.numeric(a <= b),
+  M_PI = pi,
+  rxEq = function(a, b) as.numeric(a == b),
+  rxNeq = function(a, b) as.numeric(a != b),
   rxLt = function(a, b) as.numeric(a < b),
+  rxLeq = function(a, b) as.numeric(a <= b),
+  rxGt = function(a, b) as.numeric(a > b),
   rxGeq = function(a, b) as.numeric(a >= b),
-  rxGt = function(a, b) as.numeric(a > b)
+  rxAnd = function(a, b) as.numeric(a != 0 && b != 0),
+  rxOr = function(a, b) as.numeric(a != 0 || b != 0),
+  rxNot = function(a) as.numeric(a == 0)
 )
+# the scale check's ifelse() also carries the untaken branch (weighted), so neither branch escapes it
+.foceiLapProbeEnv <- c(
+  .foceiLapEvalEnv,
+  list(ifelse = function(test, yes, no) {
+    if (test != 0) yes + 1e-3 * no else no + 1e-3 * yes
+  })
+)
+
+#' Are `G`'s comparisons and steps (other than the `rxEq(CMT, c)` indicators) unchanged by `s -> s/t`, `hid -> hid*t`?
+#'
+#' A two-point probe cannot see a comparison on the bare state whose threshold it does not cross, so
+#' the comparisons are checked symbolically.
+#' @inheritParams .foceiLapScaleInv
+#' @return logical
+#' @noRd
+.foceiLapCmpInv <- function(G, s, hid) {
+  .ops <- paste0(c("rxEq", "rxNeq", "rxLt", "rxLeq", "rxGt", "rxGeq", "round", "trunc"), "(")
+  .num <- c("Integer", "RealDouble", "Rational")
+  # rxEq(CMT, <number>): an endpoint indicator, set to 0 / 1 by the probe
+  .isInd <- function(.e) {
+    .a <- symengine::get_args(.e)
+    length(.a) == 2L && identical(symengine::get_str(.a[[1]]), "CMT") && symengine::get_type(.a[[2]]) %in% .num
+  }
+  .walk <- function(.e) {
+    .t <- symengine::get_type(.e)
+    if (.t %in% c("Symbol", "Constant", .num)) {
+      return(list())
+    }
+    .str <- symengine::get_str(.e)
+    .step <- .t %in% c("Floor", "Ceiling", "Sign", "Max", "Min")
+    .cmp <- .t == "FunctionSymbol" && any(startsWith(.str, .ops)) && !(startsWith(.str, "rxEq(") && .isInd(.e))
+    if (.step || .cmp) {
+      return(list(.e))
+    }
+    unlist(lapply(symengine::get_args(.e), .walk), recursive = FALSE)
+  }
+  .t <- symengine::S("rx_tscale_")
+  for (.c in .walk(G)) {
+    for (.a in as.list(symengine::get_args(.c))) {
+      for (.h in hid) {
+        .b <- symengine::subs(.a, symengine::S(s), symengine::S(s) / .t)
+        .b <- symengine::subs(.b, symengine::S(.h), symengine::S(.h) * .t)
+        if (!identical(symengine::get_str(symengine::expand(.b - .a)), "0")) {
+          return(FALSE)
+        }
+      }
+    }
+  }
+  TRUE
+}
 
 #' Does `G` read the state `s` only through the product `s * prod(hid)`?
 #'
@@ -233,9 +290,12 @@
       gsub(" [+-] *[0-9.e+-]+\\*im", "", symengine::get_str(symengine::expand(.e)))
     })
     tryCatch(
-      suppressWarnings(as.numeric(eval(parse(text = .t), .foceiLapEvalFuns, baseenv()))),
+      suppressWarnings(as.numeric(eval(parse(text = .t), .foceiLapProbeEnv, baseenv()))),
       error = function(.x) NA_real_
     )
+  }
+  if (!.foceiLapCmpInv(G, s, hid)) {
+    return(FALSE)
   }
   .eq <- .foceiLapIndicators(G)
   .cm <- suppressWarnings(as.numeric(vapply(.eq, function(.e) symengine::get_str(symengine::get_args(.e)[[2L]]), "")))
