@@ -128,6 +128,33 @@ nmTest({
     }
   })
 
+  test_that("a failed solve of a censored row is not scored as a sure event (#2577)", {
+    .d <- .scData("M3")
+    # right-censored, so an infinite prediction has censored probability 1
+    .d$CENS <- ifelse(.d$DV > 8, -1, 0)
+    .d$DV <- pmin(.d$DV, 8)
+    .f <- .scFit(.scLnorm, .d)
+    .row <- which(.d$CENS == -1)[1]
+    .withFail <- function(value, calls) {
+      .s <- .f$saem
+      .pred <- attr(.s, "dopred")
+      .n <- 0L
+      attr(.s, "dopred") <- function(...) {
+        .n <<- .n + 1L
+        .r <- .pred(...)
+        if (.n <= calls) {
+          .r[.row] <- value
+        }
+        .r
+      }
+      suppressMessages(calc.2LL(.s, nnodes.gq = 9, nsd.gq = 4, .f$phiM))
+    }
+    .ok <- .withFail(1.0e99, 0L)
+    expect_gt(.withFail(1.0e99, Inf), .ok + 100)
+    # an outer node that fails is dropped from the quadrature
+    expect_equal(.withFail(NaN, 1L), .ok, tolerance = 0.01)
+  })
+
   test_that("a known residual weight adds no scaling term for a censored row (#2577)", {
     .d <- .scData("M3")
     .d$W <- 0.5 + .d$TIME / 8

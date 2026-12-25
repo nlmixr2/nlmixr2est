@@ -363,8 +363,8 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
       f <- .Call(`_nlmixr2est_powerD`, fsave, lambda, as.integer(yj), as.double(low), as.double(hi))
       g <- .saemResidSd(fsave, ares, bres, saem.cfg$resW, f, cres, addProp, propT, .propZero)
       .dyf <- -0.5 * ((yobs - f) / g)^2 - log(g)
-      # a failed solve (1e99) keeps the Gaussian loss: its censored one can be 0
-      .ic <- .isCens[abs(fsave[.isCens]) < 1.0e99]
+      # a failed solve (1e99, NaN) keeps the Gaussian loss: its censored one can be 0
+      .ic <- .isCens[is.finite(.dyf[.isCens]) & abs(fsave[.isCens]) < 1.0e99]
       .dyf[.ic] <- .Call(`_nlmixr2est_censNormalLl`, .cens$cens[.ic], yobs[.ic], .lim[.ic], .dyf[.ic], f[.ic], g[.ic]^2)
       # user_function() writes 1e99 where the solve returned NaN.  On a normal row
       # that is a huge residual, but on an ll() row the prediction IS the
