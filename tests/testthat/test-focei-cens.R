@@ -365,6 +365,7 @@ nmTest({
     # The data is written out, not simulated: rxode2's ar() simulation changed and moved
     # the pin with no change here (seventh move).  Drawn from .mFix with seed 2026; the last
     # observation of subjects 1-3 is censored (M3) at its LOQ.
+    # The quadrature now scores those three rows by their censored likelihood (#2577, eighth move).
     .dv <- c(
       8.7081,
       15.2544,
@@ -428,7 +429,7 @@ nmTest({
       nlmixr(.mFix, datAr, "saem", control = saemControl(nBurn = 50, nEm = 0, print = 0, seed = 42))
     ))
     ct(f.saemAr, "M3 censoring")
-    expect_equal(f.saemAr$objf, -21.8782534561, tolerance = 1e-4)
+    expect_equal(f.saemAr$objf, -14.8910189959, tolerance = 1e-4)
     # fixedNoEta = "converge" keeps the earlier sampled-then-fixed behavior
     f.saemArConv <- suppressWarnings(suppressMessages(
       nlmixr(
@@ -444,7 +445,7 @@ nmTest({
         )
       )
     ))
-    expect_equal(f.saemArConv$objf, -20.6750059022, tolerance = 1e-4)
+    expect_equal(f.saemArConv$objf, -16.4591859923, tolerance = 1e-4)
   })
 })
 
