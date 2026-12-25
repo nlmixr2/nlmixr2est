@@ -208,11 +208,6 @@
 
 ## Bug fixes
 
-- Overlapping infusions of one rate now keep their own stop times in every estimation method.
-  The processed data of a fit lost rxode2's record of which stop belongs to which start, so with
-  `f()` other than 1, or with a lagged steady-state infusion among them, an infusion could stop at
-  another one's time and the predictions differed from `rxSolve()`.
-
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
