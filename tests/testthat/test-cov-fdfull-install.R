@@ -190,10 +190,20 @@ test_that("the native theta-only covariance is cached under its own type", {
   expect_false("s (full)" %in% names(.e$covList))
 })
 
-test_that("a decorated native covMethod keeps its decoration under the suffix", {
-  .e <- .mkFdEnv("|s|", .Rinv, .S)
-  expect_true(.foceiInstallFdFullCov(.e))
-  expect_identical(.e$covMethod, "|s| (full)")
+test_that("a full covariance is labelled as repaired only when the full R was", {
+  # the theta-only stage's repair says nothing about the full matrices
+  for (.n in c("|s|", "|r|", "r+")) {
+    .e <- .mkFdEnv(.n, .Rinv, .S)
+    expect_true(.foceiInstallFdFullCov(.e))
+    expect_identical(.e$covMethod, if (.n == "|s|") "s (full)" else "r (full)")
+  }
+  # a repair that changed solve(R) names itself, one that left it alone does not
+  for (.scale in c(2, 1)) {
+    .e <- .mkFdEnv("|r|", .Rinv, .S)
+    .e$.fdFullRepair <- list(cov = .Rinv * .scale, type = "|r|")
+    expect_true(.foceiInstallFdFullCov(.e))
+    expect_identical(.e$covMethod, if (.scale == 2) "|r| (full)" else "r (full)")
+  }
 })
 
 test_that("a no-op install caches nothing", {

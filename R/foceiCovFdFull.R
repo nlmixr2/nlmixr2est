@@ -265,7 +265,9 @@
     # they agree; either way the name carries the " (full)" scope suffix.
     # the theta-only stage's "r+" / "|r|" / "|s|" say nothing about the full matrices
     .nm <- .type
-    if (!is.null(.rep)) {
+    # (a "repair" that leaves solve(R) as it was, a positive definite R, is none)
+    .plain <- get(".fdFullCov", envir = .ret)
+    if (!is.null(.rep) && !isTRUE(all.equal(unname(.rep$cov), unname(.plain), tolerance = 1e-6))) {
       # an R-based shape built from the repaired R carries the repair in its name
       .nm <- sub("^r(?=,|$)", .rep$type, .nm, perl = TRUE)
     }
@@ -317,7 +319,9 @@
 #' @return invisibly TRUE when a message was given
 #' @noRd
 .foceiCovGradNote <- function(.ret, .control) {
-  if (!isTRUE(.control$covGrad) || isTRUE(.ret$covRGrad)) {
+  # (a fit set up without covGrad because of its data, covGradWhy, still says why)
+  .dataWhy <- get0("covGradWhy", envir = .ret, inherits = FALSE)
+  if ((!isTRUE(.control$covGrad) && is.null(.dataWhy)) || isTRUE(.ret$covRGrad)) {
     return(invisible(FALSE))
   }
   if (is.character(.control$muModel) && !identical(.control$muModel, "none")) {
@@ -332,8 +336,8 @@
     .why <- "covMethod = \"analytic\" has its own covariance"
     return(invisible(.foceiDecline(.ret, "covGrad", .why, paste0("covGrad: not used, ", .why), say = .say)))
   }
-  .why <- if (!is.null(get0("covGradWhy", envir = .ret, inherits = FALSE))) {
-    get("covGradWhy", envir = .ret)
+  .why <- if (!is.null(.dataWhy)) {
+    .dataWhy
   } else if (!isTRUE(.control$fast)) {
     "this fit has no analytic gradient (fast = FALSE, or dropped for this model)"
   } else if (!isTRUE(.control$covFull)) {

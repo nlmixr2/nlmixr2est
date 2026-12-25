@@ -2002,8 +2002,13 @@ setCov.imp <- function(fit, method, control = impCovControl(), ...) {
   .ctl$covMethodExplicit <- TRUE
   .ctl$covType <- "fd"
   .ctl$covFallback <- list()
-  # the theta-only shapes come out of the full exact covariance
-  .ctl$covFull <- TRUE
+  if (.full) {
+    .ctl$covFull <- TRUE
+  } else if (!isTRUE(.ctl$covFull)) {
+    # a theta-only shape of a covFull = FALSE fit is that fit's own (stencil) route
+    return(NULL)
+  }
+  # (with covFull = TRUE the theta-only shapes come out of the full exact covariance)
   .skip <- .foceiExactCovSkip(as.character(env$est), .ctl, fit)
   if (!is.null(.skip)) {
     if (nzchar(.skip)) {

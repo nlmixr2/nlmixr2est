@@ -8076,7 +8076,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
   .foceiAdjointPrepare(ui, env$data)
   .foceiHessianSweepPrepare(ui, env$data)
-  if (isTRUE(rxode2::rxGetControl(ui, "covGrad", FALSE))) {
+  # (a restart finds covGrad already FALSE on the ui, with covGradDefault still TRUE)
+  if (
+    isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
+      (isTRUE(rxode2::rxGetControl(ui, "covGrad", FALSE)) || isTRUE(rxode2::rxGetControl(ui, "covGradDefault", FALSE)))
+  ) {
     env$covGradWhy <- .foceiExactScoresWhy(ui, env$data)
     if (!is.null(env$covGradWhy)) {
       rxode2::rxAssignControlValue(ui, "covGrad", FALSE)
@@ -8168,6 +8172,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .data <- env$data
   .env$ui <- ui
   .env$est <- est
+  .env$covGradWhy <- env$covGradWhy
   if (.asyncOwn) {
     .env$compileAsyncOwn <- TRUE
   }
