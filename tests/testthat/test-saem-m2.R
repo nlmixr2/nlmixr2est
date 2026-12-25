@@ -150,3 +150,35 @@ test_that("a pow() endpoint refines thetas without an eta with its own SD (#2406
   expect_lt(abs(fixef(.f)[["tcl"]] - 1.069), 0.05)
   expect_lt(abs(fixef(.f)[["tv"]] - 3.134), 0.03)
 })
+
+test_that("thetas without an eta are refined on the truncated likelihood (#2406)", {
+  skip_on_cran()
+  .f <- .m2Fit(.m2Mod("add(add.sd)", "add.sd <- 0.3"), .m2Data(add = 1.5))
+  # scored as ordinary observations tv ended at 3.148
+  expect_lt(abs(fixef(.f)[["tv"]] - 3.250), 0.07)
+  # the limit waits for the burn-in: from the first iteration on, a proportional
+  # error fell into the mode at f -> 0 and prop.sd -> Inf (3 of 3 seeds)
+  .f <- .m2Fit(.m2Mod("prop(prop.sd)", "prop.sd <- 0.2"), .m2Data(prop = 0.6), seed = 2)
+  expect_equal(fixef(.f)[["prop.sd"]], 0.488, tolerance = 0.15)
+  expect_lt(abs(fixef(.f)[["tka"]] - 0.619), 0.08)
+})
+
+test_that("the non-centered eta steps condition on M2 limits (#2406)", {
+  skip_on_cran()
+  .f <- suppressMessages(suppressWarnings(nlmixr2(
+    .m2Mod("add(add.sd)", "add.sd <- 0.3"),
+    .m2Data(add = 1.5),
+    "saem",
+    saemControl(
+      print = 0,
+      seed = 1,
+      calcTables = FALSE,
+      covMethod = "",
+      muNonCentered = TRUE,
+      omegaNonCentered = TRUE,
+      nonCenteredPhase = "burnin"
+    )
+  )))
+  # exact SD 1.29; scored as ordinary observations it collapsed to 0
+  expect_gt(sqrt(.f$omega[1, 1]), 0.9)
+})

@@ -1120,7 +1120,7 @@ public:
   // _powerD.  Properly normalized across error models and endpoints (unlike a
   // raw SSR), summed over MCMC chains.  Does NOT touch the AR accumulators /
   // M-step state (unlike arResk), so it is safe to call inside the optimizer.
-  // A censored (M3/M4) row takes its censored likelihood instead.
+  // A censored (M3/M4) or truncated (M2) row takes its own likelihood instead.
   // The TBS data jacobian is omitted: it is constant in phi0, so it does not
   // change the argmin.  AR correlation is left to the M-step.
 
@@ -1164,7 +1164,11 @@ public:
           for (int j = 0; j < ntotal; ++j) (*subjectLoss)(obs_subject(j)) -= fMat(k * ntotal + j, 0);
       }
     } else {
+      // these eta steps never wait for the end of the burn-in: _phi0M2 guards phi0
+      const bool m2 = _phi0M2;
+      _phi0M2 = true;
       v = phi0NormalSSR(fMat, subjectLoss);
+      _phi0M2 = m2;
     }
     return std::isfinite(v) ? v : 1e300;
   }
@@ -1288,14 +1292,17 @@ public:
     _omegaNonCenteredN++;
   }
 
-  // CENS and transformed LIMIT of solve row r; false for a row scored as observed.
-  // An M2 row is one of those: the residual M-step does not condition on its
-  // LIMIT, and conditioning only here lets phi0 and the residual SD run away.
+  // CENS and transformed LIMIT of solve row r; false for a row with neither.  An
+  // M2 limit counts only after the burn-in (_phi0M2): with a proportional error
+  // the truncated likelihood has a second mode at f -> 0 and SD -> Inf, which the
+  // first, unsettled iterations fall into (#2406).
   bool phi0CensRow(const mat &fMat, uword r, int b, double &cens, double &lim) const {
     cens = fMat(r, 1);
-    if (cens == 0.0) return false;
     lim = fMat(r, 2);
+    if (cens == 0.0 && !(_phi0M2 && R_FINITE(lim))) return false;
     lim = R_FINITE(lim) ? _powerD(lim, lambda(b), yj(b), low(b), hi(b)) : R_NegInf;
+    // a LIMIT on the bound of the transform does not truncate
+    if (cens == 0.0 && !R_FINITE(lim)) return false;
     return true;
   }
 
@@ -4514,6 +4521,7 @@ public:
     for (unsigned int kiter=0; kiter<(unsigned int)(niter + nSaCov); kiter++) {
       if (nmcEm < nmc && kiter == (unsigned int)nPhase1) nmcShrink();
       burnTolSwitch(kiter);
+      _phi0M2 = (int)kiter >= nPhase1;
       saemGains(kiter);
       // entering the SA covariance phase: snapshot the converged estimate so it can be
       // restored afterward (the cov-phase iterations fluctuate the parameters).
@@ -6849,6 +6857,7 @@ private:
   // (in iterations) the refinement runs at all.
   int nonMuThetaOptType;
   int phi0RefineStart = 0;
+  bool _phi0M2 = false; // phi0 refinement conditions on M2 limits
   // refinePhi0Lik() owns phi0 and it is not sampled; the SA covariance phase
   // still samples it for the Louis score
   bool phi0Refined(unsigned int kiter) const {

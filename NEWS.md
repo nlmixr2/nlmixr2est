@@ -219,6 +219,8 @@
 - `est = "vae"`, `"emvi"` and `"fbvi"` fits of an ODE model with an eta in `f()`, `alag()`, `rate()` or
   `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
   the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
+- `est = "saem"` with the default `nonMuTheta = "regress"` read an M2 row (`CENS = 0` with a `LIMIT`) as an ordinary
+  observation when it refined a theta without an eta.  After the burn-in the refinement now conditions on `LIMIT` (#2406).
 - `est = "saem"` with the default `nonMuTheta = "regress"` refined a theta without an eta with the residual SD
   `add.sd + prop.sd * |f|`, whatever the endpoint's own form was.  A `combined2()` (the default), `pow()` or
   `propF()` endpoint now uses its own SD there, as in the rest of the fit.  A `pow()` fit
