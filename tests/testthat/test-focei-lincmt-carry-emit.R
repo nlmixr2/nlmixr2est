@@ -165,6 +165,34 @@ test_that("an eta that also drives a modeled alag() is carried with a lag channe
   .ui$foceiEnv$..inner
 }
 
+test_that("the interval-covariate probe runs only for a covariate that needs its answer", {
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  # (the probe compiles and solves a model)
+  local_mocked_bindings(.rxFoceiLinCmtIntervalCovs = function() stop("probed"))
+  expect_null(.rxFoceiLinCmtCarryCovInterval(character(0), character(0)))
+  expect_null(.rxFoceiLinCmtCarryCovInterval("wt", c(wt = "nocb")))
+  expect_error(.rxFoceiLinCmtCarryCovInterval("wt", c(wt = "locf")), "probed")
+  .ui <- function(...) {
+    .u <- rxode2::rxUiDecompress(rxode2::assertRxUi(function() {
+      ini({
+        tcl <- 1
+        eta.cl ~ 0.1
+        add.sd <- 0.5
+      })
+      model({
+        cl <- exp(tcl + eta.cl) * wt
+        v <- 10
+        cp <- linCmt()
+        cp ~ add(add.sd)
+      })
+    }))
+    assign("control", foceiControl(rxControl = rxode2::rxControl(...)), envir = .u)
+    .u
+  }
+  expect_identical(.rxFoceiLinCmtCarryMidCovs(.ui(covsInterpolation = "locf")), character(0))
+  expect_error(.rxFoceiLinCmtCarryMidCovs(.ui(covsInterpolation = "midpoint")), "probed")
+})
+
 test_that("the advance reads the interval's covariates as the loaded rxode2 solves them", {
   skip_if_not(.rxFoceiLinCmtCarryCapable())
   # an rxode2 with interval covariates (rxode2 PR 1517) advances an interval
