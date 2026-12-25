@@ -131,6 +131,11 @@
   "covGradDefault",
   # TRUE when sensPrune was defaulted, so it follows fast
   "sensPruneDefault",
+  # the routes that declined, route to reason (.foceiDecline(), R/foceiDecline.R): kept on the ui during
+  # set-up, so a control rebuilt from it (the refits) must accept it
+  "declines",
+  # the declines already said before a restart without adjointGrad (.foceiDeclinesReset())
+  "declinesSaid",
   # the built rx_prior_spec_t* external pointer
   # (.nlmixr2BuildPriorSpec(), R/priors.R); not a formal
   # argument, not deparseable/comparable, and rebuilt fresh
@@ -734,7 +739,7 @@
 #'   \code{outerTrustHessian}; it is the default for fast FOCEi and FOCE (with
 #'   the BFGS curvature unless \code{outerTrustHessian} says otherwise).  A parameter
 #'   whose steps keep leaving the box is held on its bound.  Other optimizers
-#'   can be added with [foceiOuterOptRegister()]; \code{outerOpt} may also be
+#'   can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
 #'   an optimizer function itself.
 #'
 #' @param outerOptFallback Bounded derivative-free outer optimizer (a registered name)
@@ -1512,7 +1517,7 @@
 #'   fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 #'   tighter tolerance, and only one that still fails takes the finite
 #'   difference.  The tolerance a subject needed is where its later gradients
-#'   start.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
+#'   start.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
 #'   subjects declined.
 #'   With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
 #'   formed the same way: the log-density is the model output, the adjoint
@@ -1528,7 +1533,7 @@
 #'   The objective is evaluated with the first-order mode correction (the
 #'   Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 #'   first-order error in the inner mode is cancelled with the multiplier of the
-#'   last gradient call; `options(nlmixr2est.objLagrangian = FALSE)` turns it off).
+#'   last gradient call; \code{options(nlmixr2est.objLagrangian = FALSE)} turns it off).
 #'
 #' @param agqRule Quadrature rule used when `nAGQ > 1`: `"hermite"`
 #'   (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
