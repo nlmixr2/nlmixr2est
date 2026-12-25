@@ -1241,6 +1241,19 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
   )
 }
 
+#' R factor of a design matrix in the design's own column order
+#'
+#' It has the same column cross-products as `X` in `ncol(X)` rows, for the phi0
+#' splice's tie check (`.saemCrossTied()`).
+#' @param X design matrix
+#' @return the R factor with its columns unpivoted (and named as `X`'s)
+#' @noRd
+.saemLinR <- function(X) {
+  .q <- qr(X)
+  .r <- qr.R(.q)[, order(.q$pivot), drop = FALSE]
+  colnames(.r) <- colnames(X)
+  .r
+}
 ##' Covariance matrix by Fisher Information Matrix via linearization
 ##'
 ##' Get the covariance matrix of fixed effect estimates via calculating Fisher Information Matrix by linearization
@@ -1466,6 +1479,7 @@ calc.COV <- function(fit0) {
   }
   X <- do.call("rbind", lapply(.parts, `[[`, "x"))
   ret <- .nlmixr2RobustCov(X)
+  attr(ret, "linR") <- .saemLinR(X)
   if (.doVar) {
     # the variance block is an optional add-on to the (existing) theta cov; keep it
     # silent so a near-singular block at degenerate settings never pollutes $runInfo

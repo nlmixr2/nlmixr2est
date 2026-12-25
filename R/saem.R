@@ -1525,6 +1525,11 @@
     return(NULL)
   }
   dimnames(.cm) <- list(.tn, .tn)
+  .linR <- attr(.cm, "linR")
+  if (is.matrix(.linR) && ncol(.linR) == length(.tn)) {
+    colnames(.linR) <- .tn
+    attr(.cm, "linR") <- .linR
+  }
   .miss <- .miss[.miss %in% .tn]
   if (length(.miss) == 0L) {
     return(.cov)
@@ -1540,25 +1545,91 @@
 #' `[.cov + B S B', B S; S B', S]` with `S = .src[m, m]`: positive definite
 #' whenever `.cov` and `S` are, and its conditional block is `.cov` again.  A
 #' row `.src` reports as rank-deficient (`NA`) takes no part in `B` and is
-#' block-spliced as before.
+#' block-spliced as before.  A theta tied with the other group
+#' (`.saemCrossTied()`) has no SE either way, so its row is `NA`.
 #' @param .cov covariance conditional on `.miss`
 #' @param .src covariance carrying the `.miss` rows and their cross-terms
 #' @param .miss names to splice in (all present in `.src`)
+#' @param .linR the linearized design's R factor (`calc.COV()`'s "linR"), or
+#'   `NULL` to skip the tie check
 #' @return `.cov` extended by the `.miss` rows, marginal over them
 #' @noRd
-.saemSpliceConditional <- function(.cov, .src, .miss) {
+.saemSpliceConditional <- function(.cov, .src, .miss, .linR = attr(.src, "linR")) {
+  .tie <- .saemCrossTied(.linR, intersect(rownames(.cov), rownames(.src)), .miss)
+  if (length(.tie) > 0L) {
+    .pre <- "no SE for thetas tied to one without an eta: "
+    .covWarn(paste0(.pre, .vaeTruncList(.tie, prefix = .pre, budget = .covWarnWidth)))
+  }
+  .full <- if (length(.tie) > 0L) .saemSpliceTied(.cov, .linR, .miss, .tie) else NULL
+  if (is.null(.full)) {
+    .full <- .saemSpliceConditional0(.cov, .src, .miss, .tie)
+  }
+  .saemCovNaRows(.full, .tie)
+}
+#' Invert a covariance on the correlation scale
+#' @param .x positive definite matrix
+#' @return its inverse, or `NULL`
+#' @noRd
+.saemCorSolve <- function(.x) {
+  .d <- sqrt(diag(.x))
+  .r <- tryCatch(solve(.x / outer(.d, .d)) / outer(.d, .d), error = function(e) NULL)
+  if (is.null(.r) || !all(is.finite(.r))) NULL else .r
+}
+#' `.saemSpliceConditional()` when thetas are tied across the phi0 split
+#'
+#' The thetas without an eta are cut down to a basis the linearized design
+#' identifies alongside the rows of `.cov`; the rest are exact combinations of
+#' it, so holding them fixed changes nothing and `.cov` is already conditional
+#' on the basis alone.  The basis is spliced in with the linearized inverse of
+#' the design on those columns.
+#' @inheritParams .saemSpliceConditional
+#' @param .tie the tied thetas (`.saemCrossTied()`)
+#' @return `.cov` extended by the `.miss` rows, the tied and redundant ones
+#'   still to be marked `NA`, or `NULL` when it cannot be computed
+#' @noRd
+.saemSpliceTied <- function(.cov, .linR, .miss, .tie) {
+  # a theta the design does not move is unidentified on its own: no SE
+  .lin <- colnames(.linR)[colSums(.linR^2) > 0]
+  .rn <- rownames(.cov)
+  .t <- intersect(.tie, .rn)
+  # the tied mu-referenced thetas go first, so the basis drops a phi0 theta
+  .all <- c(intersect(setdiff(.rn, .t), .lin), intersect(c(.t, .miss), .lin))
+  .x <- .linR[, .all, drop = FALSE]
+  .n <- sqrt(colSums(.x^2))
+  .x <- sweep(.x, 2L, .n, "/")
+  .q <- qr(.x, tol = 1e-7)
+  .id <- .all[sort(.q$pivot[seq_len(.q$rank)])]
+  .inv <- tryCatch(solve(crossprod(.x[, .id, drop = FALSE])), error = function(e) NULL)
+  if (is.null(.inv) || !all(is.finite(.inv))) {
+    return(NULL)
+  }
+  .src <- .inv / outer(.n[.id], .n[.id])
+  dimnames(.src) <- list(.id, .id)
+  .full <- .saemSpliceConditional0(.cov, .src, intersect(.miss, .id), character(0))
+  # the redundant thetas without an eta have no SE of their own
+  .rest <- setdiff(.miss, rownames(.full))
+  .fn <- c(rownames(.full), .rest)
+  .ret <- matrix(NA_real_, length(.fn), length(.fn), dimnames = list(.fn, .fn))
+  .ret[rownames(.full), rownames(.full)] <- .full
+  .ret
+}
+#' `.saemSpliceConditional()` without the tie check
+#' @inheritParams .saemSpliceConditional
+#' @param .tie names left out of the regression
+#' @return `.cov` extended by the `.miss` rows
+#' @noRd
+.saemSpliceConditional0 <- function(.cov, .src, .miss, .tie) {
   # a rank-deficient source row is all NA (.nlmixr2RobustCov()): block-splice it
-  .fin <- function(.n) .n[is.finite(diag(.src)[.n])]
+  .fin <- function(.n) .n[is.finite(diag(.src)[.n]) & !(.n %in% .tie)]
   .m <- .fin(.miss)
   .rn <- rownames(.cov)
   .r <- .fin(.rn[.rn %in% rownames(.src)])
   .sInv <- NULL
   if (length(.m) > 0L && length(.r) > 0L && all(is.finite(.src[.r, .m]))) {
     .s <- .src[.m, .m, drop = FALSE]
-    .d <- sqrt(diag(.s))
-    .sInv <- tryCatch(solve(.s / outer(.d, .d)) / outer(.d, .d), error = function(e) NULL)
+    .sInv <- .saemCorSolve(.s)
   }
-  if (is.null(.sInv) || !all(is.finite(.sInv))) {
+  if (is.null(.sInv)) {
     if (length(.m) > 0L && length(.r) > 0L) {
       .covWarn("thetas without an eta spliced into the covariance without cross-terms")
     }
@@ -1598,7 +1669,70 @@
   .full <- matrix(0, length(.fn), length(.fn), dimnames = list(.fn, .fn))
   .full[.rn, .rn] <- .cov
   .full[.miss, .miss] <- .src[.miss, .miss, drop = FALSE]
-  .full
+  # an NA row stays a whole NA row (.foceiDropMalformedCov())
+  .saemCovNaRows(.full, .fn[!is.finite(diag(.full))])
+}
+#' Mark covariance rows as unidentified
+#' @param .cov covariance
+#' @param .nm row names to set to `NA` (whole rows and columns)
+#' @return `.cov` with those rows and columns `NA`
+#' @noRd
+.saemCovNaRows <- function(.cov, .nm) {
+  .nm <- intersect(.nm, rownames(.cov))
+  .cov[.nm, ] <- NA_real_
+  .cov[, .nm] <- NA_real_
+  .cov
+}
+#' Thetas the linearized FIM ties across the mu-referenced/phi0 split
+#'
+#' The null space of the linearized design (unit columns, singular values at
+#' most `.tol`, the scale of `qr()`'s rank tolerance) less its directions within
+#' one group (the mu-referenced thetas `.p`, or the thetas without an eta `.m`)
+#' leaves the ties that cross the split.  A theta loading on one has no SE: the
+#' analytic covariance of `.p` is conditional on `.m`, so it would report the SE
+#' as if the theta it is tied with were known.  A tie within one group stays
+#' linFim's own (it marks one of the thetas `NA`).
+#' @param .linR R factor of the linearized design (same column cross-products),
+#'   columns named by theta, or `NULL`
+#' @param .p mu-referenced theta names
+#' @param .m theta names without an eta
+#' @param .tol singular value of the unit-column design at or below which a
+#'   direction is unidentified
+#' @return names of the tied thetas
+#' @noRd
+.saemCrossTied <- function(.linR, .p, .m, .tol = 1e-7) {
+  if (!is.matrix(.linR) || !all(is.finite(.linR))) {
+    return(character(0))
+  }
+  .p <- intersect(.p, colnames(.linR))
+  .m <- intersect(.m, colnames(.linR))
+  if (length(.p) == 0L || length(.m) == 0L) {
+    return(character(0))
+  }
+  .nm <- c(.p, .m)
+  .x <- .linR[, .nm, drop = FALSE]
+  .n <- sqrt(colSums(.x^2))
+  .x <- sweep(.x, 2L, ifelse(.n > 0, .n, 1), "/")
+  .null <- function(.cols) {
+    .v <- matrix(0, length(.nm), 0L)
+    .sv <- svd(.x[, .cols, drop = FALSE], nu = 0L, nv = length(.cols))
+    .d <- c(.sv$d, rep(0, length(.cols) - length(.sv$d)))
+    .z <- .sv$v[, .d <= .tol, drop = FALSE]
+    if (ncol(.z) > 0L) {
+      .v <- matrix(0, length(.nm), ncol(.z))
+      .v[match(.cols, .nm), ] <- .z
+    }
+    .v
+  }
+  .all <- .null(.nm)
+  if (ncol(.all) == 0L) {
+    return(character(0))
+  }
+  .w <- cbind(.null(.p), .null(.m)) # orthonormal: the two groups do not overlap
+  .c <- .all - .w %*% crossprod(.w, .all)
+  .cs <- svd(.c)
+  .u <- .cs$u[, .cs$d > 1e-4, drop = FALSE]
+  .nm[rowSums(.u^2) > 1e-8]
 }
 #' The linearized FIM's variance block (blocB), or `NULL`
 #'
@@ -1720,7 +1854,7 @@
     .full[.th, .th] <- .cov[.th, .th, drop = FALSE]
   }
   .full[.vn, .vn] <- .vc
-  .full
+  .saemCovNaRows(.full, .fn[!is.finite(diag(.full))])
 }
 
 #' Calculate the covariance term
@@ -2026,6 +2160,7 @@
     .full <- matrix(0, length(.fn), length(.fn), dimnames = list(.fn, .fn))
     .full[.ini, .ini] <- env$cov
     .full[.vn, .vn] <- .vc
+    .full <- .saemCovNaRows(.full, .fn[!is.finite(diag(.full))])
     # two-level IOV: the K per-occasion columns are ONE variance, so they
     # appear K times here under their internal `om.rx.<iov>.<k>` names.
     # Contract them (no-op when the fit did not take that path).
@@ -2295,7 +2430,8 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
     .m,
     what = .covFullName(.m),
     stash = FALSE,
-    refresh = "missing"
+    refresh = "missing",
+    partial = TRUE
   )
   invisible()
 }
