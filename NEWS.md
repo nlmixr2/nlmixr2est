@@ -436,6 +436,11 @@
   near-0/1 weights had understated the label variance and the `p1` SE.  linFim
   keeps the thetas' label variance when only its probability block is not
   positive definite (#2308).
+- Under `saemControl(mixSampleMethod = "msaem")` with soft labels, the `mix()`
+  residual-variance M-step weights each eta draw by its own responsibilities,
+  as the FIM scores it.  The chain-averaged weights had paired a draw with a
+  component it did not fit, nearly doubling `add.sd` on overlapping components
+  (#2321).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).
