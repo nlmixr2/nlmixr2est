@@ -299,6 +299,7 @@ nlmeControl <- nlmixr2NlmeControl
   if (.hasMtime) {
     .args$keep <- unique(c(.args$keep, "nlmixrRowNums"))
   }
+  .args["addDosing"] <- list(NULL) # predictions at EVID=0 only
   .retF <- do.call(rxode2::rxSolve, .args)
   .ret <- .retF$rx_pred_
   if (.hasMtime) {
@@ -323,8 +324,8 @@ nlmeControl <- nlmixr2NlmeControl
 #' @author Matthew L. Fidler
 #' @noRd
 .nlmeFitDataSetup <- function(dataSav) {
-  .dsAll <- dataSav[dataSav$EVID != 2, ] # Drop EVID=2 for estimation
-  nlmixr2global$nlmeFitDataAll <- .dsAll
+  # EVID=2 records (also those with a missing DV) stay: they carry covariates
+  nlmixr2global$nlmeFitDataAll <- dataSav
 }
 
 .nlmeFitModel <- function(ui, dataSav, timeVaryingCovariates) {
