@@ -22543,8 +22543,13 @@ struct AdjKeep {
 static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
                     std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S, const AdjMode &mode);
-// most subjects refused: the model is not for this route, the fit goes forward (as at any other decline)
-static inline bool adjMostRefused(int n, int nsub) { return n * 4 > nsub; }
+// n subjects refused: when that is most of them the model is not for this route and the fit goes forward (as at any
+// other decline).  The site to decline at (0: none)
+static int adjMostRefused(int n, int nsub) {
+  if (n * 4 <= nsub) return 0;
+  op_focei.adjRefusedSubjects = n;
+  return 33;
+}
 // one iteration's solve of every subject at etaOut; false: the adjoint route declined it (the site is recorded)
 static bool foceEbeNewtonSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
                                const std::vector<VaeOuterE> *E0all, const arma::mat &Oi, int cores,
@@ -22558,7 +22563,8 @@ static bool foceEbeNewtonSolve(const FoceiGradPooledSetup &G, const std::vector<
   int site = adjSolve(G, thVals, etaOut, Oi, cores, op, nsub, neta, Es, adjC,
                       AdjMode{adjEta, true, E0all, nullptr, G.foceType == 1 || E0all == nullptr, G.foceType == 1});
   // (Newton skips a refused subject, so adjRefusedFlag() does not see it)
-  if (site == 0 && adjMostRefused(op_focei.adjRefusedSubjects, nsub)) site = 33;
+  if (site == 0)
+    site = adjMostRefused((int)std::count_if(Es.begin(), Es.end(), [](const VaeOuterE &E) { return !E.ok; }), nsub);
   if (site != 0) { op_focei.adjRefusedSite = site; return declineHere(site); }
   return true;
 }
@@ -25302,13 +25308,12 @@ static bool adjNewtonKept(bool isFoce, const AdjKeep &adjKeep, int nsub, const s
 static int adjRefusedFlag(const FoceiGradPooledSetup &G, bool needE0, int nsub, int neta,
                           const std::vector<char> &foceSkip, const std::vector<VaeOuterE> &Epop,
                           std::vector<VaeOuterE> &Es) {
-  int site = 0;
   for (int i = 0; i < nsub; ++i) if (needE0 && G.adjNp > neta && !Epop[(size_t)i].ok) Es[(size_t)i].ok = false;
   int n = 0;
   // (a subject FOCE's Newton skipped takes the per-subject finite difference on either route: not rxode2's refusal)
   for (int i = 0; i < nsub; ++i) if (!foceSkip[(size_t)i] && !Es[(size_t)i].ok) n++;
-  if (adjMostRefused(n, nsub)) { op_focei.adjRefusedSubjects = n; site = 33; }
-  else if (n > 0 && !op_focei.warnedAdjRefused) {
+  const int site = adjMostRefused(n, nsub);
+  if (site == 0 && n > 0 && !op_focei.warnedAdjRefused) {
     op_focei.warnedAdjRefused = 1;
     Rcpp::message(Rcpp::CharacterVector::create(
       std::to_string(n) + " subject(s) refused by rxode2's adjoint solve at run time: adjointGrad uses a "
