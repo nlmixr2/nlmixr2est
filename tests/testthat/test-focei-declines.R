@@ -137,6 +137,10 @@ nmTest({
     expect_identical(.count(.o$msg, "sweep"), 0L)
     expect_null(.o$declines$outerHessianSweep)
     expect_null(.o$declines$covSweep)
+    # a second fit takes its models from the cache and still gives the reason
+    .r2 <- .decFit(.m$lin, .m$data, fast = TRUE, outerOpt = "trust")
+    expect_identical(.count(.r2$msg, "outer Hessian sweep:"), 1L)
+    expect_identical(.r2$declines$outerHessianSweep, .r$declines$outerHessianSweep)
   })
 
   test_that("sensPrune on a linCmt() model: said when asked for, recorded when it followed fast", {
