@@ -2385,19 +2385,26 @@
 .foceiAnalyticDoseVars <- function(.s) {
   grep("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = .s, all.names = TRUE), value = TRUE)
 }
+#' Does the model have modeled dose parameters?  (`..eventVars` holds them before pruning)
+#' @param .s pruned sensitivity environment
+#' @return logical
+#' @noRd
+.foceiAnalyticDosed <- function(.s) {
+  length(.foceiAnalyticDoseVars(.s)) > 0L || length(get0("..eventVars", envir = .s, inherits = FALSE)) > 0L
+}
 #' Can the 2nd-order sensitivities use rxode2's symmetric (unordered pair) layout?
 #'
-#' Not with a modeled f()/alag()/rate()/dur() or an mtime(): their event jumps index the
-#' full ordered pair grid, so a symmetric build integrates wrong 2nd-order states.
+#' Modeled dose parameters need an rxode2 that addresses their jumps in that layout.  An `mtime()` or time
+#' switch keeps the ordered grid: a moving one gives other values in the two layouts.
 #' @param .s pruned sensitivity environment
 #' @return logical
 #' @noRd
 .foceiAnalyticSymOk <- function(.s) {
   # ..mtime also carries rx_time_pk and fixed time switches, which are not jumps
-  length(.foceiAnalyticDoseVars(.s)) == 0L &&
+  (!.foceiAnalyticDosed(.s) || .foceiSymDoseOk()) &&
     !any(grepl("^mtime\\(", get0("..mtime", envir = .s, inherits = FALSE))) &&
     !any(vapply(
-      c("..mtimeOrd", "..mtimeVars", "..eventVars"),
+      c("..mtimeOrd", "..mtimeVars"),
       function(.v) {
         length(get0(.v, envir = .s, inherits = FALSE)) > 0L
       },
@@ -2424,7 +2431,8 @@
   third = FALSE,
   llik = .foceiOuterLlik(ui),
   minimal = FALSE,
-  adj = NULL
+  adj = NULL,
+  sym = TRUE
 ) {
   order <- as.integer(order)
   # the ll() route (third) has its own symmetric layout (.symL below): the minimal grid is for FOCEI / FOCE
@@ -2450,6 +2458,7 @@
       if (isTRUE(llik)) "|llk",
       if (.foceiOuterShare(ui)) "|shr",
       if (minimal) "|min",
+      if (!sym) "|nosym",
       if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
         # the facts with their names: the per-compartment dose kinds differ only in which compartment holds them
@@ -2548,20 +2557,21 @@
       # right.  Bailing on the empty expansion made every such model fall back to finite
       # differences.
       .s1 <- .nmRxSens(.s, .tDirs, share = .foceiOuterShare(ui))
-      # (sensPrune leaves every state out when none of them depends on the directions: that expansion is
+      # (dropZeroSens leaves every state out when none of them depends on the directions: that expansion is
       # empty by design, and the symbolic derivatives below are then exact)
       if (length(.st) > 0L && length(.s1) == 0L && !(isTRUE(.s$..nmSensPrune) && length(.s$..sensZero) > 0L)) {
         return(.foceiAnalyticNote("no state sensitivities"))
       }
       # modeled f()/alag()/rate()/dur(): the dose jumps need rxode2 to know the pair layout
-      .dosed <- length(.foceiAnalyticDoseVars(.s)) > 0L
+      .dosed <- .foceiAnalyticDosed(.s)
       if (.dosed && minimal && !.foceiSymDoseOk()) {
         minimal <- FALSE
       }
       .etaM <- .e3t
       # the full grid (not the minimal one, not ll()) reads each unordered pair once (i before j), so the
-      # symmetric layout stores each pair once; not with event jumps (.foceiAnalyticSymOk)
-      .symF <- !minimal &&
+      # symmetric layout stores each pair once (.foceiAnalyticSymOk() says when)
+      .symF <- sym &&
+        !minimal &&
         !isTRUE(third) &&
         order >= 2L &&
         "symmetric" %in% names(formals(rxode2::.rxSens)) &&
@@ -3356,9 +3366,9 @@
         # joined here so a failed background build takes this tryCatch's fallback
         .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
       })
-      # a layout rxode2's dose jumps refuse: use the full grid instead
-      if (minimal && .dosed && !.foceiSymGuardOk(.augMod)) {
-        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj))
+      # a layout rxode2's dose jumps refuse: use the full ordered grid instead
+      if ((minimal || .symF) && .dosed && !.foceiSymGuardOk(.augMod)) {
+        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj, sym = FALSE))
       }
       list(
         augMod = .augMod,

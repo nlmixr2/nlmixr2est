@@ -59,6 +59,10 @@
   control$est <- est
   control[names(extra)] <- extra
   ui$control <- control
+  # the data check .foceiFamilyReturn() makes, before the models are built: these events need the full grid
+  if (isTRUE(rxode2::rxGetControl(ui, "dropZeroSens", FALSE))) {
+    .foceiSensPruneDeclines(ui, data)
+  }
   .env <- ui$foceiOptEnv
   .env$ui <- ui
   .env$est <- est

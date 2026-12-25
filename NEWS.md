@@ -2,8 +2,11 @@
 
 ## New features
 
+- The inner exact Hessian of a `ll()` or conditional Laplace fit, and the full second-order outer grid of a
+  model with modeled `f()`, `alag()`, `rate()` or `dur()`, solve each second-order sensitivity pair once.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
-  Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
+  Hessian sweeps, `covMethod = "analytic"`, `dropZeroSens`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
 - The forward outer model of a `fast = TRUE` fit is now written from a shared expression
   graph, which cuts the set-up time of large models (warfarin PK/PD Laplace: 181 to 61.5 s).
@@ -990,8 +993,9 @@
   four-point form; standard errors move by less than 1%.
   `impmapControl(covCrossLegs = 4)` (or `impCovControl(covCrossLegs = 4)` for
   `setCov(fit, "imp")`) restores the four-point form (#1696).
-- `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
-  fast)`, so on for `fast = TRUE`) leaves structurally zero sensitivity states, such as the depot's
+- `foceiControl(dropZeroSens = TRUE)` (default `getOption("nlmixr2est.dropZeroSens",
+  TRUE)`; the old name `sensPrune=` and option `nlmixr2est.sensPrune` still work, with a
+  one-time message for the argument; giving both with different values is an error) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
   FOCEi-family fit.  The objective and gradients are unchanged to solver
   tolerance.  It needs an rxode2 whose `.rxSens()` has `prune=` and has no

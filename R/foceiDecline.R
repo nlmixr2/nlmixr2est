@@ -1,7 +1,7 @@
 #' Say once per fit that a requested speed route declined, and keep the reason in the fit
 #'
 #' One shared place for `adjointGrad`, `covGrad`, the outer Hessian sweep (`outerHessianSweep` and its
-#' covariance), `covMethod = "analytic"` and `sensPrune`: the first reason a route gives is written to the fit
+#' covariance), `covMethod = "analytic"` and `dropZeroSens`: the first reason a route gives is written to the fit
 #' control's `declines` (a named list, route to reason), and said once with the route's own message.  The
 #' fit's `$env$declines` holds the list, so a benchmark can check which routes ran without reading messages.
 #' @param where the fit's ui or the finished fit's environment (`NULL`: say it, record nothing)

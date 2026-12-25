@@ -139,19 +139,19 @@ nmTest({
     expect_null(.o$declines$covSweep)
   })
 
-  test_that("sensPrune on a linCmt() model: said when asked for, recorded when it followed fast", {
+  test_that("dropZeroSens on a linCmt() model: said when asked for, recorded when it followed fast", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .m <- .decModels()
-    .r <- .decFit(.m$lin, .m$data, fast = TRUE, sensPrune = TRUE, covMethod = "")
-    expect_identical(.count(.r$msg, "sensPrune: a linCmt\\(\\) model is not covered"), 1L)
-    expect_match(.r$declines$sensPrune, "linCmt")
+    .r <- .decFit(.m$lin, .m$data, fast = TRUE, dropZeroSens = TRUE, covMethod = "")
+    expect_identical(.count(.r$msg, "dropZeroSens: a linCmt\\(\\) model is not covered"), 1L)
+    expect_match(.r$declines$dropZeroSens, "linCmt")
     .d <- .decFit(.m$lin, .m$data, fast = TRUE, covMethod = "")
-    expect_identical(.count(.d$msg, "sensPrune"), 0L)
-    expect_match(.d$declines$sensPrune, "linCmt")
-    .o <- .decFit(.m$ode, .m$data, fast = TRUE, sensPrune = TRUE, covMethod = "")
-    expect_identical(.count(.o$msg, "sensPrune"), 0L)
-    expect_null(.o$declines$sensPrune)
+    expect_identical(.count(.d$msg, "dropZeroSens"), 0L)
+    expect_match(.d$declines$dropZeroSens, "linCmt")
+    .o <- .decFit(.m$ode, .m$data, fast = TRUE, dropZeroSens = TRUE, covMethod = "")
+    expect_identical(.count(.o$msg, "dropZeroSens"), 0L)
+    expect_null(.o$declines$dropZeroSens)
   })
 
   test_that("covMethod = \"analytic\" on a linCmt() model: the reason is in declines", {
