@@ -1394,8 +1394,9 @@
   #    gamma2_phi0 -> 0 the marginal covariance of the surviving parameters
   #    (the Schur complement of the full inverse) converges to this reduced
   #    inverse anyway, since the correction term vanishes with
-  #    1/gamma2_phi0 -> Inf.  The caller splices a real SE in from the
-  #    linearized FIM (.saemSplicePhi0Theta).
+  #    1/gamma2_phi0 -> Inf.  That inverse is conditional on the phi0
+  #    thetas; the caller splices them back in from the linearized FIM with
+  #    their cross-terms (.saemSplicePhi0Theta, #2307).
   #  - the fixed theta rows: nothing to report for a known, not estimated,
   #    value.  A fix()ed additive residual's slot goes with them
   #    (.saemFimFixedResidSlots) -- the kernel fills it whether or not the
@@ -1492,8 +1493,10 @@
 #' information (`1/gamma2_phi0`) is decayed toward 0 and blows up their SE (#906
 #' defect 1).  This recovers a real SE for those parameters from the linearized FIM
 #' (`calc.COV`, which linearizes every structural theta directly, mu-referenced or
-#' not) and splices it in block-diagonally, matching the existing variance-block
-#' splice (`.saemSpliceLinFimVar`).  If there are no phi0 thetas this is a no-op.
+#' not) and splices it in with its linearized-FIM cross-terms to the other thetas
+#' (`.saemSpliceConditional`), so a phi0 theta confounded with a mu-referenced one
+#' shows in both SEs and in the correlation (#2307).  If there are no phi0 thetas
+#' this is a no-op.
 #' @param .cov analytic fim/sa covariance (phi1 theta + whatever else it covers)
 #' @param env saem fit environment
 #' @return covariance with phi0 theta SEs spliced in, or `NULL` if a required
@@ -1526,14 +1529,64 @@
   if (length(.miss) == 0L) {
     return(.cov)
   }
-  .saemSpliceBlock(.cov, .cm, .miss)
+  .saemSpliceConditional(.cov, .cm, .miss)
+}
+#' Splice parameters into a covariance that is conditional on them
+#'
+#' `.cov` is the inverse of an information matrix with the `.miss` rows dropped,
+#' so it is the covariance of its rows GIVEN `.miss`.  With `B` the regression of
+#' those rows on `.miss` from `.src` (`B = .src[r, m] .src[m, m]^-1`, zero for a
+#' row `.src` does not carry), the joint covariance is
+#' `[.cov + B S B', B S; S B', S]` with `S = .src[m, m]`: positive definite
+#' whenever `.cov` and `S` are, and its conditional block is `.cov` again.  A
+#' row `.src` reports as rank-deficient (`NA`) takes no part in `B` and is
+#' block-spliced as before.
+#' @param .cov covariance conditional on `.miss`
+#' @param .src covariance carrying the `.miss` rows and their cross-terms
+#' @param .miss names to splice in (all present in `.src`)
+#' @return `.cov` extended by the `.miss` rows, marginal over them
+#' @noRd
+.saemSpliceConditional <- function(.cov, .src, .miss) {
+  # a rank-deficient source row is all NA (.nlmixr2RobustCov()): block-splice it
+  .fin <- function(.n) .n[is.finite(diag(.src)[.n])]
+  .m <- .fin(.miss)
+  .rn <- rownames(.cov)
+  .r <- .fin(.rn[.rn %in% rownames(.src)])
+  .sInv <- NULL
+  if (length(.m) > 0L && length(.r) > 0L && all(is.finite(.src[.r, .m]))) {
+    .s <- .src[.m, .m, drop = FALSE]
+    .d <- sqrt(diag(.s))
+    .sInv <- tryCatch(solve(.s / outer(.d, .d)) / outer(.d, .d), error = function(e) NULL)
+  }
+  if (is.null(.sInv) || !all(is.finite(.sInv))) {
+    if (length(.m) > 0L && length(.r) > 0L) {
+      .covWarn("thetas without an eta spliced into the covariance without cross-terms")
+    }
+    return(.saemSpliceBlock(.cov, .src, .miss))
+  }
+  .b <- matrix(0, length(.rn), length(.m), dimnames = list(.rn, .m))
+  .b[.r, ] <- .src[.r, .m, drop = FALSE] %*% .sInv
+  .bs <- .b %*% .s
+  .fn <- c(.rn, .m)
+  .full <- matrix(0, length(.fn), length(.fn), dimnames = list(.fn, .fn))
+  .full[.rn, .rn] <- .cov + .bs %*% t(.b)
+  .full[.rn, .m] <- .bs
+  .full[.m, .rn] <- t(.bs)
+  .full[.m, .m] <- .s
+  .full <- (.full + t(.full)) / 2
+  .rest <- setdiff(.miss, .m)
+  if (length(.rest) > 0L) {
+    .full <- .saemSpliceBlock(.full, .src, .rest)
+  }
+  .full
 }
 #' Append parameters a SAEM covariance does not have as their own block
 #'
-#' Both splices add the parameters the analytic FIM could not supply from the
-#' linearized FIM block-diagonally, with zero cross-terms to the rows already
-#' present (the linearized FIM is itself block-diagonal between the fixed-effect
-#' and variance blocks, so no cross-term is discarded within a block).
+#' Adds the parameters the analytic FIM could not supply from the linearized FIM
+#' block-diagonally, with zero cross-terms to the rows already present.  Used for
+#' the variance block (the linearized FIM is itself block-diagonal between the
+#' fixed-effect and variance blocks) and as the fallback of
+#' `.saemSpliceConditional()`.
 #' @param .cov covariance to extend
 #' @param .src covariance carrying the missing rows
 #' @param .miss names to splice in (all present in `.src`)
