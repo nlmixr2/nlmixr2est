@@ -3483,69 +3483,13 @@
   T3
 }
 
-#' Do the points at +h and -h disagree by more than a smooth curve can?
-#'
-#' An event time that moves with the eta (the stop of an infusion) can pass an
-#' observation between them: the second derivatives jump there.
-#' @param at,p,m values at the centre, +h and -h, observations in rows
-#' @param h the step
-#' @param noise the relative noise of the solves
-#' @noRd
-.foceiAnalyticPairJump <- function(at, p, m, h, noise) {
-  .s <- .foceiAnalyticColScale(at)
-  .row <- function(x) apply(abs(x) / .s, 1L, max)
-  .bend <- .row(p - 2 * at + m)
-  .slope <- pmax(.row(p - at), .row(at - m))
-  # two jumps of opposite sign cancel in the bend, so a change too large for the step counts too
-  any((.bend > noise & .bend > 0.1 * .slope) | .slope > max(noise, 50 * h), na.rm = TRUE)
-}
-
-#' Each column's size, not below 1e-4 of the largest one, as a matrix like `at`
-#' @noRd
-.foceiAnalyticColScale <- function(at) {
-  .m <- apply(abs(at), 2L, max)
-  matrix(pmax(.m, 1e-4 * max(.m), .Machine$double.xmin), nrow(at), ncol(at), byrow = TRUE)
-}
-
-#' The derivative at the centre from the points at h and h/2, one side per observation
-#'
-#' The rule of `DiffSideScan` and `diffSideRule()` in `inner.cpp`: Richardson, or
-#' second order from the side without a jump, which the element where the two sides
-#' disagree most decides for the whole observation.
-#' @param at,p,m,p2,m2 values at the centre, +h, -h, +h/2 and -h/2, observations in rows
-#' @inheritParams .foceiAnalyticPairJump
-#' @return the derivatives, or `NULL` when both sides of an observation hold a jump
-#' @noRd
-.foceiAnalyticSideDiff <- function(at, p, m, p2, m2, h, noise) {
-  .s <- .foceiAnalyticColScale(at)
-  .u <- (p - 2 * p2 + at) / .s
-  .d <- (m - 2 * m2 + at) / .s
-  # what a smooth curve has as 0: jumps violate one of the two
-  .v <- pmax(abs(.u - .d), abs(.u + .d - (p - 2 * at + m) / (2 * .s)))
-  .k <- cbind(seq_len(nrow(at)), max.col(.v, ties.method = "first"))
-  .off <- .v[.k]
-  .size <- apply(pmax(abs(.u), abs(.d)), 1L, max)
-  .up <- abs(.u[.k])
-  .dn <- abs(.d[.k])
-  # a non-finite row is no jump: the caller names it
-  .jump <- (.off > noise & .off > 0.1 * .size) %in% TRUE
-  if (any(.jump & pmin(.up, .dn) > pmax(noise, 0.01 * pmax(.up, .dn)))) {
-    return(NULL)
-  }
-  .out <- (8 * (p2 - m2) - (p - m)) / (6 * h)
-  .r <- .jump & .up < .dn
-  .out[.r, ] <- ((4 * p2 - p - 3 * at) / h)[.r, ]
-  .r <- .jump & .up >= .dn
-  .out[.r, ] <- ((3 * at - 4 * m2 + m) / h)[.r, ]
-  .out
-}
-
 #' Every subject's derivatives of the values across a difference that may straddle a
-#' moving event: central, or one side per observation (`.foceiAnalyticSideDiff()`)
-#' where the two points jump, at a smaller step when both sides do
+#' moving event: central, or one side per observation (`foceiDiffRows_()`) where the
+#' two points jump, at a smaller step when both sides do
 #' @param at list of each subject's values at the centre, observations in rows
 #' @param pair function of the step that returns `list(p, m)` in the shape of `at`, or `NULL`
-#' @inheritParams .foceiAnalyticPairJump
+#' @param h the step
+#' @param noise the relative noise of the solves
 #' @return `NULL` when a solve fails; a subject's element is `NULL` when an observation
 #'   has a jump on both sides
 #' @noRd
@@ -3555,14 +3499,15 @@
     if (is.null(.s1)) {
       return(NULL)
     }
-    if (!any(mapply(.foceiAnalyticPairJump, at, .s1$p, .s1$m, MoreArgs = list(h = h, noise = noise)))) {
-      return(Map(function(p, m) (p - m) / (2 * h), .s1$p, .s1$m))
+    .d <- Map(foceiDiffRows_, at, .s1$p, .s1$m, h, noise)
+    if (!any(vapply(.d, is.null, logical(1)))) {
+      return(.d)
     }
     .s2 <- pair(h / 2)
     if (is.null(.s2)) {
       return(NULL)
     }
-    Map(.foceiAnalyticSideDiff, at, .s1$p, .s1$m, .s2$p, .s2$m, MoreArgs = list(h = h, noise = noise))
+    Map(foceiDiffRows_, at, .s1$p, .s1$m, h, noise, .s2$p, .s2$m)
   }
   .d <- .one(h)
   if (!is.null(.d) && any(vapply(.d, is.null, logical(1)))) {
@@ -3699,7 +3644,7 @@
     if (is.null(.s)) {
       return(NULL)
     }
-    if (.foceiAnalyticPairJump(.at, .s$p[[1L]], .s$m[[1L]], .far, .noise)) {
+    if (is.null(foceiDiffRows_(.at, .s$p[[1L]], .s$m[[1L]], .far, .noise))) {
       .d <- .foceiAnalyticJumpDiff(list(.at), .pair, .h0, .noise)
       if (is.null(.d)) {
         return(NULL)

@@ -477,7 +477,7 @@ nmTest({
     expect_equal(.r$AR[1, , ], rbind(c(0.02, 0.2, 0.4), c(0.2, 0.3, 0.05), c(0.4, 0.05, 0.6)), tolerance = 1e-12)
   })
 
-  test_that(".foceiAnalyticFD3Alloc(), and Store() keep each slot apart", {
+  test_that(".foceiAnalyticFD3Alloc() and Store() keep each slot apart", {
     .t <- .foceiAnalyticFD3Alloc(2L, 2L, 1L, 1L, TRUE, TRUE)
     expect_identical(names(.t), c("Ath", "AthR", "RsigDirEta", "Rsig2Eta"))
     expect_identical(dim(.t$RsigDirEta), c(2L, 2L, 1L, 1L))
@@ -497,7 +497,7 @@ nmTest({
     expect_identical(c(.t$Ath[, 1, , ], .t$AthR[, 1, , ]), rep(0, 4))
   })
 
-  test_that(".foceiAnalyticSideDiff() uses one side of a jump for the whole observation", {
+  test_that("foceiDiffRows_() uses one side of a jump for the whole observation", {
     .h <- 0.01
     # columns: exp(x), a value that jumps by 0.2 past x = c, one that only changes slope there
     .f <- function(x, c, s = 1) cbind(exp(x), exp(x) + 0.2 * (s * x > c), 1 + x + 0.5 * pmax(s * x - c, 0))
@@ -510,22 +510,22 @@ nmTest({
       function(x) .f(x, 1e-7, -1)
     )
     .v <- lapply(c(0, .h, -.h, .h / 2, -.h / 2), .at, f = .fs)
-    .d <- .foceiAnalyticSideDiff(.v[[1]], .v[[2]], .v[[3]], .v[[4]], .v[[5]], .h, 1e-7)
+    .d <- foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], .h, 1e-7, .v[[4]], .v[[5]])
     expect_equal(.d, matrix(1, 4, 3), tolerance = 1e-4)
     expect_equal(.d[1, ], rep(1, 3), tolerance = 1e-9)
-    expect_true(.foceiAnalyticPairJump(.v[[1]], .v[[2]], .v[[3]], .h, 1e-7))
+    expect_null(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], .h, 1e-7))
     .one <- lapply(.v, function(.x) .x[1, , drop = FALSE])
-    expect_false(.foceiAnalyticPairJump(.one[[1]], .one[[2]], .one[[3]], .h, 1e-7))
+    expect_false(is.null(foceiDiffRows_(.one[[1]], .one[[2]], .one[[3]], .h, 1e-7)))
     # equal jumps on both sides cancel in p - 2 at + m
     .equal <- function(x) matrix(1 + x + 0.2 * (x > 1e-4) - 0.2 * (x < -1e-4), 1)
-    expect_true(.foceiAnalyticPairJump(.equal(0), .equal(1e-3), .equal(-1e-3), 1e-3, 1e-7))
+    expect_null(foceiDiffRows_(.equal(0), .equal(1e-3), .equal(-1e-3), 1e-3, 1e-7))
     # one or two jumps of any relative size, at, near and far from the centre: right or refused
     for (.b in c(1, 0.95, 0.5, 0, -0.5, -1)) {
       for (.up in c(1e-7, 2e-4, 7e-4, 2)) {
         for (.dn in c(1e-7, 2e-4, 7e-4, 2)) {
           .two <- function(x) matrix(exp(x) + 0.2 * (x > .up) + 0.2 * .b * (x < -.dn), 1)
           .w <- lapply(c(0, 1e-3, -1e-3, 5e-4, -5e-4), .two)
-          .e <- .foceiAnalyticSideDiff(.w[[1]], .w[[2]], .w[[3]], .w[[4]], .w[[5]], 1e-3, 1e-7)
+          .e <- foceiDiffRows_(.w[[1]], .w[[2]], .w[[3]], 1e-3, 1e-7, .w[[4]], .w[[5]])
           expect_true(is.null(.e) || abs(.e - 1) < 1e-4, info = paste(.b, .up, .dn))
         }
       }
@@ -533,12 +533,12 @@ nmTest({
     # a non-finite value is left for the caller to name
     .na <- .one[[2]]
     .na[1, 1] <- NA
-    expect_false(.foceiAnalyticPairJump(.one[[1]], .na, .one[[3]], .h, 1e-7))
-    expect_true(anyNA(.foceiAnalyticSideDiff(.one[[1]], .na, .one[[3]], .one[[4]], .one[[5]], .h, 1e-7)))
+    expect_false(is.null(foceiDiffRows_(.one[[1]], .na, .one[[3]], .h, 1e-7)))
+    expect_true(anyNA(foceiDiffRows_(.one[[1]], .na, .one[[3]], .h, 1e-7, .one[[4]], .one[[5]])))
     # an event on each side leaves no side to use
     .two <- function(x) matrix(exp(x) + 0.2 * (x > 1e-3) - 0.1 * (x < -1e-3), 1)
     .v <- lapply(c(0, .h, -.h, .h / 2, -.h / 2), .two)
-    expect_null(.foceiAnalyticSideDiff(.v[[1]], .v[[2]], .v[[3]], .v[[4]], .v[[5]], .h, 1e-7))
+    expect_null(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], .h, 1e-7, .v[[4]], .v[[5]]))
   })
 
   test_that(".foceiAnalyticRouteA() counts Rsig columns only for a caller that dropped sigmas", {
