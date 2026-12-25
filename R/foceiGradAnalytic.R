@@ -25,6 +25,13 @@
 #' @return a plain list, or NULL when the pooled gradient is out of scope
 #' @noRd
 .foceiGradPooledSetup <- function(ui, e = NULL) {
+  .err <- new.env(parent = emptyenv())
+  .ret <- .foceiGradPooledSetupBuild(ui, e, function(m) assign("why", m, envir = .err))
+  .foceiAdjointSetupNote(ui, .ret, get0("why", envir = .err, inherits = FALSE))
+  .ret
+}
+
+.foceiGradPooledSetupBuild <- function(ui, e, onError) {
   tryCatch(
     {
       if (.foceiAnalyticIsMixture(ui)) {
@@ -86,6 +93,15 @@
       if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(am$adj) && is.environment(e)) {
         .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy, ui)
         .foceiAdjointUndo(ui)
+      }
+      .adjList <- if (!is.null(am$adj)) .foceiAdjointSetup(am, ui)
+      if (!is.null(.adjList) && !is.null(am$adj$lap)) {
+        .adjList <- c(.adjList, list(lapKap = am$adj$lap$kap, lapCens = am$adj$lap$cens))
+      }
+      if (!is.null(am$adj) && is.null(.adjList)) {
+        # the solve pool holds the adjoint's model, which has no covariate scaling for the forward kernel: C++
+        # refuses the fit and it runs again as adjointGrad = FALSE
+        .adjList <- list(adjLost = TRUE)
       }
       .cols <- tryCatch(.vaeOuterCols(am), error = function(.) NULL)
       if (is.null(.cols)) {
@@ -170,14 +186,6 @@
         integer(0)
       })
       # adjointGrad: the engine's columns and companion
-      .adjList <- if (!is.null(am$adj)) {
-        .a <- .foceiAdjointSetup(am, ui)
-        if (!is.null(.a) && !is.null(am$adj$lap)) {
-          c(.a, list(lapKap = am$adj$lap$kap, lapCens = am$adj$lap$cens))
-        } else {
-          .a
-        }
-      }
       c(
         list(
           cols = .cols,
@@ -222,7 +230,10 @@
         tryCatch(.foceiHessianSweepSetup(am), error = function(e) NULL)
       )
     },
-    error = function(e) NULL
+    error = function(e) {
+      onError(conditionMessage(e))
+      NULL
+    }
   )
 }
 

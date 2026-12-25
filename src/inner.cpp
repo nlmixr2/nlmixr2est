@@ -10047,6 +10047,10 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   G.adjOn = G.adjJacFn != nullptr && !G.adjJacRow.empty() && !G.adjH2.empty() && G.adjH2Dim.size() == 3;
   loadGradPooledSetupAdjLap(st, G);
 }
+// The setup asked for the adjoint (R lost its layout: adjLost; or the engine could not take it)
+static bool adjLayoutLost(List st, const FoceiGradPooledSetup &G) {
+  return st.containsElementNamed("adjLost") || (st.containsElementNamed("adjType") && !G.adjOn);
+}
 // The sweep Hessian's flag and companion, then the adjoint gradient's layout
 static void loadGradPooledSetupHsAdj(List st, FoceiGradPooledSetup &G) {
   if (st.containsElementNamed("hsMinimal")) G.hsMinimal = as<bool>(st["hsMinimal"]);
@@ -10089,6 +10093,9 @@ static void loadGradPooledSetupList(List st) {
     G.hasNode = true;
   }
   loadGradPooledSetupHsAdj(st, G);
+  // an adjoint layout the engine cannot take: the augmented model is the adjoint's (no covariate scaling for the
+  // forward kernel), so the analytic gradient is declined rather than run forward on it
+  if (adjLayoutLost(st, G)) return;
   // The (f,R) kernels contract a variance model; an ll() endpoint has none, because its
   // rx_pred_ IS the per-observation log density.  So hasR is required for every shape
   // EXCEPT ll(), where demanding it is what used to reject those fits outright.
@@ -10108,8 +10115,11 @@ static void loadGradPooledSetup(Environment e) {
   RObject so;
   if (e.exists(".foceiGradPooledSetup")) so = e[".foceiGradPooledSetup"];
   if (so.isNULL()) return;
-  loadGradPooledSetupList(as<List>(so));
+  List st = as<List>(so);
+  loadGradPooledSetupList(st);
   lapHArm();
+  // the fit runs again as adjointGrad = FALSE (.foceiAdjointRefused), never on finite differences
+  if (adjLayoutLost(st, _gradPooled)) stop("adjointGrad: the adjoint gradient was refused (its layout did not load)");
 }
 
 //' Install the pooled analytic-gradient setup for a non-focei caller
@@ -16384,7 +16394,7 @@ static bool gradAtPredicted = false;
 static bool gradWantEtaP = false;
 static bool gradDirectEbes(int nsub, int neta, arma::mat &ebes);
 static const arma::mat &gradIndKerRef();
-static const arma::mat &gradEtaHatRef();
+static const arma::mat &gradEtaKerRef();
 static bool gradDirectKernel(const FoceiGradPooledSetup &G, const std::vector<double> &thv,
                              const arma::mat &ebes, const arma::mat &Oi,
                              const arma::cube &dOiEst, const arma::vec &tr28,
@@ -16478,7 +16488,7 @@ static bool foceiFdFullGradAt(const FdFullCtx &c, const std::vector<int> &row,
   ScopedRestore<bool> _want(gradWantEtaP);
   gradWantEtaP = etaPOut != NULL;
   if (!foceiFdFullKernelAt(c, row, ebes, g, sub, etaPOut)) return false;
-  if (ebesOut != NULL) *ebesOut = gradEtaHatRef().n_elem == ebes.n_elem ? gradEtaHatRef() : ebes;
+  if (ebesOut != NULL) *ebesOut = gradEtaKerRef().n_elem == ebes.n_elem ? gradEtaKerRef() : ebes;
   return true;
 }
 
@@ -22871,6 +22881,9 @@ static bool gradInnerScore = true;
 // (or the incoming EBEs where a subject could not be polished).  The Eq-48 warm start
 // extrapolates from these, not from the inner optimizer's stopping point.
 static arma::mat _gradEtaHat;
+// The etas the last kernel's d eta/d theta belong to (FOCE: its frozen-variance mode, even when _gradEtaHat keeps
+// the inner EBEs): the covariance step's predicted modes start here.
+static arma::mat _gradEtaKer;
 
 // ll() inner score / exact eta Hessian contribution: S -= sum a, H -= sum A
 static bool etaPolishScoreLL(const VaeOuterE &E, int neta, arma::vec &S, arma::mat &H) {
@@ -23050,6 +23063,7 @@ static void etaPolishReset() {
   _etaPolish = 0;
   _innerPolish = InnerPolishState();
   _gradEtaHat.reset();
+  _gradEtaKer.reset();
 }
 static bool innerPolishMatches(const std::vector<double> &thVals, const arma::mat &Oi,
                                const arma::mat &ebes) {
@@ -23345,7 +23359,7 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
 // Jacobian included; read by analyticOuterGradDirect for the per-subject split.
 static arma::mat _gradIndKer;
 static const arma::mat &gradIndKerRef() { return _gradIndKer; }
-static const arma::mat &gradEtaHatRef() { return _gradEtaHat; }
+static const arma::mat &gradEtaKerRef() { return _gradEtaKer; }
 
 // Subject i's inverse inner Hessian and (unless gradInnerScore is off, when the caller
 // etas are not modes) its inner score s_i into Sres.col(i).  FALSE declines the gradient.
@@ -24327,6 +24341,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   // the Laplace mode: polished inside the inner (innerEtaPolish), so the objective was
   // evaluated at these same etas
   _gradEtaHat = ebesIn;
+  _gradEtaKer = ebesIn;
   _gradIndKer.reset();
   if (G.lapOn) return lapAdjGrad(G, thVals, ebesIn, Oi, dOiEst, tr28, cores, op, nsub, gOut, etaPOut);
 
@@ -25223,9 +25238,9 @@ static void adjSubjectEtaP(const FoceiGradPooledSetup &G, const AdjSub &S, const
   etaP = -(Hi * D);   // (a column whose dS/dp is not finite stays non-finite: unavailable)
 }
 
-// the adjoint route covers FOCEI and FOCE with the (f, R) kernel only, on the inner's own etas
+// the adjoint route covers FOCEI and FOCE with the (f, R) kernel only (it also serves the covariance's predicted modes)
 static bool adjRouteDeclined(const FoceiGradPooledSetup &G, bool isAgq, bool fullDet) {
-  return G.adjOn && (isAgq || fullDet || _etaPolish != 0 || gradAtPredicted);
+  return G.adjOn && (isAgq || fullDet || _etaPolish != 0);
 }
 // where FOCE's Newton solve is kept for the adjoint route
 static AdjKeep *adjKeepPtr(const FoceiGradPooledSetup &G, AdjKeep &adjKeep) {
@@ -25293,9 +25308,12 @@ static int adjRefusedFlag(const FoceiGradPooledSetup &G, bool needE0, int nsub, 
   if (n * 4 > nsub || (n > 0 && G.adjRefuseAll)) { op_focei.adjRefusedSubjects = n; site = 33; }
   else if (n > 0 && !op_focei.warnedAdjRefused) {
     op_focei.warnedAdjRefused = 1;
+    // (at predicted modes the whole gradient is dropped and taken again at re-converged modes)
     Rcpp::message(Rcpp::CharacterVector::create(
-      std::to_string(n) + " subject(s) refused by rxode2's adjoint solve at run time: adjointGrad uses a "
-      "per-subject finite difference of the objective for them and the adjoint gradient for the others"));
+      std::to_string(n) + " subject(s) refused by rxode2's adjoint solve at run time" +
+      (gradAtPredicted ? " at predicted modes: the covariance step re-converges the modes there" :
+       ": adjointGrad uses a per-subject finite difference of the objective for them and the adjoint gradient "
+       "for the others")));
   }
   return site;
 }
@@ -25439,6 +25457,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   // the kernels take the polished etas; "none" keeps the incoming ones, as before
   const arma::mat &ebesKer = (_etaPolish != 0 && !(isFoce && G.foceType == 1)) ? ebesUse : ebes;
   _gradEtaHat = ebesKer;
+  _gradEtaKer = ebesUse;
 
   std::vector<VaeOuterE> Es((size_t)nsub);
   std::vector<AdjSub> adjS, popS;
@@ -26023,6 +26042,7 @@ static bool analyticOuterGradDirect(double *theta, double *g) {
   const int cores = getOpCores(getSolvingOptions(rx));
   arma::vec gv; arma::cube etaP;
   _gradEtaHat.reset();
+  _gradEtaKer.reset();
   if (!gradDirectKernel(G, thv, ebes, Oi, dOiEst, tr28, cores, nKer, gv, etaP)) return false;
   arma::vec gp;
   if (!gradDirectGather(G, gv, nKer, npars, gp)) return false;

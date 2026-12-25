@@ -147,6 +147,28 @@ nmTest({
     expect_false(isTRUE(.full(.off)$grad))
   })
 
+  test_that("covGrad: with adjointGrad the predicted-mode gradient of the covariance runs on the adjoint", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
+    withr::local_options(nlmixr2est.outerHessianSweep = FALSE)
+    .m <- .covGradModels()$theo
+    .fit <- function(adj, cov) {
+      .covGradFit(.m, fast = TRUE, covGrad = TRUE, covMethod = cov, adjointGrad = adj, etaPolish = "none")
+    }
+    .fwd <- .fit(FALSE, "r")
+    .adj <- .fit(TRUE, "r")
+    .none <- .fit(TRUE, "")
+    expect_true(isTRUE(.adj$env$covRGrad))
+    # R takes no inner re-solve: the predicted modes serve it (the stage counts the objective evaluations)
+    expect_lte(.adj$env$covEvals[["fullR"]], 1L)
+    # the covariance step seeds the adjoint: at least two gradients (x0 +- h) per parameter, none of them a re-solve
+    .np <- nrow(.adj$cov)
+    expect_gte(.adj$env$nAdjSeeded - .none$env$nAdjSeeded, 2L * .np)
+    # the same covariance as the forward route's predicted-mode gradient
+    expect_equal(sqrt(diag(.adj$cov)), sqrt(diag(.fwd$cov)), tolerance = 1e-2)
+  })
+
   test_that("covGrad: the default serves fast = TRUE; FALSE is the stencil; fast = FALSE is unchanged", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
