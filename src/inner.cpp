@@ -3515,7 +3515,8 @@ static inline bool likDensityBaseOk() {
 bool impThetaSensDensityOk() {
   // FOCE "nonmem" solves the inner model for its eta=0 R inside the E-step
   // (differenced columns are made in the M-step: its pred solves do not belong in the parallel E-step)
-  return likDensityBaseOk() && !op_focei.combSens && op_focei.impThetaSensDensity && op_focei.impThetaSensFdCol.empty() &&
+  return likDensityBaseOk() && !op_focei.combSens && op_focei.impThetaSensDensity &&
+    op_focei.impThetaSensFdCol.empty() &&
     !(op_focei.interaction == 0 && op_focei.foceType == 0) &&
     op_focei.impThetaSensIdx.size() > 0 && odeSwapLoaded(odeSlotThetaSens) &&
     rxThetaSens.calc_lhs != NULL && op_focei.thetaSensPredOffset >= 0 &&
@@ -11900,6 +11901,18 @@ static void foceiRequireFdPred() {
   }
 }
 
+// thetas whose column the sensitivity model cannot give (.impmapFdTheta()); cleared like the other flags
+static void impThetaSensFdColLoad(const List &foceiO) {
+  op_focei.impThetaSensFdCol.clear();
+  if (!foceiO.containsElementNamed("impThetaSensFd")) return;
+  IntegerVector fdTheta = as<IntegerVector>(foceiO["impThetaSensFd"]);
+  for (int s = 0; s < (int)op_focei.impThetaSensIdx.size(); ++s) {
+    for (int t = 0; t < (int)fdTheta.size(); ++t) {
+      if (fdTheta[t] == op_focei.impThetaSensIdx[s]) op_focei.impThetaSensFdCol.push_back(s);
+    }
+  }
+}
+
 NumericVector foceiSetup_(const RObject &obj,
                           const RObject &data,
                           NumericVector theta,
@@ -12102,16 +12115,7 @@ NumericVector foceiSetup_(const RObject &obj,
       op_focei.impThetaSensIdx = as<IntegerVector>(foceiO["impThetaSensIdx"]);
     else op_focei.impThetaSensIdx = IntegerVector(0);
   }
-  // thetas whose column the sensitivity model cannot give (.impmapFdTheta()); cleared like the flags above
-  op_focei.impThetaSensFdCol.clear();
-  if (foceiO.containsElementNamed("impThetaSensFd")) {
-    IntegerVector fdTheta = as<IntegerVector>(foceiO["impThetaSensFd"]);
-    for (int s = 0; s < (int)op_focei.impThetaSensIdx.size(); ++s) {
-      for (int t = 0; t < (int)fdTheta.size(); ++t) {
-        if (fdTheta[t] == op_focei.impThetaSensIdx[s]) op_focei.impThetaSensFdCol.push_back(s);
-      }
-    }
-  }
+  impThetaSensFdColLoad(foceiO);
   // #958 combined build: same process-global hygiene as thetaSensLoad
   op_focei.combSens = foceiO.containsElementNamed("combSens") &&
     as<bool>(foceiO["combSens"]);
@@ -18433,6 +18437,20 @@ static bool impThetaSensFD(int id, arma::vec& curTheta,
   return dfmat.is_finite() && dVmat.is_finite();
 }
 
+// The differenced columns of one sample, over what the sensitivity model gave; restores the sample's eta
+static bool impThetaSensFdOverride(int id, arma::vec &curTheta, const arma::mat &S, int k,
+                                   rx_solving_options_ind *ind, arma::vec &fvec, arma::vec &Vvec,
+                                   arma::mat &dfmat, arma::mat &dVmat) {
+  if (op_focei.impThetaSensFdCol.empty()) return true;
+  if (!op_focei.canDoFD) return false;
+  op_focei.didPredSolve.store(true, std::memory_order_relaxed);
+  const bool ok = impThetaSensFD(id, curTheta, fvec, Vvec, dfmat, dVmat, &op_focei.impThetaSensFdCol);
+  for (int j = 0; j < (int)op_focei.neta; ++j) {
+    setIndParPtr(ind, op_focei.etaTrans[j], S(k, j));
+  }
+  return ok;
+}
+
 // Accumulate subject id's importance-sampling contribution to the score `g`
 // (length nSens) and Fisher-information Hessian `H` (nSens x nSens) for the
 // estimated non-mu thetas, from its samples `S` (nsamp x neta) and normalized
@@ -18633,17 +18651,7 @@ void impThetaSensCollect(int id, const arma::mat& S, impThetaSensData& out,
         }
       }
       if (ko == nobs) rowInfoDone = true;
-      if (!op_focei.impThetaSensFdCol.empty()) {
-        if (op_focei.canDoFD) {
-          op_focei.didPredSolve.store(true, std::memory_order_relaxed);
-          okRow = impThetaSensFD(id, curTheta, fvec, Vvec, dfmat, dVmat, &op_focei.impThetaSensFdCol);
-        } else {
-          okRow = false;
-        }
-        for (int j = 0; j < (int)op_focei.neta; ++j) {
-          setIndParPtr(ind, op_focei.etaTrans[j], S(k, j));
-        }
-      }
+      okRow = impThetaSensFdOverride(id, curTheta, S, k, ind, fvec, Vvec, dfmat, dVmat);
     } else {
       // sensitivity ODE unsolvable: central FD on the pred model.  Flag it as an
       // optimization problem (same warning as the inner FD fallback).
