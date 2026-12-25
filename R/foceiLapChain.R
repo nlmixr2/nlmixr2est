@@ -499,39 +499,80 @@
 }
 
 #' Partials of `G` in its arguments to order `order`, as rx text
+#'
+#' The partials of a log-density with a guarded error model repeat the same large factors; each one written out
+#' by `toRx()` is thousands of characters.  With `rxode2::.rxSeShare()` they are written once on one shared graph,
+#' the common sub-expressions as temporaries (`rx_expr_L<k>__`) that the caller puts before the lines
+#' (`attr(, "defs")`); without it every partial is written out on its own.
 #' @param sp result of [.foceiLapSplit()]
 #' @param order 2 or 3
 #' @param toRx symengine to text
+#' @param moving optional logical vector, one per argument: `TRUE` when the argument moves along an eta.  The chain
+#'   rule `foceiLapChain` reads a second partial only with at least one moving index and a third partial only with at
+#'   least two (its A2 and A3 pair an eta with the other direction); the rest are not written.  `NULL` writes all.
 #' @return named character vector of lines, with the output names
 #'   (`rx_Lp1_i_`, `rx_Lp2_i_j_`, `rx_Lp3_i_j_k_`; the trailing `_` keeps a
-#'   constant an output column)
+#'   constant an output column), and `attr(, "defs")`, the shared temporaries' lines (empty without sharing)
 #' @noRd
-.foceiLapPartials <- function(sp, order, toRx) {
+.foceiLapPartials <- function(sp, order, toRx, moving = NULL) {
   .n <- length(sp$syms)
   # an ifelse() guard in G (a residual-error floor) is differentiated piece by piece
   .D <- function(.e, .i) .foceiPwMap(.e, function(.x) symengine::D(.x, symengine::S(sp$syms[.i])))
-  .out <- character(0)
-  .add <- function(.o, .nm, .e) {
-    .t <- .foceiPwText(.e, toRx)
-    if (!identical(.t, "0")) {
-      .o[[.nm]] <- .t
-    }
-    .o
-  }
   .G <- .foceiPw(sp$G)
+  .pw <- list()
   for (.i in seq_len(.n)) {
     .d1 <- .D(.G, .i)
-    .out <- .add(.out, paste0("rx_Lp1_", .i, "_"), .d1)
+    .pw[[paste0("rx_Lp1_", .i, "_")]] <- .d1
     for (.j in .i:.n) {
       .d2 <- .D(.d1, .j)
-      .out <- .add(.out, paste0("rx_Lp2_", .i, "_", .j, "_"), .d2)
+      if (is.null(moving) || moving[.i] || moving[.j]) {
+        .pw[[paste0("rx_Lp2_", .i, "_", .j, "_")]] <- .d2
+      }
       if (order >= 3L) {
         for (.k in .j:.n) {
-          .out <- .add(.out, paste0("rx_Lp3_", .i, "_", .j, "_", .k, "_"), .D(.d2, .k))
+          if (is.null(moving) || sum(moving[c(.i, .j, .k)]) >= 2L) {
+            .pw[[paste0("rx_Lp3_", .i, "_", .j, "_", .k, "_")]] <- .D(.d2, .k)
+          }
         }
       }
     }
   }
+  .out <- character(0)
+  .defs <- character(0)
+  if (.rxHasSeShare() && length(.pw)) {
+    # every piece and condition on one shared graph; the texts are then assembled per partial
+    .leaves <- function(.tr) {
+      if (is.null(.tr$cond)) {
+        return(list(.tr$e))
+      }
+      c(list(.tr$cond), .leaves(.tr$t), .leaves(.tr$f))
+    }
+    .lv <- list()
+    for (.p in .pw) {
+      for (.tr in .p) {
+        .lv <- c(.lv, .leaves(.tr))
+      }
+    }
+    .lv <- .lv[!duplicated(vapply(.lv, symengine::get_str, character(1)))]
+    .sh <- get(".rxSeShare", envir = asNamespace("rxode2"))(unname(.lv), "rx_expr_L")
+    .txt <- stats::setNames(.sh$text, vapply(.lv, symengine::get_str, character(1)))
+    .defs <- .sh$defs
+    .toShared <- function(.e) .txt[[symengine::get_str(.e)]]
+    for (.nm in names(.pw)) {
+      .t <- .foceiPwText(.pw[[.nm]], .toShared)
+      if (!identical(.t, "0")) {
+        .out[[.nm]] <- .t
+      }
+    }
+  } else {
+    for (.nm in names(.pw)) {
+      .t <- .foceiPwText(.pw[[.nm]], toRx)
+      if (!identical(.t, "0")) {
+        .out[[.nm]] <- .t
+      }
+    }
+  }
+  attr(.out, "defs") <- .defs
   .out
 }
 
@@ -642,6 +683,7 @@
   .l2 <- paste0("rxh_u", seq_len(.na), "f2_")
   .lines <- c(
     paste0(.sp$syms, " ~ ", vapply(.sp$nodes, toRx, "")),
+    attr(.lp, "defs"),
     paste0(sub("^rx_", "rxh_", names(.lp)), " ~ ", .lp)
   )
   .pw <- lapply(.sp$nodes, .foceiPw)
