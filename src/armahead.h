@@ -41,6 +41,7 @@ static inline void _splitYj(int *yj, int *dist,  int *trans) {
 
 arma::mat cholSE__(arma::mat A, double tol);
 bool cholSE0(arma::mat &Ao, arma::mat &E, arma::mat A, double tol);
+bool cholSE0Deriv(const arma::mat &A, double tol, arma::vec &E, arma::cube &dE);
 int covAcceptRule(const arma::mat &M0, bool pd, const arma::vec &E, arma::mat &U,
                   double cholAccept, arma::mat *Mabs = nullptr);
 int covAccept(const arma::mat &M0, double cholSEtol, double cholAccept, arma::mat &U,

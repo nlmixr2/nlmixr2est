@@ -75,6 +75,8 @@
 - AGQ fits with `agqCenter = "start"` or `"prior"` (also `est = "stieltjes"`) now get the analytic outer
   gradient (`fast = TRUE`) for Gaussian endpoints instead of finite differences.  `nlmixr2ObjGrad()` of an
   `agqCenter = "start"` fit evaluates on the grid the fit froze (#1842).
+- `fast = TRUE` keeps the analytic (and adjoint) outer gradient when `cholSEOpt = TRUE` corrects an ETA Hessian:
+  the diagonal the generalized Cholesky adds is differentiated too (FOCEI, FOCE and Laplace; #2359).
 - AGQ fits with `cholSEOpt = TRUE` now get the analytic outer gradient (`fast = TRUE`); only an evaluation
   whose generalized Cholesky factor had to correct a subject's Hessian uses finite differences (#1842).
 - AGQ fits with a finite `llikLow`/`llikHi` now get the analytic outer gradient
@@ -305,8 +307,7 @@
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
 - `cholSEOpt = TRUE` was read after the subjects were set up, so it was ignored.  It now selects the generalized
-  Cholesky decomposition, for the final objective too.  Where that decomposition corrected an ETA Hessian,
-  `fast = TRUE` uses the finite-difference gradient (#1842).
+  Cholesky decomposition, for the final objective too (#1842).
 - `fast = TRUE` with `nAGQ = 1` and `agqCenter = "prior"` or `"start"` used the gradient of the Laplace
   objective, which is not the objective of that fit; it now uses finite differences (#1842).
 - Quadrature fits (`est = "agq"`, `"stieltjes"` and their variants with `nAGQ > 1`) of a model with correlated
