@@ -180,6 +180,11 @@
   log-density with more than five arguments `u` into the C++ chain rule; before, such a model
   kept the expanded second- and third-order lines (#1905).
 
+- The forward `ll()` / Laplace gradient (`fast = TRUE`) of a model with a modeled `f()`, `alag()`, `rate()`
+  or `dur()`, an `mtime()` or `linCmt()` integrates only the second- and third-order sensitivities with an
+  eta (no pair of fixed-effect parameters); a theophylline model with `f()` goes from 102 to 72 states, one
+  with an eta in `f()` from 86 to 42.  The gradient is unchanged (#1905).
+
 - FOCEi-family fits register the Jacobian band of each model in the shared solve
   pool with `rxode2::rxSetModelBand()`, so `rxControl(band=)` reaches the pool's
   stiff solves during estimation, not only `rxSolve()`.  The inner model's eta
