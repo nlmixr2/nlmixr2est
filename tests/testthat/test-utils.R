@@ -516,6 +516,7 @@ nmTest({
     expect_identical(.nmWithEvid(.m)$EVID, c(1L, 1L, 1L, 1L))
     expect_identical(.nmEtTransEvid(.n), c(2L, NA, 2L))
     expect_identical(.nmWithEvid(data.frame(AMT = c(0, NA, 5)))$EVID, c(0L, 0L, 1L))
+    expect_identical(.nmWithEvid(data.frame(AMT = 0, RATE = c(0, NA, 10, -1)))$EVID, c(0L, 0L, 1L, 1L))
   })
 
   test_that("the later etTrans() readings are pinned when the installed rxode2 has them", {

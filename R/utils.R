@@ -154,7 +154,11 @@
     .evid[.evid %in% 1L & .amt %in% 0] <- 2L
     .evid[is.na(.evid)] <- 1L
   } else {
-    .evid <- ifelse(.nmIsNA(.amt) | .amt %in% 0, 0L, 1L)
+    .rate <- rep(FALSE, n)
+    for (.x in d[intersect(names(d), c("RATE", "DUR"))]) {
+      .rate <- .rate | (.x > 0 | .x %in% c(-1, -2)) %in% TRUE
+    }
+    .evid <- ifelse((.nmIsNA(.amt) | .amt %in% 0) & !.rate, 0L, 1L)
   }
   if (!is.null(d$DV)) {
     .noObs <- .noObs | (.nmIsNA(d$DV) & (.nmIsNA(.amt) | .amt %in% 0))
