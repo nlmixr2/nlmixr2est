@@ -204,8 +204,8 @@ magqControl <- function(
   nAGQ = 2,
   ...,
   interaction = TRUE,
-  agqLow = -Inf,
-  agqHi = Inf,
+  llikLow = -Inf,
+  llikHi = Inf,
   muModel = c("lin", "irls", "none")
 ) {
   .control <- foceiControl(
@@ -213,8 +213,8 @@ magqControl <- function(
     ...,
     nAGQ = nAGQ,
     interaction = interaction,
-    agqLow = agqLow,
-    agqHi = agqHi,
+    llikLow = llikLow,
+    llikHi = llikHi,
     muModel = "lin"
   )
   class(.control) <- "magqControl"
@@ -260,8 +260,8 @@ iagqControl <- function(
   nAGQ = 2,
   ...,
   interaction = TRUE,
-  agqLow = -Inf,
-  agqHi = Inf,
+  llikLow = -Inf,
+  llikHi = Inf,
   muModel = c("irls", "lin", "none")
 ) {
   .control <- foceiControl(
@@ -269,8 +269,8 @@ iagqControl <- function(
     ...,
     nAGQ = nAGQ,
     interaction = interaction,
-    agqLow = agqLow,
-    agqHi = agqHi,
+    llikLow = llikLow,
+    llikHi = llikHi,
     muModel = "irls"
   )
   class(.control) <- "iagqControl"
