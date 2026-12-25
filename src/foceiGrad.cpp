@@ -435,7 +435,7 @@ static void adjHt(const arma::mat& a, const arma::mat& aR, const arma::vec& dff,
   }
 }
 // the row-l seeds of the inner score G through the R and dR/deta outputs (one set of the rows form)
-static mat adjLdRowSeeds(const FoceiAdj& K, const arma::mat& a, const arma::mat& aR, int l,
+static mat adjLdRowSeeds(const FoceiAdj& K, const arma::mat& a, const arma::mat& aR, arma::uword l,
                          const arma::uvec& floored, bool foce, bool live) {
   const int n = (int)a.n_rows, q = (int)a.n_cols;
   mat S(n, 2 + 2 * q, fill::zeros);
@@ -489,12 +489,8 @@ bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
   K.seedA.col(0) += 2.0 * K.rf;
   if (!foce || live) K.seedA.col(1) += 2.0 * K.rR;
   adjZeroR(K.seedA, floored, q, foce && !live);
-  if (!rows) {
-    K.seedS.reset();
-    return K.seedLd.is_finite() && K.seedA.is_finite();
-  }
-  K.seedS.zeros(n, 2 + 2 * q, q);
-  for (int l = 0; l < q; l++) K.seedS.slice(l) = adjLdRowSeeds(K, a, aR, l, floored, foce, live);
+  K.seedS.zeros(n, 2 + 2 * q, rows ? q : 0);
+  for (arma::uword l = 0; l < K.seedS.n_slices; l++) K.seedS.slice(l) = adjLdRowSeeds(K, a, aR, l, floored, foce, live);
   return K.seedLd.is_finite() && K.seedA.is_finite() && K.seedS.is_finite();
 }
 

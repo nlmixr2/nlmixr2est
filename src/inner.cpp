@@ -25224,16 +25224,14 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   static thread_local std::vector<double> lhsWork;
   std::vector<double> &lhs = lhsWork;
   lhs.assign((size_t)std::max(op_focei.vaeOuterNlhs, odeSwapNlhs(odeSlotOuter)), 0.0);
-  const bool lc = G.lc.order != 0;
-  if (lc) S.lc.reset(G.lc, nobs);
+  S.lc.reset(G.lc, nobs);
   std::function<void(int, const double *)> grab = [&](int ko, const double *l) {
     S.rawR[ko] = l[G.rvarf];
     if (ko == 0)
       for (size_t p = 0; p < G.adjScale.size(); ++p) if (G.adjType[p] == 2) S.csVal[p] = l[G.adjScale[p]];
-    if (lc) S.lc.row(G.lc, ko, l, l[G.rvarf] < foceiRFloor);
+    S.lc.row(G.lc, ko, l, l[G.rvarf] < foceiRFloor);
   };
   if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
-  if (lc && S.lc.rows != nobs) return false;   // the read-back and the record walk disagree on the observations
   S.floored = arma::find(S.rawR < foceiRFloor);
   if (X.mode.kind == adjPop) { (*X.pre)[(size_t)cSub] = 1; return true; }
   GradPooledBlocks B;
@@ -25312,7 +25310,8 @@ static void adjCbReadPop(int nPrev, const double *grad, int neta, int nAdj, int 
   for (int l = 0; l < neta; ++l) for (int r = 0; r < nAdj; ++r) S.dSth(l, r) = grad[(size_t)(1 + l) * np + r];
 }
 // G, the inner score at ehat (Omega^-1 eta + the observations' rho_f a + rho_R aR; FOCE: R frozen, no aR term)
-static arma::vec adjCbScore(const arma::vec &ehat, const arma::mat &Oi, const VaeOuterE &E, bool foce, const AdjSub &S) {
+static arma::vec adjCbScore(const arma::vec &ehat, const arma::mat &Oi, const VaeOuterE &E, bool foce,
+                            const AdjSub &S) {
   arma::vec Gs = Oi * ehat + E.a.t() * S.K.rf;
   if (!foce) Gs += E.aR.t() * S.K.rR;
   return Gs;
@@ -25379,7 +25378,7 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
 }
 
 // ---- linCmt() costate sweep (rxode2lincmt's linCmtAdjObs): the callback of a pure linCmt() subject ------------------
-// The forward outer model gives f = C = A/v, R(f), the slots s with D = ds/deta and D2, dR/df, d2R/df2 and d2R/dfdsigma;
+// The forward outer model gives f = C = A/v, R(f), the slots s with D = ds/deta and D2, and R's derivatives (LcCols);
 // the solve evaluates linCmt() for its value only.  rxode2lincmt runs the tape forward (g = dA/ds) and, with the
 // weights of adjLinSeed, once backward.  With b_l the seeds on a_l = dC/deta_l (R folded in by dR/df), every set needs
 //   sum_o wC a_m + sum_o,l b_l C_lm   (C_lm: linCmtDirs.h):
@@ -25510,7 +25509,8 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   std::vector<int> &obsRow = W.obsRow, &lane = W.lane;
   lcObsRows(ind, obsRow);
   const int nobs = (int)obsRow.size(), q = G.neta, m = G.lc.nLane;
-  if (nobs == 0 || !adjReadBack(cSub, nobs, X, S)) return 0;
+  // (rows: the read-back and the record walk agree on the observations)
+  if (nobs == 0 || !adjReadBack(cSub, nobs, X, S) || S.lc.rows != nobs) return 0;
   std::vector<double> &th = W.th, &H = W.H, &p = W.p;
   H.resize((size_t)m * m); p.resize((size_t)m);
   const int vp = lcLanes(G.lc, S.lc.slot, lane, th);
