@@ -1192,8 +1192,10 @@
   control
 }
 
-#' State of a running covariance recompute: `postFit` (nlmixr2Est0() runs the post-fit hooks), `pinned` (the
-#' refit stands at the estimates) and `log` (the refit's covariance warnings)
+#' State of a running covariance recompute
+#'
+#' `on`: exact routes only (the refit does not start another recompute); `postFit`: nlmixr2Est0() runs the post-fit
+#' hooks; `pinned`: the refit stands at the estimates; `log`: the refit's covariance warnings.
 #' @noRd
 .covExactBusy <- new.env(parent = emptyenv())
 
@@ -1215,6 +1217,10 @@
     return(invisible(FALSE))
   }
   .control <- .foceiExactCovRestore(.env)
+  if (isTRUE(.covExactBusy$on)) {
+    # the refit of a recompute that lost its gradient model: its step was left out, and the recompute says why
+    return(invisible(FALSE))
+  }
   .has <- function(.n) isTRUE(get0(.n, envir = .env, inherits = FALSE))
   if (.has("covExactDeferred")) {
     # the covariance step runs here: its time goes where the in-fit step's would
@@ -1289,7 +1295,6 @@
   # the recompute is a zero-iteration fit: a gradient-based outer optimizer keeps `fast` on
   .ctl <- .foceiOuterOptSet(control, "trust")
   .ctl$fast <- TRUE
-  .ctl$covExact <- FALSE
   .ctl$covGrad <- TRUE
   .ctl$covGradDefault <- TRUE
   if (isTRUE(.ctl$sensPruneDefault)) {
@@ -1298,6 +1303,9 @@
   # exact routes only: when the sweep and the differenced exact gradient both decline at run time
   # the covariance step ends at once, not after a stencil on the (slow) fast-gradient model
   .oldOpt <- options(nlmixr2est.covExactOnly = TRUE)
+  .old <- .covExactBusy$on
+  .covExactBusy$on <- TRUE
+  on.exit(.covExactBusy$on <- .old, add = TRUE)
   tryCatch(
     .foceiRecomputeCov(fit, est, .ctl),
     error = function(e) list(error = conditionMessage(e)),
