@@ -257,10 +257,7 @@ nmTest({
       expect_false("om.eta.v" %in% rownames(.fit$cov), label = .m)
       .se <- sqrt(diag(.fit$cov))[names(.ref[[.m]])]
       .msaemExpectSe(.se, .ref[[.m]], 0.05, .m)
-      # p1 has the kernel's last information row (#2286): its complete-data
-      # information less the label variance is the exact observed information
-      # (msaem scores each draw at its own responsibilities, #2308, so its
-      # information also carries their variance over the draws)
+      # p1 has the kernel's last information row (#2286)
       .s <- .fit$env$saem
       expect_equal(.s$HaMixP, 1L, label = .m)
       # msaem scores each draw at its own responsibilities (#2308)
@@ -268,12 +265,6 @@ nmTest({
         expect_gt(.s$mixFimDrawsN, 0L)
       } else {
         expect_equal(.s$mixFimDrawsN, 0L)
-      }
-      .p <- .s$mixProb[1]
-      .H <- .s$Ha
-      if (.m == "parallel") {
-        # Ha is averaged over the last iterations, .w is the final weights
-        expect_equal(.H[nrow(.H), nrow(.H)], sum(((.w[, 1] - .p) / (.p * (1 - .p)))^2), tolerance = 0.1)
       }
       expect_true(all(.fit$cov["p1", c("tcl1", "tcl2")] != 0), label = .m)
       # p1, estimated with the thetas
@@ -284,6 +275,34 @@ nmTest({
         .msaemExpectSe(.fit$parFixedDf["p1", "SE"], 0.0800, 0.05, .m)
       }
     }
+  })
+  test_that("FIM p1 row is the exact observed information (#2339)", {
+    skip_on_cran()
+    .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
+    # Ha is the last iteration's information, at the reported weights, only
+    # while the averaging gain is 1 (the first 300 iterations)
+    .fit <- suppressMessages(suppressWarnings(nlmixr2(
+      .msaemSparseMod(),
+      .d,
+      "saem",
+      control = saemControl(
+        nBurn = 200,
+        nEm = 100,
+        print = 0,
+        seed = 1,
+        calcTables = FALSE,
+        covMethod = "fim",
+        mixSampleMethod = "parallel",
+        mixProbMethod = "regularized"
+      )
+    )))
+    .s <- .fit$env$saem
+    expect_equal(.s$HaMixP, 1L)
+    .w <- .s$mixWeights[, 1]
+    .p <- .s$mixProb[1]
+    # the label variance the information takes out is not negligible here
+    expect_gt(mean(.w * (1 - .w)), 0.01)
+    expect_equal(.s$Ha[nrow(.s$Ha), ncol(.s$Ha)], sum(((.w - .p) / (.p * (1 - .p)))^2), tolerance = 1e-8)
   })
   test_that("FIM reports only the free, stationary probability rows (#2286)", {
     # three components, p2 fixed: only p1's row follows the core rows
