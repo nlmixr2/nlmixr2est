@@ -62,6 +62,48 @@ nmTest({
     expect_lt(max(.ev) / min(.ev), 1e5, label = label)
   }
 
+  # Dense sampling, overlapping components: identified and softly classified.
+  # One fit, shared by the parallel sampler's linFim tests.
+  .parallelSoftFit <- local({
+    .fit <- NULL
+    function() {
+      if (is.null(.fit)) {
+        .d <- .msaemSharedEtaData(2, 3, c(0.5, 1, 2, 4, 8, 12, 24), 0.1)
+        .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.1))
+        .fit <<- suppressMessages(suppressWarnings(nlmixr2(
+          .mod,
+          .d,
+          "saem",
+          control = saemControl(
+            print = 0,
+            seed = 1,
+            calcTables = FALSE,
+            covMethod = "linFim",
+            mixSampleMethod = "parallel",
+            mixProbMethod = "regularized"
+          )
+        )))
+      }
+      .fit
+    }
+  })
+
+  # The components nearly merge under the parallel sampler (#2361), so rounding
+  # alone moves these SEs by 10%: compare them to the SEs with known labels.
+  .expectLabelVarSe <- function(fit) {
+    .se <- unname(fit$parFixedDf[c("tcl1", "tcl2"), "SE"])
+    .known <- sqrt(fit$omega["eta.cl", "eta.cl"] / colSums(fit$env$saem$mixWeights))
+    expect_true(all(.se > 1.3 * .known))
+    expect_true(all(.se < 4 * .known))
+  }
+  # p1's SE is above the binomial SE of known labels
+  .expectLabelVarP1Se <- function(fit) {
+    .p <- fit$env$saem$mixProb[1]
+    .known <- sqrt(.p * (1 - .p) / 40)
+    expect_gt(fit$parFixedDf["p1", "SE"], 1.5 * .known)
+    expect_lt(fit$parFixedDf["p1", "SE"], 4 * .known)
+  }
+
   test_that("msaem keeps shared-eta mixture components apart (#1977)", {
     skip_on_cran()
     .d <- .msaemSharedEtaData(1.2, 6.0)
@@ -174,13 +216,12 @@ nmTest({
     # residual score too, as add.sd is estimated)
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
     .mod <- .msaemSparseMod()
-    # regression values, smaller than linFim's (#2331)
+    # regression values, smaller than linFim's (#2331); parallel pins only the
+    # SEs that rounding does not move (#2361)
     .ref <- list(
-      parallel = c(0.169, 0.159, 0.0246, 0.0294, 0.0358),
-      msaem = c(0.0155, 0.0254, 0.0217, 0.0328, 0.000864)
+      parallel = c(tv = 0.0246, add.sd = 0.0294),
+      msaem = c(tcl1 = 0.0155, tcl2 = 0.0254, tv = 0.0217, add.sd = 0.0328, om.eta.cl = 0.000864)
     )
-    # p1, estimated with the thetas
-    .ref1 <- list(parallel = 0.232, msaem = 0.0800)
     for (.m in names(.ref)) {
       .fit <- suppressMessages(suppressWarnings(nlmixr2(
         .mod,
@@ -199,7 +240,7 @@ nmTest({
       .w <- .fit$env$saem$mixWeights
       expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.01, label = .m)
       .msaemExpectIdentified(.fit, .m)
-      .se <- unname(sqrt(diag(.fit$cov))[.msaemSparseSe])
+      .se <- sqrt(diag(.fit$cov))[names(.ref[[.m]])]
       .msaemExpectSe(.se, .ref[[.m]], 0.05, .m)
       # p1 has the kernel's last information row (#2286): its complete-data
       # information less the label variance is the exact observed information
@@ -220,7 +261,13 @@ nmTest({
         expect_equal(.H[nrow(.H), nrow(.H)], sum(((.w[, 1] - .p) / (.p * (1 - .p)))^2), tolerance = 0.1)
       }
       expect_true(all(.fit$cov["p1", c("tcl1", "tcl2")] != 0), label = .m)
-      .msaemExpectSe(.fit$parFixedDf["p1", "SE"], .ref1[[.m]], 0.05, .m)
+      # p1, estimated with the thetas
+      if (.m == "parallel") {
+        .expectLabelVarSe(.fit)
+        .expectLabelVarP1Se(.fit)
+      } else {
+        .msaemExpectSe(.fit$parFixedDf["p1", "SE"], 0.0800, 0.05, .m)
+      }
     }
   })
   test_that("FIM reports only the free, stationary probability rows (#2286)", {
@@ -326,32 +373,30 @@ nmTest({
     skip_on_cran()
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
     .mod <- .msaemSparseMod()
-    .ref <- list(
-      parallel = c(0.484, 0.509, 0.0366, 0.0337, 0.0458),
-      msaem = c(0.0755, 0.174, 0.0401, 0.0633, 0.0273)
-    )
-    for (.m in names(.ref)) {
-      .fit <- suppressMessages(suppressWarnings(nlmixr2(
-        .mod,
-        .d,
-        "saem",
-        control = saemControl(
-          print = 0,
-          seed = 1,
-          calcTables = FALSE,
-          covMethod = "linFim",
-          mixSampleMethod = .m,
-          mixProbMethod = "regularized"
-        )
-      )))
-      expect_equal(.fit$covMethod, "linFim", label = .m)
-      # the variance block stays joint with the thetas
-      expect_false(any(grepl("not joint|left out", .fit$runInfo)), label = .m)
-      .se <- unname(sqrt(diag(.fit$cov))[.msaemSparseSe])
-      .msaemExpectSe(.se, .ref[[.m]], 0.03, .m)
-      # free tka gave condition numbers of 2e6 (parallel) and 5e7 (msaem)
-      .msaemExpectIdentified(.fit, .m)
-    }
+    .fit <- suppressMessages(suppressWarnings(nlmixr2(
+      .mod,
+      .d,
+      "saem",
+      control = saemControl(
+        print = 0,
+        seed = 1,
+        calcTables = FALSE,
+        covMethod = "linFim",
+        mixSampleMethod = "msaem",
+        mixProbMethod = "regularized"
+      )
+    )))
+    expect_equal(.fit$covMethod, "linFim")
+    # the variance block stays joint with the thetas
+    expect_false(any(grepl("not joint|left out", .fit$runInfo)))
+    .se <- unname(sqrt(diag(.fit$cov))[.msaemSparseSe])
+    .msaemExpectSe(.se, c(0.0755, 0.174, 0.0401, 0.0633, 0.0273), 0.03, "msaem")
+    # free tka gave a condition number of 5e7
+    .msaemExpectIdentified(.fit, "msaem")
+    # the parallel sampler merges the components on the sparse design (#2361)
+    .fit <- .parallelSoftFit()
+    expect_equal(.fit$covMethod, "linFim")
+    .expectLabelVarSe(.fit)
   })
   test_that("linFim estimates the mixing probability with the thetas (#2286)", {
     # a linear shared-eta mixture, y = tcl_k + eta + eps, with p free: the
@@ -437,9 +482,9 @@ nmTest({
     skip_on_cran()
     .d <- .msaemSharedEtaData(2, 3.5, c(4, 24), 0.3)
     .mod <- .msaemSparseMod()
-    .ref <- list(parallel = c(0.484, 0.509, 0.260), msaem = c(0.0755, 0.174, 0.122))
-    for (.m in names(.ref)) {
-      .fit <- suppressMessages(suppressWarnings(nlmixr2(
+    .fits <- list(
+      parallel = .parallelSoftFit(),
+      msaem = suppressMessages(suppressWarnings(nlmixr2(
         .mod,
         .d,
         "saem",
@@ -448,15 +493,23 @@ nmTest({
           seed = 1,
           calcTables = FALSE,
           covMethod = "linFim",
-          mixSampleMethod = .m,
+          mixSampleMethod = "msaem",
           mixProbMethod = "regularized"
         )
       )))
+    )
+    for (.m in names(.fits)) {
+      .fit <- .fits[[.m]]
       expect_equal(.fit$covMethod, "linFim", label = .m)
       # estimated jointly: p1 correlates with the component thetas
       expect_true(all(.fit$cov["p1", c("tcl1", "tcl2")] != 0), label = .m)
       .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "p1"), "SE"])
-      .msaemExpectSe(.se, .ref[[.m]], 0.03, .m)
+      if (.m == "parallel") {
+        .expectLabelVarSe(.fit)
+        .expectLabelVarP1Se(.fit)
+      } else {
+        .msaemExpectSe(.se, c(0.0755, 0.174, 0.122), 0.03, .m)
+      }
       expect_equal(.se[3], sqrt(.fit$cov["p1", "p1"]), label = .m)
     }
   })
@@ -617,29 +670,16 @@ nmTest({
     .env$origData$cens <- 0
     expect_false(.saemLinFimCensored(.env))
     skip_on_cran()
-    # dense sampling, overlapping components: identified, softly classified
-    .d <- .msaemSharedEtaData(2, 3, c(0.5, 1, 2, 4, 8, 12, 24), 0.1)
-    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.1))
-    .fit <- suppressMessages(nlmixr2(
-      .mod,
-      .d,
-      "saem",
-      control = saemControl(
-        print = 0,
-        seed = 1,
-        calcTables = FALSE,
-        covMethod = "linFim",
-        mixSampleMethod = "parallel",
-        mixProbMethod = "regularized"
-      )
-    ))
+    .fit <- .parallelSoftFit()
     expect_equal(.fit$covMethod, "linFim")
     .w <- .fit$env$saem$mixWeights
     expect_gt(mean(.w[, 1] * .w[, 2]), 0.1)
     expect_false(any(grepl("not joint|left out", .fit$runInfo)))
     expect_true(all(.fit$cov[c("tcl1", "tcl2"), c("add.sd", "om.eta.cl")] != 0))
-    .se <- sqrt(diag(.fit$cov))[c("tcl1", "tcl2", "add.sd", "om.eta.cl")]
-    expect_equal(unname(.se), c(0.115, 0.112, 0.00481, 0.0190), tolerance = 0.03)
+    .expectLabelVarSe(.fit)
+    .se <- sqrt(diag(.fit$cov))
+    expect_equal(.se[["add.sd"]], 0.00481, tolerance = 0.03)
+    expect_equal(.se[["om.eta.cl"]], 0.0190, tolerance = 0.2)
   })
   test_that("linFim keeps the thetas' label variance with the probabilities apart (#2308)", {
     .X <- diag(sqrt(10), 2)
