@@ -11891,8 +11891,8 @@ static void foceiRequireFdPred() {
 
 // ETAs given and kept (maxInnerIterations = 0; a refit that only reports a fit's modes says so with
 // covMaxInnerIterations, see .foceiEtasHeld()).  FO holds them by design
-static void foceiSetEtasHeld(const List &foceiO) {
-  foceiEtasHeld = !op_focei.fo && op_focei.maxInnerIterations <= 0 &&
+static bool foceiControlHoldsEtas(const List &foceiO) {
+  return !as<int>(foceiO["fo"]) && as<int>(foceiO["maxInnerIterations"]) <= 0 &&
     !foceiO.containsElementNamed("covMaxInnerIterations");
 }
 
@@ -12979,7 +12979,6 @@ NumericVector foceiSetup_(const RObject &obj,
   op_focei.cholSECov=as<double>(foceiO["cholSECov"]);
   op_focei.fo=as<int>(foceiO["fo"]);
   if (op_focei.neta == 0) op_focei.fo = 0;
-  foceiSetEtasHeld(foceiO);
   if (op_focei.fo) op_focei.maxInnerIterations=0;
 
   op_focei.covTryHarder=as<int>(foceiO["covTryHarder"]);
@@ -18966,6 +18965,9 @@ Environment foceiFitCpp_(Environment e){
   struct NmForceSerialReset {
     ~NmForceSerialReset() { nmForceSerial = false; }
   } _nmForceSerialReset;
+  // Held ETAs are a property of this fit: set and restored here only, so that a setup outside a
+  // fit (foceiLikLoad(), vae, npag, vi) never leaves them held for a later fit or covariance
+  FoceiHeldEtas _heldEtas(foceiControlHoldsEtas(as<List>(e["control"])));
   // Same reason: globalCensFlag accumulates which censoring methods a fit used
   // and is only cleared once foceiFinalizeTables() has READ it, so a fit that
   // never reaches there leaves it set and the NEXT fit reports the previous
@@ -26286,10 +26288,6 @@ RObject foceiGradPooledDirect_(NumericVector thVals, NumericMatrix ebes,
   if (!gpdLoadDOi(dOiEst, tr28, neta, nom, dOi, tr)) return R_NilValue;
   arma::vec gv;
   arma::vec jacLam;
-  // The VAE's inner problem runs no search of its own, which is not "held": the
-  // M-step's gradient, finite-differenced subjects included, takes them as modes.
-  ScopedRestore<bool> _held(foceiEtasHeld);
-  foceiEtasHeld = false;
   if (!gpdCore(G, thv, eb, oi, dOi, tr, cores, gv, jacLam)) return R_NilValue;
   if (!op_focei.outerFdIds.empty() && !gpdFdSubjects(G, thv, eb, oi, nsubLive, np, gv))
     return R_NilValue;
