@@ -48,6 +48,7 @@ foceiControl(
   covFull = TRUE,
   fast = FALSE,
   sensPrune = getOption("nlmixr2est.sensPrune", fast),
+  outerShare = TRUE,
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"),
   fdOutlierZ = 3.5,
   fdOutlierScale = TRUE,
@@ -530,6 +531,12 @@ states), for example the depot's sensitivity to clearance.  The default is
 \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
 data with replace/multiply events or a compartment turned off, and fits with a
 registered estimation interceptor, stay unpruned.}
+
+\item{outerShare}{When \code{TRUE} (default), the outer model of the
+\code{fast=TRUE} gradient writes each repeated sub-expression once, which
+shortens the set-up of large models; the gradient is the same to round-off.
+It needs an rxode2 whose \code{.rxSens()} has \code{share=}, and has no
+effect with \code{adjointGrad=TRUE}.}
 
 \item{priorMethod}{Which of the shared prior kernel's three omega
     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
@@ -1679,7 +1686,8 @@ model when an uncensored observation is within `1e3 * atol` of zero.}
 formed with rxode2's discrete adjoint instead of forward sensitivities in
 the structural parameters (`fast = TRUE` and `etaPolish = "none"` unless
 given; the default outer optimizer is then `"nlminb"`; `est = "afoceif"` is
-`est = "focei"` with this on).  The model is
+`est = "focei"` with this on, where a `fast` or `etaPolish` equal to its
+default also takes the adjoint default).  The model is
 solved once by liblsoda for the states and their random-effect sensitivities
 with the steps recorded; one backward sweep over exactly those steps (the
 reversal of the solver's own steps) gives the exact inner Hessian, the
@@ -1708,7 +1716,8 @@ formula is verified by rxode2's per-subject check (the reversed
 `d x / d eta` against the forward tangents of the same solve); one that
 fails it is solved again by the same solver at 10, 100, ... up to 100000 times
 tighter tolerance, and only one that still fails takes the finite
-difference.  `options(nlmixr2est.adjointCheck = FALSE)` leaves such
+difference.  The tolerance a subject needed is where its later gradients
+start.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
 subjects declined.
 With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
 formed the same way: the log-density is the model output, the adjoint
