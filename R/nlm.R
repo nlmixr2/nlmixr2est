@@ -788,6 +788,7 @@ rxUiGet.nlmRxModel <- function(x, ...) {
   .lagDefs <- .foceiLagDefs(.s)
   # rx_pred_f_/rx_r_/rx_nu_ outputs for censoring support
   .fr <- if (.spec$censFR) .nlmGetFRLines(.s) else list()
+  .tbs <- .nlsTbsLines(.s)
   .ret <- paste(
     c(
       .lhs,
@@ -799,6 +800,7 @@ rxUiGet.nlmRxModel <- function(x, ...) {
       .fr$f_line,
       .fr$r_line,
       .fr$nu_line,
+      .tbs,
       ""
     ),
     collapse = "\n"
@@ -1027,6 +1029,8 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
   }
   # rx_pred_f_/rx_r_/rx_nu_ outputs for censoring support
   .fr <- if (.spec$censFR) .nlmGetFRLines(.s) else list()
+  .tbs <- .nlsTbsLines(.s)
+  .tbsGrad <- .nlsTbsLines(.s, deriv = TRUE)
   .grad <- paste(
     c(
       .s$params,
@@ -1052,6 +1056,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
       .fr$f_line,
       .fr$r_line,
       .fr$nu_line,
+      .tbsGrad,
       .s$..stateInfo["statef"],
       .s$..stateInfo["dvid"],
       ""
@@ -1081,6 +1086,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
       .fr$f_line,
       .fr$r_line,
       .fr$nu_line,
+      .tbs,
       .s$..stateInfo["statef"],
       .s$..stateInfo["dvid"],
       ""

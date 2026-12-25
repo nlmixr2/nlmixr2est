@@ -212,6 +212,9 @@
   log-Jacobian of the DV transformation out of the likelihood for `lnorm()`, `boxCox()`, `yeoJohnson()`, `logitNorm()`
   and `probitNorm()` (#2576).  The objective, AIC and BIC could not be compared with `add()` or `prop()` fits, and an
   estimated `boxCox()`/`yeoJohnson()` `lambda` was wrong.  Both now match the likelihood of the observed data.
+- `est = "nls"` had the same problem with a transformed DV (#2576).  It now minimizes residuals scaled by the
+  geometric mean of the transformation's derivative, so the objective is that of the observed data and an estimated
+  `lambda` is the maximum-likelihood one.  The residuals in `fit$nls` are on this scale; the reported residual SD is not.
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the

@@ -513,6 +513,10 @@ nlmGetScaleC <- function(theta, to) {
     .Call(`_nlmixr2est_nlmGetScaleC`, theta, to)
 }
 
+nlsTbsScale <- function(theta) {
+    .Call(`_nlmixr2est_nlsTbsScale`, theta)
+}
+
 solveGradNls <- function(theta, returnType) {
     .Call(`_nlmixr2est_solveGradNls`, theta, returnType)
 }
