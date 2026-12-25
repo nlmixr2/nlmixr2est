@@ -16390,19 +16390,23 @@ struct DiffPoints {
   arma::mat at, p, m, p2, m2;   // values at the centre, +h, -h, +h/2 and -h/2
   arma::rowvec scale;           // the size a change of a column is judged by
   arma::uword blocks = 1;       // equal groups of columns, each with its own largest size
+  bool blank = false;           // a block is all zero at the centre, but not at +-h
   bool twoPoint = false;        // a row without a jump takes the central rule of +-h, not Richardson's
 
   // Not below 1e-4 of the largest column, or the rounding of a column that cancels to zero would look
-  // like a jump.  A block that is all zero at the centre (an effect that is linear in the eta) takes its
-  // size from the points +-h, so that a jump there is seen too; one that is zero there as well has none.
-  void setScale() {
+  // like a jump.  A block that is all zero at the centre (an effect that is linear in the eta) takes the
+  // size of its change per unit of h, as a smooth curve would have it.
+  void setScale(double h) {
+    blank = false;
     scale = arma::rowvec(at.n_cols, arma::fill::value(R_PosInf));
     if (at.is_empty()) return;
     for (arma::uword b = 0, n = at.n_cols/blocks; b < blocks; ++b) {
       const arma::uword first = b*n, last = first+n-1;
       arma::rowvec size = arma::max(arma::abs(at.cols(first,last)),0);
-      if (size.max() == 0 && arma::size(m) == arma::size(at))
-        size = arma::max(arma::max(arma::abs(p.cols(first,last)),arma::abs(m.cols(first,last))),0);
+      if (size.max() == 0) {
+        size = arma::max(arma::max(arma::abs(p.cols(first,last)),arma::abs(m.cols(first,last))),0)/h;
+        blank = blank || size.max() > 0;
+      }
       const double least = 1e-4*size.max();
       if (least > 0) scale.cols(first,last) = arma::clamp(size,least,R_PosInf);
     }
@@ -16410,8 +16414,10 @@ struct DiffPoints {
 
   // Do the two points +-h of a row disagree by more than a smooth curve can?  bend = |p - 2 at + m|,
   // slope = the larger of |p - at| and |at - m|.  Two jumps of opposite sign cancel in bend, so a slope
-  // above `most` counts as well.  `true` only costs the two points at the other step.
+  // above `most` counts as well, and so does any change from a blank centre: two points cannot tell a jump
+  // from a slope there.  `true` only costs the two points at the other step.
   bool jump(double most, double noise) const {
+    if (blank) return true;
     for (arma::uword b = 0, n = at.n_cols/blocks; b < blocks; ++b) for (arma::uword i = 0; i < at.n_rows; ++i) {
       double bend = 0, slope = 0;
       for (arma::uword j = b*n; j < (b+1)*n; ++j) {
@@ -16487,7 +16493,7 @@ RObject foceiDiffRows_(const arma::mat &at, const arma::mat &p, const arma::mat 
                        Nullable<NumericMatrix> p2 = R_NilValue, Nullable<NumericMatrix> m2 = R_NilValue) {
   DiffPoints d;
   d.at = at; d.p = p; d.m = m;
-  d.setScale();
+  d.setScale(h);
   if (p2.isNull() || m2.isNull()) {
     if (d.jump(50*h,noise)) return R_NilValue;
     return wrap(arma::mat((p-m)/(2*h)));
@@ -16704,7 +16710,7 @@ static bool foceiFdFullGradSides(const FdFullCtx &c, const std::vector<int> &row
     if (!at(-h, pts.m)) return false;
     col = (col - g) / (2.0 * h);
     if (pts.at.is_empty() && !at(0.0, pts.at)) return false;
-    pts.setScale();
+    pts.setScale(h / size);
     if (!pts.jump(50 * h / size, noise)) return true;
     if (!at(h / 2, pts.p2) || !at(-h / 2, pts.m2)) return false;
     arma::mat d;
@@ -24957,7 +24963,9 @@ struct FoceiHessianDiff {
   void set(size_t id, const VaeOuterE &e, arma::mat DiffPoints::*to) {
     auto flat = [](const arma::cube &x) { return arma::mat(x.memptr(),x.n_rows,x.n_cols*x.n_slices); };
     pts[id].*to = foce ? flat(e.A) : arma::mat(arma::join_rows(flat(e.A),flat(e.AR)));
-    if (to == &DiffPoints::at || to == &DiffPoints::m) pts[id].setScale();
+  }
+  void scales(double h) {
+    for (DiffPoints &one : pts) one.setScale(h);
   }
   void start() {
     pts.resize(base.size());
@@ -24972,6 +24980,7 @@ struct FoceiHessianDiff {
     auto any = [&](auto test) { return std::any_of(pts.begin(),pts.end(),test); };
     both = -1;
     if (!pair(l,h,&DiffPoints::p,&DiffPoints::m)) return false;
+    scales(h);
     if (points == 2 && !any([&](const DiffPoints &one) { return one.jump(50*h,loose); })) {
       for (size_t id = 0; id < pts.size(); ++id) d[id] = (pts[id].p-pts[id].m)/(2*h);
       return true;
@@ -24980,6 +24989,7 @@ struct FoceiHessianDiff {
     const bool jumps = tight || any([&](const DiffPoints &one) { return one.ask(noise,loose); });
     if (jumps && !tight) {
       if (!point(l,0,&DiffPoints::at)) return false;
+      scales(h);
       tight = true;
     }
     // (without a jump the sides found with the looser centre mean nothing)
