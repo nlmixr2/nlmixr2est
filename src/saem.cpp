@@ -2819,6 +2819,16 @@ public:
   mat get_mixWeights() {
     return mixWeights;
   }
+  // responsibilities at the iteration-averaged losses; empty when none was kept
+  mat get_mixWeightsAvg() {
+    if (nMix <= 1 || mixLossAvg.n_cols != (uword)nMix) return mat();
+    mat w = -mixLossAvg;
+    w.each_row() += log(mixProb).t();
+    w.each_col() -= max(w, 1);
+    w = exp(w);
+    w.each_col() /= sum(w, 1);
+    return w;
+  }
 
   mat get_eta() {
     mat eta = mpost_phi.cols(i1);
@@ -9100,6 +9110,7 @@ SEXP saem_fit(SEXP xSEXP) {
     Named("tolFactor") = _saemTf,
     Named("mixProb") = saem.get_mixProb(),
     Named("mixWeights") = saem.get_mixWeights(),
+    Named("mixWeightsAvg") = saem.get_mixWeightsAvg(),
     Named("etaMode") = saem.get_etaMode(),
     Named("etaModeConv") = saem.get_etaModeConv(),
     Named("plateauIter") = saem.get_plateauIter(),

@@ -279,6 +279,9 @@
   still merge.  Components that share an eta and start out identical are now
   spread apart, unless another mixed parameter has its own eta or theta column
   per component (#2361).
+- `est = "saem"` mixtures now warn when two components have nearly merged, e.g.
+  `mixture classes 1 and 2 nearly merged; their SEs are unreliable`; no
+  covariance method gives a correct standard error there (#2361).
 - `fast = TRUE` FOCE (`interaction = FALSE`, `foce = "nonmem"`) with a variance that does not
   depend on the prediction (e.g. additive error on a fixed `boxCox()` scale) now applies the
   objective-Lagrangian mode correction (forward and `adjointGrad = TRUE` routes), so its objective
