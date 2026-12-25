@@ -28,7 +28,15 @@ nmTest({
         rxode2::rxUiDecompress(ui),
         theo_sd2,
         baseEst,
-        baseCtl(print = 0, covMethod = cm, maxOuterIterations = 0L, maxInnerIterations = 0L, etaMat = .em)
+        # covMaxInnerIterations: the ETAs are held to report them, the covariance stays marginal
+        baseCtl(
+          print = 0,
+          covMethod = cm,
+          maxOuterIterations = 0L,
+          maxInnerIterations = 0L,
+          covMaxInnerIterations = 1000L,
+          etaMat = .em
+        )
       )
     }
 

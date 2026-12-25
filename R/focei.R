@@ -8541,13 +8541,31 @@ attr(nlmixr2Est.focei, "covPresent") <- TRUE
 attr(nlmixr2Est.focei, "unbounded") <- .foUnbounded
 attr(nlmixr2Est.focei, "iov") <- TRUE
 
-#' Warn that a fit's finite-difference covariance held its ETAs fixed
+#' Does a fit hold the ETAs it was given?
+#'
+#' TRUE for `maxInnerIterations = 0`: the objective is evaluated at those ETAs,
+#' which are not its conditional modes.  The refits that only report a fit's
+#' modes say so with `covMaxInnerIterations` (`.setCovRefit()`,
+#' `.foceiObjGradRefit()`) and are not held.  Neither is FO (`fo = TRUE`),
+#' which takes no inner search by design.  The C++ gradient uses the same
+#' rule (`foceiEtasHeld`).
+#' @param control a `foceiControl()`
+#' @return logical
+#' @noRd
+.foceiEtasHeld <- function(control) {
+  !isTRUE(as.logical(control$fo)) &&
+    identical(as.integer(control$maxInnerIterations), 0L) &&
+    is.null(control$covMaxInnerIterations)
+}
+
+#' Warn that a fit's covariance held its ETAs fixed
 #'
 #' With `maxInnerIterations = 0` a fit evaluates the ETAs it is given instead of
-#' optimizing them, and so do the legs of its finite-difference covariance:
-#' they differentiate the objective at those ETAs, a covariance conditional on
-#' them, where the covariance of the marginal likelihood re-optimizes the ETAs
-#' at every leg.  The refits that hold the ETAs only to report them ask for
+#' optimizing them, and so do the legs of its finite-difference covariance;
+#' the analytic one takes `d eta-hat / d p = 0`.  Both differentiate the
+#' objective at those ETAs, a covariance conditional on them, where the
+#' covariance of the marginal likelihood re-optimizes the ETAs at every leg.
+#' The refits that hold the ETAs only to report them ask for
 #' marginal legs (`covMaxInnerIterations`, `.setCovRefit()`) and are not warned
 #' about.
 #' @param env fit environment, after the covariance is installed
@@ -8556,11 +8574,10 @@ attr(nlmixr2Est.focei, "iov") <- TRUE
 #' @noRd
 .foceiWarnConditionalCov <- function(env, control) {
   if (
-    !identical(as.integer(control$maxInnerIterations), 0L) ||
-      !is.null(control$covMaxInnerIterations) ||
+    !.foceiEtasHeld(control) ||
       is.null(env$etaObf) ||
       !is.matrix(env$cov) ||
-      !nzchar(.covFdType(env$covMethod))
+      (!nzchar(.covFdType(env$covMethod)) && !any(grepl("analytic", env$covMethod, fixed = TRUE)))
   ) {
     return(invisible())
   }

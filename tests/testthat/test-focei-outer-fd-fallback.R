@@ -700,6 +700,8 @@ nmTest({
       Sys.setenv(NLMIXR2EST_OUTER_FD_LEG_FAIL = leg)
     }
     .ctl <- fit$foceiControl
+    # the etas are the fit's modes, not held ones (see .foceiEtasHeld())
+    .ctl$covMaxInnerIterations <- .ctl$maxInnerIterations
     .ctl$maxInnerIterations <- 0L
     .ctl$maxOuterIterations <- 0L
     .ctl$calcTables <- FALSE

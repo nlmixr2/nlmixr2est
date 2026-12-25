@@ -1004,6 +1004,11 @@
   interaction = 1L,
   foceType = 0L
 ) {
+  .held <- .foceiEtasHeld(list(
+    fo = rxode2::rxGetControl(ui, "fo", FALSE),
+    maxInnerIterations = rxode2::rxGetControl(ui, "maxInnerIterations", 1000L),
+    covMaxInnerIterations = rxode2::rxGetControl(ui, "covMaxInnerIterations", NULL)
+  ))
   # Flag BEFORE building the augmented model: .foceiAnalyticAugModelDirs loads a new
   # compiled model, which calls rxSolveFree() on the fit's global solve.  If the build
   # then declines (is.null(am)/ndir mismatch), the C++ hook must still restore the freed
@@ -1195,7 +1200,8 @@
         foceType = foceType,
         qx = .ag$x,
         qw = .ag$w,
-        solveNode = .sn
+        solveNode = .sn,
+        held = .held
       ),
       error = function(e) .foceiAnalyticNote(conditionMessage(e))
     )
@@ -3806,7 +3812,8 @@
   foceType = 0L,
   qx = NULL,
   qw = NULL,
-  solveNode = NULL
+  solveNode = NULL,
+  held = FALSE
 ) {
   if (identical(as.integer(interaction), 0L)) {
     return(.foceiAnalyticSubjectRfoce(
@@ -3823,7 +3830,8 @@
       dirTh = dirTh,
       Oi = Oi,
       E0 = E0,
-      foceType = foceType
+      foceType = foceType,
+      held = held
     ))
   }
   tr <- function(M) sum(diag(M))
@@ -4068,8 +4076,16 @@
   npE <- np # full theta + sigma + Omega block
   .Mcols <- lapply(1:npE, Mcol) # Mcol(p) depends on ONE index -- cache
   # neta x npE (neta==1 safe)
-  etaP <- matrix(vapply(1:npE, function(p) as.numeric(-HiM %*% .Mcols[[p]]), numeric(neta)), nrow = neta)
+  # held ETAs do not move with the parameters
+  etaP <- if (held) {
+    matrix(0, neta, npE)
+  } else {
+    matrix(vapply(1:npE, function(p) as.numeric(-HiM %*% .Mcols[[p]]), numeric(neta)), nrow = neta)
+  }
   eta2 <- function(aa, bb) {
+    if (held) {
+      return(numeric(neta))
+    }
     b <- Svec(aa, bb) + Smat(aa)[, ei, drop = FALSE] %*% etaP[, bb] + Smat(bb)[, ei, drop = FALSE] %*% etaP[, aa]
     for (l in ei) {
       b[l] <- b[l] + as.numeric(t(etaP[, aa]) %*% Tn[l, ei, ei] %*% etaP[, bb])
@@ -4092,7 +4108,7 @@
     for (aa in 1:npE) {
       for (bb in aa:npE) {
         # R is symmetric -- fill upper, mirror
-        dat <- d2Phi(aa, bb) - as.numeric(t(.Mcols[[aa]]) %*% HiM %*% .Mcols[[bb]])
+        dat <- d2Phi(aa, bb) - if (held) 0 else as.numeric(t(.Mcols[[aa]]) %*% HiM %*% .Mcols[[bb]])
         R[aa, bb] <- R[bb, aa] <- dat + .ldOf(aa, bb, eta2(aa, bb))
       }
     }
@@ -4341,7 +4357,8 @@
   dirTh = seq_len(nth),
   Oi = solve(Om),
   E0 = NULL,
-  foceType = 0L
+  foceType = 0L,
+  held = FALSE
 ) {
   tr <- function(M) sum(diag(M))
   a <- E$a
@@ -4757,8 +4774,15 @@
   npE <- np
   .McD <- lapply(1:npE, McolData) # Phi_(eta,p), cached
   # eta_p = -Hf^-1 S_p
-  etaP <- matrix(vapply(1:npE, function(p) as.numeric(-HfInv %*% McolEBE(p)), numeric(neta)), nrow = neta)
+  etaP <- if (held) {
+    matrix(0, neta, npE)
+  } else {
+    matrix(vapply(1:npE, function(p) as.numeric(-HfInv %*% McolEBE(p)), numeric(neta)), nrow = neta)
+  }
   eta2 <- function(aa, bb) {
+    if (held) {
+      return(numeric(neta))
+    }
     # eta_ab (2nd EBE deriv)
     b <- SvecEBE(aa, bb) +
       SmatEBE(aa)[, ei, drop = FALSE] %*% etaP[, bb] +

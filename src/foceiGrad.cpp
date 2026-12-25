@@ -279,6 +279,8 @@ static double foceiThetaDPhi(const arma::vec& rf, const arma::vec& rR, const Cen
     s += rf[o] * (hasDv ? a(o, d) - dvSens(o, d) : a(o, d)) + rR[o] * aR(o, d) + lm.L[o] * lm.e(o, d);
   return s;
 }
+bool foceiEtasHeld = false;
+
 void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::mat& aR, const arma::cube& AR,
                          const arma::mat& Rsig, const arma::cube& RsigDir,
@@ -315,6 +317,7 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   };
   mat etaP(neta, np, fill::zeros);
   for (int pp = 0; pp < np; pp++) etaP.col(pp) = -HiM * Mcol(pp);
+  foceiHoldEtaP(etaP);
   foceiLagrangeLam(lamOut, HiM, Hti, dHtD, neta);
   // Finite inner tolerances leave a nonzero score: carry the ETA response
   // through the likelihood as well as the determinant. At the mode this vanishes.
@@ -414,8 +417,16 @@ bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
                 const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live) {
   const int n = (int)a.n_rows, q = (int)a.n_cols;
   const mat aR = foce ? mat(n, q, fill::zeros) : aR0;
-  // foce+: the truncated score's Jacobian H is not symmetric: mu' H = dF/deta
-  if (!(live ? arma::solve(K.mu, H.t(), rhs) : arma::solve(K.mu, H, rhs)) || !K.mu.is_finite()) return false;
+  // held ETAs do not move: no multiplier (foceiAdjGrad then reads the mu scores from rhs)
+  K.heldRhs.reset();
+  if (foceiEtasHeld) {
+    if (!rhs.is_finite()) return false;   // this subject alone is finite-differenced
+    K.heldRhs = rhs;
+    K.mu.zeros(q);
+  } else if (!(live ? arma::solve(K.mu, H.t(), rhs) : arma::solve(K.mu, H, rhs)) || !K.mu.is_finite()) {
+    // foce+: the truncated score's Jacobian H is not symmetric: mu' H = dF/deta
+    return false;
+  }
   vec ma = a * K.mu, maR = aR * K.mu;
   K.seedB.set_size(n, 2 + 2 * q);
   K.seedB.col(0) = 2.0 * K.rf + K.seedLd.col(0) - (K.rff % ma + K.rfR % maR);
@@ -438,6 +449,7 @@ void foceiAdjGrad(const FoceiAdj& K, const arma::vec& ehat, const arma::mat& Oi,
                   bool foce, arma::vec& muScore, arma::vec& g) {
   const int q = (int)ehat.n_elem;
   muScore = Oi * (K.mu - 2.0 * ehat);
+  if ((int)K.heldRhs.n_elem == q) muScore += K.heldRhs;
   for (int k = 0; k < nsg; k++) {
     int c = sigCol[k] - 1;
     double s = dot(foce ? K.R0bar : vec(K.seedB.col(1)), Rsig.col(c));
@@ -536,6 +548,7 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
     int k = p - nth - nsg; return 0.5 * as_scalar(ehat.t() * dOiEst.slice(k) * ehat) - tr28[k]; };
   mat etaP(neta, np, fill::zeros);
   for (int p = 0; p < np; p++) etaP.col(p) = -HfInv * McolEBE(p);
+  foceiHoldEtaP(etaP);
   vec g(np, fill::zeros);
   for (int p = 0; p < np; p++) {
     double v = dPhiExplicit(p) + 0.5 * trace(Hti * dHt_p(p));
@@ -793,6 +806,7 @@ mat FoceiAgqHessianWork::modeCorrection(const std::vector<double> &logWeights, c
     vec c = b;
     for (int l = 0; l < neta; ++l) c[l] += accu(W%dHtD[l]);
     vec lam = (*HiMode)*c;
+    foceiHoldEtaP(lam);
     const int no = nobs;
     mat ae = aMode->cols(0,neta-1), aRe = aRMode->cols(0,neta-1);
     FoceiRhoCoefs rc = foceiRhoCoefs(censv,limv,*fMode,yv,*RMode,no);
@@ -922,6 +936,7 @@ void foceiGradSubjectFullFR_(const arma::mat& a, const arma::cube& A, const arma
     vec m = (pp < ndirP) ? vec(C.N.col(dirP[pp] - 1)) : vec(dOiEst.slice(pp - ndirP) * ehat);
     etaP.col(pp) = -HiM * m;
   }
+  foceiHoldEtaP(etaP);
   vec innerScore(neta, fill::zeros);
   if (innerScore_) {
     innerScore = Oi * ehat;
@@ -1086,8 +1101,10 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
     return 0.0; };
   std::vector<vec> Mcols(np); for (int p = 0; p < np; p++) Mcols[p] = Mcol(p);
   mat etaP(neta, np); for (int p = 0; p < np; p++) etaP.col(p) = -HiM * Mcols[p];
+  foceiHoldEtaP(etaP);
   if (etaPOut != nullptr) *etaPOut = etaP;
-  auto eta2 = [&](int aa, int bb) {
+  auto eta2 = [&](int aa, int bb) -> vec {
+    if (foceiEtasHeld) return vec(neta, fill::zeros);
     mat SmA = Smat(aa).cols(0, neta - 1), SmB = Smat(bb).cols(0, neta - 1);
     vec b = Svec(aa, bb) + SmA * etaP.col(bb) + SmB * etaP.col(aa);
     for (int l = 0; l < neta; l++) { double acc = 0.0;
@@ -1106,7 +1123,8 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
   }
   mat R(np, np, fill::zeros);
   for (int aa = 0; aa < np; aa++) for (int bb = aa; bb < np; bb++) {
-    double dat = d2Phi(aa, bb) - as_scalar(Mcols[aa].t() * HiM * Mcols[bb]);
+    // the mode's profile; held ETAs: the partial derivative alone
+    double dat = d2Phi(aa, bb) - (foceiEtasHeld ? 0.0 : as_scalar(Mcols[aa].t() * HiM * Mcols[bb]));
     vec e2 = eta2(aa, bb);
     double ld = Cpp(aa, bb) + dot(CpeRow[aa], etaP.col(bb)) + dot(CpeRow[bb], etaP.col(aa)) +
       as_scalar(etaP.col(aa).t() * Cee * etaP.col(bb)) + dot(Cen, e2);
@@ -1143,6 +1161,7 @@ void foceiHessianSweepSeeds(const arma::mat& a, const arma::cube& A, const arma:
   vec Cen(neta);
   for (int l = 0; l < neta; l++) Cen[l] = 0.5 * trace(Hti * dHtD[l]);
   vec lam = solve(H.t(), Cen);
+  foceiHoldEtaP(lam);
   mat ae = a.cols(0, neta - 1), aRe = aR.cols(0, neta - 1);
   mat Ha = ae * Hti, HaR = aRe * Hti;            // rows (Hti a_o)', Hti symmetric
   vec la = ae * lam, lR = aRe * lam, iR = 1.0 / Rv;
@@ -1353,8 +1372,10 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
   auto Cpp = [&](int aa, int bb) { return 0.5 * (trace(Hti * d2Ht_pp(aa, bb)) - trace(Hti * dHtP(aa) * Hti * dHtP(bb))); };
   std::vector<vec> McolV(np); for (int p = 0; p < np; p++) McolV[p] = McolData(p);
   mat etaP(neta, np); for (int p = 0; p < np; p++) etaP.col(p) = -HfInv * McolEBE(p);
+  foceiHoldEtaP(etaP);
   if (etaPOut != nullptr) *etaPOut = etaP;
   auto eta2 = [&](int aa, int bb) -> vec {
+    if (foceiEtasHeld) return vec(neta, fill::zeros);
     mat SmA = SmatEBE(aa).cols(0, neta - 1), SmB = SmatEBE(bb).cols(0, neta - 1);
     vec b = SvecEBE(aa, bb) + SmA * etaP.col(bb) + SmB * etaP.col(aa);
     for (int l = 0; l < neta; l++) { double acc = 0.0;
@@ -1414,6 +1435,7 @@ static void foceiSeedsImpl(const arma::mat& a, const arma::cube& A, const arma::
   }
   if (aRe) Cen += aRe->cols(0, neta - 1).t() * rR;
   vec lam = solve(Hf.t(), Cen);
+  foceiHoldEtaP(lam);
   mat Ha = ae * Hti;
   vec la = ae * lam;
   gam = rf - la % rff;
@@ -1540,6 +1562,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
   };
   mat etaP(neta, np, fill::zeros);
   for (int pp = 0; pp < np; pp++) etaP.col(pp) = -HiM * Mcol(pp);
+  foceiHoldEtaP(etaP);
   // ---- Cholesky factor of Ht and its differential (the AGQ-specific algebra) ----
   // A non-PD Ht means the C++ objective took the nmNearPD/cholSE branch, which is a
   // different (non-smooth) function -- bail so the caller falls back to finite differences.

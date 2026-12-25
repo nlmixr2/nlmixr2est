@@ -1,0 +1,292 @@
+# With maxInnerIterations = 0 the objective is evaluated at the etas given, not at their modes, so its gradient is the
+# derivative with those etas held: no d eta-hat / d theta term.
+nmTest({
+  .m <- function() {
+    ini({
+      tk <- -0.3
+      tv <- 1.1
+      add.sd <- 0.5
+      prop.sd <- 0.15
+      eta.k + eta.v ~ c(0.2, 0.05, 0.1)
+    })
+    model({
+      k <- exp(tk + eta.k)
+      v <- exp(tv + eta.v)
+      d / dt(central) <- -k * central
+      cp <- central / v
+      cp ~ add(add.sd) + prop(prop.sd)
+    })
+  }
+  .mll <- function() {
+    ini({
+      tk <- -0.3
+      tv <- 1.1
+      sd <- 1
+      eta.k + eta.v ~ c(0.2, 0.05, 0.1)
+    })
+    model({
+      k <- exp(tk + eta.k)
+      v <- exp(tv + eta.v)
+      d / dt(central) <- -k * central
+      cp <- central / v
+      ll(err) ~ -log(sd) - 0.5 * ((DV - cp) / sd)^2 - 0.9189385332
+    })
+  }
+  .time <- c(0.5, 1, 2, 4)
+  .d <- do.call(
+    rbind,
+    lapply(1:3, function(i) {
+      rbind(
+        data.frame(ID = i, TIME = 0, DV = NA, AMT = 100, EVID = 1),
+        data.frame(ID = i, TIME = .time, DV = c(25, 19, 12, 5) * (1 + i / 10), AMT = 0, EVID = 0)
+      )
+    })
+  )
+  .etas <- matrix(c(0.2, -0.15, 0.1, -0.1, 0.12, -0.08), 3, 2)
+  .ctl <- function(fun, ...) {
+    fun(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      sigdig = 10,
+      maxInnerIterations = 0L,
+      etaMat = .etas,
+      rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = 1L),
+      ...
+    )
+  }
+  .fit <- function(model, est, control) {
+    suppressMessages(suppressWarnings(nlmixr2(model, .d, est, control)))
+  }
+  # central differences of the objective, the omega entries separately
+  .fd <- function(fit, h = 1e-4) {
+    .th <- fit$theta
+    .om <- fit$omega
+    .obj <- function(theta = .th, omega = .om) {
+      suppressWarnings(nlmixr2ObjGrad(fit, theta = theta, omega = omega)$objective)
+    }
+    .t <- vapply(
+      names(.th),
+      function(p) {
+        .e <- replace(.th * 0, p, h)
+        (.obj(.th + .e) - .obj(.th - .e)) / (2 * h)
+      },
+      1
+    )
+    .o <- vapply(
+      list(c(1, 1), c(2, 1), c(2, 2)),
+      function(w) {
+        .e <- .om * 0
+        .e[w[1], w[2]] <- .e[w[2], w[1]] <- h
+        (.obj(omega = .om + .e) - .obj(omega = .om - .e)) / (2 * h)
+      },
+      1
+    )
+    c(.t, stats::setNames(.o, c("eta.k", "(eta.k,eta.v)", "eta.v")))
+  }
+
+  test_that("nlmixr2ObjGrad() of a fit with held etas is the derivative of its objective", {
+    .cases <- list(
+      focei = list(.m, "focei", .ctl(foceiControl, maxOuterIterations = 0L)),
+      foce = list(.m, "foce", .ctl(foceControl, maxOuterIterations = 0L)),
+      focep = list(.m, "foce", .ctl(foceControl, maxOuterIterations = 0L, foce = "foce+")),
+      laplace = list(.m, "laplace", .ctl(laplaceControl, maxOuterIterations = 0L)),
+      agq = list(.m, "agq", .ctl(agqControl, maxOuterIterations = 0L, nAGQ = 3)),
+      ll = list(.mll, "laplace", .ctl(laplaceControl, maxOuterIterations = 0L)),
+      focei.adj = list(.m, "focei", .ctl(foceiControl, maxOuterIterations = 0L, fast = TRUE, adjointGrad = TRUE)),
+      foce.adj = list(.m, "foce", .ctl(foceControl, maxOuterIterations = 0L, fast = TRUE, adjointGrad = TRUE)),
+      laplace.adj = list(.m, "laplace", .ctl(laplaceControl, maxOuterIterations = 0L, fast = TRUE, adjointGrad = TRUE))
+    )
+    if (!.foceiAdjointRxOk()) {
+      .cases <- .cases[!grepl("adj", names(.cases))]
+    }
+    for (.n in names(.cases)) {
+      .f <- do.call(.fit, .cases[[.n]])
+      .g <- nlmixr2ObjGrad(.f)
+      expect_equal(attr(.g, "nAnalyticGradDirect"), 1L, info = .n)
+      if (grepl("adj", .n)) {
+        expect_equal(attr(.g, "nAdjSeeded"), 1L, info = .n)
+      }
+      .ref <- .fd(.f)
+      expect_equal(unname(.g$gradient[names(.ref)]), unname(.ref), tolerance = 1e-5, info = .n)
+    }
+  })
+
+  test_that("an outer search with held etas gets the gradient of the objective (fast = TRUE)", {
+    .st <- new.env()
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      .st$g <- gr(par)
+      .st$fd <- vapply(
+        seq_along(par),
+        function(i) {
+          .e <- replace(numeric(length(par)), i, 1e-4)
+          (fn(par + .e) - fn(par - .e)) / 2e-4
+        },
+        1
+      )
+      list(x = par, convergence = 0L, message = "hook")
+    }
+    .fit(.m, "focei", .ctl(foceiControl, fast = TRUE, outerOpt = .hook))
+    expect_equal(.st$g, .st$fd, tolerance = 1e-4)
+  })
+
+  test_that("the default outer optimizer keeps its analytic gradient with held etas", {
+    for (.adj in c(FALSE, TRUE)) {
+      .f <- .fit(.m, "focei", .ctl(foceiControl, fast = TRUE, adjointGrad = .adj, maxOuterIterations = 3L))
+      expect_null(.f$env$outerOptFallbackUsed)
+      expect_true(.f$env$nAnalyticGrad > 0)
+      expect_equal(.f$env$nFDGradFast, 0L)
+    }
+  })
+
+  test_that("a finite-differenced subject keeps its held etas", {
+    # mceta = 0 starts every inner search at eta = 0, which held etas must not see
+    .f <- .fit(.m, "focei", .ctl(foceiControl, maxOuterIterations = 0L, mceta = 0L))
+    .g <- nlmixr2ObjGrad(.f)
+    withr::local_envvar(NLMIXR2EST_OUTER_FAIL_ID = "2")
+    expect_equal(nlmixr2ObjGrad(.f)$gradient, .g$gradient, tolerance = 2e-3)
+  })
+
+  test_that("FO does not hold etas", {
+    expect_false(.foceiEtasHeld(foceiControl(fo = TRUE, maxInnerIterations = 0L)))
+    expect_true(.foceiEtasHeld(foceiControl(maxInnerIterations = 0L)))
+  })
+
+  test_that("the exact outer Hessian with held etas is the derivative of the gradient (#2510)", {
+    skip_on_cran()
+    .cases <- list(
+      focei = list(.m, "focei", foceiControl),
+      foce = list(.m, "foce", foceControl),
+      agq = list(.m, "agq", agqControl, nAGQ = 3)
+    )
+    .sweeps <- FALSE
+    if (withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep())) {
+      .sweeps <- c(FALSE, TRUE)
+    }
+    for (.sweep in .sweeps) {
+      withr::local_options(list(nlmixr2est.outerHessianSweep = .sweep))
+      for (.n in names(.cases)) {
+        .st <- new.env()
+        .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+          fn(par)
+          gr(par)
+          .st$H <- control$hessian(par)
+          .fd <- vapply(
+            seq_along(par),
+            function(i) {
+              .e <- replace(numeric(length(par)), i, 1e-4)
+              (gr(par + .e) - gr(par - .e)) / 2e-4
+            },
+            par
+          )
+          .st$fd <- (.fd + t(.fd)) / 2
+          list(x = par, convergence = 0L, message = "probe")
+        }
+        .c <- .cases[[.n]]
+        .args <- c(list(fast = TRUE, outerOpt = .probe, maxOuterIterations = 5L), .c[-(1:3)])
+        .fit(.c[[1]], .c[[2]], do.call(.ctl, c(list(.c[[3]]), .args)))
+        expect_equal(unname(.st$H), unname(.st$fd), tolerance = 1e-6, info = paste(.n, "sweep", .sweep))
+      }
+    }
+  })
+
+  test_that("a refit that holds a fit's modes keeps d eta-hat / d theta", {
+    .f <- .fit(.m, "focei", foceiControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L))
+    expect_false(.foceiEtasHeld(.f$foceiControl))
+    .g <- nlmixr2ObjGrad(.f)
+    .h <- 1e-4
+    .obj <- function(tk) suppressWarnings(nlmixr2ObjGrad(.f, theta = c(tk = tk))$objective)
+    .tk <- .f$theta[["tk"]]
+    expect_equal(.g$gradient[["tk"]], (.obj(.tk + .h) - .obj(.tk - .h)) / (2 * .h), tolerance = 1e-3)
+  })
+
+  test_that("an inner problem set up outside a fit does not leave ETAs held", {
+    .f <- .fit(.m, "focei", foceiControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L))
+    .r <- function() {
+      suppressMessages(suppressWarnings(foceiCovAnalytic(.f)))$R
+    }
+    .before <- .r()
+    expect_true(is.matrix(.before))
+    # sets up an inner problem at supplied ETAs (maxInnerIterations = 0) with no fit around it
+    suppressMessages(suppressWarnings(foceiLikLoad(.m, .d)))
+    foceiLikUnload()
+    rm(".covAnalytic", envir = .f$env)
+    expect_equal(.r(), .before)
+  })
+
+  test_that("covMethod = 'analytic' with held etas is the covariance at those etas (#2510)", {
+    .one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .iov <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        iov.cl ~ 0.1 | occ
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl + iov.cl)
+        v <- exp(tv)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .d$occ <- ifelse(.d$TIME > 3, 2, 1)
+    .cov <- function(model, est, ctl, neta, covMethod, ...) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        model,
+        .d,
+        est,
+        ctl(
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = covMethod,
+          covFull = FALSE,
+          fast = FALSE,
+          maxInnerIterations = 0L,
+          maxOuterIterations = 0L,
+          etaMat = matrix(rep(c(0.2, -0.15, 0.1, -0.1, 0.12), length.out = 12L * neta), 12L, neta),
+          ...
+        )
+      )))
+    }
+    .cases <- list(
+      focei = list(.one, "focei", foceiControl, 2L),
+      agq = list(.one, "agq", agqControl, 2L, nAGQ = 3L),
+      iov = list(.iov, "focei", foceiControl, 4L)
+    )
+    for (.n in names(.cases)) {
+      .c <- .cases[[.n]]
+      .args <- list(.c[[1]], .c[[2]], .c[[3]], .c[[4]])
+      .a <- do.call(.cov, c(.args, list("analytic"), .c[-(1:4)]))
+      .r <- do.call(.cov, c(.args, list("r"), .c[-(1:4)]))
+      expect_match(.a$covMethod, "analytic", info = .n)
+      expect_equal(sqrt(diag(.a$cov)), sqrt(diag(.r$cov)), tolerance = 0.01, info = .n)
+      expect_true(any(grepl("conditional on the ETAs", .a$runInfo)), info = .n)
+    }
+  })
+})

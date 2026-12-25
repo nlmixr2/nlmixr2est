@@ -225,17 +225,15 @@ nmTest({
     expect_identical(fit$message, 'rejected trial regression')
   })
 
-  test_that('FOCEI carries the likelihood score along its implicit ETA response', {
+  test_that('a FOCEI fit that holds its ETAs takes the gradient at those ETAs', {
     model <- function() {
       ini({ level <- .2; error <- .2; eta ~ .3 })
       model({ d/dt(dummy) <- 0; dummy(0) <- 1
             prediction <- exp(level + eta) * dummy; prediction ~ add(error) })
     }
     data <- data.frame(ID = 1, TIME = 1:3, DV = 1.6, AMT = 0, EVID = 0)
-    # The scalar score equation gives this local ETA response independently.
-    pred <- exp(.2)
-    mixed <- 3 * (2 * pred^2 - 1.6 * pred) / .2^2
-    etaResponse <- -mixed / (mixed + 1 / .3)
+    # maxInnerIterations = 0: no evaluation moves the ETA from etaMat, so the objective is a function of
+    # level at eta = 0 and has no d eta-hat / d level term (it is not at a mode here)
     for (determinant in c('focei', 'conditional')) {
       fit <- suppressWarnings(suppressMessages(nlmixr2(
         model,
@@ -254,15 +252,19 @@ nmTest({
         )
       )))
       objective <- function(level) {
-        eta <- etaResponse * (level - .2)
-        pred <- exp(level + eta)
+        pred <- exp(level)
         information <- if (determinant == 'focei') {
           1 / .3 + 3 * pred^2 / .2^2
         } else {
           1 / .3 + 3 * (2 * pred^2 - 1.6 * pred) / .2^2
         }
-        3 * (1.6 - pred)^2 / .2^2 + eta^2 / .3 + log(information)
+        3 * (1.6 - pred)^2 / .2^2 + log(information)
       }
+      fitObjective <- function(level) {
+        suppressWarnings(nlmixr2ObjGrad(fit, theta = c(level = level))$objective)
+      }
+      # the fit's own objective is that function
+      expect_equal(fitObjective(.3) - fitObjective(.2), objective(.3) - objective(.2), tolerance = 1e-7)
       expected <- (objective(.20001) - objective(.19999)) / .00002
       expect_equal(fit$env$.gradDirectFirst[1], expected, tolerance = 1e-7)
       expect_gt(fit$env$nAnalyticGradDirect, 0)
