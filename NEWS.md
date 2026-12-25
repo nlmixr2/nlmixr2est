@@ -2,6 +2,9 @@
 
 ## New features
 
+- A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
+  `fit$env$declines`.
+
 - A repeated `nlmixr2ObjGrad()` call (and other refits of the same model) reuses the gradient
   models built on request instead of building them again, which about halves the time per call of
   a Laplace fit with `adjointGrad = TRUE`.
