@@ -632,6 +632,20 @@
   theta-sensitivity model, which the E-step solves once per sample without
   the eta sensitivities (#1704); other models keep the combined build
   (`combSens = TRUE`, the previous default).
+
+- `foceiControl(fast=)` now defaults to `"auto"`, which picks the outer
+  gradient by model (#1223): a closed-form model (no ODEs, no `linCmt()`)
+  fit by `focei`, `foce` or `focep` (or their `m*`/`i*` variants) within the
+  analytic scope uses the analytic outer gradient with the `fast=TRUE` outer
+  optimizer (`"trust"` for FOCEi, `"nlminb"` for FOCE), which takes several
+  times fewer outer iterations than the derivative-free `"bobyqa"`.  All other
+  fits keep `fast=FALSE` and `"bobyqa"`.  Use `fast=FALSE` for the previous
+  behavior.
+- `foceiControl(outerTrustRmax=)` now defaults to `100 * outerTrustRinit`
+  instead of `8 * outerTrustRinit`.  The old cap held `outerOpt = "trust"` to
+  short steps on a long path (an omega collapsing toward zero), so it took
+  about 290 outer iterations where 32 now suffice and ran 4x slower than
+  `"bobyqa"`; the objective is unchanged (#2098).
 - `est = "laplace"` (and `"mlaplace"`, `"ilaplace"`) is now the Laplace
   approximation NONMEM uses for `METHOD=COND LAPLACE INTERACTION` (Wang 2007,
   J Pharmacokinet Pharmacodyn 34:575, Eq. 15): the inner Hessian and the
