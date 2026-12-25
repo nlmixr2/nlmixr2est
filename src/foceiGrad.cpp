@@ -429,6 +429,91 @@ bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
   return K.seedB.is_finite();
 }
 
+// ---- adjointGrad = TRUE with AGQ (nAGQ > 1) ----------------------------------------------------------------------
+// The AGQ objective  L = log sum_j exp(-Phi(eta_j) + log W_j + x_j'x_j) - 1/2 log det Ht,  eta_j = eta-hat + sqrt(2) G
+// x_j,
+// G = inv(chol(Ht)) (Ht the Gauss-Newton determinant Hessian), has the exact gradient
+//   dL = -sum_j p_j dPhi_j|explicit + pi_phi - lam' m_phi,   lam = H^-1 (b + pi_eta),
+// with p_j the node weights, b = sum_j p_j g_j (g_j = -dPhi/deta at the node), H the exact inner Hessian, m_phi =
+// d(dPhi/deta)/dphi
+// and pi = d(A : Ht) at the FIXED symmetric matrix A = -1/2 Ht^-1 - sqrt(2) G Q G' (Q: the half-diagonal triangular
+// fold of
+// sum_j p_j v_j x_j', v_j = G' g_j: the Cholesky factor's own derivative dG = -G Phi(G' dHt G)).  The node terms are
+// one
+// first-order sweep per node trajectory (seeds rho_f, rho_R); A : dHt is the log-determinant's seed set with A in
+// place of
+// Ht^-1.  See AGQ-ADJOINT.md.
+// A censored (M2/M3/M4) observation enters with the objective's censored density of (f, R) and its partials
+void foceiAdjRho(const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv, arma::vec& rf, arma::vec& rR,
+                 double& rho, const arma::ivec& censv, const arma::vec& limv) {
+  arma::vec rff, rfR, rRR;
+  foceiRhoPartials(fv, yv, Rv, rf, rR, rff, rfR, rRR);
+  const int n = (int)fv.n_elem;
+  arma::vec rho1 = 0.5 * (square(yv - fv) / Rv + log(Rv));
+  censObsPartials(censv, limv, fv, yv, Rv, n, rf, rR, rff, rfR, rRR, [&](int o, const double *) {
+    const double lim = limv.n_elem == (unsigned)n ? limv[o] : R_NegInf;
+    rho1[o] = -doCensNormal1((double)censv[o], yv[o], lim, -rho1[o], fv[o], Rv[o]);
+  });
+  rho = arma::accu(rho1);
+}
+// the log-determinant seed set of foceiAdjLd with A in place of Ht^-1 (Gauss-Newton determinant: no censoring)
+bool foceiAdjSeedsA(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::ivec& censv,
+                    const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
+                    const arma::vec& Rv, const arma::uvec& floored, const arma::mat& A, arma::mat& seed) {
+  const int n = (int)a.n_rows, q = (int)a.n_cols;
+  foceiRhoPartials(fv, yv, Rv, K.rf, K.rR, K.rff, K.rfR, K.rRR);
+  vec dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf;
+  censGradCoefs(censv, limv, fv, yv, Rv, censOpt, n, K.rf, K.rR, K.rff, K.rfR, K.rRR,
+                dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf);
+  mat Ha = a * A, HaR = aR * A;
+  vec qaa = sum(a % Ha, 1), qaR = sum(a % HaR, 1), qRR = sum(aR % HaR, 1);
+  seed.set_size(n, 2 + 2 * q);
+  seed.col(0) = pfff % qaa + 2.0 * pfrf % qaR + pfRR % qRR;
+  seed.col(1) = pffR % qaa + 2.0 * pfRR % qaR + pRRR % qRR;
+  seed.cols(2, 1 + q) = 2.0 * (Ha.each_col() % dff + HaR.each_col() % dfr);
+  seed.cols(2 + q, 1 + 2 * q) = 2.0 * (Ha.each_col() % dfr + HaR.each_col() % drr);
+  adjZeroR(seed, floored, q, false);
+  return seed.is_finite();
+}
+// weights p_j, b = sum_j p_j g_j and the fixed matrix A from the node values: qx the standard nodes (K x q), lw log
+// W_j, phi
+// the nodes' Phi, gam the nodes' dPhi/deta (K x q), G = inv(chol(Ht)), Hti = Ht^-1
+// The node weights of the objective's log-sum-exp: p_j = softmax(clamp(s_j)), s_j = -Phi_j + log W_j + x_j'x_j, and
+// the weights the
+// derivative carries: a node the objective clamps (llikLow / llikHi) is constant in every parameter, so its weight is
+// zero there
+bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::vec& phi, arma::vec& p, double lo,
+                        double hi, double off) {
+  const int K = (int)qx.n_rows;
+  vec s(K);
+  // off: the constant the objective's node value carries beyond -Phi + log W + x'x (adjLik: nNonNormal * log sqrt(2
+  // pi)); it
+  // matters only against the llikLow / llikHi bounds
+  for (int j = 0; j < K; j++) s[j] = -phi[j] + lw[j] + dot(qx.row(j), qx.row(j)) + off;
+  if (!s.is_finite()) return false;
+  vec sc = s;
+  for (int j = 0; j < K; j++) sc[j] = std::min(std::max(s[j], lo), hi);
+  p = exp(sc - sc.max()); p /= sum(p);
+  for (int j = 0; j < K; j++) if (s[j] <= lo || s[j] >= hi) p[j] = 0.0;
+  return p.is_finite();
+}
+bool foceiAdjAgqNodes(const arma::mat& Hti, const arma::mat& G, const arma::mat& qx, const arma::vec& lw,
+                      const arma::vec& phi, const arma::mat& gam, arma::vec& p, arma::vec& b, arma::mat& A, double lo,
+                      double hi, double off) {
+  const int K = (int)qx.n_rows, q = (int)qx.n_cols;
+  if (!foceiAdjAgqWeights(qx, lw, phi, p, lo, hi, off)) return false;
+  b = -(gam.t() * p);
+  mat V = -gam * G;                       // rows v_j' = g_j' G, g_j = -gam_j
+  mat Y = V.t() * (qx.each_col() % p);    // Y_ab = sum_j p_j v_ja x_jb
+  mat Q(q, q, fill::zeros);
+  for (int a_ = 0; a_ < q; a_++)
+    for (int c = a_; c < q; c++) Q(a_, c) = Q(c, a_) = (a_ == c ? 0.5 : 0.5) * Y(a_, c);
+  mat AG = -M_SQRT2 * G * Q * G.t();
+  A = -0.5 * Hti + AG;
+  A = 0.5 * (A + A.t());
+  return A.is_finite() && b.is_finite();
+}
+
 // The entries of the kernel's gradient the sweeps do not give: the mu-referenced thetas'
 // value (Oi (mu - 2 eta))_k, the sigmas (explicit term of the R seeds; Rsig / RsigDir are those
 // of the solve R comes from) and the omegas.
@@ -1595,7 +1680,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
     lk -= 0.5*as_scalar(etaCur.t()*Oi*etaCur);
     double lw = 0.0, xx = 0.0;
     for (int j = 0; j < neta; j++) { lw += std::log(qw(k, j)); xx += qx(k, j) * qx(k, j); }
-    // agqLow/agqHi clamp the node's log-weight as inner.cpp does: a clamped node is a constant, but
+    // llikLow/llikHi clamp the node's log-weight as inner.cpp does: a clamped node is a constant, but
     // still carries the log|Omega| term (-tr28) the objective adds outside the clamp
     double lc = std::min(std::max(lw + xx + lk, aqLow), aqHi);
     lognode[k] = lc - l0;   // exp(x'x) untilt (was 0.5*x'x)
