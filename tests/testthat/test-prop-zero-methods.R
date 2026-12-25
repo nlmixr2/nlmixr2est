@@ -76,6 +76,14 @@ test_that(".foceiZeroGuard adds FOCEi's zero rule after the residual SD", {
   # the legacy rule leaves the lines alone, and a constant SD needs no guard
   .ui$control <- nlmControl(propZero = "legacy")
   expect_identical(.foceiZeroGuard(.lines, .ui), .lines)
+  # but not for the Gaussian endpoints a Laplace fit rewrites to their log-density (#2589)
+  .pd <- .ui$predDf
+  .pd$distribution <- "dnorm"
+  assign(".predDfFocei", .pd, envir = .ui)
+  expect_identical(.foceiZeroGuard(.lines, .ui), .lines)
+  assign(".predDfFocei", structure(.pd, laplaceGauss = TRUE), envir = .ui)
+  expect_identical(.foceiZeroGuard(.lines, .ui), .g)
+  rm(".predDfFocei", envir = .ui)
   .ui$control <- nlmControl()
   expect_length(.foceiZeroGuard(list(quote(rx_rll_ ~ 1)), .ui), 1L)
   # the variance form used by nls guards rx_r_ at the variance floor itself
