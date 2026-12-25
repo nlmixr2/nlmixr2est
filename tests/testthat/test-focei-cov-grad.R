@@ -386,6 +386,27 @@ nmTest({
     expect_equal(sqrt(diag(.g$cov)), sqrt(diag(.s$cov)), tolerance = 1e-2)
   })
 
+  test_that("covGrad: the Laplace adjoint gradient is read at the predicted modes", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
+    skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
+    .m <- .covGradModels()$theo
+    .f0 <- suppressWarnings(nlmixr(
+      .m$model,
+      .m$data,
+      "laplace",
+      laplaceControl(print = 0, fast = TRUE, covMethod = "", calcTables = FALSE)
+    ))
+    .f <- .covGradAt(.f0, .m$data, "laplace", laplaceControl, covMethod = "r")
+    .a <- .covGradAt(.f0, .m$data, "laplace", laplaceControl, covMethod = "r", adjointGrad = TRUE)
+    expect_identical(.a$env$covRGradModes, "predicted")
+    # the adjoint served: two gradients per parameter and the one at the estimate
+    expect_gte(as.integer(.a$env$nAdjSeeded), 2L * nrow(.a$cov) + 1L)
+    expect_identical(as.integer(.f$env$nAdjSeeded), 0L)
+    expect_equal(sqrt(diag(.a$cov)), sqrt(diag(.f$cov)), tolerance = 1e-4)
+  })
+
   test_that("covGrad: an external likelihood contribution declines it, with a message", {
     skip_on_cran()
     # the exact gradient cannot carry a contributor's own theta dependence (as the analytic

@@ -23580,7 +23580,8 @@ static bool lapSeedRead(int cSub, int nobs, int nBase, int np, const AdjCtx &X, 
       std::fprintf(stderr, "[lapAdj] subject %d: no positive definite inner Hessian, or its read-back failed\n", cSub);
     return false;
   }
-  if (plain && !lapLlikIsObjective(cSub, nobs, (*X.Es)[(size_t)cSub], S.isCens)) {
+  // (at the covariance's predicted modes llikObs is still the estimate's, where this check passed)
+  if (plain && !gradAtPredicted && !lapLlikIsObjective(cSub, nobs, (*X.Es)[(size_t)cSub], S.isCens)) {
     lapSetKink();
     if (dbg)
       std::fprintf(stderr, "[lapAdj] subject %d: the log-density of an observation is not the objective's\n", cSub);
