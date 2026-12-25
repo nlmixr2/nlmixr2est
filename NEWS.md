@@ -10,9 +10,9 @@
 - `adjointGrad = TRUE` on a `linCmt()` model now serves an estimated `f()` and `alag()`, also beside steady-state
   doses.  An eta in `rate()` or `dur()`, or in the `f()` of an infusion given by its rate, needs an inner problem with
   the right sensitivity to it; until then such a model is solved as ODEs or declined with a message.
-- With an rxode2lincmt that gives `linCmt()` second derivatives beside a lag, `fast = TRUE` could use an inner Hessian
-  that was 0 in the eta of `alag()`, `rate()` or `dur()`, which gives a wrong Laplace objective.  Such a model now keeps
-  the finite-difference Hessian.
+- With an rxode2lincmt that gives `linCmt()` second derivatives beside a lag, `fast = TRUE` took them as 0 in an
+  estimated `alag()`, `rate()` or `dur()`: a wrong outer gradient (FOCEI, FOCE, Laplace) and a wrong Laplace objective.
+  Such a model now uses the finite-difference Hessian and, without `adjointGrad = TRUE`, the finite-difference gradient.
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.

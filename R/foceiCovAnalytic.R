@@ -2427,9 +2427,9 @@
   adj = NULL,
   lcSlots = FALSE
 ) {
-  # the forward second derivatives of a modeled f() read 0; only the costate sweep (lcSlots) has them
-  if (!isTRUE(lcSlots) && .foceiUsesLinCmt(ui) && .foceiLinCmtDoseModeled(ui, "f")) {
-    .foceiAnalyticWhy$detail <- "a linCmt() model with a modeled f() has no forward second-order sensitivities"
+  # the forward second derivatives of these dose parameters read 0; only the costate sweep (lcSlots) has them
+  if (!isTRUE(lcSlots) && .foceiLinCmtDoseBlind(ui)) {
+    .foceiAnalyticWhy$detail <- "a linCmt() model with this dose parameter has no forward second-order sensitivities"
     return(NULL)
   }
   order <- as.integer(order)

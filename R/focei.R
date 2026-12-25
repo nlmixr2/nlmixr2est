@@ -3871,8 +3871,27 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 .foceiLinCmtNoSecondOrder <- function(ui) {
   .foceiUsesLinCmt(ui) &&
     (!.foceiLinCmtHasSecondOrder() ||
-      .foceiLinCmtDoseModeled(ui, "f") ||
+      .foceiLinCmtDoseBlind(ui) ||
       .foceiLinCmtIniModeled(ui))
+}
+
+#' Has a `linCmt()` model a dose parameter the symbolic second-order expansion reads 0 for?
+#'
+#' A modeled `f()`, and an estimated `alag()`, `rate()` or `dur()`: they move a dose, which no derivative of the
+#' `linCmtB()` call describes.
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtDoseBlind <- function(ui) {
+  if (!.foceiUsesLinCmt(ui)) {
+    return(FALSE)
+  }
+  if (.foceiLinCmtDoseModeled(ui, "f")) {
+    return(TRUE)
+  }
+  .ini <- ui$iniDf
+  .moving <- .ini$name[!is.na(.ini$neta1) | !(.ini$fix %in% TRUE)]
+  any(.moving %in% unlist(.linCmtDoseDepends(ui)[c("lag", "rate", "dur")]))
 }
 
 #' A `linCmt()` model without an analytic outer gradient
@@ -3975,8 +3994,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       call. = FALSE
     )
   }
-  # a modeled lag, rate or duration moves a dose; the symbolic expansion (.foceiAddHdEta2) reads 0 there
-  if (!.foceiLinCmtNoSecondOrder(ui) && !.foceiLinCmtModeledDoseTiming(ui)) {
+  if (!.foceiLinCmtNoSecondOrder(ui)) {
     return(FALSE)
   }
   if (conditional) {
