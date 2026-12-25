@@ -13092,7 +13092,8 @@ LogicalVector nlmixr2EnvSetup(Environment e, double fmin){
       nobs2 = getRxNobs2(rx);
     }
     // observations that carry the normal log(2*pi) constant (as NONMEM's N)
-    int nobs2pi = nobs2 - foceiNobsCensM34();
+    // saem counts its censored rows itself: its final solve carries no CENS
+    int nobs2pi = nobs2 - (e.exists("nobsCens") ? as<int>(e["nobsCens"]) : foceiNobsCensM34());
     e["nobs2pi"] = nobs2pi;
     if (op_focei.scaleObjective) {
       fmin = fmin * op_focei.initObjective / op_focei.scaleObjectiveTo;
