@@ -436,6 +436,9 @@
   near-0/1 weights had understated the label variance and the `p1` SE.  linFim
   keeps the thetas' label variance when only its probability block is not
   positive definite (#2308).
+- The `est = "saem"` FIM covariance (`covMethod = "fim"`/`"sa"`) no longer
+  keeps a row for a `fix()`ed eta variance, which had reported it as estimated
+  and given the other parameters its marginal information (#2328).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).

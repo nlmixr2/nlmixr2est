@@ -209,6 +209,19 @@ nmTest({
       expect_equal(unname(.fit$parFixedDf["p1", "SE"]), sqrt(.p * (1 - .p) / 40), tolerance = 1e-6, label = .m)
     }
   })
+  test_that("FIM drops a fixed eta variance's row (#2328)", {
+    .idf <- data.frame(
+      name = c("tka", "eta.cl", "eta.v", "eta.ka"),
+      neta1 = c(NA, 1, 2, 3),
+      neta2 = c(NA, 1, 2, 3),
+      fix = c(FALSE, FALSE, TRUE, FALSE)
+    )
+    .etaN <- c("eta.cl", "eta.v", "eta.ka")
+    expect_equal(.saemFimFixedOmegaRows(.idf, .etaN, c(3L, 1L, 2L), 4L), 5L)
+    expect_equal(.saemFimFixedOmegaRows(.idf, .etaN, NULL, 4L), integer(0))
+    .idf$fix <- FALSE
+    expect_equal(.saemFimFixedOmegaRows(.idf, .etaN, 1:3, 4L), integer(0))
+  })
   test_that("FIM SEs of shared-eta thetas include the label variance (#2280)", {
     skip_on_cran()
     # sparse, noisy data under soft EM: the components overlap and subjects are
@@ -240,6 +253,8 @@ nmTest({
       .w <- .fit$env$saem$mixWeights
       expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.01, label = .m)
       .msaemExpectIdentified(.fit, .m)
+      # the fixed eta.v variance has no row (#2328)
+      expect_false("om.eta.v" %in% rownames(.fit$cov), label = .m)
       .se <- sqrt(diag(.fit$cov))[names(.ref[[.m]])]
       .msaemExpectSe(.se, .ref[[.m]], 0.05, .m)
       # p1 has the kernel's last information row (#2286): its complete-data
