@@ -568,6 +568,7 @@ nmTest({
     expect_equal(.env$n, 1L)
   })
 
+  # its own variable name (conc): a model another test file fitted would come from the session's model cache
   .sweepModel <- function() {
     ini({
       tka <- 0.45
@@ -585,8 +586,8 @@ nmTest({
       v <- exp(tv)
       d/dt(depot) <- -ka * depot
       d/dt(center) <- ka * depot - cl / v * center
-      cp <- center / v
-      cp ~ add(add.sd) + prop(prop.sd)
+      conc <- center / v
+      conc ~ add(add.sd) + prop(prop.sd)
     })
   }
   # est, the control function and its arguments; returns the Hessian at the start, the messages and which grids were built
