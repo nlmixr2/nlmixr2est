@@ -6465,10 +6465,10 @@ public:
       // add back Var(S)/nmc of the missing information (#2331)
       const vec d1m = D1 / nmc;
       const mat DDg = DDa - d1m * d1m.t();
-      L=L+gainAvg*(d1m-L);
-      HaG=HaG+gainAvg*(DDg-HaG);
+      L=L+gainFim*(d1m-L);
+      HaG=HaG+gainFim*(DDg-HaG);
       Ha=HaG+L*L.t();
-      Hb=Hb+gainAvg*(DDb- Hb);
+      Hb=Hb+gainFim*(DDb- Hb);
       // SA covariance phase (covMethod="sa"): theta is frozen (gainSa == gainAvg == 0), so the
       // now-corrected DDa is a Monte-Carlo draw of the observed information at theta_hat.
       // Monte-Carlo average it (after a short burn-in) into HaSa; the covariance is
@@ -6722,7 +6722,7 @@ private:
   int rwOmega = 0;
   double coef_sa;
   // the current iteration's stochastic-approximation gains, set by saemGains()
-  double gainSa = 1.0, gainSaSplit = 1.0, gainAvg = 1.0, gainMix = 1.0;
+  double gainSa = 1.0, gainSaSplit = 1.0, gainAvg = 1.0, gainFim = 1.0, gainMix = 1.0;
   // annealed mixProb decay exponent; < 0 makes mixProb follow gainSa
   double mixProbStepExp = -1.0;
   // EM-phase step-size exponent, saemControl(emStepExp=)
@@ -6732,7 +6732,7 @@ private:
   void saemGains(unsigned int kiter) {
     saemGainSet g = ::saemGains(kiter, (unsigned int)std::max(nPhase1, 0), (unsigned int)niter,
                                 burnShift, mixProbStepExp, emStepExp);
-    gainSa = g.sa; gainSaSplit = g.saSplit; gainAvg = g.avg; gainMix = g.mix;
+    gainSa = g.sa; gainSaSplit = g.saSplit; gainAvg = g.avg; gainFim = g.fim; gainMix = g.mix;
   }
   vec minv;
   int nmc;
@@ -9288,19 +9288,20 @@ SEXP saemNelderTest(SEXP inTol, SEXP inAbs) {
 }
 
 // Test-only wrapper for the SA gains (saemGains.h): one row per kiter, columns
-// sa, saSplit, avg, mix.
+// sa, saSplit, avg, mix, fim.
 //[[Rcpp::export]]
 SEXP saemGainsTest(SEXP inKiter, SEXP inNBurn, SEXP inNiter, SEXP inBurnShift, SEXP inMixExp,
                    SEXP inEmExp) {
   IntegerVector k = as<IntegerVector>(inKiter);
-  NumericMatrix ret(k.size(), 4);
+  NumericMatrix ret(k.size(), 5);
   for (int i = 0; i < k.size(); ++i) {
     saemGainSet g = saemGains((unsigned int)k[i], (unsigned int)as<int>(inNBurn),
                               (unsigned int)as<int>(inNiter), (unsigned int)as<int>(inBurnShift),
                               as<double>(inMixExp), as<double>(inEmExp));
     ret(i, 0) = g.sa; ret(i, 1) = g.saSplit; ret(i, 2) = g.avg; ret(i, 3) = g.mix;
+    ret(i, 4) = g.fim;
   }
-  colnames(ret) = CharacterVector::create("sa", "saSplit", "avg", "mix");
+  colnames(ret) = CharacterVector::create("sa", "saSplit", "avg", "mix", "fim");
   return ret;
 }
 
