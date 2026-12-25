@@ -209,9 +209,9 @@
   .ze <- c(rep("", length(st)), rep(.eta, each = length(st)))[.zn %in% .ode]
   .zn <- .zn[.zn %in% .ode]
   .rev <- c(.lines[.ode %in% .zn], .lines[.isDose], .lines[.ic %in% .zn])
-  # (a dosing modifier that reads `t`: rxode2's pair rows form its time derivative)
+  # (dosing modifiers and equations that read `t`: rxode2's pair rows form their time derivatives)
   if (identical(doses, "jump")) {
-    .rev <- ifelse(grepl("^\\s*(f|alag|lag|rate|dur)\\(", .rev), gsub("rx_time_pk", "t", .rev, fixed = TRUE), .rev)
+    .rev <- gsub("rx_time_pk", "t", .rev, fixed = TRUE)
   }
   .outRhs <- function(.nm) {
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines, value = TRUE)

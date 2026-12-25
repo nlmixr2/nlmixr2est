@@ -459,7 +459,7 @@ nmTest({
   test_that("with rxode2's jump rule the sweep Hessian serves every dosing record and modifier", {
     .skip()
     skip_if_not(.foceiHessianSweepJump())
-    lagF <- function(f = quote(f(depot) <- exp(0.2 * eta.cl))) {
+    lagF <- function(f = quote(f(depot) <- exp(0.2 * eta.cl)), ka = quote(ka)) {
       .f <- function() {
         ini({
           tka <- 0.45
@@ -476,15 +476,15 @@ nmTest({
           ka <- exp(tka + eta.ka)
           cl <- exp(tcl + eta.cl)
           v <- exp(tv)
-          d/dt(depot) <- -ka * depot
-          d/dt(center) <- ka * depot - cl / v * center
+          d/dt(depot) <- -KA * depot
+          d/dt(center) <- KA * depot - cl / v * center
           DOSE
           alag(depot) <- exp(tlag + eta.d)
           cp <- center / v
           cp ~ add(add.sd)
         })
       }
-      body(.f) <- do.call(substitute, list(body(.f), list(DOSE = f)))
+      body(.f) <- do.call(substitute, list(body(.f), list(DOSE = f, KA = ka)))
       .f
     }
     .d <- .theo()
@@ -505,6 +505,9 @@ nmTest({
     expect_lt(.both(.rec(.d, 8.2, 2, 0, -1), mod = lagF()), 1e-6)
     # a dosing modifier that reads the time
     expect_lt(.both(.d, mod = lagF(quote(f(depot) <- exp(0.2 * eta.cl) * (1 + 0.01 * t)))), 1e-6)
+    # ... or the dose history; equations that read the time
+    expect_lt(.both(.d, mod = lagF(quote(f(depot) <- exp(0.2 * eta.cl) * (1 + 0.01 * tad())))), 1e-6)
+    expect_lt(.both(.d, mod = lagF(ka = quote((ka * (1 + 0.2 * cos(t / 4)))))), 1e-6)
   })
 
   test_that("records the sweep does not cover keep main's Hessian with the message", {

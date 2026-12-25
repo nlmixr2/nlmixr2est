@@ -1075,8 +1075,8 @@ rxUiGet.foceiOuter <- function(x, ...) {
       .am$hsWhy
     } else if (.foceiHessianSweepJump()) {
       paste0(
-        "its model did not build (a dosing modifier that reads a state or the dose history, equations that read ",
-        "time, delay(), or tangent states that are not closed)"
+        "its model did not build (a dosing modifier that reads a state, delay(), or tangent states that are not ",
+        "closed)"
       )
     } else {
       paste0(

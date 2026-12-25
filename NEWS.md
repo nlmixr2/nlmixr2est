@@ -81,7 +81,7 @@
   `2 DV outside (0, 1) on logit endpoint 'p'` (#1674).
 
 - The one-sweep outer Hessian serves every dosing record that rxode2 forms (steady states, multiply, replace and
-  compartment-off records, a lag) also when `f()`, `alag()`, `rate()` or `dur()` reads an eta or theta or the time,
+  compartment-off records, a lag) also when `f()`, `alag()`, `rate()` or `dur()` reads an eta or theta, and equations and an `f()` that read the time,
   with an rxode2 that reports `sweepJumpRule`.
 - The exact outer Hessian of `outerOpt = "trust"` (main's and the one-sweep one,
   `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
