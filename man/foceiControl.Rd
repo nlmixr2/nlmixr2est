@@ -1725,8 +1725,7 @@ with its own eta, and any dosing record, also `SS = 1` and `SS = 2`, reset,
 replace and multiply records.  `f()`, `alag()`, `rate()` and `dur()` can be
 fixed; an estimated `f()` or `alag()`, with its own eta, is covered as well.
 An eta in `rate()`, in `dur()` or in the `f()` of an infusion given by its
-rate, and steady-state doses with `alag()` or an estimated dose parameter are
-not covered.  A `linCmt()` parameter that changes within a subject, an initial
+rate is not covered.  A `linCmt()` parameter that changes within a subject, an initial
 amount and a mix with ODEs are not covered.
 With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
 formed the same way: the log-density is the model output, the adjoint
