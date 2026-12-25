@@ -1,5 +1,5 @@
-# The lazy log-likelihood set is kept across bundles of the same model (a refit rebuilds the ui and its
-# bundle, and the set is the same), and is never served to another model.
+# The lazy sets (log-likelihood and plain) are kept across bundles of the same model (a refit rebuilds the ui and its
+# bundle, and the set is the same), and are never served to another model.
 
 nmTest({
   .lcUi <- function(cl = "cl <- exp(tcl + eta.cl)") {
@@ -23,14 +23,23 @@ nmTest({
     list(.ui)
   }
 
-  # the number of times the Llik set is built while `code` runs
-  .lcBuilds <- function(code) {
+  # the number of times the Llik (or plain) set is built while `code` runs
+  .lcBuilds <- function(code, plain = FALSE) {
     .n <- 0L
-    .orig <- .foceiLlikSet
+    .llik <- .foceiLlikSet
+    .plain <- .foceiPlainSet
     testthat::local_mocked_bindings(
       .foceiLlikSet = function(...) {
-        .n <<- .n + 1L
-        .orig(...)
+        if (!plain) {
+          .n <<- .n + 1L
+        }
+        .llik(...)
+      },
+      .foceiPlainSet = function(...) {
+        if (plain) {
+          .n <<- .n + 1L
+        }
+        .plain(...)
       },
       .package = "nlmixr2est"
     )
@@ -66,6 +75,18 @@ nmTest({
     expect_false(identical(rxode2::rxNorm(.oA), rxode2::rxNorm(.oB)))
   })
 
+  test_that("the plain set is reused for the same model only", {
+    assign("plain", NULL, envir = .foceiLazySetCache)
+    .m1 <- .lcBundle(.lcUi())
+    .m2 <- .lcBundle(.lcUi())
+    .mB <- .lcBundle(.lcUi("cl <- exp(tcl + eta.cl) * 0.5"))
+    expect_equal(.lcBuilds(.o1 <- .m1$predOnly, plain = TRUE), 1L)
+    expect_equal(.lcBuilds(.o2 <- .m2$predOnly, plain = TRUE), 0L)
+    expect_equal(.lcBuilds(.oB <- .mB$predOnly, plain = TRUE), 1L)
+    expect_identical(.o1, .o2)
+    expect_false(identical(rxode2::rxNorm(.o1), rxode2::rxNorm(.oB)))
+  })
+
   test_that("the set of a SAEM phi1 build, which has no outer model, is not served to a FOCEi bundle", {
     assign("llik", NULL, envir = .foceiLazySetCache)
     .saem <- .lcUi()
@@ -91,8 +112,9 @@ nmTest({
     expect_true(inherits(.m2$outerLlik, "rxode2"))
   })
 
-  test_that("a fit given a kept set has the objective and gradient of a fresh build", {
+  test_that("a fit given a kept set has the objective, gradient and tables of a fresh build", {
     skip_on_cran()
+    # the tables ask for the plain set
     .dat <- nlmixr2data::theo_sd
     .mod <- function() {
       ini({
@@ -120,7 +142,7 @@ nmTest({
         foceiControl(
           print = 0L,
           covMethod = "",
-          calcTables = FALSE,
+          calcTables = TRUE,
           fast = TRUE,
           outerOpt = "nlminb",
           sigdig = sigdig,
@@ -137,14 +159,16 @@ nmTest({
       control = list(.mod, .dat, 6)
     )
     for (.n in names(.cases)) {
-      assign("llik", NULL, envir = .foceiLazySetCache)
+      assign("plain", NULL, envir = .foceiLazySetCache)
       .fit(.mod, .dat)
-      .b <- .lcBuilds(.served <- do.call(.fit, .cases[[.n]]))
-      assign("llik", NULL, envir = .foceiLazySetCache)
-      .fresh <- do.call(.fit, .cases[[.n]])
-      expect_equal(.b, 0L, info = .n)
+      expect_false(is.null(.foceiLazySetCache[["plain"]]), info = .n)
+      expect_equal(.lcBuilds(.served <- do.call(.fit, .cases[[.n]]), plain = TRUE), 0L, info = .n)
+      assign("plain", NULL, envir = .foceiLazySetCache)
+      expect_equal(.lcBuilds(.fresh <- do.call(.fit, .cases[[.n]]), plain = TRUE), 1L, info = .n)
       expect_true(.served$env$nAnalyticGradDirect > 0, info = .n)
       expect_equal(.served$objective, .fresh$objective, info = .n)
+      expect_equal(.served$IPRED, .fresh$IPRED, info = .n)
+      expect_equal(.served$PRED, .fresh$PRED, info = .n)
       expect_equal(.foceiGradDirect(.served), .foceiGradDirect(.fresh), info = .n)
     }
   })
