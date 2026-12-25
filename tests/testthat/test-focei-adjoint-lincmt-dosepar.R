@@ -287,6 +287,10 @@ test_that("the kind of a dose is read from the translated records: DUR = -1 / -2
 test_that("a kernel that does not apply f() to a multiply record is named by what it lacks", {
   skip_on_cran()
   skip_if_not_installed("rxode2lincmt")
+  skip_if_not(
+    exists(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE),
+    "rxode2lincmt without .linCmtCapabilities()"
+  )
   withr::local_options(nlmixr2est.lincmtEntries = NULL)
   testthat::local_mocked_bindings(
     .linCmtCapabilities = function() c("etaOrder1", "sameTimeObs", "adjSteadyState", "adjEvents"),
