@@ -1527,8 +1527,9 @@
 #'   structural parameter.  The per-subject reversal check, the tolerance ladder
 #'   and the per-subject finite difference above are the same there.  Censored
 #'   observations of a Gaussian endpoint are covered.  Censored `t` / `cauchy`
-#'   or transformed endpoints, an eta in a modeled bioavailability, lag or rate
-#'   (an eta in a modeled duration is covered without steady-state doses),
+#'   or transformed endpoints, an eta in a modeled bioavailability or lag (an
+#'   eta in a modeled duration is covered without steady-state doses, as is a
+#'   modeled rate when rxode2 forms its second-order jump),
 #'   steady-state doses the engine does not cross and `linCmt()` keep the
 #'   forward gradient there.
 #'   The objective is evaluated with the first-order mode correction (the

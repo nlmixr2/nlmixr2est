@@ -1,8 +1,8 @@
 nmTest({
   # An eta in a modeled duration (dur()) on the Laplace adjoint gradient (#1844): rxode2 adds the second-order
   # dose jump of the contracted states (the window's rate change and the moving stop's Jacobian term), so the fit
-  # stays on the adjoint and its gradient is the forward Laplace gradient.  A modeled rate (rate()) still declines:
-  # its stop term grows with the squared amount, which a dose copy cannot carry.
+  # stays on the adjoint and its gradient is the forward Laplace gradient.  So does an eta in a modeled rate (rate(),
+  # #2258) on an rxode2 whose copies carry its stop term, which grows with the squared amount.
   .skipAdj <- function() {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
@@ -26,6 +26,11 @@ nmTest({
       cp <- center / v
       cp ~ add(add.sd)
     })
+  }
+  # this rxode2 forms the modeled rate's second-order jump (an older one declines it)
+  .rateOk <- function() {
+    .f <- .nmRxFun(".rxAdjointDoseContractedDur")
+    !is.null(.f) && !any(grepl("grows with the squared amount", deparse(.f), fixed = TRUE))
   }
   .modRate <- function() {
     ini({
@@ -146,8 +151,25 @@ nmTest({
     expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
   })
 
-  test_that("an eta in a modeled rate keeps the forward gradient and says why", {
+  # two amounts per subject: a stop term taken linear in the amount would be wrong for one of them
+  .rateData <- function() {
+    .d <- .data(-1)
+    .d2 <- .d[.d$EVID == 1L, ]
+    .d2$TIME <- 12
+    .d2$AMT <- 160
+    .d <- rbind(.d, .d2)
+    .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+  }
+
+  test_that("an eta in a modeled rate: the Laplace adjoint gradient is the forward one (#2258)", {
     .skipAdj()
+    skip_if_not(.rateOk(), "this rxode2 has no second-order dose jump for a modeled rate")
+    .expectAdj(.modRate, .rateData(), "tr")
+  })
+
+  test_that("an eta in a modeled rate on an older rxode2 keeps the forward gradient and says why", {
+    .skipAdj()
+    skip_if(.rateOk(), "this rxode2 forms the modeled rate's second-order jump")
     .r <- .fitMsg(.modRate, .data(-1), TRUE)
     expect_length(.r$msg, 1L)
     expect_match(

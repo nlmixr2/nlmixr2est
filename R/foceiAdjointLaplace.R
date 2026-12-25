@@ -68,7 +68,7 @@ NULL
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
     doseMod = function(x) {
       # an eta in a dosing modifier moves the second-order state at the dose: rxode2 forms that jump for a modeled
-      # duration (.foceiAdjointDoseJumps(), which declines what it does not form, a modeled rate among them)
+      # duration or rate (.foceiAdjointDoseJumps(), which declines what the installed rxode2 does not form)
       .eta <- function(.fn) {
         any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", x$dose[grepl(paste0("^\\s*(", .fn, ")\\("), x$dose)]))
       }
