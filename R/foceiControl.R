@@ -1501,11 +1501,12 @@
 #'   coefficients need none).  The gradient is the forward one up to the solver
 #'   tolerance; it pays off for models with about five or more states and
 #'   several structural parameters without a random effect.  A fit the route
-#'   does not cover (another solver, an eta in a bioavailability or lag of a
+#'   does not cover (another solver; in a model written as ODEs an eta in a
+#'   bioavailability or lag of a
 #'   steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
 #'   lag time with steady-state or `ADDL` doses, a modeled rate or duration with
-#'   steady-state doses or an eta, replace/multiply records,
-#'   `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
+#'   steady-state doses or an eta, replace/multiply records;
+#'   `delay()`, an `mtime()` or time switch that moves with a
 #'   parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, an
 #'   estimated boxCox/yeoJohnson lambda with `LIMIT` (M2/M4) data, ...) says so
 #'   once and keeps the forward gradient.  A fixed `mtime()` (from constants or
@@ -1523,6 +1524,15 @@
 #'   difference.  The tolerance a subject needed is where its later gradients
 #'   start.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
 #'   subjects declined.
+#'   A `linCmt()` model is covered too, by a backward sweep over its closed-form
+#'   solution: one `linCmt()` call in clearances and volumes, every estimated theta in it
+#'   with its own eta, and any dosing record, also `SS = 1` and `SS = 2`, reset,
+#'   replace and multiply records.  `f()`, `alag()`, `rate()` and `dur()` can be
+#'   fixed; an estimated `f()` or `alag()`, with its own eta, is covered as well.
+#'   An eta in `rate()`, in `dur()` or in the `f()` of an infusion given by its
+#'   rate, and steady-state doses with `alag()` or an estimated dose parameter are
+#'   not covered.  A `linCmt()` parameter that changes within a subject, an initial
+#'   amount and a mix with ODEs are not covered.
 #'   With `est = "laplace"` or an `ll()` endpoint the exact Laplace gradient is
 #'   formed the same way: the log-density is the model output, the adjoint
 #'   model carries one contracted second-order state per state (weighted by the

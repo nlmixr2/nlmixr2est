@@ -4108,6 +4108,22 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .foceiLinCmtLag(ui)$why
 }
 
+#' A `linCmt()` model without an analytic outer gradient
+#'
+#' A modeled `f()` has one with `adjointGrad = TRUE` only: the costate sweep differentiates it exactly, the forward
+#' outer model cannot ([.foceiLinCmtNoSecondOrder()]) and is not built ([.foceiAnalyticAugModelDirs()]), so a decline of
+#' the sweep ends in the finite-difference gradient.
+#' @param ui rxode2 ui
+#' @param adjointGrad the fit's `adjointGrad` (the ui has no control yet while the control is made)
+#' @return logical
+#' @noRd
+.foceiLinCmtNoOuter <- function(ui, adjointGrad = rxode2::rxGetControl(ui, "adjointGrad", FALSE)) {
+  .foceiLinCmtNoSecondOrder(ui) &&
+    (!isTRUE(adjointGrad) ||
+      !.foceiLinCmtHasSecondOrder() ||
+      .foceiLinCmtIniModeled(ui))
+}
+
 #' Does a `linCmt()` model set an initial amount, `cmt(0)`, on a `linCmt()`
 #' compartment?
 #' @param ui rxode2 ui
@@ -8142,7 +8158,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # linCmt() has no symbolic state sensitivities, so the augmented `..outer` model
   # cannot be built -- downgrade fast once here (plain focei gradient) instead of
   # re-attempting the symengine build on every outer-gradient call.
-  if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
+  if (isTRUE(.control$fast) && .foceiLinCmtNoOuter(.ui, .control$adjointGrad)) {
     .why <- .foceiLinCmtTimingWhy(.ui)
     .minfo(
       paste0(
