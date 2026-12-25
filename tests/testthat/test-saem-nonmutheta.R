@@ -608,6 +608,83 @@ test_that("the newton score of a censored general likelihood matches finite diff
   expect_equal(.r$grad, .r$fd, tolerance = 1e-4)
 })
 
+test_that("the newton score of a censored normal endpoint matches finite differences (#2385)", {
+  skip_on_cran()
+  for (.lim in c(FALSE, TRUE)) {
+    for (.err in c("cp ~ add(add.sd)", "cp ~ prop(add.sd)", "cp ~ lnorm(add.sd)")) {
+      .r <- .newtonScoreCheck(.newtonCensMod(.err), .newtonCensData(.lim))
+      .info <- paste(.err, "LIMIT:", .lim)
+      expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)), info = .info)
+      expect_length(.r$grad, 2L)
+      expect_equal(.r$grad, .r$fd, tolerance = 1e-4, info = .info)
+    }
+  }
+})
+
+test_that("the newton score follows the endpoint's own residual SD (#2406)", {
+  skip_on_cran()
+  for (.err in c(
+    "cp ~ add(add.sd) + prop(b)",
+    "cp ~ add(add.sd) + prop(b) + combined1()",
+    "cp ~ add(add.sd) + pow(b, pw)",
+    "cp ~ add(add.sd) + propF(b, cp) + boxCox(lam)",
+    "cp ~ add(add.sd) + propT(b) + boxCox(lam)"
+  )) {
+    .ini <- "b <- 0.2;"
+    if (grepl("pw", .err)) {
+      .ini <- "b <- 0.2; pw <- 0.7;"
+    } else if (grepl("lam", .err)) {
+      .ini <- "b <- 0.2; lam <- fix(0.5);"
+    }
+    .r <- .newtonScoreCheck(.newtonCensMod(.err, .ini), nlmixr2data::theo_sd)
+    expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)), info = .err)
+    expect_length(.r$grad, 2L)
+    expect_equal(.r$grad, .r$fd, tolerance = 1e-4, info = .err)
+  }
+})
+
+test_that("saem scores censored rows when it refines thetas without an eta (#2385)", {
+  skip_on_cran()
+  .mod <- function() {
+    ini({
+      tka <- log(1.5)
+      tcl <- log(3)
+      tv <- log(24)
+      eta.cl ~ 0.1
+      add.sd <- 0.3
+    })
+    model({
+      ka <- exp(tka)
+      k <- exp(tcl + eta.cl - tv)
+      cp <- 100 * ka / (exp(tv) * (ka - k)) * (exp(-k * t) - exp(-ka * t))
+      cp ~ add(add.sd)
+    })
+  }
+  .d <- rxode2::rxWithSeed(42, {
+    .tt <- c(0.5, 1, 4, 12, 24)
+    .k <- rep(3 * exp(rxode2::rxnorm(0, 0.2, 40)) / 24, each = 5)
+    data.frame(
+      ID = rep(1:40, each = 5),
+      TIME = .tt,
+      AMT = 0,
+      EVID = 0,
+      DV = 100 * 1.5 / (24 * (1.5 - .k)) * (exp(-.k * .tt) - exp(-1.5 * .tt)) + rxode2::rxnorm(0, 0.3, 200)
+    )
+  })
+  .d$CENS <- as.integer(.d$DV < 1.5)
+  .d$DV <- pmax(.d$DV, 1.5)
+  .saem <- suppressMessages(suppressWarnings(nlmixr2(
+    .mod,
+    .d,
+    "saem",
+    saemControl(print = 0, seed = 1, calcTables = FALSE, covMethod = "")
+  )))
+  # the exact marginal optimum (quadrature); with the censored rows read as
+  # observations tka and tcl ended 0.27 and 0.2 away
+  .exact <- c(tka = 0.438, tcl = 1.061, tv = 3.180)
+  expect_lt(max(abs(fixef(.saem)[names(.exact)] - .exact)), 0.08)
+})
+
 test_that("the censored newton model declines a phi0 that moves the t() degrees of freedom", {
   skip_on_cran()
   skip_if_not(rxode2hasLlik(), "rxode2 build has no llik support")

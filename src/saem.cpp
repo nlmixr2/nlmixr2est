@@ -178,23 +178,25 @@ static inline double handleF(int powt, double &ft, double &f, bool trunc, bool a
 // rmAddProp and their lambda siblings), so this reduces to the pre-#972
 // formula there; only rmPow/rmAddPow/rmPowLam/rmAddPowLam actually estimate
 // c != 1 (#972).
+static inline double saemFormG1(double a, double b, double ft, double c, int addProp) {
+  const double fa = std::fabs(ft);
+  // c==1 is every non-pow() endpoint (the overwhelming common case) -- skip
+  // pow() there so g is bit-identical to the pre-#972 formula instead of merely
+  // numerically equal (SAEM's MCMC acceptance is sensitive enough to a
+  // ULP-level g difference that it is not a no-op in practice).
+  const double fac = (c == 1.0) ? fa : std::pow(fa, c);
+  if (addProp == 1) return a + b*fac;
+  return std::sqrt(a*a + b*b*fac*fac);
+}
+
+// saemFormG1() per observation.
 // Fills g in place (a scalar loop, no temporaries) so it can run inside the
 // pre-allocated per-chain E-step scratch buffers (_scratch_g) without
 // defeating their point.
 static inline void saemFormG(vec &g, const vec &a, const vec &b, const vec &ft, const vec &c, const uvec &addPropVec) {
   const arma::uword n = ft.n_elem;
   for (arma::uword i = 0; i < n; ++i) {
-    double fa = std::fabs(ft[i]);
-    // c[i]==1 is every non-pow() endpoint (the overwhelming common case) --
-    // skip pow() there so g is bit-identical to the pre-#972 formula instead
-    // of merely numerically equal (SAEM's MCMC acceptance is sensitive
-    // enough to a ULP-level g difference that it is not a no-op in practice).
-    double fac = (c[i] == 1.0) ? fa : std::pow(fa, c[i]);
-    if (addPropVec[i] == 1) {
-      g[i] = a[i] + b[i]*fac;
-    } else {
-      g[i] = std::sqrt(a[i]*a[i] + b[i]*b[i]*fac*fac);
-    }
+    g[i] = saemFormG1(a[i], b[i], ft[i], c[i], addPropVec[i]);
   }
 }
 
@@ -1084,7 +1086,7 @@ public:
       v = -accu(fMat.col(0));
     } else {
       // normal models (nonMuTheta="regress"): residual objective from f
-      v = phi0NormalSSR(fMat.col(0));
+      v = phi0NormalSSR(fMat);
     }
     if (!std::isfinite(v)) return 1e300;
     return v + penPhi0(p);
@@ -1114,10 +1116,11 @@ public:
   // phi0 direct optimization (nonMuTheta="regress").  This is the SAME
   // per-observation Gaussian -loglik the MCMC acceptance uses (arDYF /
   // independent branch): 0.5*((yt-ft)/g)^2 + log(g), with residual SD
-  // g = ares(b) + bres(b)*|ft| (saem.cpp:1457) and TBS transform ft via
+  // g = phi0Sd() and TBS transform ft via
   // _powerD.  Properly normalized across error models and endpoints (unlike a
   // raw SSR), summed over MCMC chains.  Does NOT touch the AR accumulators /
   // M-step state (unlike arResk), so it is safe to call inside the optimizer.
+  // A censored (M3/M4) row takes its censored likelihood instead.
   // The TBS data jacobian is omitted: it is constant in phi0, so it does not
   // change the argmin.  AR correlation is left to the M-step.
 
@@ -1161,7 +1164,7 @@ public:
           for (int j = 0; j < ntotal; ++j) (*subjectLoss)(obs_subject(j)) -= fMat(k * ntotal + j, 0);
       }
     } else {
-      v = phi0NormalSSR(fMat.col(0), subjectLoss);
+      v = phi0NormalSSR(fMat, subjectLoss);
     }
     return std::isfinite(v) ? v : 1e300;
   }
@@ -1285,26 +1288,58 @@ public:
     _omegaNonCenteredN++;
   }
 
-  double phi0NormalSSR(const vec &fall, vec *subjectLoss = nullptr) {
+  // CENS and transformed LIMIT of solve row r; false for a row scored as observed.
+  // An M2 row is one of those: the residual M-step does not condition on its
+  // LIMIT, and conditioning only here lets phi0 and the residual SD run away.
+  bool phi0CensRow(const mat &fMat, uword r, int b, double &cens, double &lim) const {
+    cens = fMat(r, 1);
+    if (cens == 0.0) return false;
+    lim = fMat(r, 2);
+    lim = R_FINITE(lim) ? _powerD(lim, lambda(b), yj(b), low(b), hi(b)) : R_NegInf;
+    return true;
+  }
+
+  // Residual SD at one prediction, in the form the E-step scores (saemFormG1()):
+  // the endpoint's combined1/combined2, power and prop()/propF() scale.  w is
+  // resWAt(); dg, when given, gets d(SD)/d(ft), dft being d(ft)/d(f).
+  double phi0Sd(int b, double ft, double f, double w, double dft = 1.0, double *dg = nullptr) const {
+    const double fa = handleF(propT(b), ft, f, false, true);
+    const double g0 = saemFormG1(ares(b), bres(b), fa, cres(b), addProp(b)) * w;
+    const double g = saemFoceiSd(g0);
+    if (dg != nullptr) {
+      // bp = bres*|fa|^cres
+      const double bp = saemFormG1(0.0, bres(b), fa, cres(b), 1);
+      const double dbp = cres(b) * bp / fa * (propT(b) ? 1.0 : 1.0 / dft);
+      *dg = (addProp(b) == 1 ? dbp : bp * dbp * w / g0) * w;
+      // a floored SD, or propZero="legacy"'s stand-in for a zero prediction, is constant
+      if (g != g0 || (propT(b) ? ft : f) == 0.0 || !std::isfinite(*dg)) *dg = 0.0;
+    }
+    return g;
+  }
+
+  double phi0NormalSSR(const mat &fMat, vec *subjectLoss = nullptr) {
     const double double_xmin = 1.0e-200, xmax = 1e300;
     double v = 0.0;
     for (int k = 0; k < nmc; k++) {
-      vec fk = fall.subvec(k * ntotal, (k + 1) * ntotal - 1);
-      fk = fk(ix_sorting);
       for (int b = 0; b < nendpnt; b++) {
         int nb = (int)(y_offset(b + 1) - y_offset(b));
         for (int i = 0; i < nb; i++) {
-          double fi = fk(y_offset(b) + i);
+          const uword row = (uword)k * ntotal + ix_sorting(y_offset(b) + i);
+          double fi = fMat(row, 0);
           double ft = _powerD(fi, lambda(b), yj(b), low(b), hi(b));
           double yt = hasFixedObsTransform ? ysTrans(y_offset(b) + i)
             : _powerD(ys(y_offset(b) + i), lambda(b), yj(b), low(b), hi(b));
-          double g = (ares(b) + bres(b) * std::fabs(ft)) * resWAt(ix_sorting(y_offset(b) + i));
-          g = saemFoceiSd(g);
+          double g = phi0Sd(b, ft, fi, resWAt(ix_sorting(y_offset(b) + i)));
           if (g == 0.0) g = 1.0;
           else if (g < double_xmin) g = double_xmin;
           else if (g > xmax) g = xmax;
           double e = yt - ft;
-          const double loss = 0.5 * (e / g) * (e / g) + std::log(g);
+          double loss = 0.5 * (e / g) * (e / g) + std::log(g);
+          double cens, lim;
+          // a failed solve (1e99, Inf) keeps the Gaussian loss: its censored one can be 0
+          if (std::fabs(fi) < 1e99 && phi0CensRow(fMat, row, b, cens, lim)) {
+            loss = -doCensNormal1(cens, yt, lim, -loss, ft, g * g);
+          }
           v += loss;
           if (subjectLoss) (*subjectLoss)(obs_subject(ix_sorting(y_offset(b) + i))) += loss;
         }
@@ -1610,7 +1645,7 @@ public:
   // Score `grad` (of the -loglik objective) and information `H` over the free
   // phi0 coordinates of a normal model, exactly differentiating phi0NormalSSR
   // through f; H is the expected (Gauss-Newton) information, so it is PSD.
-  void phi0NewtonNormal(const vec &f, const mat &S, vec &grad, mat &H) {
+  void phi0NewtonNormal(const mat &fMat, const mat &S, vec &grad, mat &H) {
     const double double_xmin = 1.0e-200, xmax = 1e300;
     const int nF = (int)gPhi0FreeIx.size();
     rowvec sv(nF);
@@ -1620,14 +1655,13 @@ public:
         for (int i = 0; i < nb; i++) {
           const uword oi = ix_sorting(y_offset(b) + i);
           const uword row = (uword)k * ntotal + oi;
-          double fi = f(row);
+          double fi = fMat(row, 0);
           double ft = _powerD(fi, lambda(b), yj(b), low(b), hi(b));
           double dft = _powerDD(fi, lambda(b), yj(b), low(b), hi(b));
           double yt = hasFixedObsTransform ? ysTrans(y_offset(b) + i)
             : _powerD(ys(y_offset(b) + i), lambda(b), yj(b), low(b), hi(b));
-          double w = resWAt(oi);
-          double g = (ares(b) + bres(b) * std::fabs(ft)) * w;
-          double dg = (ft >= 0.0 ? 1.0 : -1.0) * bres(b) * w;
+          double dg = 0.0;
+          double g = phi0Sd(b, ft, fi, resWAt(oi), dft, &dg);
           if (g == 0.0 || g < double_xmin || g > xmax) {
             g = (g == 0.0) ? 1.0 : std::min(std::max(g, double_xmin), xmax);
             dg = 0.0;
@@ -1635,8 +1669,17 @@ public:
           double e = yt - ft;
           double dLdft = -e / (g * g) + (1.0 / g - e * e / (g * g * g)) * dg;
           double info = (1.0 + 2.0 * dg * dg) / (g * g);
+          double cens, lim;
+          if (phi0CensRow(fMat, row, b, cens, lim)) {
+            // observed information, floored at 0: the expected one has no closed form
+            double cp[9] = {};
+            const double dr = 2.0 * g * dg;
+            censNormalPartials(cens, yt, lim, ft, g * g, 2, cp);
+            dLdft = cp[0] + cp[1] * dr;
+            info = std::max(0.0, cp[2] + 2.0 * cp[3] * dr + cp[4] * dr * dr + 2.0 * cp[1] * dg * dg);
+          }
           for (int fi2 = 0; fi2 < nF; fi2++) sv(fi2) = S(row, gPhi0FreeIx[(size_t)fi2]);
-          if (!std::isfinite(dLdft) || !std::isfinite(dft) || !sv.is_finite()) continue;
+          if (!std::isfinite(dLdft) || !std::isfinite(info) || !std::isfinite(dft) || !sv.is_finite()) continue;
           grad += (dLdft * dft) * sv.t();
           H += (info * dft * dft) * (sv.t() * sv);
         }
@@ -1740,7 +1783,8 @@ public:
     mat phiCur = phiM;
     for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
     _saemFreezeOde = false;
-    vec f = user_fn(phiCur, evt, optM).col(0);
+    const mat fMat = user_fn(phiCur, evt, optM);
+    const vec f = fMat.col(0);
     mat S = _saemPhi0SensG;
     _saemFreezeOde = doFreeze;
     if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return false;
@@ -1748,8 +1792,8 @@ public:
       phi0NewtonLik(S, grad, H);
       f0 = -accu(f);
     } else {
-      phi0NewtonNormal(f, S, grad, H);
-      f0 = phi0NormalSSR(f);
+      phi0NewtonNormal(fMat, S, grad, H);
+      f0 = phi0NormalSSR(fMat);
     }
     return true;
   }
