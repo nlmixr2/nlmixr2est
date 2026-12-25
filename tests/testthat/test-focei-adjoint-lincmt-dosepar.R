@@ -1,7 +1,15 @@
 # adjointGrad = TRUE on linCmt() models with an estimated f(), alag(), rate() or dur(): no decline, and the forward
 # gradient of the same model written as ODEs.  Both gradients are taken at the ODE model's etas (no inner iterations): the
 # inner problem of a linCmt() model has no sensitivity to rate() and dur() yet, so its own etas would differ.  A fit is
-# declined for that reason (last test); the tests of the sweep itself lift the decline.
+# therefore solved as ODEs or declined; the tests of the sweep itself switch both off (.dpSweepOnly()).
+.dpSweepOnly <- function(env = parent.frame()) {
+  local_mocked_bindings(
+    .foceiLinCmtInnerDoses = function() TRUE,
+    .linCmtDoseNoSens = function(...) NULL,
+    .env = env
+  )
+}
+
 # the model f with one more line before cp
 .dpLine <- function(f, line) {
   .t <- sub("cp <- ", paste0(line, "\ncp <- "), paste(deparse(body(f)), collapse = "\n"), fixed = TRUE)
@@ -55,7 +63,7 @@
 test_that("adjointGrad serves an estimated f(), alag(), rate() and dur() of linCmt() models", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
-  local_mocked_bindings(.foceiLinCmtInnerDoses = function() TRUE)
+  .dpSweepOnly()
   for (.s in list(c(1, 0, 2), c(1, 1, 1), c(2, 0, 1), c(2, 1, 2), c(3, 0, 2), c(3, 1, 1))) {
     .cs <- .dpCases(.s[2])
     for (.n in names(.cs)) {
@@ -75,7 +83,7 @@ test_that("adjointGrad serves an estimated f(), alag(), rate() and dur() of linC
 test_that("FOCE with a variance that depends on f: the eta = 0 solve carries the dose parameters too", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
-  local_mocked_bindings(.foceiLinCmtInnerDoses = function() TRUE)
+  .dpSweepOnly()
   skip_if_not(.foceiAdjointRxOk(), "rxode2 without the discrete adjoint")
   .cs <- .dpCases(1L)
   # a subject that FOCE's Newton step gives up on is differenced on every route (also for the ODE model), so it is no
@@ -99,6 +107,7 @@ test_that("FOCE with a variance that depends on f: the eta = 0 solve carries the
 test_that("a replace or multiply record takes f() as the solve applies it, fixed or estimated", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  .dpSweepOnly()
   # no f(central), a fixed one, one that changes with time (both held by the solve's amounts), an estimated one
   .half <- "f(central) <- 0.5"
   .move <- "f(central) <- 0.5 + 0.02 * t"
@@ -145,9 +154,8 @@ test_that("a replace or multiply record takes f() as the solve applies it, fixed
 test_that("an eta the inner problem has no linCmt() sensitivity to declines the sweep with a message", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
-  # as with an rxode2lincmt without the sensitivities to every dose parameter
-  # (a fit of such a model would be solved as ODEs: that rule is off here)
-  local_mocked_bindings(.foceiLinCmtInnerDoses = function() FALSE, .linCmtDoseNoSens = function(...) NULL)
+  .dpSweepOnly()
+  local_mocked_bindings(.foceiLinCmtInnerDoses = function() FALSE)
   .why <- function(pars, doses) {
     .ui <- rxode2::rxode2(.dpModel(1L, 0L, pars))
     .foceiLinCmtInnerDoseWhy(.ui, .foceiAdjointFacts(.ui, .dpData(0L, doses)))
@@ -183,17 +191,57 @@ test_that("a fixed f() that reads the dose history is taken as the solve applied
   }
 })
 
-test_that("steady-state doses with a lag decline with a message, also with FOCE", {
+test_that("steady-state doses beside alag() and estimated dose parameters are served, also with FOCE", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
+  .dpSweepOnly()
+  # one steady-state dose of each kind: bolus (f(), a fixed alag()), modeled rate and modeled duration
+  .cases <- list(
+    f = list(c(f = "central"), 0, "f(central) <- 0.5"),
+    estF = list(c(f = "central"), 0, NULL),
+    alag = list(character(0), 0, "alag(central) <- 0.5"),
+    estAlag = list(c(alag = "central"), 0, NULL),
+    rate = list(c(rate = "central"), -1, NULL),
+    dur = list(c(dur = "central"), -2, NULL)
+  )
+  for (.n in names(.cases)) {
+    .x <- .cases[[.n]]
+    .d <- .dpData(0L, list(c(0, 100, 1, .x[[2]])))
+    .d$SS <- as.integer(.d$EVID == 1)
+    .d$II <- 12 * .d$SS
+    .m <- lapply(c(FALSE, TRUE), function(ode) {
+      .y <- .dpModel(1L, 0L, if (.n %in% c("f", "alag")) character(0) else .x[[1]], ode = ode)
+      if (is.null(.x[[3]])) .y else .dpLine(.y, .x[[3]])
+    })
+    for (.est in c("focei", "foce")) {
+      .l <- paste(.n, .est)
+      .eta <- .lcAdjFit(.m[[2]], .d, FALSE, est = .est)$eta
+      .o <- .lcAdjFit(.m[[2]], .d, FALSE, eta = .eta, est = .est)
+      .a <- .lcAdjFit(.m[[1]], .d, TRUE, eta = .eta, est = .est)
+      expect_false(.a$declined, label = .l)
+      expect_gt(.a$n, 0L, label = .l)
+      expect_lt(.lcAdjRel(.a, .o), 1e-7, label = .l)
+    }
+  }
+})
+
+# The symbolic second-order expansion reads 0 for a parameter that moves a dose, so these keep differences
+test_that("the Laplace objective of a linCmt() model with a lag is the ODE model's, also with fast = TRUE", {
+  skip_on_cran()
+  skip_if_not_installed("rxode2lincmt")
   .d <- .dpData(1L, list(c(0, 100, 1, 0)))
-  .d$SS <- as.integer(.d$EVID == 1)
-  .d$II <- 12 * .d$SS
-  .m <- .dpModel(1L, 1L, character(0))
-  .lag <- .dpLine(.m, "alag(depot) <- 0.5")
-  for (.est in c("focei", "foce")) {
-    expect_true(.lcAdjFit(.lag, .d, TRUE, est = .est)$declined, label = .est)
-    expect_gt(.lcAdjFit(.m, .d, TRUE, est = .est)$n, 0L, label = .est)
+  .obj <- function(ode, fast) {
+    .m <- .dpLine(.dpModel(1L, 1L, c(alag = "depot"), ode = ode), "f(depot) <- 1")
+    .nlmixr(
+      .m,
+      .d,
+      "laplace",
+      laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, fast = fast, maxOuterIterations = 0L)
+    )$objective
+  }
+  .o <- .obj(TRUE, FALSE)
+  for (.fast in c(FALSE, TRUE)) {
+    expect_equal(.obj(FALSE, .fast), .o, tolerance = 1e-3, label = paste("fast", .fast))
   }
 })
 
@@ -282,11 +330,6 @@ test_that("the kind of a dose is read from the translated records: DUR = -1 / -2
   .k <- .foceiAdjointFacts(rxode2::rxode2(.split), .dpData(1L, list(c(0, 100, 1, 0))))$doseCmt
   expect_true(.k$central$infModelDur)
   expect_true(.k$depot$bolus)
-  .ui <- rxode2::rxode2(.dpModel(1L, 0L, c(f = "central")))
-  .facts <- .foceiAdjointFacts(.ui, .dpSs3(.dpData(0L, list(c(0, 100, 1, 0)))))
-  expect_true(.facts$anySs)
-  local_mocked_bindings(.linCmtCan = function(what) FALSE)
-  expect_match(.foceiLinCmtSsDoseWhy(.ui, .facts), "steady-state doses", fixed = TRUE)
 })
 
 test_that("a kernel that does not apply f() to a multiply record is named by what it lacks", {
@@ -310,14 +353,9 @@ test_that("a subject FOCE's solves refuse counts as refused, not only as one its
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
   skip_if_not(.foceiAdjointRxOk(), "rxode2 without the discrete adjoint")
-  skip_if(.linCmtCan("adjSteadyStateDose"), "this rxode2lincmt serves the case")
-  # the sweep refuses a steady-state dose next to an estimated f() at run time: the early decline is lifted
-  local_mocked_bindings(
-    .foceiLinCmtInnerDoses = function() TRUE,
-    .foceiLinCmtSsDoseWhy = function(ui, facts) NULL,
-    .linCmtDoseNoSens = function(...) NULL
-  )
-  .d <- .dpSs3(.dpData(0L, list(c(0, 100, 1, 0))), id = 1L)
+  # the sweep refuses, at run time, an iterated steady state (dose <= 0) that stopped before it was one
+  .dpSweepOnly()
+  .d <- .dpSs3(.dpData(0L, list(c(0, -100, 1, 0))), id = 1L)
   for (.err in c("prop(add.sd)", "add(add.sd)")) {
     .a <- .lcAdjFit(.dpModel(1L, 0L, c(f = "central"), err = .err), .d, TRUE, est = "foce")
     expect_true(.a$declined, label = .err)

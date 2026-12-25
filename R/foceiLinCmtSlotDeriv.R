@@ -241,45 +241,12 @@
     (!(.fn %in% fns) && any(vapply(as.list(e)[-1L], .foceiLinCmtReadsAmount, logical(1), fns = fns)))
 }
 
-#' Why steady-state doses keep a `linCmt()` model with dose parameters from the costate sweep
-#'
-#' A kernel without `"adjSteadyStateDose"` refuses a steady-state record with a lag, or next to an estimated dose
-#' parameter, subject by subject.  Declined from the data instead, so that FOCE, whose eta = 0 solve would fail first,
-#' says why too.
-#' @param ui rxode2 ui
-#' @param facts `.foceiAdjointFacts()`
-#' @return `NULL` or a reason (character)
-#' @noRd
-.foceiLinCmtSsDoseWhy <- function(ui, facts) {
-  if (
-    !isTRUE(facts$anySs) ||
-      .linCmtCan("adjSteadyStateDose") ||
-      !.foceiLinCmtDoseModeled(ui, c("f", "alag", "lag", "rate", "dur"))
-  ) {
-    return(NULL)
-  }
-  .v <- .foceiLinCmtDoseReads(ui$loadPruneSens)
-  if (any(grepl("^rx_a?lag_", names(.v))) || any(grepl("^(THETA|ETA)($|_|\\[)", unlist(.v)))) {
-    return("steady-state doses with alag() or an estimated f(), rate() or dur() of a linCmt() model are not covered")
-  }
-  NULL
-}
-
 #' Does the inner problem differentiate every dose parameter of a `linCmt()` model?
 #'
 #' With the forward sensitivities of [.rxFoceiLinCmtDoseDirs()]; see [.foceiLinCmtInnerDoseWhy()].
 #' @return logical
 #' @noRd
 .foceiLinCmtInnerDoses <- function() .rxFoceiLinCmtDoseDirs()
-
-#' Why these data keep a `linCmt()` model with dose parameters from the costate sweep
-#' @inheritParams .foceiLinCmtSsDoseWhy
-#' @return `NULL` or a reason (character)
-#' @noRd
-.foceiLinCmtDoseDataWhy <- function(ui, facts) {
-  .why <- .foceiLinCmtSsDoseWhy(ui, facts)
-  if (is.null(.why)) .foceiLinCmtInnerDoseWhy(ui, facts) else .why
-}
 
 #' Why the installed packages or the event sensitivities keep a fit from the tape of a solve inside a subject loop
 #' @param control the fit's control
@@ -327,7 +294,7 @@
 #' @noRd
 .foceiLinCmtInnerHessWhy <- function(ui, data) {
   .r <- .foceiLinCmtInnerHessLines(ui)
-  if (is.character(.r)) .r else .foceiLinCmtDoseDataWhy(ui, .foceiAdjointFacts(ui, data))
+  if (is.character(.r)) .r else .foceiLinCmtInnerDoseWhy(ui, .foceiAdjointFacts(ui, data))
 }
 
 #' The names of the etas in the pruned model, `ETA_<i>_`

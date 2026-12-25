@@ -320,10 +320,14 @@ nmTest({
     skip_on_cran()
     skip_if_not(.foceiLinCmtThirdOk() && .foceiLinCmtInnerDoses())
     skip_if_not(isTRUE(unname(.rxode2Optional()["linCmtAdjSetThread"])), "rxode2 without the tape of one thread")
-    .case <- list(list("alag", TRUE, 0), list("f", FALSE, 30), list("rate", FALSE, -1), list("dur", FALSE, -2))
-    if (.linCmtCan("adjSteadyStateDose")) {
-      .case <- c(.case, list(list("alag", TRUE, 0, 1), list("f", FALSE, 30, 1)))
-    }
+    .case <- list(
+      list("alag", TRUE, 0),
+      list("f", FALSE, 30),
+      list("rate", FALSE, -1),
+      list("dur", FALSE, -2),
+      list("alag", TRUE, 0, 1),
+      list("f", FALSE, 30, 1)
+    )
     for (.x in .case) {
       .d <- do.call(.lcDoseData, .x[c(2L, 1L, seq_along(.x)[-(1:2)])])
       .r <- .lcHess(.lcDoseModel(TRUE, .x[[2]], .x[[1]]), .d)

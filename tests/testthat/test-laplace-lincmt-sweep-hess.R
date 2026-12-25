@@ -30,11 +30,12 @@ nmTest({
       list(FALSE, "f", 30),
       list(FALSE, "rate", -1),
       list(FALSE, "dur", -2),
-      list(FALSE, c("dur", "alag"), -2)
+      list(FALSE, c("dur", "alag"), -2),
+      list(TRUE, "alag", 0, 1),
+      list(TRUE, "f", 0, 1),
+      list(FALSE, c("f", "alag"), 0, 1),
+      list(FALSE, "dur", -2, 1)
     )
-    if (.linCmtCan("adjSteadyStateDose")) {
-      .case <- c(.case, list(list(TRUE, "alag", 0, 1), list(TRUE, "f", 0, 1), list(FALSE, "dur", -2, 1)))
-    }
     for (.x in .case) {
       .d <- do.call(.lcDoseData, .x)
       .lab <- paste(c(if (.x[[1]]) "oral" else "iv", .x[[2]]), collapse = " ")
@@ -67,13 +68,6 @@ nmTest({
     .ui <- function(...) rxode2::rxUiDecompress(rxode2::rxode2(.lcDoseModel(...)))
     .d <- .lcDoseData(FALSE, "dur", -2)
     expect_null(.foceiLinCmtInnerHessWhy(.ui(TRUE, FALSE, "dur"), .d))
-    .d <- .lcDoseData(FALSE, "dur", -2, 1)
-    if (.linCmtCan("adjSteadyStateDose")) {
-      expect_null(.foceiLinCmtInnerHessWhy(.ui(TRUE, FALSE, "dur"), .d))
-    }
-    .can <- .linCmtCan
-    local_mocked_bindings(.linCmtCan = function(what) !"adjSteadyStateDose" %in% what && .can(what))
-    expect_match(.foceiLinCmtInnerHessWhy(.ui(TRUE, FALSE, "dur"), .d), "steady-state doses")
     expect_match(.foceiLinCmtInnerHessWhy(.ui(FALSE, FALSE, "dur"), .d), "linCmt()", fixed = TRUE)
   })
 })

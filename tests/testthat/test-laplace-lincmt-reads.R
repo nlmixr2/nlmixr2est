@@ -91,7 +91,12 @@ nmTest({
   })
 
   test_that("packages that do not serve a case: finite differences, with the reason", {
-    local_mocked_bindings(.foceiLinCmtEventsOk = function() FALSE, .foceiLinCmtInfusionCarryOk = function() FALSE)
+    # (the costate sweep, which does not read these sensitivities, is off)
+    local_mocked_bindings(
+      .foceiLinCmtEventsOk = function() FALSE,
+      .foceiLinCmtInfusionCarryOk = function() FALSE,
+      .foceiLinCmtTapeSolveWhy = function(control) "off"
+    )
     for (.d in list(.data(reset = TRUE), .data(rate = 25, vary = TRUE))) {
       .l <- .fit(.lin, .d, FALSE)
       expect_true(.l$env$nInnerSolves[["hessFd"]] > 0)

@@ -245,13 +245,11 @@
 #' @inheritParams .linCmtDoseNoSens
 #' @return the reason, for the warning, or `NULL`
 #' @noRd
-.linCmtDoseNoOuter <- function(ui, data, control) {
+.linCmtDoseNoOuter <- function(ui, control) {
   # the forward outer model has every derivative, or the solve's tape gives them
-  .tape <- get0(".foceiLinCmtTapeWhy", mode = "function")
-  if (!.foceiLinCmtNoSecondOrder(ui) || (!is.null(.tape) && is.null(.tape(ui, control, data)))) {
-    return(NULL)
+  if (.foceiLinCmtNoSecondOrder(ui) && !is.null(.foceiLinCmtTapeWhy(ui, control))) {
+    "fast = TRUE needs its analytic gradient"
   }
-  "fast = TRUE needs its analytic gradient"
 }
 
 #' Does the inner model of this fit give the log-density of the observations?
@@ -372,7 +370,7 @@
   .fast <- isTRUE(control$fast) && length(.par$inner) > 0L
   .dirs <- .rxFoceiLinCmtDoseDirs()
   .llik <- .linCmtDoseLlik(ui, est, control)
-  .noOuter <- if (.dirs && .fast) .linCmtDoseNoOuter(.noted, data, control)
+  .noOuter <- if (.dirs && .fast) .linCmtDoseNoOuter(.noted, control)
   .why <- lapply(stats::setNames(names(.dep), names(.dep)), function(.mod) {
     .theta <- intersect(.dep[[.mod]], .par$theta)
     .eta <- intersect(.dep[[.mod]], .par$eta)

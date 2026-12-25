@@ -38,8 +38,7 @@
 - A default `est = "laplace"` fit of a `linCmt()` model takes its exact inner Hessian from one solve and one backward
   sweep of rxode2lincmt, also with an estimated `f()`, `alag()`, `rate()` or `dur()`, for which the second-order model
   has no derivatives (those fits used finite differences).  Parameters that change within a subject and initial amounts
-  keep the earlier route, and so do steady-state doses beside dose parameters unless rxode2lincmt reports
-  `"adjSteadyStateDose"`.  It needs an rxode2 with
+  keep the earlier route.  It needs an rxode2 with
   `rxode2LinCmtAdjArmThread()` and an rxode2lincmt with the costate sweep.
 
 - A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the
@@ -57,12 +56,11 @@
 - `foceiControl(adjointGrad = TRUE)` now serves `linCmt()` models (FOCEI and FOCE; one to three compartments in
   clearances and volumes, every theta in them with its own eta), which kept the forward gradient before.  All dosing
   records are covered: bolus and infusion doses into any compartment, several doses at one time, reset, replace and
-  multiply records, `EVID = 2` / missing `DV` / `MDV = 1` records and steady-state doses (`SS = 1` and `2`, without a
-  lag).  It needs an rxode2 and an rxode2lincmt with the costate sweep.
-- `adjointGrad = TRUE` on a `linCmt()` model now serves an estimated `f()` and `alag()` (without steady-state doses).
-  An eta in `rate()` or `dur()`, or in the `f()` of an infusion given by its rate, is declined with a message until the
-  inner problem has the right sensitivity to it; the sweep itself covers these too.  Steady-state doses with `alag()` or an estimated dose
-  parameter are declined with a message, for FOCE as for FOCEI.
+  multiply records, `EVID = 2` / missing `DV` / `MDV = 1` records and steady-state doses (`SS = 1` and `2`, also
+  with a lag).  It needs an rxode2 and an rxode2lincmt with the costate sweep.
+- `adjointGrad = TRUE` on a `linCmt()` model now serves an estimated `f()` and `alag()`, also beside steady-state
+  doses.  An eta in `rate()` or `dur()`, or in the `f()` of an infusion given by its rate, needs an rxode2lincmt that
+  reports `"doseDirs"`; without it such a model is solved as ODEs or declined with a message.
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.

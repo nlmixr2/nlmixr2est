@@ -29,10 +29,9 @@
 #' with the Hessian's weights the third order, so the outer gradient and Hessian are those of any other model.
 #' @param ui rxode2 ui, with the constant covariates noted ([.foceiNoteConstCovs()])
 #' @param control the fit's control
-#' @param data the fit's data
 #' @return `NULL` or a reason (character); `NA` when the model has no such parameter
 #' @noRd
-.foceiLinCmtTapeWhy <- function(ui, control, data) {
+.foceiLinCmtTapeWhy <- function(ui, control) {
   if (!.foceiLinCmtDoseModeled(ui, c("f", "alag", "lag", "rate", "dur"))) {
     return(NA_character_)
   }
@@ -56,10 +55,7 @@
   if (is.character(.sc)) {
     return(.sc)
   }
-  if (!any(.sc$used > 7L)) {
-    return(NA_character_)
-  }
-  .foceiLinCmtSsDoseWhy(ui, .foceiAdjointFacts(ui, data))
+  if (!any(.sc$used > 7L)) NA_character_
 }
 
 #' Does this fit take its dose parameters from the tape? (decided once, in `.foceiFamilyControl()`)

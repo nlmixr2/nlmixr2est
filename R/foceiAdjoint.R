@@ -40,7 +40,7 @@
       {
         loadNamespace("rxode2lincmt")
         # every dosing record is left to the sweep, so an older kernel without event rows is not enough
-        .linCmtCan(c("adjEvents", "adjApplied")) &&
+        .linCmtCan(c("adjEvents", "adjApplied", "adjSteadyStateDose")) &&
           all(vapply(
             c("linCmtAdjTape", "linCmtAdjObs", "linCmtAdjObsLayout", "linCmtAdjValueOnly"),
             function(.n) isTRUE(.Call(`_nlmixr2est_lincmtEntry`, .n, PACKAGE = "nlmixr2est")),
@@ -57,8 +57,9 @@
     FALSE,
     reason = paste0(
       "the installed rxode2lincmt has no linCmt() costate entry points ",
-      "(it needs the capabilities \"adjEvents\" and \"adjApplied\": a costate sweep that applies f() to a record ",
-      "as the solve does, rxode2lincmt PR 60)"
+      "(it needs the capabilities \"adjEvents\", \"adjApplied\" and \"adjSteadyStateDose\": a costate sweep that ",
+      "applies f() to a record as the solve does and takes a steady-state dose beside a dose parameter, ",
+      "rxode2lincmt PR 60)"
     )
   )
 }
@@ -572,7 +573,7 @@
         } else if (length(x$dir$lamNames)) {
           "a linCmt() model with an estimated boxCox/yeoJohnson lambda is not covered"
         } else {
-          .foceiLinCmtDoseDataWhy(x$ui, x$facts)
+          .foceiLinCmtInnerDoseWhy(x$ui, x$facts)
         }
       }
     },
