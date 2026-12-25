@@ -11,7 +11,8 @@ nmTest({
   #     gradient is exactly the forward gradient of the same maxsteps (never a wrong gradient without the message);
   #   - every refused subject is counted: the counter of failed subjects is the number of subjects the message names, and
   #     those subjects were differenced.
-  # The forward gradient at the same small maxsteps is itself wrong; the reference is the forward gradient at ample steps.
+  # The forward gradient at the same small maxsteps is itself wrong; the reference is the forward gradient at ample steps
+  # (at the same maxsteps when the objective's own solves run out of steps there: the objective is then another one).
   .skipAdj <- function() {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
@@ -117,7 +118,23 @@ nmTest({
   }
   # one maxsteps: the properties; returns what happened
   .check <- function(ms, ref) {
-    .a <- .one(TRUE, ms)
+    .stopMsg <- "failed for every subject at the initial estimates"
+    # NULL when the fit stops with that error; any other error stays an error
+    .run <- function(adj) {
+      tryCatch(.one(adj, ms), error = function(e) {
+        if (!grepl(.stopMsg, conditionMessage(e), fixed = TRUE)) {
+          stop(e)
+        }
+        NULL
+      })
+    }
+    .a <- .run(TRUE)
+    if (is.null(.a)) {
+      # too few steps for every subject: the fit stops with that error and gives no gradient.  Only the solver can do
+      # that, so the forward fit has to stop in the same way
+      expect_true(is.null(.run(FALSE)), label = paste0("maxsteps ", ms, ": the forward fit stops too"))
+      return(list(again = 1L, refused = 0L, err = Inf, info = paste0("maxsteps ", ms, ": the fit stopped")))
+    }
     .again <- sum(grepl("the fit starts again", .a$msg))
     .fin <- all(is.finite(.a$g))
     .err <- if (.fin) max(abs(.a$g - ref$g)) / max(abs(ref$g)) else Inf
@@ -146,12 +163,21 @@ nmTest({
     expect_lte(.again, 1L, label = info)
     expect_true(.fin, info = info)
     if (.again == 0L) {
-      # never a wrong gradient without the message
-      expect_lt(.err, 2e-2, label = info)
+      # never a wrong gradient without the message.  (When the objective's own solves of some subjects run out of steps, the
+      # objective is another function: the reference is then its forward gradient, at the same maxsteps.)
+      .same <- .one(FALSE, ms)
+      if (isTRUE(all.equal(.same$env$objective, ref$env$objective, tolerance = 1e-2))) {
+        expect_lt(.err, 2e-2, label = info)
+      } else {
+        expect_equal(.a$env$objective, .same$env$objective, tolerance = 1e-8, info = info)
+        expect_lt(max(abs(.a$g - .same$g)) / max(abs(.same$g)), 2e-2, label = info)
+      }
     } else {
       # the restart is on the forward gradient of the same maxsteps, exactly
       .fwd <- .one(FALSE, ms)
       expect_equal(.a$g, .fwd$g, tolerance = 1e-8, info = info)
+      # the restart keeps the reason
+      expect_false(is.null(.a$env$declines$adjointGrad), info = info)
     }
     .refused <- 0L
     .nmsg <- NA_integer_
