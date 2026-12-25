@@ -295,6 +295,10 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- A fit of a 2- or 3-compartment `linCmt()` model without ODEs and with several endpoints labeled the output
+  `CMT` with the wrong compartments (the first endpoint as `peripheral1`, the second as the first).  Each
+  observation is now labeled with its own endpoint; the fit itself was right (#2343).  Under
+  `tableControl(addDosing = TRUE)` observations still have a missing `CMT`, as for every model.
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
