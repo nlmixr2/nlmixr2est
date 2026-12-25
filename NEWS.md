@@ -408,6 +408,50 @@
   membership, at that component's own posterior under the parallel sampler.  It
   had linearized every subject with no component selected, so component thetas
   (e.g. shared-eta `tcl1`/`tcl2`) had no SE (#2280).
+- The `est = "saem"` Fisher information (`covMethod = "fim"`) of a `mix()` model now
+  includes the variance of each subject's component label, in both the
+  structural and additive residual scores.  The score had used the membership
+  weights in place of the labels, so softly classified subjects overstated the
+  information and gave SEs that were too small (#2280).
+- The `est = "saem"` linearized FIM (`covMethod = "linFim"`) of a `mix()` model
+  now also takes out the variance of each subject's component label, so softly
+  classified subjects no longer give too-small structural-theta SEs (#2280).
+- The `est = "saem"` linearized FIM (`covMethod = "linFim"`) of a `mix()` model
+  now estimates the mixing probabilities with the thetas.  The component-theta
+  SEs had treated `p1` as known, and `p1` took its SE from a separate block (#2286).
+- The `est = "saem"` Fisher information (`covMethod = "fim"`) of a `mix()` model
+  now scores the mixing probabilities with the thetas, so `p1` is no longer
+  treated as known (#2286).
+- The `est = "saem"` linearized FIM (`covMethod = "linFim"`) of a `mix()` model
+  with softly classified subjects now inverts its theta and variance (Omega and
+  residual) blocks together, from their observed information with the label
+  variance taken out, so their SEs are no longer conditional on each other
+  (#2286).
+- Under `saemControl(mixSampleMethod = "msaem")`, the linearized FIM of a `mix()`
+  model now linearizes each component at its own posterior, not at the blended
+  posterior mean of a subject that switches between components (#2286).
+- Under `saemControl(mixSampleMethod = "msaem")` with soft labels, `mix()`
+  reports its subject weights and mixing probabilities averaged over the eta
+  draws, and the FIM scores each draw at its own responsibilities.  One draw's
+  near-0/1 weights had understated the label variance and the `p1` SE.  linFim
+  keeps the thetas' label variance when only its probability block is not
+  positive definite (#2308).
+- The `est = "saem"` FIM covariance (`covMethod = "fim"`/`"sa"`) no longer
+  keeps a row for a `fix()`ed eta variance, which had reported it as estimated
+  and given the other parameters its marginal information (#2328).
+- SAEM `covMethod = "fim"` (and `"r,s"`, `"r"`, `"s"`, which invert the same matrix)
+  understated standard errors on sparse data, overlapping `mix()` components and small
+  `omega`s: it added back one part in `nmc` of the information lost to the random effects.
+  That part is now taken out.  `"fim"` falls back to `"linFim"` more often on such data,
+  where what remains may not be positive definite (#2331).
+- SAEM runs of 300 iterations or fewer took the `covMethod = "fim"` (and `"r,s"`, `"r"`, `"s"`)
+  information matrix from the last iteration alone.  It is now averaged from halfway through
+  the planned EM phase, or from iteration 301 if that comes first, as before; a run stopped
+  earlier than that still uses its last iteration (#2331).
+- SAEM `covMethod = "sa"`, `"fim"` (and `"r,s"`, `"r"`, `"s"`) standard errors have much less
+  Monte Carlo noise: the information lost to the random effects is now summed subject by subject
+  instead of taken from the summed score.  With an `omega` near 0 that noise left the standard
+  errors too small (#2360).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).

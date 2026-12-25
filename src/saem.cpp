@@ -23,6 +23,7 @@
 #include "solveWarnHelper.h"
 #include "truncNorm.h"
 #include "saemBurnTrend.h"
+#include "saemFim.h"
 #include "saemGains.h"
 #include "minqaC.h"
 #include "saemAutoStop.h"
@@ -2592,6 +2593,7 @@ public:
         if (contrib > xmax) contrib = xmax;
         else if (contrib < double_xmin) contrib = double_xmin;
         resk += w * contrib;
+        _mixSsr(i_subj, std::max(weightCol, 0), b) += contrib;
       }
     } else {
       for (int i = 0; i < (int)y_cur.size(); i++) {
@@ -2615,6 +2617,7 @@ public:
         else if (r_ji_sq < double_xmin) r_ji_sq = double_xmin;
         double w = (weightCol < 0) ? 1.0 : mixWeights(i_subj, weightCol);
         resk += w * r_ji_sq;
+        _mixSsr(i_subj, std::max(weightCol, 0), b) += r_ji_sq;
       }
     }
     return resk;
@@ -2673,26 +2676,18 @@ public:
     return y_aug;
   }
 
-  // Fill this chain's per-endpoint residual log-sigma2 score/Hessian entries
+  // Fill this chain's per-endpoint residual log-sigma2 Hessian entries
   // from resy(b,k) (endpoint b's residual SSR for MCMC chain k).  Only a pure
   // additive endpoint (res_mod==rmAdd) has a valid single-parameter
-  // log-sigma2 score; every other endpoint's slot is held at exactly 0 (see
-  // the nb_param comment in inits()).  d1_logsigma2 must already be sized
-  // nResidEp; d2logk is nb_param x nb_param.
-  void fillResidLogSigma2(int k, const mat &resy, vec &d1_logsigma2, mat &d2logk) {
+  // log-sigma2 score (fimSubjScores()); every other endpoint's slot is held at
+  // exactly 0 (see the nb_param comment in inits()).
+  void fillResidLogSigma2(int k, const mat &resy, mat &d2logk) {
     int resBase = nlambda + nphi1;
     for (int b = 0; b < nendpnt; b++) {
       int idx = residEpIdx[b];
       if (idx < 0) continue;
       int col = resBase + idx;
-      if (res_mod(b) == rmAdd) {
-        double nb = (double)(y_offset(b + 1) - y_offset(b));
-        d1_logsigma2[idx] = 0.5 * resy(b, k) / sigma2[b] - 0.5 * nb;
-        d2logk(col, col) = -0.5 * resy(b, k) / sigma2[b];
-      } else {
-        d1_logsigma2[idx] = 0.0;
-        d2logk(col, col) = 0.0;
-      }
+      d2logk(col, col) = res_mod(b) == rmAdd ? -0.5 * resy(b, k) / sigma2[b] : 0.0;
     }
   }
 
@@ -2740,6 +2735,9 @@ public:
     if (Gamma2_phi1Report.n_elem == Gamma2_phi1.n_elem) return Gamma2_phi1Report;
     return Gamma2_phi1;
   }
+
+  int get_HaMixP() { return nMixP; }
+  int get_mixFimDrawsN() { return _mixFimDrawsN; }
 
   mat get_Ha() {
     return Ha;
@@ -3342,13 +3340,52 @@ public:
     return ret;
   }
 
-  // each component's posterior mean phi; empty unless each component has its own
-  // chains (msaem has one eta per subject)
+  // each component's posterior mean phi; msaem's comes from its one trajectory,
+  // each draw weighted by its responsibilities
   List get_mpostPhiMix() {
-    const bool own = mixSampleMethod != 1 && phiM_mix.n_elem == mpost_phi_mix.n_elem;
+    if (mixSampleMethod == 1) return mpostMsaemMeans();
+    const bool own = phiM_mix.n_elem == mpost_phi_mix.n_elem;
     List ret(own ? mpost_phi_mix.n_elem : 0);
     for (int j = 0; j < ret.size(); j++) ret[j] = wrap(mpost_phi_mix(j));
     return ret;
+  }
+
+  // msaem: component j's mean, E[gamma_j phi] / E[gamma_j]; a subject with no
+  // weight on j keeps its blended mean
+  mat mpostMsaemMean(int j) {
+    mat m = mpost_phi;
+    const vec den = mpostMsaemDen.col(j);
+    const uvec ok = find(den > 0.0);
+    mat num = mpostMsaemNum(j).rows(ok);
+    num.each_col() /= den.elem(ok);
+    m.rows(ok) = num;
+    m.cols(i0) = mpost_phi.cols(i0);
+    return m;
+  }
+
+  // msaem's component means, with the averaged responsibilities as "w"
+  List mpostMsaemMeans() {
+    const bool have = mpostMsaemNum.n_elem > 0 && accu(mpostMsaemDen) > 0.0;
+    List ret(have ? mpostMsaemNum.n_elem : 0);
+    for (int j = 0; j < ret.size(); j++) ret[j] = wrap(mpostMsaemMean(j));
+    if (have) ret.attr("w") = wrap(mpostMsaemDen);
+    return ret;
+  }
+
+  // msaem: average E[gamma_j phi] and E[gamma_j] over the chains' draws, gamma
+  // being each row's responsibilities (mixPostWRow)
+  void mpostMsaemAccum(const cube &phiC) {
+    for (int j = 0; j < nMix; j++) {
+      mat num(N, nphi, fill::zeros);
+      vec den(N, fill::zeros);
+      for (int k = 0; k < nmc; k++) {
+        const vec g = mixPostWRow.col(j).subvec(k * N, (k + 1) * N - 1);
+        num += phiC.slice(k).each_col() % g;
+        den += g;
+      }
+      mpostMsaemNum(j) += gainAvg * (num / nmc - mpostMsaemNum(j));
+      mpostMsaemDen.col(j) += gainAvg * (den / nmc - mpostMsaemDen.col(j));
+    }
   }
 
   void inits(List x) {
@@ -3611,14 +3648,16 @@ public:
     // Louis FIM only ever tracks a single log-sigma2 score/Hessian per
     // endpoint, valid only for a pure additive residual (res_mod==rmAdd);
     // any other endpoint's slot exists (so nb_param has a fixed layout) but
-    // its d1_logsigma2/d2logk entries are held at exactly 0 in every
+    // its score and d2logk entries are held at exactly 0 in every
     // iteration, so its row/col of Ha/HaSa stays exactly 0 and
     // .saemFimToCov (R/saem.R) can drop it and fall back to the linFim
     // splice for that endpoint's residual SE.
     nResidEp = (distribution == 4) ? 0 : nendpnt;
     for (int b = 0; b < MAXENDPNT; ++b) residEpIdx[b] = -1;
     for (int b = 0; b < nResidEp; ++b) residEpIdx[b] = b;
-    nb_param = nphi1 + nlambda + nResidEp;
+    // a mixture's free probabilities take the last nMixP slots (#2286)
+    nMixP = nMix > 1 ? nMix - 1 : 0;
+    nb_param = nphi1 + nlambda + nResidEp + nMixP;
     ix_sorting=as<uvec>(x["ix_sorting"]);
     ys = y(ix_sorting);    //ys: obs sorted by endpnt
     y_offset=as<uvec>(x["y_offset"]);
@@ -3771,9 +3810,8 @@ public:
       scale.keyExtra = "SA: Stochastic-approximation (burn-in) phase; EM: EM phase\n";
     }
 
-    L  = zeros<vec>(nb_param);
     Ha = zeros<mat>(nb_param,nb_param);
-    Hb = zeros<mat>(nb_param,nb_param);
+    _fimEm.init(N, nb_param);
     mpost_phi = zeros<mat>(N, nphi);
     cpost_phi = zeros<mat>(N, nphi);
     // a run that continues another fit's chains (.saemWarmCfg) starts from that fit's
@@ -3785,6 +3823,9 @@ public:
     }
     mpost_phi_mix.set_size(nMix > 1 ? nMix : 0);
     for (int j = 0; j < nMix && nMix > 1; j++) mpost_phi_mix(j) = zeros<mat>(N, nphi);
+    mpostMsaemNum.set_size(nMix > 1 ? nMix : 0);
+    for (int j = 0; j < nMix && nMix > 1; j++) mpostMsaemNum(j) = zeros<mat>(N, nphi);
+    mpostMsaemDen.zeros(N, nMix > 1 ? nMix : 0);
 
     //handle situation when nphi0=0
     mprior_phi0.set_size(N, nphi0);
@@ -3996,6 +4037,7 @@ public:
     mixOwnLam0 = conv_to<uvec>::from(lam0);
     mixOwnTheta.set_size(mixOwn0.n_elem);
     mixPostW.zeros(N, std::max(nMix, 1));
+    _mixSsr.zeros(N, std::max(nMix, 1), nendpnt);
     // the initial phiM draws carry the phi0 search variance; an owned column is
     // never resampled, so start it at the population value
     for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
@@ -4085,6 +4127,49 @@ public:
     return mixSampleMethod == 1 ? mixPostW(i, j) : mixWeights(i, j);
   }
 
+  // The FIM's label weights for chain k: msaem scores each draw at its own
+  // responsibilities, so they average to the marginal ones (#2308)
+  bool mixFimDraws() const {
+    return mixSampleMethod == 1 && !mixProbRegress && mixPostWRow.n_rows == (uword)(N * nmc);
+  }
+  double mixFimW(int i, int k, unsigned int j) {
+    return mixFimDraws() ? mixPostWRow(i + k * N, j) : mixShiftW(i, j);
+  }
+  double mixFimMeanW(int i, unsigned int j) {
+    double w = 0.0;
+    for (int k = 0; k < nmc; k++) w += mixFimW(i, k, j);
+    return w / nmc;
+  }
+  // chain k's residual SSR of endpoint b at the draw's own responsibilities
+  double mixDrawSsr(int k, int b) {
+    double r = 0.0;
+    for (int i = 0; i < N; i++) {
+      for (int j = 0; j < nMix; j++) r += mixPostWRow(i + k * N, j) * _mixSsr(i, j, b);
+    }
+    return r;
+  }
+  // msaem's probabilities at the responsibilities averaged over the earlier
+  // iterations, held fixed across the chains (frozen in the "sa" phase) so the
+  // score keeps its variance over the draws; the first iteration uses its own
+  vec mixDrawAvgProb() {
+    mat w = mpostMsaemDen;
+    const vec sw = sum(w, 1);
+    if (w.n_rows != (uword)N || !all(sw > 0.0)) w = mixPostWRow;
+    else w.each_col() /= sw;
+    const rowvec n = sum(w, 0);
+    return (n / std::max(accu(n), 1e-300)).t();
+  }
+  // msaem reports its responsibilities averaged over the draws, not the last
+  // draw's: the marginal ones its FIM and linFim score
+  void mixReportDrawAvg() {
+    if (nMix < 2 || mixSampleMethod != 1 || mixProbRegress) return;
+    if (mpostMsaemDen.n_rows != (uword)N) return;
+    const vec sw = sum(mpostMsaemDen, 1);
+    if (!all(sw > 0.0)) return;
+    mixWeights = mpostMsaemDen;
+    mixWeights.each_col() /= sw;
+  }
+
   // msaem: one eta per subject serves every component, so each row gives back
   // its weight (mixRecenterW) of component j's shift; predictions are unchanged for a subject
   // classified with certainty.  All shifts come from the same state.
@@ -4118,25 +4203,128 @@ public:
   }
 
   // A shared-eta component theta is the mean of its eta over the component's
-  // subjects, so its score is the weighted eta score.  phi1Of(j) gives chain k's
-  // phi1 rows that component j reads.
+  // subjects: its cross-information with the eta's log variance.  phi1Of(j)
+  // gives chain k's phi1 rows that component j reads; kw is the chain whose
+  // weights apply.
   template <typename F>
-  void mixShiftScore(int k, F phi1Of, vec &d1logk, mat &d2logk) {
+  void mixShiftHess(int k, int kw, F phi1Of, mat &d2logk) {
     for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
       unsigned int j = mixOwnComp(o), e = mixOwnEta1(o);
       unsigned int l0 = nlambda1 + mixOwnLam0(o);
       const mat &p1 = phi1Of(j);
-      double sc = 0.0, de = 0.0;
+      double de = 0.0;
       for (int i = 0; i < N; i++) {
-        double w = mixShiftW(i, j);
-        if (w <= 0.0) continue;
-        rowvec d = p1.row(i + k * N) - mprior_phi1.row(i);
-        sc += w * dot(IGamma2_phi1.row(e), d);
-        de += w * d(e);
+        double w = mixFimW(i, kw, j);
+        if (w > 0.0) de += w * (p1(i + k * N, e) - mprior_phi1(i, e));
       }
-      d1logk(l0) = sc;
       d2logk(l0, nlambda + e) = -de / gamma2_phi1(e);
       d2logk(nlambda + e, l0) = -de / gamma2_phi1(e);
+    }
+  }
+
+  // The mu rows of the complete-data scores: column l is covariate c(l) times
+  // (Omega^-1 d) of phi p(l), where ind(l) = c + ncov * p
+  void fimMuScores(const mat &d, const mat &ig, const uvec &ind, unsigned int col0, mat &S) {
+    if (ind.n_elem == 0) return;
+    const mat a = d * ig;
+    const uword nc = Mcovariables.n_cols;
+    for (uword l = 0; l < ind.n_elem; l++) {
+      S.col(col0 + l) = Mcovariables.col(ind(l) % nc) % a.col(ind(l) / nc);
+    }
+  }
+
+  // Each subject's complete-data score (a row) if it belonged to component j,
+  // less terms that do not depend on the draw or on j; d1/d0 are chain k's phi
+  // deviations and _mixSsr its residual SSRs.
+  mat fimSubjScores(unsigned int j, const mat &d1, const mat &d0) {
+    mat S(N, nb_param, fill::zeros);
+    fimMuScores(d1, IGamma2_phi1, ind_cov1, 0, S);
+    if (nphi0 > 0) fimMuScores(d0, IGamma2_phi0, ind_cov0, nlambda1, S);
+    for (int e = 0; e < nphi1; e++) S.col(nlambda + e) = 0.5 * square(d1.col(e)) / gamma2_phi1(e);
+    for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
+      const uword l0 = nlambda1 + mixOwnLam0(o);
+      if (mixOwnComp(o) == j) S.col(l0) = d1 * IGamma2_phi1.col(mixOwnEta1(o));
+      else S.col(l0).zeros();
+    }
+    // additive log-sigma2 score (fillResidLogSigma2)
+    for (int b = 0; b < nendpnt; b++) {
+      const int idx = residEpIdx[b];
+      if (idx < 0 || res_mod(b) != rmAdd) continue;
+      S.col(nlambda + nphi1 + idx) = 0.5 * _mixSsr.slice(b).col(j) / sigma2[b];
+    }
+    for (int l = 0; l < nMixP; l++) S.col(nb_param - nMixP + l).fill(mixProbScoreJ(l, j));
+    return S;
+  }
+
+  // Add chain k's scores to D1 (N x nb_param) and their outer product, summed
+  // over the subjects, to D11.  The subjects are independent given theta, so
+  // the cross-subject products of the summed score have mean 0 and only add
+  // noise, about N times the variance (#2360).  A mixture averages over each
+  // subject's label too (#2280), unless the regress assignment fixes it.
+  // phi1Of(j)/phi0Of(j) give the rows component j reads, chain k's of them; kw is
+  // the chain whose weights apply.
+  template <typename F1, typename F0>
+  void fimAddScores(int k, int kw, F1 phi1Of, F0 phi0Of, mat &D1, mat &D11) {
+    const span r(k * N, (k + 1) * N - 1);
+    if (nMix < 2) {
+      const mat S = fimSubjScores(0, phi1Of(0).rows(r) - mprior_phi1, phi0Of(0).rows(r) - mprior_phi0);
+      D1 += S;
+      D11 += S.t() * S;
+      return;
+    }
+    mat W(N, nMix);
+    for (int j = 0; j < nMix; j++) {
+      for (int i = 0; i < N; i++) W(i, j) = std::max(mixFimW(i, kw, j), 0.0);
+    }
+    vec sw = sum(W, 1);
+    sw.elem(find(sw <= 0.0)).ones();
+    W.each_col() /= sw;
+    mat M(N, nb_param, fill::zeros);
+    for (int j = 0; j < nMix; j++) {
+      const mat S = fimSubjScores(j, phi1Of(j).rows(r) - mprior_phi1, phi0Of(j).rows(r) - mprior_phi0);
+      mat wS = S.each_col() % W.col(j);
+      if (mixProbRegress) {
+        // the residual and probability scores follow the assignment itself
+        for (int l = nlambda + nphi1; l < nb_param; l++) wS.col(l) = S.col(l) % mixWeights.col(j);
+      } else {
+        D11 += S.t() * wS;
+      }
+      M += wS;
+    }
+    if (mixProbRegress) D11 += M.t() * M;
+    D1 += M;
+  }
+
+  // Complete-data score of free probability l for a subject in component j
+  double mixProbScoreJ(int l, int j) {
+    const int K = nMix - 1;
+    double s = 0.0;
+    if (j == l && mixProbW(l) > 0.0) s += 1.0 / mixProbW(l);
+    if (j == K && mixProbW(K) > 0.0) s -= 1.0 / mixProbW(K);
+    return s;
+  }
+
+  // The free probabilities' complete-data Hessian, and the value (mixProbW)
+  // fimAddScores() scores them at: mean(mixWeights), the reported value, not the
+  // (regularized) iteration's; msaem's at chain k's draw, taken at the mean over
+  // the draws (#2308).
+  void mixProbHess(int k, mat &d2logk) {
+    if (nMixP == 0) return;
+    const int base = nb_param - nMixP, K = nMix - 1;
+    rowvec n = sum(mixWeights, 0);
+    if (mixFimDraws()) {
+      n = sum(mixPostWRow.rows(k * N, (k + 1) * N - 1), 0);
+      mixProbW = mixDrawAvgProb();
+    } else {
+      mixProbW = (n / std::max(accu(n), 1e-300)).t();
+    }
+    const double hK = mixProbW(K) > 0.0 ? n(K) / (mixProbW(K) * mixProbW(K)) : 0.0;
+    for (int l = 0; l < nMixP; l++) {
+      for (int m = 0; m < nMixP; m++) {
+        double h = hK;
+        if (m == l && mixProbW(l) > 0.0) h += n(l) / (mixProbW(l) * mixProbW(l));
+        d2logk(base + l, base + m) = -h;
+      }
     }
   }
 
@@ -4337,7 +4525,7 @@ public:
       }
     }
     if (nSaCov > 0) {
-      HaSa = zeros<mat>(nb_param, nb_param); HaSaG = HaSa; covD1 = zeros<vec>(nb_param); covCount = 0;
+      HaSa = zeros<mat>(nb_param, nb_param); _fimSa.init(N, nb_param); covCount = 0;
     }
     // the stop window only sees the EM phase, after the sampled phi0 variance
     // starts annealing, the phi1 refinement starts and (msaem) the split-ETA
@@ -4448,7 +4636,7 @@ public:
       }
       arResetMstep();
       double resk = 0.0;
-      vec D1 = zeros<vec>(nb_param);
+      mat D1 = zeros<mat>(N, nb_param);  // subjects' scores, summed over the chains
       mat D11 = zeros<mat>(nb_param, nb_param);
       mat D2 = zeros<mat>(nb_param, nb_param);
       mat d2logk = zeros<mat>(nb_param, nb_param);
@@ -4607,6 +4795,7 @@ public:
           Statphi12 = Statphi12 + phi1k.t() * phi1k;
           Statphi02 = Statphi02 + phi0k.t() * phi0k;
 
+          _mixSsr.zeros();
           for (int b = 0; b < nendpnt; b++) {
             double resk = 0.0;
             for (int mHyp = 0; mHyp < nMix; mHyp++) {
@@ -4633,23 +4822,19 @@ public:
             }
             statr[b] += resk;
             resy(b, k) = resk;
+            if (mixFimDraws()) resy(b, k) = mixDrawSsr(k, b);
           }
 
           mat dphi1k = phi1k - mprior_phi1;
-          mat dphi0k = phi0k - mprior_phi0;
           vec sdg1 = sum(dphi1k % dphi1k, 0).t() / gamma2_phi1;
-          mat Md1 = (IGamma2_phi1 * (dphi1k.t() * Mcovariables)).t();
-          mat Md0 = (IGamma2_phi0 * (dphi0k.t() * Mcovariables)).t();
-          vec d1_mu_phi1 = Md1(ind_cov1);
-          vec d1_mu_phi0 = Md0(ind_cov0);
-          vec d1_loggamma2_phi1 = 0.5 * sdg1 - 0.5 * N;
-          vec d1_logsigma2(nResidEp);
-          fillResidLogSigma2(k, resy, d1_logsigma2, d2logk);
-          vec d1logk = join_cols(d1_mu_phi1, join_cols(d1_mu_phi0, join_cols(d1_loggamma2_phi1, d1_logsigma2)));
-          // msaem: every component reads the one trajectory (rows of chain k only)
-          mixShiftScore(0, [&](unsigned int) -> const mat & { return phi1k; }, d1logk, d2logk);
-          D1 = D1 + d1logk;
-          D11 = D11 + d1logk * d1logk.t();
+          fillResidLogSigma2(k, resy, d2logk);
+          mixProbHess(k, d2logk);
+          // msaem: every component reads the one trajectory (rows of chain k only),
+          // so only shared-eta theta and residual scores vary by label
+          mixShiftHess(0, k, [&](unsigned int) -> const mat & { return phi1k; }, d2logk);
+          if (k == 0 && mixFimDraws()) _mixFimDrawsN++;
+          fimAddScores(0, k, [&](unsigned int) -> const mat & { return phi1k; },
+                       [&](unsigned int) -> const mat & { return phi0k; }, D1, D11);
 
           vec w2phi = -0.5 * sdg1;
           for (int j = 0, l = 0; j < nphi1; j++) {
@@ -4944,6 +5129,7 @@ public:
             Statphi01.row(i) += phi0_w;
           }
 
+          _mixSsr.zeros();
           for (int b = 0; b < nendpnt; b++) {
             double resk = 0.0;
             for (int jMix = 0; jMix < nMix; jMix++) {
@@ -4973,18 +5159,11 @@ public:
           }
 
           vec sdg1 = sdg1_w / gamma2_phi1;
-          mat Md1 = (IGamma2_phi1 * (dphi1k_w.t() * Mcovariables)).t();
-          mat Md0 = (IGamma2_phi0 * (dphi0k_w.t() * Mcovariables)).t();
-          vec d1_mu_phi1 = Md1(ind_cov1);
-          vec d1_mu_phi0 = Md0(ind_cov0);
-          vec d1_loggamma2_phi1 = 0.5 * sdg1 - 0.5 * N;
-          vec d1_logsigma2(nResidEp);
-          fillResidLogSigma2(k, resy, d1_logsigma2, d2logk);
-          vec d1logk = join_cols(d1_mu_phi1, join_cols(d1_mu_phi0, join_cols(d1_loggamma2_phi1, d1_logsigma2)));
-          mixShiftScore(k, [&](unsigned int j) -> const mat & { return phi1_mix(j); },
-                        d1logk, d2logk);
-          D1 = D1 + d1logk;
-          D11 = D11 + d1logk * d1logk.t();
+          fillResidLogSigma2(k, resy, d2logk);
+          mixProbHess(k, d2logk);
+          mixShiftHess(k, k, [&](unsigned int j) -> const mat & { return phi1_mix(j); }, d2logk);
+          fimAddScores(k, k, [&](unsigned int j) -> const mat & { return phi1_mix(j); },
+                       [&](unsigned int j) -> const mat & { return phi0_mix(j); }, D1, D11);
 
           vec w2phi = -0.5 * sdg1;
           for (int j = 0, l = 0; j < nphi1; j++) {
@@ -5137,6 +5316,7 @@ public:
           // general log-likelihood (distribution==4) has no residual error, so
           // skip the residual SSR accumulation entirely (fsM above is kept for
           // downstream predictions)
+          _mixSsr.zeros();
           if (distribution != 4)
           for(int b=0; b<nendpnt; ++b) {
             if (hasFixedObsTransform) {
@@ -5180,6 +5360,9 @@ public:
               resk = arResk(b, f_cur, y_cur, -1, statz[b]);
             } else if (res_mod(b) <= rmProp) {
               resk = dot(resid, resid);
+              for (uword i = 0; i < resid.n_elem; i++) {
+                _mixSsr(obs_subject(ix_sorting(y_offset(b) + i)), 0, b) += resid(i) * resid(i);
+              }
               if (resk > xmax) {
                 resk = xmax;
               } else if (resk < double_xmin) {
@@ -5196,20 +5379,11 @@ public:
           if (DEBUG>1) Rcout << "star[] successful\n";
 
           mat dphi1k=phi1k-mprior_phi1;
-          mat dphi0k=phi0k-mprior_phi0;
           vec sdg1=sum(dphi1k%dphi1k,0).t()/gamma2_phi1;
-          mat Md1=(IGamma2_phi1*(dphi1k.t()*Mcovariables)).t();
-          mat Md0=(IGamma2_phi0*(dphi0k.t()*Mcovariables)).t();
-          vec d1_mu_phi1=Md1(ind_cov1);                              //CHK!! vec or mat
-          vec d1_mu_phi0=Md0(ind_cov0);                              //CHK!! vec or mat
-          vec d1_loggamma2_phi1=0.5*sdg1-0.5*N;
-          // general log-likelihood (distribution==4): no residual param, so
-          // nResidEp==0 and this block is empty
-          vec d1_logsigma2(nResidEp);
-          if (distribution != 4) fillResidLogSigma2(k, resy, d1_logsigma2, d2logk);
-          vec d1logk=join_cols(d1_mu_phi1, join_cols(d1_mu_phi0, join_cols(d1_loggamma2_phi1, d1_logsigma2)));
-          D1 = D1+d1logk;
-          D11= D11+d1logk*d1logk.t();
+          // general log-likelihood (distribution==4): no residual param
+          if (distribution != 4) fillResidLogSigma2(k, resy, d2logk);
+          fimAddScores(0, 0, [&](unsigned int) -> const mat & { return phi1k; },
+                       [&](unsigned int) -> const mat & { return phi0k; }, D1, D11);
 
           vec w2phi=-0.5*sdg1;                                       //CHK!!!
           for(int j=0, l=0; j<nphi1; j++) {
@@ -6218,12 +6392,10 @@ public:
       if (DEBUG>0) Rcout << "par update successful\n";
 
       //    Fisher information
-      DDa=(D1/nmc)*(D1/nmc).t()-D11/nmc-D2/nmc;
-      DDb=-D11/nmc-D2/nmc;
-      // d2logk omits the deterministic mu-block complete Hessian (-M'Omega^{-1}M), leaving
-      // DDa's fixed-effect block equal to -Var[score] (indefinite -> solve(Ha) yields NaN
-      // SEs for covMethod="fim").  Add that block (= CGamma2, the mu Fisher information the
-      // M-step forms) so DDa = -E[Hessian] - Var[score] is the true observed information.
+      DDa=-D11/nmc-D2/nmc;
+      // d2logk omits the deterministic mu-block complete Hessian (-M'Omega^{-1}M): add it
+      // (= CGamma2, the mu Fisher information the M-step forms), so that DDa is
+      // -E[Hessian] - E[SS'].
       {
         unsigned int nl1 = CGamma21.n_rows, nl0 = CGamma20.n_rows;
         if (nl1 > 0) DDa.submat(0, 0, nl1 - 1, nl1 - 1) += CGamma21;
@@ -6233,7 +6405,7 @@ public:
         for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
           unsigned int l0 = nl1 + mixOwnLam0(o), e = mixOwnEta1(o);
           vec w(N);
-          for (int i = 0; i < N; i++) w(i) = mixShiftW(i, mixOwnComp(o));
+          for (int i = 0; i < N; i++) w(i) = mixFimMeanW(i, mixOwnComp(o));
           DDa(l0, l0) += accu(w) * IGamma2_phi1(e, e) - CGamma20(mixOwnLam0(o), mixOwnLam0(o));
           // cross-information with the mu-referenced thetas, through Omega's
           // correlations with the shared eta
@@ -6254,23 +6426,21 @@ public:
           }
         }
       }
-      L=L+gainAvg*(D1/nmc-L);
-      Ha=Ha+gainAvg*(DDa- Ha);
-      Hb=Hb+gainAvg*(DDb- Hb);
+      // Louis' E[S]E[S]' from the subjects' averaged scores: each iteration's chain
+      // mean would add back Var(S)/nmc of the missing information (#2331)
+      D1 /= nmc;
+      _fimEm.add(DDa, D1, gainFim);
+      Ha = _fimEm.info();
       // SA covariance phase (covMethod="sa"): theta is frozen (gainSa == gainAvg == 0), so the
-      // now-corrected DDa is a Monte-Carlo draw of the observed information at theta_hat.
-      // Monte-Carlo average it (after a short burn-in) into HaSa; the covariance is
+      // DDa and D1 are Monte-Carlo draws at theta_hat.  Monte-Carlo average them (after a short burn-in) into HaSa; the covariance is
       // solve(HaSa).
       if (nSaCov > 0 && kiter >= (unsigned int)niter) {
         unsigned int cc = kiter - (unsigned int)niter;
         if (cc >= (unsigned int)(0.1 * nSaCov)) {
           covCount++;
-          // Louis' E[S]E[S]' from the score averaged over iterations, not one
-          // iteration's chain mean (biased by Var(S)/nmc; Kuhn & Lavielle 2005)
-          vec d1m = D1 / nmc;
-          covD1 += (d1m - covD1) / (double)covCount;
-          HaSaG += ((DDa - d1m * d1m.t()) - HaSaG) / (double)covCount;
-          HaSa = HaSaG + covD1 * covD1.t();
+          // the same averaged-score form (Kuhn & Lavielle 2005), over this phase
+          _fimSa.add(DDa, D1, 1.0 / (double)covCount);
+          HaSa = _fimSa.info();
           // the same stop window on the running FIM diagonal ends the phase early
           if (saCovStopOn && kiter + 1 < (unsigned int)(niter + nSaCov) &&
               _saCovStop.push(vec(HaSa.diag()))) {
@@ -6286,7 +6456,9 @@ public:
       mpost_phi.cols(i0)=mprior_phi0;
       // each component's own posterior mean: a component-owned eta is reported
       // conditional on its component, not blended with chains that never apply it
-      if (nMix > 1 && phiM_mix.n_elem == (unsigned int)nMix) {
+      if (nMix > 1 && mixSampleMethod == 1) {
+        if (mixPostWRow.n_rows == (unsigned int)(N * nmc)) mpostMsaemAccum(phi);
+      } else if (nMix > 1 && phiM_mix.n_elem == (unsigned int)nMix) {
         for (int j = 0; j < nMix; j++) {
           mat sj = zeros<mat>(N, nphi);
           for (int k = 0; k < nmc; k++) sj += phiM_mix(j).rows(k * N, (k + 1) * N - 1);
@@ -6445,6 +6617,7 @@ public:
     // annealed step size and the Dirichlet-style regularization above stabilize the
     // TRAJECTORY; leaving their shrinkage in the reported value makes the proportion
     // disagree with the fit's own per-subject probabilities (#1058).
+    mixReportDrawAvg();
     if (nMix > 1 && arma::accu(mixWeights) > 0.0) mixProb = mean(mixWeights, 0).t();
     nmRngGuard([&]{ computeEtaMode(); return 0; });
   }
@@ -6509,7 +6682,7 @@ private:
   int rwOmega = 0;
   double coef_sa;
   // the current iteration's stochastic-approximation gains, set by saemGains()
-  double gainSa = 1.0, gainSaSplit = 1.0, gainAvg = 1.0, gainMix = 1.0;
+  double gainSa = 1.0, gainSaSplit = 1.0, gainAvg = 1.0, gainFim = 1.0, gainMix = 1.0;
   // annealed mixProb decay exponent; < 0 makes mixProb follow gainSa
   double mixProbStepExp = -1.0;
   // EM-phase step-size exponent, saemControl(emStepExp=)
@@ -6519,7 +6692,7 @@ private:
   void saemGains(unsigned int kiter) {
     saemGainSet g = ::saemGains(kiter, (unsigned int)std::max(nPhase1, 0), (unsigned int)niter,
                                 burnShift, mixProbStepExp, emStepExp);
-    gainSa = g.sa; gainSaSplit = g.saSplit; gainAvg = g.avg; gainMix = g.mix;
+    gainSa = g.sa; gainSaSplit = g.saSplit; gainAvg = g.avg; gainFim = g.fim; gainMix = g.mix;
   }
   vec minv;
   int nmc;
@@ -6595,7 +6768,9 @@ private:
   std::vector<int> _penResMap;
   const mcmcphi *_penMphi1 = NULL;
 
-  int nlambda1, nlambda0, nlambda, nb_param;
+  int nlambda1, nlambda0, nlambda, nb_param, nMixP = 0;
+  // the probabilities the FIM scores, mean(mixWeights) (see mixProbHess())
+  vec mixProbW;
   uvec ilambda1, ilambda0;
   // one FIM residual slot per endpoint (see the nb_param comment in inits());
   // residEpIdx[b] is that endpoint's compacted slot, or -1 when the whole
@@ -6624,10 +6799,16 @@ private:
   vec yTrans;
   vec ysTrans;
 
-  vec L;
-  mat Ha, Hb, DDa, DDb;
+  mat Ha, DDa;
+  saemFimAvg _fimEm;             // estimation-phase averages behind Ha
   mat mpost_phi, cpost_phi;
   field<mat> mpost_phi_mix;
+  // msaem: each component's posterior mean as a ratio of averages,
+  // E[gamma_j(phi) phi] / E[gamma_j(phi)], gamma from each draw (#2286)
+  field<mat> mpostMsaemNum;
+  mat mpostMsaemDen;
+  // FIM iterations msaem scored at each draw's responsibilities
+  int _mixFimDrawsN = 0;
 
   vec resValue;
   uvec resFixed;
@@ -6659,8 +6840,7 @@ private:
   uint64_t _seedReserved = 0;
   mat HaSa;                      // converged Louis FIM (nb_param x nb_param) at theta_hat
   int covCount;                  // averaged cov-phase iterations
-  mat HaSaG;                     // cov-phase average of DDa without its score outer product
-  vec covD1;                     // cov-phase average of the chain-mean score
+  saemFimAvg _fimSa;             // cov-phase averages behind HaSa
   // saved converged state, restored after the cov phase so the fit is unperturbed
   vec _savPlambda, _savAres, _savBres, _savCres, _savLres, _savVcsig2, _savMixProb;
   mat _savGamma2_phi1, _savGamma2_phi0, _savGamma2_phi1Report, _savMprior_phi1, _savMprior_phi0, _savPhiM, _savHa, _savMixWeights;
@@ -6760,6 +6940,8 @@ private:
   mat mixPostW;
   // msaem's per-row (subject x chain) posterior, the SA-phase recentering weights
   mat mixPostWRow;
+  // one chain's unweighted residual SSR per subject, component, endpoint
+  cube _mixSsr;
   // Two-level (IOV) models: phi1 columns sharing a non-zero group id are one
   // occasion parameter observed at different levels, so they estimate ONE
   // variance (Psi).  0 means the column has its own.  See R/saemIov.R.
@@ -8985,6 +9167,7 @@ SEXP saem_fit(SEXP xSEXP) {
     Named("Gamma2_phi1Report") = saem.get_Gamma2_phi1Report(),
     Named("Plambda") = saem.get_Plambda(),
     Named("Ha") = saem.get_Ha(),
+    Named("HaMixP") = saem.get_HaMixP(),
     Named("sig2") = saem.get_sig2(),
     Named("eta") = saem.get_eta(),
     // per-subject informative-eta mask that get_eta() applies (1 = sampled)
@@ -9015,6 +9198,7 @@ SEXP saem_fit(SEXP xSEXP) {
     Named("plateauIter") = saem.get_plateauIter(),
     Named("stopIter") = saem.get_stopIter()
   );
+  out["mixFimDrawsN"] = saem.get_mixFimDrawsN();
   current_saem_state = nullptr;
   int nModeFail = (int)accu(saem.get_etaModeConv() < 0);
   if (nModeFail > 0) {
@@ -9062,19 +9246,20 @@ SEXP saemNelderTest(SEXP inTol, SEXP inAbs) {
 }
 
 // Test-only wrapper for the SA gains (saemGains.h): one row per kiter, columns
-// sa, saSplit, avg, mix.
+// sa, saSplit, avg, mix, fim.
 //[[Rcpp::export]]
 SEXP saemGainsTest(SEXP inKiter, SEXP inNBurn, SEXP inNiter, SEXP inBurnShift, SEXP inMixExp,
                    SEXP inEmExp) {
   IntegerVector k = as<IntegerVector>(inKiter);
-  NumericMatrix ret(k.size(), 4);
+  NumericMatrix ret(k.size(), 5);
   for (int i = 0; i < k.size(); ++i) {
     saemGainSet g = saemGains((unsigned int)k[i], (unsigned int)as<int>(inNBurn),
                               (unsigned int)as<int>(inNiter), (unsigned int)as<int>(inBurnShift),
                               as<double>(inMixExp), as<double>(inEmExp));
     ret(i, 0) = g.sa; ret(i, 1) = g.saSplit; ret(i, 2) = g.avg; ret(i, 3) = g.mix;
+    ret(i, 4) = g.fim;
   }
-  colnames(ret) = CharacterVector::create("sa", "saSplit", "avg", "mix");
+  colnames(ret) = CharacterVector::create("sa", "saSplit", "avg", "mix", "fim");
   return ret;
 }
 
