@@ -1008,6 +1008,10 @@
   step per subject after the inner optimizer (FOCEI and AGQ: kept only if the
   subject's objective does not rise); `"newton"` iterates to round-off.
   Objective and gradient are then evaluated at the same eta.
+- With the eta polish (`etaPolish != "none"`, the default is `"newton"`) and
+  `nAGQ > 1`, the quadrature nodes are evaluated once, at the polished eta, and the
+  polish stops without a confirming solve once its step is at round-off.  Fits with
+  `etaPolish = "none"` are unchanged.
 - The analytic FOCEi outer gradient and covariance (`fast = TRUE`) now reuse the
   eta sensitivities for structural thetas that act only through a parameter
   carrying an eta, whatever the covariate model (maturation, Emax,

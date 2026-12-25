@@ -162,4 +162,51 @@ nmTest({
     expect_lt(eOne, 1e-6)
     expect_lt(eNew, 1e-6)
   })
+  # With nAGQ > 1 the inner skips the nodes at the search's eta.  Nothing is deferred with "none".
+  test_that("etaPolish: AGQ nodes once", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    one <- function(mode) {
+      c0 <- agqControl(
+        print = 0L,
+        calcTables = FALSE,
+        covMethod = "",
+        fast = TRUE,
+        nAGQ = 3,
+        maxOuterIterations = 3L,
+        etaPolish = mode
+      )
+      suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, nlmixr2data::theo_sd, "agq", c0)))
+    }
+    for (mode in c("newton1", "newton")) {
+      expect_gt(one(mode)$env$nAgqNodesDeferred, 0, label = mode)
+    }
+    expect_null(one("none")$env$nAgqNodesDeferred)
+  })
+
+  # The polish and the deferred nodes do not depend on the thread count
+  test_that("etaPolish newton: 1 and 4 threads give identical fits", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    fit <- function(est, ctl, cores, ...) {
+      c0 <- ctl(
+        print = 0L,
+        calcTables = FALSE,
+        covMethod = "",
+        fast = TRUE,
+        maxOuterIterations = 3L,
+        etaPolish = "newton",
+        rxControl = rxode2::rxControl(cores = cores),
+        ...
+      )
+      suppressMessages(suppressWarnings(nlmixr2(.ebePolishModel, nlmixr2data::theo_sd, est, c0)))
+    }
+    for (cs in list(list("focei", foceiControl), list("agq", agqControl, nAGQ = 3))) {
+      a <- do.call(fit, c(cs[1:2], list(cores = 1L), cs[-(1:2)]))
+      b <- do.call(fit, c(cs[1:2], list(cores = 4L), cs[-(1:2)]))
+      expect_identical(a$objf, b$objf, label = cs[[1]])
+      expect_identical(a$theta, b$theta, label = cs[[1]])
+      expect_identical(a$parHistData, b$parHistData, label = cs[[1]])
+    }
+  })
 })

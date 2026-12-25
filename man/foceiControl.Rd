@@ -673,6 +673,8 @@ the new eta.  \code{"newton"} (default, from
 gradient are taken at the same eta mode.  The Hessian is the exact second-order
 one (no Gauss-Newton, no finite differences), so the modes apply to the
 forward-sensitivity route of \code{fast=TRUE}; other fits are not changed.
+With a polish and \code{nAGQ > 1} the quadrature nodes are evaluated once, at the
+polished eta.
 Passed on by \code{agqControl()} and \code{laplaceControl()}.}
 
 \item{hessEps}{is a double value representing the epsilon for the
