@@ -385,6 +385,8 @@
   }
   .col <- function(.n) if (.n %in% names(.rd)) suppressWarnings(as.numeric(.rd[[.n]])) else numeric(0)
   .evid <- .col("EVID")
+  # classic rxode2 EVIDs (> 100) carry the dose kind in their digits: the 10000s replace (4)
+  # / multiply (5), the last two compartment off (30) / steady state
   .classic <- .foceiClassicEvid(.evid)
   .wh0 <- .classic$flag[.classic$cls]
   .whI <- .classic$kind[.classic$cls]
