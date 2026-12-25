@@ -104,11 +104,30 @@
 #' @author Matthew L. Fidler
 .linCmtCarryRemapCmt <- function(data, from, to) {
   .w <- which(tolower(names(data)) == "cmt")
+  if (length(.w) == 1L && !is.numeric(data[[.w]])) {
+    # a bare linCmt() endpoint gets another name
+    .c <- as.character(data[[.w]])
+    .k <- match(.c, from$predDf$cond)
+    .ok <- !is.na(.k) & !(.c %in% to$predDf$cond)
+    if (any(.ok)) {
+      .c[.ok] <- as.character(to$predDf$cond)[.k[.ok]]
+      data[[.w]] <- .c
+    }
+    return(data)
+  }
+  .linCmtRemapCmt(data, .linCmtCarryCmtNames(from), .linCmtCarryCmtNames(to))
+}
+
+#' Renumber a numeric `cmt` data column by the names of the compartments
+#' @param data the fit's data
+#' @param .from,.to names by compartment number, before and after
+#' @return `data` with its numeric `cmt` column renumbered
+#' @noRd
+.linCmtRemapCmt <- function(data, .from, .to) {
+  .w <- which(tolower(names(data)) == "cmt")
   if (length(.w) != 1L || !is.numeric(data[[.w]])) {
     return(data)
   }
-  .from <- .linCmtCarryCmtNames(from)
-  .to <- .linCmtCarryCmtNames(to)
   .c <- data[[.w]]
   .k <- abs(.c)
   .new <- match(.from[.k], .to)
@@ -142,6 +161,27 @@
     .ret[[.nm]] <- rxode2::rxUiDecompress(.o)
   }
   .ret
+}
+
+#' A `linCmt()` model as ODEs, with the fit's data renumbered to it
+#' @param ui rxode2 ui
+#' @param data the fit's data, or NULL
+#' @return list with the translated ui and data, or `NULL` when a ui of the
+#'   fit cannot be translated
+#' @noRd
+#' @author Matthew L. Fidler
+.linCmtAsOde <- function(ui, data) {
+  .ui <- try(rxode2::linToOde(ui), silent = TRUE)
+  .restore <- .linCmtCarryOdeRestoreUis()
+  if (inherits(.ui, "try-error") || is.null(.restore)) {
+    return(NULL)
+  }
+  list2env(.restore, envir = nlmixr2global$nlmixr2EstEnv)
+  if (is.data.frame(data)) {
+    list(ui = .ui, data = .linCmtCarryRemapCmt(data, ui, .ui))
+  } else {
+    list(ui = .ui)
+  }
 }
 
 #' Solve a `linCmt()` model past the carry cap as ODEs
@@ -180,21 +220,15 @@
   if (.need <= .cap) {
     return(NULL)
   }
-  .ui <- try(rxode2::linToOde(ui), silent = TRUE)
-  .restore <- .linCmtCarryOdeRestoreUis()
-  if (inherits(.ui, "try-error") || is.null(.restore)) {
+  .ret <- .linCmtAsOde(ui, data)
+  if (is.null(.ret)) {
     return(NULL)
   }
-  list2env(.restore, envir = nlmixr2global$nlmixr2EstEnv)
   warning(
     sprintf("linCmt() solved as ODEs: etas need %d of %d carry columns", .need, .cap),
     call. = FALSE
   )
-  if (is.data.frame(data)) {
-    list(ui = .ui, data = .linCmtCarryRemapCmt(data, ui, .ui))
-  } else {
-    list(ui = .ui)
-  }
+  .ret
 }
 
 preProcessHooksAdd(".uiApplyOdeLinCmtCarryCap", .uiApplyOdeLinCmtCarryCap)
