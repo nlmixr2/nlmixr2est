@@ -5482,7 +5482,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 26: an mtime() declared after its use is hoisted above it, so the switch moves with it (#2290).
   ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
-  .cacheFormat <- 28L
+  ## Version 29: an ll() AGQ fit builds its node model over the ll() direction set.
+  .cacheFormat <- 29L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -7682,17 +7683,27 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # machinery.  But rx_pred_ IS the per-observation log-density, so the analytic outer
     # gradient differentiates it directly (gradPooledCoreLL, exact inner Hessian +
     # fd2 dH/dtheta) -- keep fast=TRUE for models in that scope.  Only downgrade the
-    # out-of-scope cases (censoring, nAGQ>1, IOV), where the augmented `..outer` model
+    # out-of-scope cases (censoring, IOV, an AGQ grid off the EBE), where the augmented `..outer` model
     # cannot supply the gradient and the fit uses finite
     # differences.  (linCmt() models are downgraded below.)
     # Censored data only stays fast when every endpoint is an untransformed Gaussian
     # (.foceiLapCensOk): the outer model then carries the prediction and variance of a
-    # censored row (#1902), and adjointGrad seeds the censored density itself.
+    # censored row (#1902), adjointGrad seeds the censored density itself, and the AGQ
+    # nodes have no censored form.
     # `.foceiLLGradInScope()` only sees the model, so the data is checked here.
+    # The ui carries no control yet, so the AGQ grid is read from .control here.
+    .agq <- isTRUE(.control$nAGQ > 1L)
+    .agqOffGrid <- .agq && (!identical(.control$agqCenter, "mode") || isTRUE(as.logical(.control$cholSEOpt)))
+    # a finite llikLow/llikHi stays analytic for a literal ll() endpoint only (.foceiAnalyticGradSetup)
+    .agqClamp <- .agq &&
+      any(is.finite(.llikClamp(.control))) &&
+      any(as.character(.ui$predDfFocei$distribution) != "LL")
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
-          (.nlmixrDataHasCens(env$data) && !.foceiLapCensOk(.ui)))
+          .agqOffGrid ||
+          .agqClamp ||
+          (.nlmixrDataHasCens(env$data) && (!.foceiLapCensOk(.ui) || .agq)))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
       # an old rxode2 / rxode2lincmt is one way out of scope; say so here, the linCmt() branch below is not reached
@@ -8183,8 +8194,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # the cached first node is the current mode, which only a "mode" grid holds
     .env$qfirst <- .ag$first && .env$qcenter == 0L
     .env$nAGQ <- .control$nAGQ
-    .env$aqLow <- .control$agqLow
-    .env$aqHi <- .control$agqHi
+    .clamp <- .llikClamp(.control)
+    .env$aqLow <- .clamp[1]
+    .env$aqHi <- .clamp[2]
   } else {
     .env$aqn <- 0L
     .env$agqLabel <- ""

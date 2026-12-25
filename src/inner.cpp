@@ -24119,6 +24119,13 @@ static void foceiPenalSubjects(int nsub, std::vector<char> &pen) {
   op_focei.curPenalSubj = n;
 }
 
+static bool agqNodeSolves(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
+                          const arma::mat &ebesUse, const std::vector<arma::mat> &GinvL,
+                          const std::vector<int> &nobsAll, const arma::mat &qx, int nsub,
+                          int neta, int cores, rx_solving_options *op,
+                          const std::vector<char> *skip,
+                          std::vector< std::vector<VaeOuterE> > &Ek);
+
 // The state gradPooledCoreLL's stages share.
 struct LlGradCtx {
   const FoceiGradPooledSetup &G;
@@ -24137,6 +24144,10 @@ struct LlGradCtx {
   arma::mat Sres;                               // s_i of the eta-stationarity term
   arma::cube etaPCov;                           // d eta-hat / d (theta, omega), for the covariance
   std::vector<char> dir3, exactP;
+  // AGQ (nAGQ > 1): dEta/dX and the total dH/dX per (parameter, subject), for the node terms
+  bool agq;
+  arma::cube etaPA;
+  std::vector< std::vector<arma::mat> > dHA;
   // penalized by the objective: no term in the gradient.  lik[0] describes the objective's
   // point only; at a caller-supplied point (foceiGradPooledDirect_) it is decided after the solve.
   std::vector<char> pen;
@@ -24149,27 +24160,37 @@ struct LlGradCtx {
       gInd((unsigned int)(G.nth + G.nom), (unsigned int)nsub, arma::fill::zeros),
       ebP((size_t)(G.nth + G.nom)), ebM((size_t)(G.nth + G.nom)),
       Sres((unsigned int)G.neta, (unsigned int)nsub, arma::fill::zeros),
-      exactP((size_t)(G.nth + G.nom), 0) {
+      exactP((size_t)(G.nth + G.nom), 0), agq(G.nAGQ > 1) {
     if (gradWantEtaP) etaPCov.zeros(neta, nth + nom, nsub);
+    if (agq) {
+      etaPA.zeros(neta, nth + nom, nsub);
+      dHA.assign((size_t)(nth + nom), std::vector<arma::mat>((size_t)nsub));
+    }
     foceiPenalSubjects(nsub, pen);
   }
 };
 
-// tr(Hi dH) along the eta shift sh plus (s >= 0) the direction s itself:
+// dH along the eta shift sh plus (s >= 0) the direction s itself:
 // dH_lm = -sum_o [A3(l,m,s) + sum_r A3(l,m,r) sh_r]
-static double llGradTrDH(const LlGradCtx &c, int i, const arma::vec &sh, int s) {
+static arma::mat llGradDH(const LlGradCtx &c, int i, const arma::vec &sh, int s) {
   const arma::mat &A3 = c.Es[(size_t)i].A3;
   const int neta = c.neta;
-  double tr = 0.0;
+  arma::mat dH((unsigned int)neta, (unsigned int)neta);
   for (int l = 0; l < neta; ++l)
     for (int m = 0; m < neta; ++m) {
       double acc = 0.0;
       for (int r = 0; r < neta; ++r)
         if (sh[r] != 0.0) acc += sh[r] * arma::accu(A3.col(l + neta * (m + neta * r)));
       if (s >= 0) acc += arma::accu(A3.col(l + neta * (m + neta * s)));
-      tr -= c.Hi[(size_t)i](l, m) * acc;
+      dH(l, m) = -acc;
     }
-  return tr;
+  return dH;
+}
+
+// Parameter p's total dH/dX for subject i into its gradient (tr(Hi dH)), kept for AGQ.
+static void llGradAddDH(LlGradCtx &c, int p, int i, const arma::mat &dH) {
+  c.gInd(p, i) += arma::accu(c.Hi[(size_t)i] % dH);
+  if (c.agq) c.dHA[(size_t)p][(size_t)i] = dH;
 }
 
 // Each subject's Hi and score from the outer solve; eta3 drops when a subject's 3rd-order
@@ -24195,10 +24216,11 @@ static void llGradThetaSubject(LlGradCtx &c, int p, int s, bool isMu, int i,
   for (int l = 0; l < c.neta; ++l) d2[l] = arma::accu(E.A.slice(s).col(l));
   arma::vec sh = c.Hi[(size_t)i] * d2;          // dEta/dX
   if (gradWantEtaP) c.etaPCov.slice(i).col(p) = sh;
+  if (c.agq) c.etaPA.slice(i).col(p) = sh;
   c.gInd(p, i) += 2.0 * arma::dot(c.Sres.col(i), sh);
   if (isMu) sh[s] += 1.0;
   if (c.exactP[(size_t)p]) {
-    c.gInd(p, i) += llGradTrDH(c, i, sh, isMu ? -1 : s);
+    llGradAddDH(c, p, i, llGradDH(c, i, sh, isMu ? -1 : s));
     return;
   }
   ep.row(i) = c.ebes.row(i) + c.hFD * sh.t();
@@ -24232,9 +24254,10 @@ static void llGradOmegas(LlGradCtx &c) {
       c.gInd(p, i) = arma::as_scalar(eta.t() * dOi * eta) - 2.0 * c.tr28[k];
       arma::vec etaP = c.Hi[(size_t)i] * (-(dOi * eta));   // dEta/dOmega_k
       if (gradWantEtaP) c.etaPCov.slice(i).col(p) = etaP;
+      if (c.agq) c.etaPA.slice(i).col(p) = etaP;
       c.gInd(p, i) += 2.0 * arma::dot(c.Sres.col(i), etaP);
       if (c.eta3) {
-        c.gInd(p, i) += llGradTrDH(c, i, etaP, -1) + arma::accu(c.Hi[(size_t)i] % dOi);
+        llGradAddDH(c, p, i, llGradDH(c, i, etaP, -1) + dOi);
         continue;
       }
       ep.row(i) = c.ebes.row(i) + c.hFD * etaP.t();
@@ -24309,9 +24332,106 @@ static bool llGradFd(LlGradCtx &c, bool useHess2) {
       arma::mat dH = dHs[(size_t)i];
       if (p >= c.nth) dH += c.dOiEst.slice(p - c.nth);
       if (!dH.is_finite()) return declineHere(135);
-      c.gInd(p, i) += arma::accu(c.Hi[(size_t)i] % dH);
+      llGradAddDH(c, p, i, dH);
     }
   }
+  return true;
+}
+
+// AGQ for ll(): each subject's grid factor Ginv = chol(H)^-1, H the exact inner Hessian the
+// objective places its nodes with.  A non-PD H means the objective took its near-PD branch.
+static bool llAgqGinv(const LlGradCtx &c, std::vector<arma::mat> &GinvL) {
+  GinvL.assign((size_t)c.nsub, arma::mat((unsigned int)c.neta, (unsigned int)c.neta, arma::fill::zeros));
+  for (int i = 0; i < c.nsub; ++i) {
+    if (c.pen[(size_t)i]) continue;
+    const arma::mat H = arma::symmatu(llSubjectH(c.Es[(size_t)i], c.Oi, c.neta));
+    arma::mat ch;
+    if (!arma::chol(ch, H)) return declineHere(122);
+    if (!R_finite(arma::rcond(H)) || arma::rcond(H) < 1e-10) return declineHere(123);
+    if (!arma::inv(GinvL[(size_t)i], arma::trimatu(ch))) return declineHere(124);
+  }
+  return true;
+}
+
+// AGQ for ll(): subject i's column.  foceiGradSubjectAgqFR_ with the per-node log-density in
+// place of the Gaussian one: the node sum replaces the Laplace data term, tr(Hi dH) stays.
+static bool llAgqSubject(LlGradCtx &c, int i, const arma::mat &qx, const arma::mat &qw,
+                         const arma::mat &Ginv, const std::vector< std::vector<VaeOuterE> > &Ek) {
+  const int neta = c.neta, np = c.nth + c.nom, nn = (int)qx.n_rows;
+  const arma::vec ehat = c.ebes.row(i).t();
+  // likInner0 drops log(2 pi)/2 from each uncensored non-normal row (adjLik); the clamp sees it
+  const focei_ind &fi = inds_focei[i];
+  const double cAdj = op_focei.adjLik ? (fi.nNonNormal - fi.nCensLl) * M_LN_SQRT_2PI : 0.0;
+  const double l0 = arma::accu(c.Es[(size_t)i].f) - 0.5 * arma::as_scalar(ehat.t() * c.Oi * ehat) + cAdj;
+  std::vector<arma::mat> dGinv((size_t)np);
+  for (int p = 0; p < np; ++p) {
+    const arma::mat &dH = c.dHA[(size_t)p][(size_t)i];
+    if (dH.n_rows != (arma::uword)neta) return false;
+    arma::mat U = Ginv.t() * dH * Ginv;
+    arma::mat Pu = arma::trimatu(U);
+    Pu.diag() *= 0.5;
+    dGinv[(size_t)p] = -Ginv * Pu;
+  }
+  arma::vec lognode((unsigned int)nn);
+  arma::mat perNode((unsigned int)nn, (unsigned int)np, arma::fill::zeros);
+  for (int k = 0; k < nn; ++k) {
+    const arma::vec x = qx.row(k).t();
+    const arma::vec etaCur = ehat + M_SQRT2 * Ginv * x;
+    const VaeOuterE &En = Ek[(size_t)k][(size_t)i];
+    const double lk = arma::accu(En.f) - 0.5 * arma::as_scalar(etaCur.t() * c.Oi * etaCur) + cAdj;
+    double lw = 0.0, xx = 0.0;
+    for (int j = 0; j < neta; ++j) { lw += std::log(qw(k, j)); xx += x[j] * x[j]; }
+    const double lc = std::min(std::max(lw + xx + lk, op_focei.aqLow), op_focei.aqHi);
+    lognode[k] = lc - l0;
+    if (lc != lw + xx + lk) {                   // a clamped node keeps only the log|Omega| term
+      for (int kk = 0; kk < c.nom; ++kk) perNode(k, c.nth + kk) = -c.tr28[kk];
+      continue;
+    }
+    arma::vec gPhik = c.Oi * etaCur;            // Phi = -l: nonzero off the mode
+    for (int l = 0; l < neta; ++l) gPhik[l] -= arma::accu(En.a.col(l));
+    for (int p = 0; p < np; ++p) {
+      double dphi;
+      if (p < c.nth) {
+        dphi = -arma::accu(En.a.col(c.G.dirTh[(size_t)p] - 1));
+      } else {
+        const int kk = p - c.nth;
+        dphi = 0.5 * arma::as_scalar(etaCur.t() * c.dOiEst.slice(kk) * etaCur) - c.tr28[kk];
+      }
+      const arma::vec dEta = c.etaPA.slice(i).col(p) + M_SQRT2 * dGinv[(size_t)p] * x;
+      perNode(k, p) = dphi + arma::dot(gPhik, dEta);
+    }
+  }
+  if (!lognode.is_finite()) return false;
+  arma::vec pk = arma::exp(lognode - lognode.max());
+  const double sp = arma::accu(pk);
+  if (!(sp > 0.0) || !std::isfinite(sp)) return false;
+  pk /= sp;
+  for (int p = 0; p < np; ++p)
+    c.gInd(p, i) = 2.0 * arma::dot(pk, perNode.col(p)) +
+      arma::accu(c.Hi[(size_t)i] % c.dHA[(size_t)p][(size_t)i]);
+  return true;
+}
+
+// AGQ for ll(): solve the nodes and replace each subject's column by its quadrature form.
+static bool llGradAgq(LlGradCtx &c) {
+  const int nn = (int)_aqn;
+  if (nn <= 1 || op_focei.aqx == NULL || op_focei.aqw == NULL) return declineHere(125);
+  const arma::mat qx(op_focei.aqx, nn, c.neta, false, true);
+  const arma::mat qw(op_focei.aqw, nn, c.neta, false, true);
+  std::vector<arma::mat> GinvL;
+  if (!llAgqGinv(c, GinvL)) return false;
+  std::vector<int> nobsAll((size_t)c.nsub);
+  for (int i = 0; i < c.nsub; ++i) nobsAll[(size_t)i] = c.Es[(size_t)i].nobs;
+  // a finite clamp compares the objective's node value, whose constant is known only when
+  // every row is a non-normal one (a normal row's log(2 pi) is scored differently)
+  if (R_finite(op_focei.aqLow) || R_finite(op_focei.aqHi))
+    for (int i = 0; i < c.nsub; ++i)
+      if (!c.pen[(size_t)i] && inds_focei[i].nNonNormal != nobsAll[(size_t)i]) return declineHere(127);
+  std::vector< std::vector<VaeOuterE> > Ek;
+  if (!agqNodeSolves(c.G, c.thVals, c.ebes, GinvL, nobsAll, qx, c.nsub, c.neta, c.cores, c.op,
+                     &c.pen, Ek)) return false;
+  for (int i = 0; i < c.nsub; ++i)
+    if (!c.pen[(size_t)i] && !llAgqSubject(c, i, qx, qw, GinvL[(size_t)i], Ek)) return declineHere(126);
   return true;
 }
 
@@ -24324,6 +24444,9 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
   int nsub = 0;
   bool censData = false;
   if (!llGradSetupOk(G, op) || !llGradDataOk(G, ebesIn, nsub, censData)) return false;
+  // AGQ: the node model must pool, and censored rows have no node form
+  if (G.nAGQ > 1 && (censData || !G.hasNode || odeSwapCanPool(odeSlotOuterNode) != odeDenyNone ||
+                     rxOuterNode.calc_lhs == NULL)) return declineHere(121);
   // the Laplace mode: polished inside the inner (innerEtaPolish), so the objective was
   // evaluated at these same etas
   _gradEtaHat = ebesIn;
@@ -24353,6 +24476,7 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
     OdeSwapEsBatch _cfgBatch(useHess2 ? odeSlotHess2 : odeSlotOuter);
     if (!llGradFd(c, useHess2)) return false;
   }
+  if (c.agq && !llGradAgq(c)) return false;
   gOut = arma::sum(c.gInd, 1);
   etaPOut = c.etaPCov;                          // ll(): no etaP -> no Eq-48 warm start (empty unless asked)
   if (!gOut.is_finite()) return declineHere(136);
@@ -24636,6 +24760,18 @@ static bool gradPooledAgqNodes(const FoceiGradPooledSetup &G,
     if (!arma::inv(gi, arma::trimatu(ch))) return declineHere(20);
     GinvL[(size_t)i] = gi;
   }
+  return agqNodeSolves(G, thVals, ebesUse, GinvL, nobsAll, qx, nsub, neta, cores, op, NULL, Ek);
+}
+
+// Solve every subject at each AGQ node eta_k = etahat + sqrt(2) Ginv x_k on the node model;
+// a subject skip[] marks is not checked.
+static bool agqNodeSolves(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
+                          const arma::mat &ebesUse, const std::vector<arma::mat> &GinvL,
+                          const std::vector<int> &nobsAll, const arma::mat &qx, int nsub,
+                          int neta, int cores, rx_solving_options *op,
+                          const std::vector<char> *skip,
+                          std::vector< std::vector<VaeOuterE> > &Ek) {
+  const int nn = (int)qx.n_rows;
   // One batched solve per node.  The R route replicated the event data into
   // nsub*nn pseudo-subjects to get this from a single rxSolve; the pool solves one
   // individual at a time, so the replication (and its cache) is simply not needed.
@@ -24665,6 +24801,7 @@ static bool gradPooledAgqNodes(const FoceiGradPooledSetup &G,
     outerSolveFill(odeSlotOuterNode, &rxOuterNode, thVals, etaK, G.colsNode,
                    cores, op, nsub, neta, Ek[(size_t)k]);
     for (int i = 0; i < nsub; ++i) {
+      if (skip != NULL && (*skip)[(size_t)i]) continue;
       const VaeOuterE &En = Ek[(size_t)k][(size_t)i];
       if (!En.ok || En.nobs != nobsAll[(size_t)i]) return declineHere(22);
     }

@@ -547,6 +547,22 @@
   if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fo", FALSE)))) {
     return(NULL)
   }
+  if (.llikClampLaplace(ui)) {
+    return(NULL)
+  } # only the AGQ kernel applies llikLow/llikHi
+  nAGQ <- as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L))
+  # the node terms are differentiated around the EBE; a fixed grid is not placed there
+  if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
+    return(NULL)
+  }
+  # The grid is placed by Ht's Cholesky FACTOR (etaCur = etahat + chol(Ht)^-1 x), so we
+  # must differentiate the exact factorization the objective used.  cholSEOpt forces the
+  # generalized Cholesky, whose factor differs from chol() even for a PD matrix.  (The
+  # runtime doChol flips are temporary and fire only when the plain Cholesky fails --
+  # where chol(Ht) fails in R too, so those are already covered.)
+  if (nAGQ > 1L && isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE)))) {
+    return(NULL)
+  }
   # ll()/generalized likelihood (needOptimHess -> interaction=0, EXACT inner
   # Hessian): rx_pred_ is the log-density, so skip the Gaussian ErrFull and set up
   # the direct-log-density core (gradPooledCoreLL in C++).
@@ -561,6 +577,11 @@
     if (is.null(.oe)) {
       return(NULL)
     }
+    # a finite llikLow/llikHi clamps the objective's node value, whose constants are matched
+    # for a literal ll() endpoint only
+    if (nAGQ > 1L && .llikClampOn(ui) && any(as.character(ui$predDfFocei$distribution) != "LL")) {
+      return(NULL)
+    }
     return(list(
       ef = list(isLL = TRUE),
       dir = .dir,
@@ -571,7 +592,7 @@
       etaNames = .map$etaNames,
       interaction = 0L,
       foceType = 0L,
-      nAGQ = 1L
+      nAGQ = nAGQ
     ))
   }
   interaction <- as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) # 1 FOCEI / 0 FOCE
@@ -584,22 +605,9 @@
   ## goes through gradPooledCore's isFoce/foceEbeNewton path like any other shape; a
   ## Newton that still cannot converge declines per fit at its own site rather than
   ## being refused for the whole method.
-  nAGQ <- as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L))
   # agqControl() forces interaction=TRUE, so only the FOCEI (f,R) kernel has a quadrature
   # form -- a FOCE-AGQ combination cannot arise.
   if (nAGQ > 1L && interaction != 1L) {
-    return(NULL)
-  }
-  # the node terms are differentiated around the EBE; a fixed grid is not placed there
-  if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
-    return(NULL)
-  }
-  # The grid is placed by Ht's Cholesky FACTOR (etaCur = etahat + chol(Ht)^-1 x), so we
-  # must differentiate the exact factorization the objective used.  cholSEOpt forces the
-  # generalized Cholesky, whose factor differs from chol() even for a PD matrix.  (The
-  # runtime doChol flips are temporary and fire only when the plain Cholesky fails --
-  # where chol(Ht) fails in R too, so those are already covered.)
-  if (nAGQ > 1L && isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE)))) {
     return(NULL)
   }
   ef <- .foceiAnalyticErrFull(ui)
@@ -907,8 +915,9 @@
 #' is the per-observation log-density and the gradient is assembled by
 #' the log-density core (differentiating it directly) rather than
 #' the Gaussian (f,R) path.  Scope: at least one non-Gaussian endpoint, no
-#' linCmt/bounded transform/FO/un-rewritten IOV, at least one eta.  (Censoring and nAGQ are
-#' handled by falling back to the finite-difference gradient.)
+#' linCmt/bounded transform/FO/un-rewritten IOV, at least one eta, and with nAGQ > 1 a
+#' grid centred on each EBE by chol().  (Censoring is handled by falling back to the
+#' finite-difference gradient.)
 #'
 #' `caller` reaches the bounded-transform gate, which focei must fail and the VAE
 #' need not (see `.analyticGradAllowsBoundedTr`), and the IOV gate
@@ -962,7 +971,12 @@
       if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fo", FALSE)))) {
         return(FALSE)
       }
-      if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
+      # AGQ differentiates the node grid chol(H)^-1 places around each EBE
+      if (
+        as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+          (!identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode") ||
+            isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE))))
+      ) {
         return(FALSE)
       }
       if (!.analyticGradAllowsIov(ui, caller)) {
@@ -1131,7 +1145,7 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
   if (as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L) {
     return(NULL)
   }
-  .dir <- .foceiOuterDirs(.ui)
+  .dir <- .foceiOuterDirSet(.ui)
   if (is.null(.dir)) {
     return(NULL)
   }
