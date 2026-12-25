@@ -80,11 +80,13 @@ struct LcCols {
   bool dose() const { return std::any_of(used.begin(), used.end(), [](int k) { return k > 7; }); }
   // do they fit the kernel, the directions and each other?  The readers index their buffers by them
   bool ok(int order_, int nDir_) const {
-    if (order != order_ || nDir != nDir_ || nDir < 1 || ncmt < 1 || ncmt > 3 || oral < 0 || oral > 1) return false;
-    if (slot.size() != used.size() || at.size() != 4 * d.size() || nLane > (int)used.size() ||
-        (int)r.size() != sig(nSig)) return false;
+    return order == order_ && nDir == nDir_ && nDir > 0 && ncmt > 0 && ncmt < 4 && (oral == 0 || oral == 1) &&
+      slot.size() == used.size() && nLane <= (int)used.size() && (int)r.size() == sig(nSig) && atOk() && usedOk();
+  }
+  bool atOk() const {   // a lane and one to three directions
+    if (at.size() != 4 * d.size()) return false;
     for (size_t p = 0; p < at.size(); ++p) if (at[p] < (p % 4 < 2) || at[p] > (p % 4 ? nDir : nLane)) return false;
-    return usedOk();
+    return true;
   }
   bool usedOk() const {   // each once, v1 (2) among the lanes
     for (size_t s = 0; s < used.size(); ++s) {

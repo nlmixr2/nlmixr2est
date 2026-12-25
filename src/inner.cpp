@@ -22195,8 +22195,8 @@ static arma::mat lhD(const OuterCols &G, const LcVals &S) {
   return arma::mat(S.D.data(), G.lc.nDir, G.lc.nLane).t();
 }
 // out [sum][.]: the weighted sums of the concentration and their derivatives in the slots; 0 or the reason
-static int lhThird(rx_solving_options_ind *ind, const LcCols &C, const LcVals &S, const std::vector<int> &obsRow, int nW,
-                   const double *w, int order, double *out) {
+static int lhThird(rx_solving_options_ind *ind, const LcCols &C, const LcVals &S, const std::vector<int> &obsRow,
+                   int nW, const double *w, int order, double *out) {
   std::vector<int> lane;
   std::vector<double> th;
   lcLanes(C, S.slot, lane, th);
@@ -25189,6 +25189,7 @@ struct FoceiHessianModel {
     for (const auto &one : e) if (one.R.min() <= foceiRFloor) return false;
     return true;
   }
+  bool populationIf(bool now, std::vector<VaeOuterE> &e) { return !(frozen && now) || population(e); }
 };
 
 // 1-based direction of every (theta, sigma) parameter in the expanded layout.
@@ -34927,7 +34928,6 @@ static void foceiHessianFinish(FoceiHessianCall &d, const FoceiGradPooledSetup &
   } else foceiHessianScale(d,g,information);
 }
 #include "linCmtHess.h"
-static const double foceiHessianRelStep = 1e-3;   // the relative step of the differences: foceiOuterH's default
 // a solve at eta of the subjects in `only` (empty: all); the others keep their base value
 static bool foceiHessianSolveSet(FoceiHessianModel &model, const arma::mat &eta, std::vector<VaeOuterE> &e,
                                  const std::vector<VaeOuterE> &base, const std::vector<char> &only) {
@@ -34941,32 +34941,22 @@ static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup
                                  std::vector<VaeOuterE> &base, std::vector<VaeOuterE> &population,
                                  std::vector<arma::mat> &corr, std::vector<arma::mat> &corr0,
                                  std::vector<arma::cube> &third, std::vector<arma::cube> &thirdR) {
-  const bool frozen = model.frozen, sweep = sweepOn && !sweepAgq;
-  const bool lin = !sweepOn && linCmtHessOn(g);
-  // the subjects of the differences (empty: all).  The others keep the solve at eta-hat, so their differences are 0
-  std::vector<char> only;
+  const bool sweep = sweepOn && !sweepAgq, lin = !sweepOn && linCmtHessOn(g), one = sweep || lin;
+  const std::vector<VaeOuterE> *pop = model.frozen ? &population : nullptr;
+  bool exact = sweepOn;     // no differences needed
+  std::vector<char> only;   // the subjects that need them, after linCmtThird refused these (empty: all)
   auto solve = [&](const arma::mat &eta, std::vector<VaeOuterE> &e) {
     return foceiHessianSolveSet(model, eta, e, base, only);
   };
-  // FOCE (R0 frozen at eta = 0): the trajectory at eta = 0 first, its variance seeds the sweep at eta-hat
-  if (frozen && sweep && !model.population(population)) return false;
-  if (sweep) {
-    d.probes->reset();
-    if (!foceiHessianSweepSolve(g,theta,d.eta,model.cores,base,corr,frozen ? &population : nullptr,corr0)) return false;
-  } else if (lin) {   // the third order from the solve's own tape; a refused subject: the differences below
-    if (frozen && !model.population(population)) return false;
-    d.probes->reset();
-    if (linCmtHessSolve(g,theta,d.eta,model.cores,base,corr,frozen ? &population : nullptr,only) == 0) {
-      foceiHessianZeroThird(g,base,third,thirdR);
-      return true;
-    }
-    if (!solve(d.eta,base)) return false;
-  } else if (!solve(d.eta,base)) return false;
-  if (sweepOn) foceiHessianZeroThird(g,base,third,thirdR);
-  if (frozen && !sweep && !lin && !model.population(population)) return false;
-  // (the covariance step gives no step: its one-solve routes use none)
-  const double step = d.step > 0.0 ? d.step : foceiHessianRelStep;
-  return sweepOn || foceiHessianThird(step,d.eta,g,base,foce,solve,third,thirdR);
+  // FOCE (R0 frozen at eta = 0): the trajectory at eta = 0 first, its variance seeds the one solve at eta-hat
+  if (!model.populationIf(one, population)) return false;
+  if (one) d.probes->reset();
+  if (lin) exact = linCmtHessSolve(g,theta,d.eta,model.cores,base,corr,pop,only) == 0;
+  if (sweep ? !foceiHessianSweepSolve(g,theta,d.eta,model.cores,base,corr,pop,corr0) :
+      !(lin && exact) && !solve(d.eta,base)) return false;
+  if (!model.populationIf(!one, population)) return false;
+  if (exact) foceiHessianZeroThird(g,base,third,thirdR);
+  return exact || foceiHessianThird(d.step,d.eta,g,base,foce,solve,third,thirdR);
 }
 // One fixed-point condition of the mu regression M-step: sum_i x_i w_i eta-hat_i(eta) = 0 moves theta `th`
 struct FoceiMuCondition { int th, eta, col; };   // col: -1 the intercept, else muGroupCovData's column
@@ -35188,7 +35178,7 @@ static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, c
   if (needS && !(S = 0.25 * (sub.t() * sub)).is_finite()) { why = "the scores were not finite"; return false; }
   ScopedRestore<bool> _keepTol(OdeFitTolGuard::covKeep);
   OdeFitTolGuard::covKeep = true;
-  FoceiHessianCall d{arma::vec(), 0.0};
+  FoceiHessianCall d{arma::vec(), 1e-3};   // (the step of a subject linCmtThird refuses: foceiOuterH's default)
   d.eta = ebes;
   d.nat = &c;
   foceiHessianWhy.clear();

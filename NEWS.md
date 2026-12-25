@@ -33,18 +33,18 @@
 
 - `foceiControl(fast = TRUE)`: FOCEi and FOCE fits of a `linCmt()` model with an estimated `f()`, `alag()`, `rate()` or
   `dur()` have the analytic gradient and the exact outer Hessian (`fast` was turned off for them).  The derivatives come
-  from the solve itself (rxode2lincmt's `linCmtThird`).  Steady-state doses beside such a parameter, Laplace and
-  quadrature keep the earlier route.
+  from the solve itself (rxode2lincmt's `linCmtThird`).  Laplace and quadrature keep the earlier route.
 
 - A default `est = "laplace"` fit of a `linCmt()` model takes its exact inner Hessian from one solve and one backward
   sweep of rxode2lincmt, also with an estimated `f()`, `alag()`, `rate()` or `dur()`, for which the second-order model
-  has no derivatives (those fits used finite differences).  Slots that change within a subject, initial amounts and
-  steady-state doses beside dose parameters keep the earlier route.  It needs an rxode2 with
+  has no derivatives (those fits used finite differences).  Parameters that change within a subject and initial amounts
+  keep the earlier route, and so do steady-state doses beside dose parameters unless rxode2lincmt reports
+  `"adjSteadyStateDose"`.  It needs an rxode2 with
   `rxode2LinCmtAdjArmThread()` and an rxode2lincmt with the costate sweep.
 
 - A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the
-  installed second-order sensitivities would be silently wrong; such a fit also runs with `fast = FALSE` (the analytic gradient reads the same sensitivities): a lag time that depends on
-  an eta; reset, replace, multiply or classic compartment-off records (nlmixr2/rxode2#2927 with
+  installed second-order sensitivities would be silently wrong; such a fit also runs with `fast = FALSE` (the analytic
+  gradient reads the same sensitivities): reset, replace, multiply or classic compartment-off records (nlmixr2/rxode2#2927 with
   nlmixr2/rxode2lincmt#58); an infusion with a covariate that changes within a subject (nlmixr2/rxode2lincmt#53).
   A conditional Hessian that is asked for (`flaplace`, `fagq`, `innerHessian` / `detHessian = "conditional"`) has no
   finite-difference route and stops for these cases.
@@ -53,6 +53,7 @@
   inner Hessian is used (before, such fits ran one subject at a time whatever `cores` was).  Each thread solves
   the second-order model under its own dose-event sensitivities; results are identical for any number of threads.
   Needs rxode2 with `rxode2EventSensThreadShape()`; with an older rxode2 the loop stays serial.
+
 - `foceiControl(adjointGrad = TRUE)` now serves `linCmt()` models (FOCEI and FOCE; one to three compartments in
   clearances and volumes, every theta in them with its own eta), which kept the forward gradient before.  All dosing
   records are covered: bolus and infusion doses into any compartment, several doses at one time, reset, replace and
