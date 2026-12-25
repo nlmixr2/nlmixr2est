@@ -94,6 +94,7 @@ nmTest({
 
   test_that("an eta in a duration is covered", {
     .skipDisc()
+    skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not jump the adjoint's tangent states")
     .mR <- function() {
       ini({ tcl <- -1; tv <- 1.5; tdur <- -0.5; eta.cl ~ 0.1; eta.v ~ 0.08; eta.d ~ 0.05; add.sd <- 0.2; prop.sd <- 0.1 })
       model({

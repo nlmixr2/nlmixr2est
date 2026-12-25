@@ -104,42 +104,12 @@ nmTest({
 
   test_that("a fit the route does not cover says why once and runs on the forward analytic gradient", {
     .skipAdj()
-    # a modifier that reads the time of a dose, with an eta in a lag, is not covered (decided from the model text)
-    .lag <- function() {
-      ini({
-        tka <- log(1.5)
-        tcl <- log(2.7)
-        tv <- log(31.5)
-        tlag <- log(0.2)
-        eta.cl ~ 0.3
-        eta.v ~ 0.1
-        eta.lag ~ 0.05
-        add.sd <- 0.7
-      })
-      model({
-        ka <- exp(tka)
-        cl <- exp(tcl + eta.cl)
-        v <- exp(tv + eta.v)
-        alag(depot) <- exp(tlag + eta.lag + 0.002 * tlast0())
-        d/dt(depot) <- -ka * depot
-        d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v
-        cp ~ add(add.sd)
-      })
-    }
-    .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L))
-    expect_equal(sum(grepl("adjointGrad: .* not covered; fitting as with adjointGrad = FALSE", .r$msg)), 1L)
-    expect_equal(.r$fit$env$nAdjSeeded, 0L)
-    expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
     # another solver, an explicit etaPolish (decided from the control)
     .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L, etaPolish = "newton"))
     expect_equal(sum(grepl("adjointGrad: etaPolish is not covered", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L, method = "lsoda"))
-    expect_equal(
-      sum(grepl("adjointGrad: the 'lsoda' solver is not covered \\(liblsoda, dop853, ros4, radauiia5 only\\)", .r$msg)),
-      1L
-    )
+    expect_equal(sum(grepl("adjointGrad: the 'lsoda' solver is not covered \\(liblsoda(, .*)? only\\)", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
   })
 

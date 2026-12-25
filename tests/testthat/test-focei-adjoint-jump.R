@@ -211,21 +211,20 @@ nmTest({
     .served(.mod("f(center) <- exp(tx + eta.x) * (WT / 70)^0.7", .mL), .d, fd = c("tx", "tlag"))
   })
 
-  test_that("a modifier reading the time of a dose is declined and named with an eta in a lag", {
+  test_that("a modifier reading the time of a dose, with an eta in a lag: served, or rxode2 declines the subjects", {
     .skip()
-    .d <- .sim(.mod(.mL), .dat(.bolus, .late))
+    .d <- .dat(.bolus, .late)
     for (.m in list(
       .mod("alag(center) <- exp(tlag + eta.lag + 0.002 * tlast0())"),
       .mod("f(center) <- exp(tx + eta.x + 0.05 * tad0())", .mL)
     )) {
-      .r <- .fit(.m, .d, TRUE)
-      expect_match(
-        .r$msg,
-        "reading the time of a dose, with an eta in a lag, is not covered",
-        fixed = TRUE,
-        all = FALSE
-      )
-      expect_equal(.r$fit$env$nAdjSeeded, 0L)
+      .ds <- .sim(.m, .d)
+      .a <- .fit(.m, .ds, TRUE)
+      if (length(.a$msg)) {
+        expect_match(.a$msg, "rxode2 declined", fixed = TRUE, all = FALSE)
+        expect_equal(.a$fit$env$nAdjSeeded, 0L)
+      }
+      expect_equal(.foceiGradDirect(.a$fit), .foceiGradDirect(.fit(.m, .ds, FALSE)$fit), tolerance = 1e-6)
     }
   })
 
