@@ -1052,6 +1052,52 @@ nlmixr2iovVarSd <- function(val) {
   invisible()
 }
 
+#' Pool the per-occasion shrinkage columns of one occasion parameter
+#'
+#' @param cols data frame, one `$shrink` column per occasion
+#' @param n number of subjects that have each occasion
+#' @param est occasion variance
+#' @return data frame with the pooled column, rows as in `cols`
+#' @noRd
+.iovShrinkPool <- function(cols, n, est) {
+  # plain average when every occasion has the same subjects
+  .avg <- function(x, w) {
+    if (all(n == n[1])) {
+      return(sum(x) / length(x))
+    }
+    .w <- which(w > 0)
+    sum(x[.w] * w[.w]) / sum(w[.w])
+  }
+  .row <- function(r) unlist(cols[r, ], use.names = FALSE)
+  .m <- .row("mean")
+  .mean <- .avg(.m, n)
+  .var <- .avg(.row("var"), n - 1)
+  .sd <- sqrt(.var)
+  .tot <- sum(n)
+  .tv <- .mean * sqrt(.tot) / .sd
+  # uncentred: mean(eta^2) pooled over the occasions
+  .ms <- .avg(.m^2, n)
+  if (any(n > 1)) {
+    .within <- ifelse(n > 1, .row("var") * (n - 1) / n, 0)
+    .ms <- .ms + .avg(.within, n)
+  }
+  data.frame(
+    v = c(
+      .mean,
+      .var,
+      .sd,
+      .avg(.row("skewness"), n),
+      .avg(.row("kurtosis") + 3, n) - 3,
+      (1 - .var / est) * 100, # var shrinkage
+      (1 - sqrt(.var) / sqrt(est)) * 100, # sd shrinkage
+      .tv,
+      2 * stats::pt(-abs(.tv), df = .tot - 1),
+      (1 - sqrt(.ms / est)) * 100 # uncentred sd shrinkage
+    ),
+    row.names = row.names(cols)
+  )
+}
+
 #' Finalizes IOV model
 #'
 #' @param ret data frame with some iov information dropped
@@ -1332,35 +1378,25 @@ nlmixr2iovVarSd <- function(val) {
               .curd[names(.sc), ] <- .curd[names(.sc), ] * .sdIov[[d]]^.sc
             }
 
-            # combine per-level mean/var/skewness/kurtosis by averaging
-            .nv <- length(.curd["var", ])
-            .var <- sum(.curd["var", ]) / .nv
-
-            .mean <- sum(.curd["mean", ]) / .nv
-            .sd <- sqrt(.var)
-
-            .tv <- .mean * sqrt(.nid * .nv) / .sd
-            # uncentred: mean(eta^2) pooled over the occasions
-            .ms <- sum(.curd["mean", ]^2) / .nv
-            if (.nid > 1) {
-              .ms <- .ms + sum(.curd["var", ] * (.nid - 1) / .nid) / .nv
+            # an occasion's statistics are over the subjects that have it
+            .cnt <- rep(.nid, ncol(.curd))
+            for (.i in seq_along(.cnt)) {
+              .l <- sub(paste0("rx.", d, "."), "", names(.curd)[.i], fixed = TRUE)
+              .re <- ret$env$ranef
+              .has <- .iovPresentRows(ret$env$origData, .re$ID, rep(.l, nrow(.re)), var)
+              if (all(.has)) {
+                next
+              }
+              .cnt[.i] <- sum(.has)
+              .x <- .re[[names(.curd)[.i]]][.has]
+              if (!is.null(.sdIov) && !.omegaModeFin(d)) {
+                .x <- .x * .sdIov[[d]]
+              }
+              .om <- matrix(.est[[d]], dimnames = list(d, d))
+              .eta <- setNames(data.frame(.re$ID[.has], .x), c("ID", d))
+              .curd[[.i]] <- .saemIovShrinkCols(.om, .eta, row.names(.curd))[[1]]
             }
-
-            .curi <- data.frame(
-              v = c(
-                .mean,
-                .var,
-                .sd,
-                sum(.curd["skewness", ]) / .nv,
-                sum(.curd["kurtosis", ] + 3) / .nv - 3,
-                (1 - .var / .est[d]) * 100, # var shrinkage
-                (1 - sqrt(.var) / sqrt(.est[d])) * 100, # sd shrinkage
-                .tv,
-                2 * stats::pt(-abs(.tv), df = (.nid * .nv) - 1),
-                (1 - sqrt(.ms / .est[d])) * 100 # uncentred sd shrinkage
-              ),
-              row.names = row.names(.curd)
-            )
+            .curi <- .iovShrinkPool(.curd, .cnt, .est[[d]])
             names(.curi) <- d
             .curd <- cbind(.curd, .curi)
           })
