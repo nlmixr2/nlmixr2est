@@ -46,6 +46,8 @@
     } else {
       "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
     }
+  } else if (isTRUE(.f$resetModInf)) {
+    "a reset (EVID = 3 or 4) after the start of a modeled rate() or dur() infusion, which it may cut, is not covered"
   } else {
     NULL
   }
@@ -100,6 +102,8 @@
 #' @param why the reason
 #' @noRd
 .foceiHessianSweepSay <- function(ui, why) {
+  # (a model bundle served from the cache says it again: rxUiGet.foceiModel)
+  nlmixr2global$hsDecline <- list(why = why)
   .foceiDecline(
     ui,
     "outerHessianSweep",
@@ -232,9 +236,10 @@
   # a dosing modifier that reads a direction has second-order event terms.  The engine forms them for
   # boluses when only bioavailabilities read one (`depBolus`), and for boluses and infusions when no modifier
   # reads a state and the equations do not read time (`depMove`): then not at steady state, but for a bolus
-  # whose lag time reads no direction.  A multiply record only on compartments whose bioavailability and lag time
-  # read no direction (the engine refuses the others mid-fit, when main's Hessian can no longer serve it).  Never
-  # with ss = 2 doses.
+  # whose lag time reads no direction.  A multiply record is served when none of the multiplied compartments has a
+  # lag time that reads a direction (also when its bioavailability does, if rxode2 reports `sweepMultFdep`), and is
+  # refused in R before the model is built otherwise: a refusal raised mid-fit cannot fall back to main's Hessian.
+  # Never with ss = 2 doses.
   .dl <- if (is.na(doses)) NA_character_ else strsplit(doses, ";", fixed = TRUE)[[1]]
   .fl <- if (is.na(doses)) NULL else strsplit(.dl[1], "", fixed = TRUE)[[1]]
   .bio <- isTRUE(.j$h2$depBolus) &&
@@ -323,6 +328,17 @@
       if (!is.na(.t)) .tan[.d, .c] <- .t - 1L
     }
   }
+  # the blocks of the base states that repeat the model states' layout (one per eta with tangent states), for the
+  # engine's sweep on adjoints of the model states alone: entry = the base state (0-based) that is the block's copy
+  # of base state c, else -1
+  .zeU <- unique(.h$ze[nzchar(.h$ze)])
+  .blk <- matrix(-1L, length(.zeU), .nz)
+  for (.b in seq_along(.zeU)) {
+    for (.c in which(!nzchar(.h$ze))) {
+      .t <- which(.h$zx == .h$zx[.c] & .h$ze == .zeU[.b])
+      if (length(.t) == 1L) .blk[.b, .c] <- .t - 1L
+    }
+  }
   list(
     hsTrans = .comp$trans,
     hsN = .comp$n,
@@ -332,6 +348,7 @@
     hsH2 = .h$h2,
     hsDim = .h$dim,
     hsTan = as.integer(t(.tan)),
+    hsBlk = if (isTRUE(getOption("nlmixr2est.adjointBlocks", TRUE))) as.integer(t(.blk)) else integer(0),
     hsNz = .nz,
     hsNeq = length(.fst),
     hsDirSrc = .h$dirSrc,
@@ -349,9 +366,20 @@
   grepl(paste0("(^|[^A-Za-z0-9_.])", sym, "($|[^A-Za-z0-9_.])"), txt)
 }
 
+#' Does rxode2 reverse a multiply record on a compartment whose bioavailability reads a direction?
+#'
+#' nlmixr2/rxode2#2681 reports it as `sweepMultFdep` in `rxode2::.rxAdjointDoseFixes()`.
+#' @return logical
+#' @noRd
+.foceiHessianSweepMultFdep <- function() {
+  .f <- .nmRxFun(".rxAdjointDoseFixes")
+  !is.null(.f) && isTRUE(unname(.f()["sweepMultFdep"]))
+}
+
 #' Can the sweep reverse the data's multiply records?
 #'
-#' Only when no multiplied compartment has a bioavailability or lag time that reads a direction.
+#' Only when no multiplied compartment has a lag time that reads a direction.  A bioavailability may, with an
+#' rxode2 that reports `sweepMultFdep`.
 #' @param rev the sweep model's lines (dosing modifiers inlined)
 #' @param dirs the directions
 #' @param cmts the multiplied compartments, comma separated (`NA` when not known)
@@ -361,7 +389,8 @@
   if (is.na(cmts) || !nzchar(cmts)) {
     return(FALSE)
   }
-  .re <- "^\\s*(f|alag|lag)\\(\\s*([^) ]+)\\s*\\)\\s*(=|<-)(.*)$"
+  .mods <- if (.foceiHessianSweepMultFdep()) "(alag|lag)" else "(f|alag|lag)"
+  .re <- paste0("^\\s*", .mods, "\\(\\s*([^) ]+)\\s*\\)\\s*(=|<-)(.*)$")
   .mod <- rev[grepl(.re, rev)]
   .rd <- Reduce(`|`, lapply(dirs, function(.t) .foceiReads(sub(.re, "\\4", .mod), .t)), logical(length(.mod)))
   !any(strsplit(cmts, ",", fixed = TRUE)[[1]] %in% sub(.re, "\\2", .mod[.rd]))
@@ -373,10 +402,11 @@
 #' rxode2 whose pair rows cross event records (`evPairs`, nlmixr2/rxode2#2180) these are compartment-off
 #' and EVID 7 records (and lagged steady-state doses in classic EVID form); EVID 2, missing-DV, MDV = 1,
 #' replace and multiply records and steady-state doses (ss = 1 and ss = 2) are covered.  With an older
-#' rxode2 all of them are refused.
+#' rxode2 all of them are refused.  `resetModInf`: see `.foceiResetAfterModeledInf()`.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, multCmt, anySs2), or NULL when the data cannot be read
+#' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, multCmt, anySs2, resetModInf), or NULL when the data
+#'   cannot be read
 #' @noRd
 .foceiHessianSweepFacts <- function(ui, data) {
   .rd <- .foceiEventFrame(data)
@@ -410,6 +440,7 @@
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
     ss = .ss,
     evPairs = .evPairs,
+    resetModInf = .foceiResetAfterModeledInf(.rd, .evid, .whI),
     # for a model whose dosing modifiers read a direction: steady-state doses, infusions, multiply records
     anySs = any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40)),
     anyInf = any(.col("RATE") != 0, na.rm = TRUE) ||
@@ -420,6 +451,35 @@
     multCmt = if (any(.whI == 5)) NA_character_ else .foceiMultCmt(ui, .cmt[!is.na(.evid) & .evid == 6]),
     anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20))
   )
+}
+
+#' Does a reset come after the start of a modeled infusion of the same subject?
+#'
+#' The sweep's Hessian is wrong when a reset cuts a running infusion with a modeled `rate()` or `dur()` (`RATE`
+#' -1 or -2); where such an infusion ends depends on the parameters, so the data cannot tell that a later reset
+#' falls after it.
+#' @param rd event data frame with upper-case names
+#' @param evid its `EVID` column
+#' @param whI the rate digit of the classic EVIDs (8: modeled duration, 9: modeled rate)
+#' @return logical(1)
+#' @noRd
+.foceiResetAfterModeledInf <- function(rd, evid, whI) {
+  .mod <- logical(length(evid))
+  .mod[!is.na(evid) & evid > 100] <- whI %in% c(8, 9)
+  if ("RATE" %in% names(rd)) {
+    .mod <- .mod | suppressWarnings(as.numeric(rd[["RATE"]])) %in% c(-1, -2)
+  }
+  .reset <- evid %in% c(3, 4)
+  if (!any(.mod) || !any(.reset)) {
+    return(FALSE)
+  }
+  .id <- if ("ID" %in% names(rd)) as.character(rd[["ID"]]) else character(length(evid))
+  .time <- if ("TIME" %in% names(rd)) suppressWarnings(as.numeric(rd[["TIME"]])) else numeric(0)
+  if (length(.time) != length(evid) || anyNA(.time[.mod | .reset])) {
+    return(TRUE) # clock times: the order is not known here
+  }
+  .start <- tapply(.time[.mod], .id[.mod], min)
+  any(.time[.reset] > .start[.id[.reset]], na.rm = TRUE)
 }
 
 #' The states the multiply records hit

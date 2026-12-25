@@ -1263,7 +1263,7 @@
       }
       # its pooled solve integrates the registered outer model, an adjoint expansion in an
       # adjointGrad fit, with a different column layout
-      if (!is.null(tryCatch(e$model$outerMeta$adj, error = function(err) NULL))) {
+      if (!is.null(tryCatch(e$model$outerMeta[["adj"]], error = function(err) NULL))) {
         return(.foceiAnalyticFallback("the adjoint gradient"))
       }
       # bounded thetas are estimated on a transformed scale and the pre-final Jacobian
@@ -2324,11 +2324,15 @@
 #'
 #' The adjoint gradient and the outer Hessian sweep drop the shared definitions from their companion models
 #' (nlmixr2/nlmixr2est#2217), so a fit asking for either keeps the unshared text.
+#'
+#' A `linCmt()` model keeps it too: the shared writer never makes a temporary of an expression holding a `linCmtB()`
+#' call, while `rxOptExpr()` shares the calls that only read the record's state.
 #' @param ui model UI holding the fit's control
 #' @return logical
 #' @noRd
 .foceiOuterShare <- function(ui) {
   isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE)) &&
+    !.foceiUsesLinCmt(ui) &&
     !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
     !isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
     "share" %in% names(formals(rxode2::.rxSens)) &&
@@ -2424,7 +2428,8 @@
   third = FALSE,
   llik = .foceiOuterLlik(ui),
   minimal = FALSE,
-  adj = NULL
+  adj = NULL,
+  unify = NULL
 ) {
   order <- as.integer(order)
   # the ll() route (third) has its own symmetric layout (.symL below): the minimal grid is for FOCEI / FOCE
@@ -2467,6 +2472,7 @@
           collapse = ","
         )
       },
+      if (!is.null(adj) && !is.null(unify)) paste0("|unify,", paste(unify$lhs, collapse = ",")),
       if (isTRUE(third) && .foceiLapCensOn(ui)) "|cens"
     ),
     error = function(e) NULL
@@ -3343,7 +3349,18 @@
       # whole augmented model.  Renamed to match this model's THETA_#_/ETA_#_ form.
       .mtime <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .mtimeLinesStr(.s)))
       .cmtPre <- .addPreModelLines(.cmtPre, ui$interpLinesStr, .mtime)
-      .modTxt <- paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n")
+      .epi <- .foceiToCmtLinesAndDvid(ui)
+      .head <- c(.param, .cmtPre, .modTxt)
+      # the inner model's own statements in the adjoint model: one compiled model serves both
+      .unified <- FALSE
+      if (!is.null(adj) && !is.null(unify)) {
+        .body <- .foceiUnifyBody(unify, .modTxt, paste(c(.head, .epi), collapse = "\n"))
+        if (!is.null(.body)) {
+          .head <- c(.param, .cmtPre, .body)
+          .unified <- TRUE
+        }
+      }
+      .modTxt <- paste(c(.head, .epi), collapse = "\n")
       # (the forward model too: it can size the pool, and the peers it declares less than read by position)
       .modTxt <- .foceiPoolParamLine(.modTxt)
       # no splitBolus() in the augmented model -- it translates the already-split
@@ -3391,6 +3408,7 @@
         minimal = minimal,
         adj = .adj,
         hs = .hs,
+        innerUnified = .unified,
         hsWhy = .hsWhy
       )
     },

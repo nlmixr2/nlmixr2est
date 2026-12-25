@@ -70,6 +70,17 @@ extern "C" {
   typedef void (*nmAdjPairSet_t)(const int *tan, const int *par, const int *kind, int nDir, int nBase,
                                  int nRec, int nh, int nOut, int hess);
   extern nmAdjPairSet_t nmAdjPairSet;
+  // liblsodaadj's sweep on adjoints of the model states alone: the model-state vectors of seed sets 0 .. nRow - 1 are
+  // combinations of seed set src's block vectors (rxode2AdjXComb; the slot is nmSlotAdjXComb, one constant to renumber)
+  static const int nmSlotAdjXComb = 143;
+  typedef void (*nmAdjXComb_t)(int nRow, int src, int nBlk, const double *coef);
+  extern nmAdjXComb_t nmAdjXComb;
+  // The kept forward record of the last inner solve (rxode2AdjKeepCtl): what = 0 size to sub subjects, 1 the adjoint
+  // layout (lay, NULL: off), 2 this thread's inner solves keep their record (sub 0 / 1), 3 subject sub may replay it
+  // (lay non-NULL), 4 drop (sub < 0: all), 5 is subject sub's record kept, 6 its bytes, 7 did its last solve replay
+  static const int nmSlotAdjKeepCtl = 151;
+  typedef int (*nmAdjKeepCtl_t)(int what, int sub, const int *lay);
+  extern nmAdjKeepCtl_t nmAdjKeepCtl;
   // The a-posteriori check of the liblsodaadj reversal (slots 138, 139): a subject whose reversal passed through steps
   // past the stability limit of their formula on a mode the error control ignores is only trusted when rxode2's check
   // verified it (the reversed d x / d eta equals the forward tangents of the same solve).  nmAdjCheckSet() gives rxode2

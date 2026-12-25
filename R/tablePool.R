@@ -1,3 +1,23 @@
+#' Load the compiled models that C++ is about to bind by name
+#'
+#' The C++ setups take a model's entry points with `R_GetCCallable()`, which
+#' still answers for a dll that was unloaded (every estimation starts with
+#' `rxode2::rxUnloadAll()`), with the addresses it had then.  A model object
+#' kept in the session (the augmented outer model) is not loaded by being
+#' returned again, so solving through it crashed R.
+#'
+#' @param models list of models; elements that are not rxode2 models are skipped
+#' @return nothing; an error when a model cannot be loaded, since binding it would crash R
+#' @noRd
+.nlmixr2estLoadModels <- function(models) {
+  for (.m in models) {
+    if (inherits(.m, "rxode2") && !isTRUE(rxode2::rxLoad(.m))) {
+      stop("a compiled model of the fit could not be loaded", call. = FALSE)
+    }
+  }
+  invisible()
+}
+
 #' Set up the post-fit table models in the ODE-swap pool
 #'
 #' Builds one solve pool over the fit's translated events, sized for the larger
@@ -16,13 +36,9 @@
 #' @author Matthew L. Fidler
 #' @noRd
 .tablePoolSetup <- function(fit, inner, predOnly, pars, method, atol, rtol, keep = NULL, iCov = NULL) {
-  # Registering binds entry points by name, so each dll must be loaded: one
-  # unloaded with an earlier model object leaves stale entry points behind.
   # Loaded BEFORE the pool is built, since a load rebinds rxode2's model
   # globals to that model.
-  for (.m in list(predOnly, inner)) {
-    if (!is.null(.m)) rxode2::rxLoad(.m)
-  }
+  .nlmixr2estLoadModels(list(predOnly, inner))
   .nlmixr2estSetModelBand(list(predOnly, inner), tryCatch(fit$control$rxControl, error = function(e) NULL))
   .pool <- tablePoolDeclare_(inner, predOnly)
   if (is.null(.pool)) {
@@ -31,7 +47,7 @@
   .covsi <- .residCovsInterpolation(fit)
   .rxSolveNonmem(
     .pool,
-    pars,
+    .foceiParsForModel(.pool, pars),
     fit$dataSav,
     atol = atol,
     rtol = rtol,
