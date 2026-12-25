@@ -208,6 +208,8 @@
 
 ## Bug fixes
 
+- `rxSolve()` of a fit with no covariance matrix no longer says it uses the fit's `thetaMat`.  It warns that the
+  thetas are fixed across studies (`nStud > 1`).
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
