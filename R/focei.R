@@ -5734,10 +5734,22 @@ rxUiGet.foceiModel <- function(x, ...) {
     for (.w in attr(.ret, "carryCapWarnings")) {
       warning(.w, call. = FALSE)
     }
+    # and why the sweep Hessian is not used
+    .hs <- attr(.ret, "hsDecline")
+    if (!is.null(.hs)) {
+      do.call(.foceiHessianSweepSay, c(list(x[[1]]), .hs))
+    }
     return(.ret)
   }
   nlmixr2global$carryCapWarnings <- NULL
-  on.exit(nlmixr2global$carryCapWarnings <- NULL, add = TRUE)
+  nlmixr2global$hsDecline <- NULL
+  on.exit(
+    {
+      nlmixr2global$carryCapWarnings <- NULL
+      nlmixr2global$hsDecline <- NULL
+    },
+    add = TRUE
+  )
   .ui <- x[[1]]
   # the pred, inner and sensitivity models compile in the background
   # (rxode2.compile.async); all are joined before the bundle is cached
@@ -5746,6 +5758,7 @@ rxUiGet.foceiModel <- function(x, ...) {
     cores = .nlmixr2estCompileCores(.ui)
   )
   attr(.ret, "carryCapWarnings") <- nlmixr2global$carryCapWarnings
+  attr(.ret, "hsDecline") <- nlmixr2global$hsDecline
   .store <- .ret
   attr(.store, "nlmixr2estLazy") <- NULL
   .store[] <- lapply(.store, .foceiModelCacheDeflate)

@@ -2,6 +2,9 @@
 
 ## New features
 
+- A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
+  `fit$env$declines`.
+
 - Fitting the last fitted model with a `dnorm()`, `t()` or `cauchy()` endpoint again reuses the models its
   tables need instead of building them again.
 
