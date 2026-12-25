@@ -306,7 +306,7 @@
     .why <- c(.why, intersect(.rxFoceiCarryFreeSyms(mods$f$sym), allCovs))
   }
   # the dose sensitivities of linCmtB(which1 = -16) follow the kernel's covariates themselves
-  if (!is.null(jump$lagD) && !.rxFoceiLinCmtDoseLanes() && .rxFoceiCarryKernelHasCov(slotFree, allCovs)) {
+  if (!is.null(jump$lagD) && !.rxFoceiLinCmtDoseDirs() && .rxFoceiCarryKernelHasCov(slotFree, allCovs)) {
     .why <- c(.why, unlist(lapply(slotFree, intersect, allCovs)))
   }
   unique(.why)

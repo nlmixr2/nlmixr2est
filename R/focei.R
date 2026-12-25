@@ -3294,14 +3294,11 @@ attr(rxUiGet.foceiThetaS, "rstudio") <- emptyenv()
   }
   # the records that update each rx_arE_ (.rxArEstPrevLines())
   .obs <- rep("rx__isObs__", length(.arEp))
-  .carry <- lapply(seq_along(.arEp), function(.i) paste0("rx_arSn_", seq_along(.snNames), "_"))
+  .carry <- lapply(seq_along(.arEp), function(.i) paste0("rx_arSn_", .i, "_", seq_along(.snNames), "_"))
   if (length(ui$predDf$line) > 1L) {
     .var <- gsub("[^A-Za-z0-9]", "_", ui$predDf$var)
     .cmt <- ui$predDf$cmt[match(sub("^rx_arEp_", "", .arEp), .var)]
     .obs <- paste0(.obs, "*(CMT==", .cmt, ")")
-  }
-  if (length(.arEp) > 1L) {
-    .carry <- lapply(seq_along(.arEp), function(.i) paste0("rx_arSn_", .i, "_", seq_along(.snNames), "_"))
   }
   .carryLines <- unlist(lapply(seq_along(.arEp), function(.i) {
     paste0(.carry[[.i]], "=", .obs[.i], "*", .snNames, "+(1-", .obs[.i], ")*lag0(", .carry[[.i]], ",1)")
@@ -5772,7 +5769,6 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
     if (.conditional) "conditionalInner1",
-    if (.rxFoceiLinCmtDoseLanes()) "linCmtDoseSens1",
     if (.rxFoceiLinCmtDoseDirs()) "linCmtDoseDirs2",
     .ui$predDfFocei$distribution,
     all(is.na(.iniDf$neta1)),
@@ -8324,28 +8320,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' @return invisibly NULL; sets the internal control `foceiConstCovs`
 #' @noRd
 .foceiNoteConstCovs <- function(ui, data) {
+  .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
   # without readable data every covariate may vary: no note of an earlier fit stays
-  .const <- NULL
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
-  if (!is.null(.rd)) {
-    colnames(.rd) <- .nmUpcaseNonCov(names(.rd), ui$covariates)
-    .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
-    .cv <- .cv[.cv %in% names(.rd)]
-    if (length(.cv) > 0L && "ID" %in% names(.rd)) {
-      .const <- .cv[vapply(
-        .cv,
-        function(.c) {
-          all(tapply(
-            .rd[[.c]],
-            .rd$ID,
-            function(.v) length(unique(.v[!is.na(.v)])) <= 1L
-          ))
-        },
-        logical(1)
-      )]
-    }
-  }
-  rxode2::rxAssignControlValue(ui, "foceiConstCovs", .const)
+  .const <- .cv[!vapply(.cv, .linCmtCarryMayVary, logical(1), data = .rd)]
+  rxode2::rxAssignControlValue(ui, "foceiConstCovs", if (length(.const) > 0L) .const)
   invisible(NULL)
 }
 

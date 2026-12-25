@@ -1,7 +1,7 @@
 nmTest({
   # which1 of the f() and alag() reads: -16 for both, or -10 and -9 without the dose sensitivities
-  .rdF <- if (.rxFoceiLinCmtDoseLanes()) "-16" else "-10"
-  .rdLag <- if (.rxFoceiLinCmtDoseLanes()) "-16" else "-9"
+  .rdF <- if (.rxFoceiLinCmtDoseDirs()) "-16" else "-10"
+  .rdLag <- if (.rxFoceiLinCmtDoseDirs()) "-16" else "-9"
 
   test_that("FOCEi HdEta emits a dose-time read for a modeled alag() on a linCmt() compartment (#920)", {
     one.cmt.lag <- function() {

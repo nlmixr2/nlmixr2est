@@ -72,7 +72,7 @@ nmTest({
   }
 
   test_that("an eta on any dose parameter of linCmt() gives the EBEs and objective of the ODE model", {
-    skip_if_not(.rxFoceiLinCmtDoseLanes())
+    skip_if_not(.rxFoceiLinCmtDoseDirs())
     .cases <- list(
       "rate()" = list("rate", -1, 0),
       "dur() and alag()" = list(c("dur", "lag"), -2, 0),
