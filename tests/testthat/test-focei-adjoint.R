@@ -146,14 +146,18 @@ nmTest({
     expect_gt(.r$fit$env$nOuterFdInd, 0L)
     expect_equal(.r$fit$objf, .r0$fit$objf, tolerance = 1e-4)
     # most subjects refused: not the route for this model, the fit goes forward
-    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "0,1,2,3,4,5")
-    .rm <- .fitMsg(.adjMod, .ctl(TRUE, iter = 3L))
-    Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
-    expect_equal(
-      sum(grepl("adjointGrad: rxode2 declined 6 subject\\(s\\) at run time.*the fit starts again", .rm$msg)),
-      1L
-    )
-    expect_equal(.rm$fit$env$nAdjSeeded, 0L)
+    # (FOCE: its Newton iteration meets the refusal first)
+    for (.int in c(TRUE, FALSE)) {
+      Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "0,1,2,3,4,5")
+      .rm <- .fitMsg(.adjMod, .ctl(TRUE, iter = 3L, interaction = .int))
+      Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+      expect_equal(
+        sum(grepl("adjointGrad: rxode2 declined 6 subject\\(s\\) at run time.*the fit starts again", .rm$msg)),
+        1L
+      )
+      expect_equal(.rm$fit$env$nAdjSeeded, 0L)
+      expect_gt(.rm$fit$env$nAnalyticGradDirect, 0L)
+    }
   })
 
   test_that("a subject rxode2 refuses at run time and cannot be served per subject: the fit reruns on the forward gradient, said once", {

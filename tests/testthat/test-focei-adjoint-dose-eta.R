@@ -158,6 +158,52 @@ nmTest({
     .check(.mF, .d)
   })
 
+  # a bolus into depot at 0 and an infusion (rate `rate`) into center at 12; the residual draws are threefry's
+  .simMixed <- function(mod, rate = 50, ss = 0L, n = 8L, dur = 0) {
+    .ev <- data.frame(
+      TIME = c(0, 12),
+      EVID = 1L,
+      AMT = 100,
+      CMT = c("depot", "center"),
+      RATE = c(0, rate),
+      DUR = c(0, dur),
+      SS = ss,
+      II = if (ss) 24 else 0
+    )
+    .obs <- data.frame(
+      TIME = c(0.5, 1, 2, 4, 8, 13, 14, 16, 20, 30),
+      EVID = 0L,
+      AMT = 0,
+      CMT = "center",
+      RATE = 0,
+      DUR = 0
+    )
+    .obs$SS <- 0L
+    .obs$II <- 0
+    .d <- do.call(rbind, lapply(seq_len(n), function(.i) cbind(ID = .i, rbind(.ev, .obs), DV = NA_real_)))
+    .cp <- rxode2::rxWithSeed(5, {
+      .s <- suppressWarnings(suppressMessages(rxode2::rxSolve(mod, .d, returnType = "data.frame", addDosing = FALSE)))
+      .s$cp + rxode2::rxnorm(0, 0.2, nrow(.s))
+    })
+    .d$DV[.d$EVID == 0L] <- pmax(.cp, 1e-3)
+    .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+  }
+
+  # the adjoint gradient in `th` against Richardson differences of the re-converged objective
+  .checkFd <- function(mod, dat, th, ...) {
+    .f <- .check(mod, dat, ...)
+    .t0 <- .f$theta
+    .cd <- function(hs) {
+      .hh <- hs * max(abs(.t0[[th]]), 1)
+      .up <- .dn <- .t0[th]
+      .up[] <- .t0[[th]] + .hh
+      .dn[] <- .t0[[th]] - .hh
+      (nlmixr2ObjGrad(.f, theta = .up)$objective - nlmixr2ObjGrad(.f, theta = .dn)$objective) / (2 * .hh)
+    }
+    .g <- .foceiGradDirect(.f)[[th]]
+    expect_lt(abs((4 * .cd(5e-4) - .cd(1e-3)) / 3 - .g) / abs(.g), 1e-5)
+  }
+
   test_that("bolus and infusion records into one or two compartments, whatever the modifier with the eta", {
     .skipDisc()
     .e3 <- function(e) paste0("eta.cl ~ 0.1; eta.v ~ 0.08; ", e, " ~ 0.1")
