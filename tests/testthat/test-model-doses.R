@@ -218,6 +218,15 @@ nmTest({
     )
   })
 
+  test_that("saem keeps an eta when a dose of the model reads its theta without it", {
+    skip_if_not(.resolves)
+    .m <- .mk("if (t > 5 & t < 8) bolus(20 * exp(tcl - 1), depot)")
+    # an older rxode2 leaves the pair mu-referenced, and the dose then gets the subject's value
+    skip_if_not("eta.cl" %in% .m()$nonMuEtas)
+    .f <- .fit(.m, "saem", saemControl(print = 0L, nBurn = 5, nEm = 5, covMethod = "", calcTables = TRUE))
+    expect_equal(sum(.f$IPRED), sum(.ref(.m, .f)), tolerance = 1e-5)
+  })
+
   test_that("impmap moves a theta without an eta when a dose of the model depends on a parameter", {
     skip_if_not(.resolves)
     .f <- .fit(

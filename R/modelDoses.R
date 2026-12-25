@@ -277,8 +277,9 @@
 # at every new sort of the records, and the outer and second-order models do not give its derivative: with them in the
 # pool the objective of such a model was wrong (43.66 for 41.74)
 .modelDoseStateWindow <- function(ui) {
-  .dep <- c(ui$mv0$state, "depot", "central", "linCmt")
-  .window <- FALSE
+  .acc <- new.env(parent = emptyenv())
+  .acc$dep <- c(ui$mv0$state, "depot", "central", "linCmt")
+  .acc$window <- FALSE
   .walk <- function(x, cond) {
     if (!is.call(x)) {
       return(invisible())
@@ -287,13 +288,13 @@
     if (.fn == "if") {
       cond <- c(cond, all.names(x[[2]]))
     } else if (.fn %in% c("<-", "=", "~")) {
-      .reads <- any(c(cond, all.names(x[[3]])) %in% .dep)
+      .reads <- any(c(cond, all.names(x[[3]])) %in% .acc$dep)
       if (is.name(x[[2]])) {
         if (.reads) {
-          .dep <<- union(.dep, as.character(x[[2]]))
+          .acc$dep <- union(.acc$dep, as.character(x[[2]]))
         }
       } else if (.reads && as.character(x[[2]][[1]])[1] %in% c("rate", "dur")) {
-        .window <<- TRUE
+        .acc$window <- TRUE
       }
       return(invisible())
     }
@@ -307,7 +308,7 @@
       .walk(.x, character(0))
     }
   }
-  .window
+  .acc$window
 }
 
 # Is the line a dose modifier, alag(cmt) <- , rate(cmt) <- , ...?
