@@ -16762,12 +16762,13 @@ static bool foceiFdFullGradDiff(const FdFullCtx &c, const std::vector<int> &row,
 static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
                               bool needS, arma::mat &R, arma::mat &S, std::string &why);
 // the covariance's R from the sweep when the fit has its model: on unless options(nlmixr2est.outerHessianSweep = FALSE)
+// or covGrad = FALSE, which asks for the stencil (an explicit TRUE goes past it)
 static bool foceiOptionOn(const char *name, bool unset) {
   SEXP o = Rf_GetOption1(Rf_install(name));
   if (o == R_NilValue) return unset;
   return TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 1;
 }
-static bool foceiCovSweepAsked() { return foceiOptionOn("nlmixr2est.outerHessianSweep", true); }
+static bool foceiCovSweepAsked() { return foceiOptionOn("nlmixr2est.outerHessianSweep", op_focei.covGrad != 0); }
 // options(nlmixr2est.covExactOnly = TRUE): the exact-covariance recompute asks for the exact routes only.  When
 // both decline, the covariance step ends at once (no stencil on the fast model, which costs minutes) and
 // e$covExactWhy says why; the caller then runs the stencil on the plain model.
