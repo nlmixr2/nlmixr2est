@@ -105,8 +105,12 @@ nmTest({
           calcTables = FALSE
         )
       )))
-      for (.n in c("inner", "predOnly", "outer")) {
-        expect_false("pi" %in% rxode2::rxModelVars(.f$foceiModel[[.n]])$params, info = .n)
+      # only the shared text is rewritten to M_PI.  Unshared, the outer model can declare an unused `pi`
+      # (rxode2 fills a `pi` parameter with the constant); the gradients are compared below
+      if (share) {
+        for (.n in c("inner", "predOnly", "outer")) {
+          expect_false("pi" %in% rxode2::rxModelVars(.f$foceiModel[[.n]])$params, info = .n)
+        }
       }
       .foceiGradDirect(.f)
     }
