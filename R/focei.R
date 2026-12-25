@@ -3277,14 +3277,11 @@ attr(rxUiGet.foceiThetaS, "rstudio") <- emptyenv()
   }
   # the records that update each rx_arE_ (.rxArEstPrevLines())
   .obs <- rep("rx__isObs__", length(.arEp))
-  .carry <- lapply(seq_along(.arEp), function(.i) paste0("rx_arSn_", seq_along(.snNames), "_"))
+  .carry <- lapply(seq_along(.arEp), function(.i) paste0("rx_arSn_", .i, "_", seq_along(.snNames), "_"))
   if (length(ui$predDf$line) > 1L) {
     .var <- gsub("[^A-Za-z0-9]", "_", ui$predDf$var)
     .cmt <- ui$predDf$cmt[match(sub("^rx_arEp_", "", .arEp), .var)]
     .obs <- paste0(.obs, "*(CMT==", .cmt, ")")
-  }
-  if (length(.arEp) > 1L) {
-    .carry <- lapply(seq_along(.arEp), function(.i) paste0("rx_arSn_", .i, "_", seq_along(.snNames), "_"))
   }
   .carryLines <- unlist(lapply(seq_along(.arEp), function(.i) {
     paste0(.carry[[.i]], "=", .obs[.i], "*", .snNames, "+(1-", .obs[.i], ")*lag0(", .carry[[.i]], ",1)")
@@ -3936,18 +3933,15 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   "linCmtLag" %in% names(formals(rxode2::rxS))
 }
 
-#' The symbols the dose modifiers `fns` of a model depend on
-#'
-#' Follows the assignments and the conditions they are under.
+#' What the dose modifiers of the `linCmt()` compartments depend on
 #' @param ui rxode2 ui
-#' @param fns dose modifier names
-#' @return character, the variables and functions (`"tad()"`); only for the
-#'   `linCmt()` compartments
+#' @return `.linCmtDoseDepends()` of those compartments; empty without `linCmt()`
 #' @noRd
-.foceiLinCmtDoseSyms <- function(ui, fns) {
-  .cmt <- tryCatch(rxode2::.rxLinCmt(ui), error = function(e) c("depot", "central"))
-  .dep <- .linCmtDoseDepends(ui, .cmt)
-  unique(as.character(unlist(.dep[intersect(names(.dep), .linCmtDoseKind[fns])])))
+.foceiLinCmtDoseSyms <- function(ui) {
+  if (!.foceiUsesLinCmt(ui)) {
+    return(list())
+  }
+  .linCmtDoseDepends(ui, tryCatch(rxode2::.rxLinCmt(ui), error = function(e) c("depot", "central")))
 }
 
 #' Names whose value changes between the records of a subject
@@ -4008,34 +4002,20 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #'   so the reason it has no derivative (`NULL` when it has one)
 #' @noRd
 .foceiLinCmtLag <- function(ui) {
-  .fns <- c("alag", "lag")
-  if (!.foceiLinCmtDoseModeled(ui, .fns)) {
-    return(list(est = FALSE))
-  }
-  .syms <- .foceiLinCmtDoseSyms(ui, .fns)
-  if (!any(.foceiMovingPars(ui) %in% .syms)) {
+  .dep <- .foceiLinCmtDoseSyms(ui)
+  if (!any(.foceiMovingPars(ui) %in% .dep$lag)) {
     return(list(est = FALSE))
   }
   .const <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
-  .vary <- intersect(.syms, .foceiVaryNames(setdiff(ui$allCovs, .const)))
+  .vary <- intersect(.dep$lag, .foceiVaryNames(setdiff(ui$allCovs, .const)))
   .why <- if (!.foceiLinCmtHasLagChain()) {
     "an estimated lag needs an rxode2 with rxS(linCmtLag=)"
-  } else if (all(vapply(c("depot", "central"), .foceiLinCmtLagged, logical(1), ui = ui))) {
+  } else if (length(attr(.dep, "cmt")$lag) > 1L) {
     "both the depot and the central compartment have a lag"
   } else if (length(.vary) > 0L) {
     paste0("an estimated lag depends on '", paste(.vary, collapse = "', '"), "', which may change within a subject")
   }
   list(est = TRUE, why = .why)
-}
-
-#' Does the model assign a lag to this compartment?
-#' @param cmt compartment name
-#' @param ui rxode2 ui
-#' @return logical
-#' @noRd
-.foceiLinCmtLagged <- function(cmt, ui) {
-  .txt <- tryCatch(rxode2::rxModelVars(ui)$model[["normModel"]], error = function(e) "")
-  any(grepl(paste0("^(alag|lag)[(]", cmt, "[)]"), strsplit(.txt, "\n", fixed = TRUE)[[1]]))
 }
 
 #' Does `linCmt()` have every derivative of the estimated lag?
@@ -4062,11 +4042,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return the reason, or `NULL`
 #' @noRd
 .foceiLinCmtTimingWhy <- function(ui) {
-  .fns <- c("rate", "dur")
-  if (.foceiLinCmtDoseModeled(ui, .fns)) {
-    if (any(.foceiMovingPars(ui) %in% .foceiLinCmtDoseSyms(ui, .fns))) {
-      return("an estimated rate or duration")
-    }
+  .dep <- .foceiLinCmtDoseSyms(ui)
+  if (any(.foceiMovingPars(ui) %in% c(.dep$rate, .dep$dur))) {
+    return("an estimated rate or duration")
   }
   .foceiLinCmtLag(ui)$why
 }
@@ -5720,7 +5698,6 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
   digest::digest(c(
     if (.conditional) "conditionalInner1",
-    if (.rxFoceiLinCmtDoseLanes()) "linCmtDoseSens1",
     if (.rxFoceiLinCmtDoseDirs()) "linCmtDoseDirs2",
     .ui$predDfFocei$distribution,
     all(is.na(.iniDf$neta1)),
@@ -8259,28 +8236,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' @return invisibly NULL; sets the internal control `foceiConstCovs`
 #' @noRd
 .foceiNoteConstCovs <- function(ui, data) {
+  .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
   # without readable data every covariate may vary: no note of an earlier fit stays
-  .const <- NULL
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
-  if (!is.null(.rd)) {
-    colnames(.rd) <- .nmUpcaseNonCov(names(.rd), ui$covariates)
-    .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
-    .cv <- .cv[.cv %in% names(.rd)]
-    if (length(.cv) > 0L && "ID" %in% names(.rd)) {
-      .const <- .cv[vapply(
-        .cv,
-        function(.c) {
-          all(tapply(
-            .rd[[.c]],
-            .rd$ID,
-            function(.v) length(unique(.v[!is.na(.v)])) <= 1L
-          ))
-        },
-        logical(1)
-      )]
-    }
-  }
-  rxode2::rxAssignControlValue(ui, "foceiConstCovs", .const)
+  .const <- .cv[!vapply(.cv, .linCmtCarryMayVary, logical(1), data = .rd)]
+  rxode2::rxAssignControlValue(ui, "foceiConstCovs", if (length(.const) > 0L) .const)
   invisible(NULL)
 }
 

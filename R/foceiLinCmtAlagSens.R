@@ -91,20 +91,9 @@
 
 #' Do rxode2 and rxode2lincmt carry the sensitivities to every dose parameter?
 #'
-#' `linCmtB(which1 = -16)`, needed for `rate()`, `dur()` and `f()` of an
-#' infusion given by its rate.
-#' @return logical
-#' @noRd
-.rxFoceiLinCmtDoseLanes <- function() {
-  .f <- get0(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
-  is.function(.f) && "doseSens" %in% .f()
-}
-
-#' Can every record give its own derivatives of the dose parameters?
-#'
-#' `linCmtB(which1 = -37)` with a negative `which2` hands `d(parameter)/d(eta)` of the record to
-#' rxode2lincmt, which `which1 = -16` then reads by direction, so a covariate or an occasion in
-#' `alag()`, or an additive term, may differ between the doses.
+#' Needed for `rate()`, `dur()` and `f()` of an infusion given by its rate.  `linCmtB(which1 = -37)` with a negative
+#' `which2` hands `d(parameter)/d(eta)` of the record to rxode2lincmt, which `which1 = -16` then reads by direction,
+#' so a covariate or an occasion in `alag()`, or an additive term, may differ between the doses.
 #' @return logical
 #' @noRd
 .rxFoceiLinCmtDoseDirs <- function() {
@@ -230,7 +219,7 @@
   # f(), alag(), rate() and dur() are read alike (which1 = -16); an rxode2 or rxode2lincmt without that read
   # has -10 (times 1/F) and -9 for the first two.  A 16-argument call carries the lag itself: its derivative is
   # already in the d(rx_pred_)/d(param) rows that rxode2 differentiates.
-  .lanes <- .rxFoceiLinCmtDoseLanes()
+  .lanes <- .rxFoceiLinCmtDoseDirs()
   .kinds <- if (.fd) character(0) else c("f", if (length(.predArgs) != 16L) "lag", if (.lanes) c("rate", "dur"))
   .doseRows <- lapply(stats::setNames(nm = .kinds), function(k) .rxFoceiLinCmtEventRows(s, .lin, k, etaVars))
   .iniRows <- .rxFoceiLinCmtEventRows(s, .lin, "ini", etaVars)
@@ -263,7 +252,7 @@
     }
   }
   .dirs <- intersect(etaVars, unlist(lapply(.doseRows, function(r) lapply(r, `[[`, "drivers"))))
-  if (.lanes && .rxFoceiLinCmtDoseDirs() && length(.dirs) > 0L && length(.dirs) <= 16L) {
+  if (.lanes && length(.dirs) %in% 1:16) {
     assign("..linCmtDoseW", .rxFoceiLinCmtDoseDirTerms(.doseRows, .dirs, .predArgs, .qOf, .accum), envir = s)
   } else if (.lanes) {
     for (.kind in .kinds) {

@@ -24,7 +24,7 @@ test_that("f()/alag() etas on a time-varying kernel become carry pairs", {
   expect_equal(p$slot[1:2], c(1L, NA))
   expect_true(all(is.na(p$fD[-2])) && !is.na(p$fD[2]))
   expect_equal(p$fCmt[2], "depot")
-  if (.rxFoceiLinCmtDoseLanes()) {
+  if (.rxFoceiLinCmtDoseDirs()) {
     # eta.lag: the kernel's own dose sensitivity follows the covariate
     expect_equal(nrow(p), 2L)
     return(invisible())
@@ -133,7 +133,7 @@ test_that("the jump block is emitted with the pin, amounts/lag trackers and indi
   expect_equal(lengths(regmatches(txt, gregexpr("rx_lcCarryAdv_~", txt))), 1L)
   expect_true(grepl("rx__sens_rx_pred__BY_ETA_2___=rx_lcCarryS1r1_/", txt))
   # the lag's trackers, without the kernel's own dose sensitivities
-  .lag <- !.rxFoceiLinCmtDoseLanes()
+  .lag <- !.rxFoceiLinCmtDoseDirs()
   for (.v in c("rx_lcCarryDel_~ifelse(", "rx_lcCarryKP1_~", "rx_lcCarryUL0_~", "BY_ETA_3___=rx_lcCarryS2r1_/")) {
     expect_equal(grepl(.v, txt, fixed = TRUE), .lag, label = .v)
   }
@@ -166,7 +166,7 @@ test_that("f()+alag()+covariate gradients match FD for every eta; naive fails cl
   rN <- .carryJumpFd(.carryModJump, .carryJumpPars, ev, carry = "none")
   expect_gt(rN$err[1], 1e-3)
   # the lag's own read follows the covariate; -9 did not
-  if (.rxFoceiLinCmtDoseLanes()) {
+  if (.rxFoceiLinCmtDoseDirs()) {
     expect_lt(rN$err[3], 1e-6)
   } else {
     expect_gt(rN$err[3], 1e-3)
