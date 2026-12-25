@@ -75,6 +75,18 @@ nmTest({
     expect_false(identical(rxode2::rxNorm(.oA), rxode2::rxNorm(.oB)))
   })
 
+  test_that("the plain set is reused for the same model only", {
+    assign("plain", NULL, envir = .foceiLazySetCache)
+    .m1 <- .lcBundle(.lcUi())
+    .m2 <- .lcBundle(.lcUi())
+    .mB <- .lcBundle(.lcUi("cl <- exp(tcl + eta.cl) * 0.5"))
+    expect_equal(.lcBuilds(.o1 <- .m1$predOnly, plain = TRUE), 1L)
+    expect_equal(.lcBuilds(.o2 <- .m2$predOnly, plain = TRUE), 0L)
+    expect_equal(.lcBuilds(.oB <- .mB$predOnly, plain = TRUE), 1L)
+    expect_identical(.o1, .o2)
+    expect_false(identical(rxode2::rxNorm(.o1), rxode2::rxNorm(.oB)))
+  })
+
   test_that("the set of a SAEM phi1 build, which has no outer model, is not served to a FOCEi bundle", {
     assign("llik", NULL, envir = .foceiLazySetCache)
     .saem <- .lcUi()

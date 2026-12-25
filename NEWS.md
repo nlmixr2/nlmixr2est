@@ -2,8 +2,8 @@
 
 ## New features
 
-- Fitting the same model with a `dnorm()`, `t()` or `cauchy()` endpoint again in a session reuses the models
-  its tables need instead of building them again.
+- Fitting the last fitted model with a `dnorm()`, `t()` or `cauchy()` endpoint again reuses the models its
+  tables need instead of building them again.
 
 - A Laplace, `t()`, `cauchy()` or `dnorm()` fit with `adjointGrad = TRUE` no longer generates its inner
   models a second time at the start of the fit, which also about halves the time of an `nlmixr2ObjGrad()`
