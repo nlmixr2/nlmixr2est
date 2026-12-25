@@ -55,7 +55,14 @@ nmTest({
       model,
       .d,
       "laplace",
-      laplaceControl(print = 0L, covMethod = "", maxOuterIterations = 0L, etaPolish = "none", rxControl = .rc)
+      laplaceControl(
+        sigdig = 7,
+        print = 0L,
+        covMethod = "",
+        maxOuterIterations = 0L,
+        etaPolish = "none",
+        rxControl = .rc
+      )
     )
     # the Hessian of the second-order model, not its finite-difference stand-in
     expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
