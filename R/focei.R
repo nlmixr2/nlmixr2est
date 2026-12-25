@@ -4201,7 +4201,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         },
         fallback = .fallback
       )
-    } else if (.foceiWantsLlHess2(.ui) && .foceiCarryHasHdEta2(.ui, .s$..linCmtCarryPairs)) {
+    } else if (.foceiCarryHasHdEta2(.ui, .s$..linCmtCarryPairs)) {
       .foceiAddHdEta2Carry(.s, .conditional, .fallback)
     },
     error = function(e) if (.fallback || .carry) NULL else stop(e)
