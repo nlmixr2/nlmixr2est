@@ -1449,8 +1449,10 @@ test_that("the cached model of an adjointGrad fit tells trust (sweep serves, no 
     )))
   )
   expect_true(is.matrix(.hr))
-  expect_identical(.hr, .hess)
-  expect_identical(.r$objf, .p$objf)
+  # two separate fits of the same sweep: vectorised sums can run in another order with another memory
+  # alignment, which moves the last bits (CI: relative differences below 1e-14)
+  expect_equal(.hr, .hess, tolerance = 1e-12)
+  expect_equal(.r$objf, .p$objf, tolerance = 1e-12)
 })
 
 test_that("a custom optimizer keeps the adjoint when the sweep is planned but its option was not set", {
