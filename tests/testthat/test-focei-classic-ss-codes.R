@@ -8,6 +8,18 @@ nmTest({
     )
   })
 
+  test_that("dose records are read as rxode2 reads them", {
+    .read <- function(...) .rxFoceiCarryPlainEvid(data.frame(ID = 1, TIME = 0:1, AMT = c(5, 0), DV = 1, ...))
+    # a compartment above 99, and a constant infusion with SS = 3
+    expect_equal(.read(EVID = c(100501, 0))$CMT, c(105, 1))
+    .d <- .read(EVID = c(113, 0))
+    expect_equal(.d$KIND[1], "infFixed")
+    expect_equal(.d$SS[1], 3)
+    # RATE beside a classic id is not read; an MDV = 1 record without a dose is EVID 2
+    expect_equal(.read(EVID = c(101, 0), RATE = c(20, 0))$KIND[1], "bolus")
+    expect_equal(.read(MDV = c(1, 1))$EVID, c(1, 2))
+  })
+
   test_that("the data facts of the gates are the same for SS = 1 and SS = 3 records", {
     .dat <- function(evid, rate = 0, ss = 0, amt = 100) {
       data.frame(

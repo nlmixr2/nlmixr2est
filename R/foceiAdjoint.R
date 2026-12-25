@@ -152,7 +152,7 @@
   .ret <- lapply(stats::setNames(.kinds, .kinds), .is)
   .ret$infModel <- .ret$infModelRate || .ret$infModelDur
   .ret$infRate <- .ret$infFixed || .ret$infModel
-  .ret
+  .ret[c("bolus", "infDur", "infRate", "infFixed", "infModel", "infModelRate", "infModelDur")]
 }
 
 #' The dose kinds of the data, by dosing compartment
