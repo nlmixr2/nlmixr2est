@@ -34111,14 +34111,19 @@ static std::vector<int> hsSrc(const FoceiGradPooledSetup &g, int nmf, int ndir) 
   for (int k = 0; k < g.nsg; ++k) src[(size_t)(g.nd + k)] = nmf + g.sigCol[(size_t)k] - 1;
   return src;
 }
+// a subject the sweep has no rows for: rxode2's own reason (its pending warnings) is printed with ours
+static void hsRefused(int id, const std::string &where) {
+  nmFlushRxSolveWarn(5);
+  foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) + " in the backward sweep" + where +
+    " (the solve failed or a quadrature was not finite; rxode2's warning, when it gives one, says why)";
+}
 // the trajectory at eta = 0: only R0's second derivatives, with its own covariate scales
 static bool hsCorrectionPop(const FoceiGradPooledSetup &g, int id, const std::vector<int> &ok2,
                             const std::vector<char> &pre2, const VaeOuterE &p0, const arma::mat &Q0,
                             const std::vector<int> &src, const arma::vec &del, const arma::mat &curv,
                             arma::mat &corr0) {
   if (!ok2[(size_t)id] || !pre2[(size_t)id]) {
-    foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) +
-      " in the backward sweep at eta = 0 (the solve failed or a quadrature was not finite)";
+    hsRefused(id, " at eta = 0");
     return false;
   }
   const arma::vec cw = hsCurvWeight(g, p0, nullptr, &del, nullptr, nullptr, (int)src.size());
@@ -34178,8 +34183,7 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
   for (int id = 0; id < ns; ++id) {
     const VaeOuterE &e = base[(size_t)id];
     if (!ok[(size_t)id] || !pre[(size_t)id] || !e.ok) {
-      foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) +
-        " in the backward sweep (the solve failed or a quadrature was not finite)";
+      hsRefused(id, "");
       return false;
     }
     const arma::vec *dl = pop != nullptr ? nullptr : &del[(size_t)id];
@@ -34228,9 +34232,7 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
   }
   const VaeOuterE &e = Es[(size_t)id];
   if (!ok[(size_t)id] || !pre[(size_t)id] || !e.ok) {
-    foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) +
-      " in the backward sweep of an AGQ " + (kind == 1 ? "node" : "mode") +
-      " (the solve failed or a quadrature was not finite)";
+    hsRefused(id, std::string(" of an AGQ ") + (kind == 1 ? "node" : "mode"));
     return false;
   }
   const arma::mat curv = hsCurvMat(g, theta, ndir);

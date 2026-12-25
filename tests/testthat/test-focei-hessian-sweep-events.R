@@ -444,6 +444,10 @@ nmTest({
       .f
     }
     .refused <- function(mod, cmt) {
+      # an rxode2 that forms the rows (sweepJumpRule) serves them
+      if (.foceiHessianSweepJump()) {
+        return(expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, cmt), mod = mod), 1e-7))
+      }
       .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .rec(.theo(), 5.3, 6, 0.7, cmt), 1e-11, mod)
       .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), .rec(.theo(), 5.3, 6, 0.7, cmt), 1e-11, mod)
       # refused when the model is built, so the fit keeps main's Hessian (the engine is never asked)
@@ -462,6 +466,56 @@ nmTest({
     # F reads a theta only
     .refused(oneF(quote(f(depot) <- exp(0.1 * tv))), 1)
   })
+  test_that("with rxode2's jump rule the sweep Hessian serves every dosing record and modifier", {
+    .skip()
+    skip_if_not(.foceiHessianSweepJump())
+    lagF <- function(f = quote(f(depot) <- exp(0.2 * eta.cl))) {
+      .f <- function() {
+        ini({
+          tka <- 0.45
+          tcl <- 1
+          tv <- 3.45
+          tlag <- -1.5
+          add.sd <- 0.7
+          eta.ka ~ 0.6
+          eta.cl ~ 0.3
+          eta.d ~ 0.1
+        })
+        model({
+          ka <- exp(tka + eta.ka)
+          cl <- exp(tcl + eta.cl)
+          v <- exp(tv)
+          d/dt(depot) <- -ka * depot
+          d/dt(center) <- ka * depot - cl / v * center
+          DOSE
+          alag(depot) <- exp(tlag + eta.d)
+          cp <- center / v
+          cp ~ add(add.sd)
+        })
+      }
+      body(.f) <- do.call(substitute, list(body(.f), list(DOSE = f)))
+      .f
+    }
+    .d <- .theo()
+    .d <- .d[.d$ID %in% 1:4, ]
+    .dose <- .d$EVID == 1
+    # ss = 2 into a lagged compartment; a constant infusion at steady state
+    .s <- .d
+    .s$SS <- ifelse(.dose, 2, 0)
+    .s$II <- ifelse(.dose, 24, 0)
+    expect_lt(.both(.s, mod = lagF()), 1e-6)
+    .s$SS <- as.integer(.dose)
+    .s$II <- 0
+    .s$RATE <- ifelse(.dose, 20, 0)
+    .s$AMT <- 0
+    expect_lt(.both(.s, mod = lagF()), 1e-6)
+    # multiply and compartment-off records on a compartment whose f() and lag read an eta
+    expect_lt(.both(.rec(.d, 5.3, 6, 0.7, 1), mod = lagF()), 1e-6)
+    expect_lt(.both(.rec(.d, 8.2, 2, 0, -1), mod = lagF()), 1e-6)
+    # a dosing modifier that reads the time
+    expect_lt(.both(.d, mod = lagF(quote(f(depot) <- exp(0.2 * eta.cl) * (1 + 0.01 * t)))), 1e-6)
+  })
+
   test_that("records the sweep does not cover keep main's Hessian with the message", {
     .skip()
     # ss = 2 is a fact of its own: not with a dosing modifier that reads a direction

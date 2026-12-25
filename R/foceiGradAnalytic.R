@@ -1073,6 +1073,11 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
     .plan$why <- if (!is.null(.am$hsWhy)) {
       .am$hsWhy
+    } else if (.foceiHessianSweepJump()) {
+      paste0(
+        "its model did not build (a dosing modifier that reads a state or the dose history, equations that read ",
+        "time, delay(), or tangent states that are not closed)"
+      )
     } else {
       paste0(
         "its model did not build (a dosing modifier that reads a direction together with steady-state doses, ",
