@@ -3,8 +3,9 @@
 # per-subject gradient of EVERY subject, including those, so it was not the gradient of the
 # objective: the fit ended at a different point than the finite-difference fit.
 #
-# Laplace with a proportional error on theo_sd: the observations at time 0 have prediction
-# 0, so the variance is 0 and the log-density is not finite for subjects 1, 7 and 10.
+# Laplace with a proportional error on theo_sd: subjects 1, 7 and 10 have a nonzero observation at
+# time 0, where the prediction and so the variance are 0: without rxode2's protection of zeros the
+# log-density is -Inf.
 
 nmTest({
   .pgModel <- function() {
@@ -24,6 +25,12 @@ nmTest({
     })
   }
 
+  # the other subjects' time 0 observations are 0, a 0/0 without the protection of zeros
+  .pgData <- function() {
+    d <- nlmixr2data::theo_sd
+    d[!(d$EVID == 0 & d$TIME == 0 & d$DV == 0), ]
+  }
+
   .pgCtl <- function(fast = TRUE, propZero = "legacy", ...) {
     laplaceControl(
       print = 0L,
@@ -33,7 +40,14 @@ nmTest({
       # the default zero rule (#1625) gives those subjects variance 1, so none is a penalty constant
       propZero = propZero,
       sigdig = 4,
-      rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L, atol = 1e-12, rtol = 1e-12),
+      rxControl = rxode2::rxControl(
+        method = "liblsoda",
+        cores = 1L,
+        atol = 1e-12,
+        rtol = 1e-12,
+        safeZero = propZero != "legacy",
+        safeLog = propZero != "legacy"
+      ),
       ...
     )
   }
@@ -62,7 +76,7 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     fit <- suppressMessages(suppressWarnings(nlmixr2(
       .pgModel,
-      nlmixr2data::theo_sd,
+      .pgData(),
       "laplace",
       .pgCtl(maxOuterIterations = 0L)
     )))
@@ -102,7 +116,7 @@ nmTest({
     }
     fit <- suppressMessages(suppressWarnings(nlmixr2(
       .lagModel,
-      nlmixr2data::theo_sd,
+      .pgData(),
       "laplace",
       .pgCtl(maxOuterIterations = 0L)
     )))
@@ -123,7 +137,7 @@ nmTest({
     on.exit(options(.old), add = TRUE)
     .w <- character(0)
     suppressMessages(withCallingHandlers(
-      nlmixr2(.pgModel, nlmixr2data::theo_sd, "laplace", .pgCtl(maxOuterIterations = 0L)),
+      nlmixr2(.pgModel, .pgData(), "laplace", .pgCtl(maxOuterIterations = 0L)),
       warning = function(w) {
         .w <<- c(.w, conditionMessage(w))
         invokeRestart("muffleWarning")
@@ -137,16 +151,17 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     fFast <- suppressMessages(suppressWarnings(nlmixr2(
       .pgModel,
-      nlmixr2data::theo_sd,
+      .pgData(),
       "laplace",
       .pgCtl(TRUE)
     )))
     fFd <- suppressMessages(suppressWarnings(nlmixr2(
       .pgModel,
-      nlmixr2data::theo_sd,
+      .pgData(),
       "laplace",
       .pgCtl(FALSE)
     )))
+    expect_equal(which(is.na(fFast$etaObf$OBJI)), c(1L, 7L, 10L))
     expect_lt(abs(fFast$objf - fFd$objf), 0.01)
   })
 
