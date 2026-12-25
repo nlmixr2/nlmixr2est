@@ -42,6 +42,41 @@ nmTest({
       expect_equal(.x[10:14], .num4(a), tolerance = 1e-6, info = .info)
     }
   })
+  test_that("order-4 censored partials of a Yeo-Johnson prediction at 0 are the right-hand ones (#2336)", {
+    cases <- list(
+      .case(161, lam = 0.3, dv = -1, f = 0),
+      .case(161, lam = 1.6, cens = -1, dv = 1, f = 0),
+      .case(161, lam = 0, dv = -1, lim = -1.5, f = 0),
+      .case(161, lam = 2, cens = 0, dv = -1, lim = -1.5, f = 0),
+      .case(41, lam = 0.3, dv = -1, f = 0, nu = 5)
+    )
+    for (a in cases) {
+      .info <- paste0("yj=", a$yj, " lam=", a$lam, " cens=", a$cens, " lim=", a$lim)
+      .at <- function(f) .o4(utils::modifyList(a, list(f = f)))
+      .x <- .at(0)
+      expect_equal(.x, .at(1e-9), tolerance = 1e-6, info = .info)
+      # from the left only rho_fff, rho_ffff and rho_fffr differ: the transform's third derivative jumps by
+      # 2 (lam - 1) and its fourth by 6 (lam - 1)^2
+      .l1 <- a$lam - 1
+      .jump <- numeric(14)
+      .jump[6] <- 2 * .l1 * .x[1]
+      .jump[10] <- 8 * .l1 * (.x[3] - .l1 * .x[1]) + 6 * .l1^2 * .x[1]
+      .jump[11] <- 2 * .l1 * .x[4]
+      expect_true(all(abs(.jump[c(6, 10, 11)]) > 0.1), info = .info)
+      expect_equal(.at(-1e-9), .x + .jump, tolerance = 1e-6, info = .info)
+      # each side's fourth order is the derivative of its own third order
+      for (f in c(-1e-3, 1e-3)) {
+        .s <- utils::modifyList(a, list(f = f))
+        expect_equal(.o4(.s)[10:14], .num4(.s), tolerance = 1e-6, info = paste(.info, "f =", f))
+      }
+    }
+    # Yeo-Johnson after logit / probit: its 0 is the middle of the interval
+    for (yj in c(165, 167)) {
+      .mid <- .o4(.case(yj, lam = 0.3, f = 5))
+      expect_equal(.mid, .o4(.case(yj, lam = 0.3, f = 5 + 1e-9)), tolerance = 1e-6, info = paste("yj =", yj))
+      expect_gt(max(abs(.mid - .o4(.case(yj, lam = 0.3, f = 5 - 1e-9)))), 0.01)
+    }
+  })
   test_that("order-4 censored partials far in a normal tail: the Mills ratio series, continuous where it starts", {
     # z = (dv - f) / sqrt(r) = -128: the fourth derivative of -log Phi is -6/x^4 + 120/x^6 - 2100/x^8 (x = -z),
     # times 1/r^2
