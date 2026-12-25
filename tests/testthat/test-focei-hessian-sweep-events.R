@@ -468,14 +468,16 @@ nmTest({
   })
   test_that("with rxode2's jump rule the sweep Hessian serves every dosing record and modifier", {
     .skip()
-    skip_if_not(.foceiHessianSweepJump())
+    .fix <- .nmRxFun(".rxAdjointDoseFixes")
+    skip_if_not(!is.null(.fix) && isTRUE(unname(.fix()["sweepJumpRule"])))
     lagF <- function(f = quote(f(depot) <- exp(0.2 * eta.cl))) {
       .f <- function() {
         ini({
           tka <- 0.45
           tcl <- 1
           tv <- 3.45
-          tlag <- -1.5
+          # (the lag stays before the first observation: a constant infusion jumps where its lagged record lands)
+          tlag <- -3
           add.sd <- 0.7
           eta.ka ~ 0.6
           eta.cl ~ 0.3
