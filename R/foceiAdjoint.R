@@ -42,7 +42,7 @@
         # every dosing record is left to the sweep, so an older kernel without event rows is not enough
         .caps <- get0(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
         is.function(.caps) &&
-          all(c("adjEvents", "adjApplied") %in% .caps()) &&
+          all(c("adjEvents", "adjApplied", "adjSteadyStateDose") %in% .caps()) &&
           all(vapply(
             c("linCmtAdjTape", "linCmtAdjObs", "linCmtAdjObsLayout", "linCmtAdjValueOnly"),
             function(.n) isTRUE(.Call(`_nlmixr2est_lincmtEntry`, .n, PACKAGE = "nlmixr2est")),
@@ -59,8 +59,9 @@
     FALSE,
     reason = paste0(
       "the installed rxode2lincmt has no linCmt() costate entry points ",
-      "(it needs the capabilities \"adjEvents\" and \"adjApplied\": a costate sweep that applies f() to a record ",
-      "as the solve does, rxode2lincmt PR 60)"
+      "(it needs the capabilities \"adjEvents\", \"adjApplied\" and \"adjSteadyStateDose\": a costate sweep that ",
+      "applies f() to a record as the solve does and takes a steady-state dose beside a dose parameter, ",
+      "rxode2lincmt PR 60)"
     )
   )
 }
@@ -572,8 +573,7 @@
         } else if (length(x$dir$lamNames)) {
           "a linCmt() model with an estimated boxCox/yeoJohnson lambda is not covered"
         } else {
-          .ss <- .foceiLinCmtSsDoseWhy(x$ui, x$facts)
-          if (is.null(.ss)) .foceiLinCmtInnerDoseWhy(x$ui, x$facts) else .ss
+          .foceiLinCmtInnerDoseWhy(x$ui, x$facts)
         }
       }
     },

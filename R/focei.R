@@ -3975,7 +3975,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       call. = FALSE
     )
   }
-  if (!.foceiLinCmtNoSecondOrder(ui)) {
+  # a modeled lag, rate or duration moves a dose; the symbolic expansion (.foceiAddHdEta2) reads 0 there
+  if (!.foceiLinCmtNoSecondOrder(ui) && !.foceiLinCmtModeledDoseTiming(ui)) {
     return(FALSE)
   }
   if (conditional) {
