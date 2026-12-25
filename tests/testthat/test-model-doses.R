@@ -187,4 +187,59 @@ nmTest({
     .f <- .fit(.mk("alag(depot) <- exp(eta.v - 1)\n if (t > 5 & t < 8) bolus(20, depot)"), "focei", .ctl())
     expect_false(any(grepl("neither side", .f$runInfo)))
   })
+
+  test_that("the dose records of a fit are those of the data and those the model gives", {
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.mk(
+      "if (t > 5 & t < 8) replace(0, center)\n if (t > 9 & t < 10) infuse(20, 5, depot)"
+    )))
+    .r <- nlmixr2est:::.foceiDoseData(.ui, .d)
+    .add <- .r[-seq_len(nrow(.d)), ]
+    expect_equal(.add$EVID, c(5, 1))
+    expect_equal(as.integer(.add$CMT), c(2L, 1L))
+    expect_equal(.add$RATE, c(0, 5))
+    expect_false(nlmixr2est:::.foceiSensPruneData(.r))
+    expect_equal(nlmixr2est:::.linCmtDoseKinds(.r), c("bolus", "other", "inf"))
+    # nothing is added for a model without dosing calls
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.mk("")))
+    expect_identical(nlmixr2est:::.foceiDoseData(.ui, .d), .d)
+  })
+
+  test_that("lag() on the right hand side is no lag modifier", {
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.mk("w0 <- lag(WT)\n if (t > 5 & t < 8) bolus(20, depot)")))
+    expect_false(nlmixr2est:::.modelDoseDependence(.ui)$modified)
+  })
+
+  test_that("saem tables give a dose that reads a mu-referenced parameter its subject's value", {
+    skip_if_not(.resolves)
+    .check(
+      "a2 <- 5 * cl\n if (t > 5 & t < 8) bolus(a2, depot)",
+      "saem",
+      saemControl(print = 0L, nBurn = 5, nEm = 5, covMethod = "")
+    )
+  })
+
+  test_that("impmap moves a theta without an eta when a dose of the model depends on a parameter", {
+    skip_if_not(.resolves)
+    .f <- .fit(
+      .mk("if (t > 5 & t < 8) bolus(5 * cl, depot)"),
+      "impmap",
+      impmapControl(print = 0L, nIter = 3L, covMethod = "")
+    )
+    expect_gt(abs(.f$theta[["tka"]] - 0.45), 1e-3)
+    expect_gt(abs(.f$theta[["sd1"]] - 0.7), 1e-3)
+  })
+
+  test_that("a rate() that reads a state gives the fast = FALSE objective with fast = TRUE", {
+    .x <- .d
+    .x$RATE <- ifelse(.x$EVID != 0, -1, 0)
+    .m <- .mk("rate(depot) <- 100 * (1 + 0.004 * center)")
+    .run <- function(est, control) {
+      suppressWarnings(suppressMessages(nlmixr2(.m, .x, est, control)))$objective
+    }
+    expect_equal(.run("focei", .ctl(fast = TRUE)), .run("focei", .ctl()), tolerance = 1e-6)
+    .ctlL <- function(fast) {
+      laplaceControl(print = 0L, covMethod = "", maxOuterIterations = 0L, etaPolish = "none", fast = fast)
+    }
+    expect_equal(.run("laplace", .ctlL(TRUE)), .run("laplace", .ctlL(FALSE)), tolerance = 1e-6)
+  })
 })

@@ -540,7 +540,7 @@
 #' @noRd
 .foceiHessianSweepPrepare <- function(ui, data) {
   if (.foceiHessianSweep() && .foceiHessianSweepOpt(ui)) {
-    rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, data))
+    rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, .foceiDoseData(ui, data)))
   }
   invisible(NULL)
 }

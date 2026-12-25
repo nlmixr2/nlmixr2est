@@ -5,8 +5,12 @@
 - Fits now give the doses a model gives itself (`bolus()`, `evid_()`, `infuse()`, `reset()`, ...); before,
   they were silently ignored.  A model that adds records which are no dose and no reset (`obs()`, `evid_()`
   with evid 0 or 2) is refused: there is no data behind them.
-  A dose that depends on a parameter or state is finite-differenced; no second-order or outer model
+  The records such a model gives count, as data records would, wherever a route asks what kinds of records there
+  are.  A dose that depends on a parameter or state is finite-differenced; no second-order or outer model
   without its derivative is used (`fast = TRUE` runs the `fast = FALSE` fit, said once).
+
+- A `rate()` or `dur()` that reads a state now runs without the analytic outer gradient and second-order
+  models; with `fast = TRUE` and `est = "laplace"` the objective and the etas were wrong, without a message.
 
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the

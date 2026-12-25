@@ -2733,7 +2733,7 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @noRd
 .foceiSensPruneDeclines <- function(ui, data) {
   .why <- .foceiSensPruneWhy(ui)
-  if (is.null(.why) && !.foceiSensPruneData(data)) {
+  if (is.null(.why) && !.foceiSensPruneData(.foceiDoseData(ui, data))) {
     .why <- "replace/multiply records, compartment turn-offs or negative CMT need the full grid"
     rxode2::rxAssignControlValue(ui, "sensPrune", FALSE)
   }
@@ -2750,24 +2750,12 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @return logical
 #' @noRd
 .foceiSensPruneData <- function(data) {
-  .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
-  if (is.null(.rd)) {
+  .d <- .rxFoceiCarryPlainEvid(data)
+  if (is.null(.d)) {
     return(TRUE)
   }
-  names(.rd) <- toupper(names(.rd))
-  .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
-  .ev <- .ev[!is.na(.ev)]
-  .cmt <- .rd[["CMT"]]
-  if (is.factor(.cmt)) {
-    .cmt <- as.character(.cmt)
-  }
-  # classic rxode2 codes: infusion digit 4/5 is replace/multiply, last two digits 30 is off
-  .cl <- .ev >= 100
-  !(any(!.cl & !(.ev %in% 0:4)) ||
-    any((.ev[.cl] %/% 10000) %% 10 %in% 4:5) ||
-    any(.ev[.cl] %% 100 == 30) ||
-    (is.numeric(.cmt) && any(.cmt < 0, na.rm = TRUE)) ||
-    (is.character(.cmt) && any(startsWith(.cmt, "-"), na.rm = TRUE)))
+  # (the one reader: replace is EVID 5, multiply 6, a turn-off or anything else 7)
+  all(.d$EVID %in% c(0:4, NA)) && !any(startsWith(trimws(as.character(.d[["CMT"]])), "-"), na.rm = TRUE)
 }
 
 #' `rxode2::.rxSens()` with this fit's pruning decision passed explicitly
@@ -4946,6 +4934,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     "an alag() reads a state, so the sensitivities are finite differences"
   } else if (.fd$dose) {
     "the model's own doses depend on parameters or lag, so the sensitivities are finite differences"
+  } else if (.modelDoseStateWindow(ui)) {
+    "a rate() or dur() reads a state, which the outer and second-order models do not follow"
   }
   ## neither has second-order or outer sensitivities: those models are not built
   if (!is.null(.fdWhy)) {
@@ -5142,7 +5132,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     eventEtaAll = .eventEtaAll,
     ## an alag() reads a state (.foceiStateLag())
     stateLag = .stateLag,
-    ## why the sensitivities of this model are finite differences, NULL when they are analytic
+    ## why the model has no second-order and outer models (finite differences, a rate() reading a state), else NULL
     fdWhy = .fdWhy,
     ## an estimated parameter reaches a delay() duration (#1300)
     delayLag = .fd$delay
@@ -6767,13 +6757,20 @@ attr(rxUiGet.foceiSkipCov, "rstudio") <- c(FALSE, TRUE)
   # `est=` value (est="emvi"/"fbvi" both set it); do not "modernize" it.
   # thetaSensLoad is foceiLikLoad(thetaSens=TRUE) (#939): an external caller
   # wants the same model without being an imp/advi estimation.
-  if (
-    (rxode2::rxGetControl(ui, "est", "") %in%
-      c("impmap", "imp", "qrpem", "its", "advi") ||
-      isTRUE(rxode2::rxGetControl(ui, "thetaSensLoad", FALSE))) &&
-      !isTRUE(rxode2::rxGetControl(ui, "combSens", FALSE)) &&
-      is.null(env$model$thetaSens)
-  ) {
+  .wantThetaSens <- rxode2::rxGetControl(ui, "est", "") %in%
+    c("impmap", "imp", "qrpem", "its", "advi") ||
+    isTRUE(rxode2::rxGetControl(ui, "thetaSensLoad", FALSE))
+  # npag / npb take the columns from their inner model (combSens), unless it cannot have them
+  .npSens <- isTRUE(rxode2::rxGetControl(ui, "npRegressNewton", FALSE))
+  .fdTheta <- if (.wantThetaSens || .npSens) .impmapFdTheta(ui) else integer(0)
+  if (length(.fdTheta) > 0L) {
+    .wantThetaSens <- TRUE
+    if (isTRUE(rxode2::rxGetControl(ui, "combSens", FALSE))) {
+      # the combined build is not made for such a model: the columns come from the separate one
+      rxode2::rxAssignControlValue(ui, "combSens", FALSE)
+    }
+  }
+  if (.wantThetaSens && !isTRUE(rxode2::rxGetControl(ui, "combSens", FALSE)) && is.null(env$model$thetaSens)) {
     # (combSens (#958): the INNER model carries the theta columns, so the
     # separate theta-sensitivity model is neither built nor compiled)
     # eventSens follows the control (same source as the inner model): with
@@ -6806,6 +6803,9 @@ attr(rxUiGet.foceiSkipCov, "rstudio") <- c(FALSE, TRUE)
   env$xform <- .iterPrintXParFromUi(ui)
   .foceiSetupSkipCov(ui, env)
   env$control <- get("control", envir = ui)
+  if (length(.fdTheta) > 0L) {
+    env$control$impThetaSensFd <- .fdTheta
+  }
   if (length(env$control$scaleAdapt) == 1L && is.na(env$control$scaleAdapt)) {
     # automatic: rescaled restarts only when a theta is linear (#1320)
     env$control$scaleAdapt <- if (isTRUE(env$nLinearTheta > 0L)) 3L else 0L
@@ -8208,7 +8208,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       if (is.null(.oral0)) {
         .oral0 <- .rxFoceiLinCmtCarryShape(ui$foceiEtaS)$oral0
       }
-      .why <- .rxFoceiCarryJumpDataProblem(.pairs, .rd, .oral0)
+      .why <- .rxFoceiCarryJumpDataProblem(.pairs, .foceiDoseData(ui, .rd), .oral0)
     }
     if (!is.null(.why)) {
       rxode2::rxAssignControlValue(ui, "linCmtSensCarry", "none")
@@ -8318,11 +8318,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .foceiAdjointUndo(ui)
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
   }
-  if (!is.null(.fdWhy) && !restart) {
-    .minfo(.fdWhy)
-  }
+  # (the changes of the request say why themselves)
   if (!is.null(.fdWhy) && .foceiNoSensRestart(ui, .fdWhy)) {
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
+  } else if (!is.null(.fdWhy) && !restart) {
+    .minfo(.fdWhy)
   }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
   .ret0 <- rxode2::rxWithSeed(.foceiSeed, rxseed = .foceiSeed, {

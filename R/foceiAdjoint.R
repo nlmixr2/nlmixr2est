@@ -77,6 +77,7 @@
 #' @return list(evBad, ss, tv), or NULL when the data cannot be read
 #' @noRd
 .foceiAdjointFacts <- function(ui, data) {
+  data <- .foceiDoseData(ui, data)
   .f <- .foceiHessianSweepFacts(ui, data)
   if (is.null(.f)) {
     return(NULL)

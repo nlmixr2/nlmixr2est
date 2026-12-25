@@ -162,7 +162,8 @@
 #' @return the reason, for the warning, or `NULL`
 #' @noRd
 .linCmtDoseWrongEta <- function(ui, mod, eta, depends, data, control) {
-  .kinds <- .linCmtDoseKinds(data)
+  .dose <- .foceiDoseData(ui, data)
+  .kinds <- .linCmtDoseKinds(.dose)
   .varies <- Filter(function(.cv) .linCmtCarryMayVary(.cv, data), ui$allCovs)
   # an infusion given by its rate changes its length with f(), not its height
   if (any(.kinds %in% c("other", if (mod == "f") c("ss", "inf")))) {
@@ -186,7 +187,7 @@
   if (nrow(.row) == 0L) {
     return(NULL)
   }
-  if (any(.kinds != "bolus") || !is.null(.rxFoceiCarryJumpDataProblem(.pairs, data, attr(.pairs, "oral0")))) {
+  if (any(.kinds != "bolus") || !is.null(.rxFoceiCarryJumpDataProblem(.pairs, .dose, attr(.pairs, "oral0")))) {
     return("a covariate changes within a subject")
   }
   NULL
@@ -200,7 +201,7 @@
 #' @return the reason, for the warning, or `NULL`
 #' @noRd
 .linCmtDoseWrongFast <- function(ui, cmt, data) {
-  .dose <- .rxFoceiCarryDoseRows(data)
+  .dose <- .rxFoceiCarryDoseRows(.foceiDoseData(ui, data))
   .oral <- as.integer("depot" %in% rxode2::rxModelVars(ui)$state)
   if (!is.null(.dose) && (length(cmt) != 1L || !.rxFoceiCarryDoseCmtOk(.dose, cmt, .oral))) {
     return("fast = TRUE with doses outside its compartment")

@@ -180,6 +180,147 @@
   paste(c(model, .lines), collapse = "\n")
 }
 
+# The dosing calls in an expression
+.modelDoseCalls <- function(x, fns = .modelDoseFns()) {
+  if (!is.call(x)) {
+    return(list())
+  }
+  if (as.character(x[[1]])[1] %in% fns) {
+    return(list(x))
+  }
+  unlist(lapply(as.list(x)[-1], .modelDoseCalls, fns = fns), recursive = FALSE)
+}
+
+# The record(s) one dosing call gives, in the columns of event data.  A value the
+# model computes counts as a positive one, and a computed ss as both 1 and 2
+.modelDoseRecord <- function(x) {
+  .fn <- as.character(x[[1]])[1]
+  if (.fn %in% c("phantom", "obs")) {
+    return(NULL) # no dose
+  }
+  .x <- match.call(utils::getFromNamespace(.fn, "rxode2"), x)
+  .num <- function(arg, missing = 0, computed = 1) {
+    .v <- .x[[arg]]
+    if (is.null(.v)) {
+      return(missing)
+    }
+    if (length(all.vars(.v)) == 0L) as.numeric(eval(.v, baseenv())) else computed
+  }
+  .evid <- switch(.fn, reset = 3, replace = 5, multiply = 6, evid_ = .num("evid"), 1)
+  .amt <- .num("amt")
+  .cmt <- .x$cmt
+  data.frame(
+    EVID = .evid,
+    # (a replace or multiply record counts whatever its amount)
+    AMT = if (.evid == 3) {
+      0
+    } else if (.amt == 0) {
+      1
+    } else {
+      .amt
+    },
+    CMT = if (is.null(.cmt)) {
+      "1"
+    } else if (is.name(.cmt) || is.character(.cmt)) {
+      as.character(.cmt)
+    } else {
+      as.character(.num("cmt", computed = NA))
+    },
+    RATE = .num("rate"),
+    DUR = .num("dur"),
+    II = .num("ii"),
+    ADDL = .num("addl"),
+    SS = .num("ss", computed = c(1, 2))
+  )
+}
+
+#' The dose records of a fit: those of the data and those the model gives
+#'
+#' Every rule that asks what kind of records there are reads them here.  A record of the model stands for the call that
+#' gives it (its time and amount are not known before the solve, and no rule reads them).
+#' @param ui rxode2 ui
+#' @param data the fit's data
+#' @return `data` itself without dosing calls in the model, else its event records followed by the model's
+#' @noRd
+.foceiDoseData <- function(ui, data) {
+  .calls <- unlist(lapply(ui$lstExpr, .modelDoseCalls), recursive = FALSE)
+  .rec <- do.call(rbind, lapply(.calls, .modelDoseRecord))
+  .d <- if (!is.null(.rec)) .foceiEventFrame(data)
+  if (is.null(.d)) {
+    return(data)
+  }
+  # compartments as the data names them: by number or by name (rxode2's default is compartment 1)
+  .states <- rxode2::rxModelVars(ui)$state
+  .num <- suppressWarnings(as.integer(.rec$CMT))
+  if (is.null(.d$CMT)) {
+    .d$CMT <- rep(1L, nrow(.d))
+  }
+  if (is.factor(.d$CMT)) {
+    .d$CMT <- as.character(.d$CMT)
+  }
+  if (is.numeric(.d$CMT)) {
+    .rec$CMT <- ifelse(is.na(.num), match(.rec$CMT, .states), .num)
+  } else {
+    .rec$CMT <- ifelse(is.na(.num), .rec$CMT, .states[.num])
+  }
+  for (.n in setdiff(names(.rec), names(.d))) {
+    .d[[.n]] <- rep(0, nrow(.d))
+  }
+  .add <- .d[rep(NA_integer_, nrow(.rec)), , drop = FALSE]
+  .add[names(.rec)] <- .rec
+  .ret <- rbind(.d, .add)
+  rownames(.ret) <- NULL
+  .ret
+}
+
+# Does a rate() or dur() read a state, directly or through calculated variables and conditions?  rxode2 reads it again
+# at every new sort of the records, and the outer and second-order models do not give its derivative: with them in the
+# pool the objective of such a model was wrong (43.66 for 41.74)
+.modelDoseStateWindow <- function(ui) {
+  .dep <- c(ui$mv0$state, "depot", "central", "linCmt")
+  .window <- FALSE
+  .walk <- function(x, cond) {
+    if (!is.call(x)) {
+      return(invisible())
+    }
+    .fn <- as.character(x[[1]])[1]
+    if (.fn == "if") {
+      cond <- c(cond, all.names(x[[2]]))
+    } else if (.fn %in% c("<-", "=", "~")) {
+      .reads <- any(c(cond, all.names(x[[3]])) %in% .dep)
+      if (is.name(x[[2]])) {
+        if (.reads) {
+          .dep <<- union(.dep, as.character(x[[2]]))
+        }
+      } else if (.reads && as.character(x[[2]][[1]])[1] %in% c("rate", "dur")) {
+        .window <<- TRUE
+      }
+      return(invisible())
+    }
+    for (.a in as.list(x)[-1]) {
+      .walk(.a, cond)
+    }
+  }
+  # (twice: a variable may be read in a line above the one that sets it)
+  for (.i in 1:2) {
+    for (.x in ui$lstExpr) {
+      .walk(.x, character(0))
+    }
+  }
+  .window
+}
+
+# Is the line a dose modifier, alag(cmt) <- , rate(cmt) <- , ...?
+.modelDoseModifies <- function(x) {
+  if (!is.call(x)) {
+    return(FALSE)
+  }
+  if (as.character(x[[1]])[1] %in% c("<-", "=", "~") && is.call(x[[2]])) {
+    return(as.character(x[[2]][[1]])[1] %in% c("alag", "lag", "rate", "dur"))
+  }
+  any(vapply(as.list(x)[-1], .modelDoseModifies, logical(1)))
+}
+
 # Does a dose the model gives depend on what an estimation moves, and how?  Every
 # method asks this one function.
 #   eta, theta: the numbers of those an amount, rate, duration or time depends on (all
@@ -195,7 +336,8 @@
     return(.none)
   }
   .ret <- .none
-  .ret$modified <- any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = c("alag", "lag", "rate", "dur")))
+  # (the left hand side: `lag(WT)` on the right is the value of the record before)
+  .ret$modified <- any(vapply(ui$lstExpr, .modelDoseModifies, logical(1)))
   .args <- grep("^rxDoseArg", .modelDoseLines(ui, role), value = TRUE)
   .args <- sub("^[^~]*~", "", .args)
   .vars <- unlist(lapply(.args, function(.a) all.vars(str2lang(.a))))
