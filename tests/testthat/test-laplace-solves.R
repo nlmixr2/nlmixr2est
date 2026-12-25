@@ -404,9 +404,10 @@ nmTest({
     .s <- new.env()
     .s$..linCmtCarryPairs <- data.frame(fD = 1, lagD = NA) # a modeled f(): no second order
     rxode2::rxAssignControlValue(.u, "detHessFd", TRUE)
-    expect_message(.r <- .foceiMaybeAddHdEta2Carry(.u, .s, TRUE), "finite differences")
+    rxode2::rxAssignControlValue(.u, "detHessian", "conditional")
+    expect_message(.r <- .foceiMaybeAddHdEta2(list(.u), .s), "finite differences")
     expect_identical(.r, .s)
     rxode2::rxAssignControlValue(.u, "detHessFd", FALSE)
-    expect_error(.foceiMaybeAddHdEta2Carry(.u, .s, TRUE), "does not support this sensitivity carry")
+    expect_error(.foceiMaybeAddHdEta2(list(.u), .s), "does not support this sensitivity carry")
   })
 })
