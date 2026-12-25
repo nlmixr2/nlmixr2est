@@ -192,9 +192,9 @@ nmTest({
     expect_gt(abs(.g$adj$gradient[["wtcl"]]), 1e-3)
   })
 
-  # a t endpoint: the closed-form density reads `pi`; the inner model and the second-order inner model are of one
-  # family in an adjoint fit (the objective used to change with the flag: 181.77 -> -419.97)
-  test_that("the Laplace adjoint gradient is the forward Laplace gradient (t endpoint), same objective", {
+  # a t endpoint: the adjoint model does not carry the density's constants, so the route declines it and the
+  # fit keeps the forward objective (the objective used to change with the flag: 181.77 -> -419.97)
+  test_that("a t endpoint declines the Laplace adjoint and keeps the forward objective", {
     .skipAdj()
     .tMod <- function() {
       ini({
@@ -217,9 +217,12 @@ nmTest({
     }
     .d <- nlmixr2data::theo_sd
     .d <- .d[!(.d$EVID == 0 & .d$TIME == 0), ]
-    .g <- .grads(.tMod, .d)
-    .expectAdjIsFwd(.g)
-    expect_equal(.g$f1$objf, .fit(.tMod, .d, FALSE)$objf, tolerance = 1e-8)
+    .r <- .fitMsg(.tMod, .d, .ctl(TRUE))
+    .m <- grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE)
+    expect_length(.m, 1L)
+    expect_match(.m, "a t or cauchy endpoint is not covered", fixed = TRUE)
+    expect_equal(as.integer(.r$fit$env$nAdjSeeded), 0L)
+    expect_equal(.r$fit$objf, .fit(.tMod, .d, FALSE)$objf, tolerance = 1e-8)
   })
 
   test_that("the Laplace adjoint gradient is the forward Laplace gradient (ll() count endpoint)", {
@@ -368,6 +371,125 @@ nmTest({
     expect_equal(.st$g, .st$fd, tolerance = 1e-3)
     .f0 <- .fit(.gaussMod, .d, FALSE)
     expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-8)
+  })
+
+  # Steady-state doses: the second-order states start each subject at the steady state the dose implies, which
+  # reads the etas.  SS = 2 is an SS = 2 dose added on top of an SS = 1 one.
+  .ivMod <- function() {
+    ini({
+      tcl <- 1
+      tv <- 3.45
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(center) <- -cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .ssData <- function(infusion, ss2) {
+    .d <- nlmixr2data::theo_sd
+    .o <- .d[.d$EVID == 0 & .d$TIME > 0, c("ID", "TIME", "DV")]
+    .a <- .d$AMT[.d$EVID != 0]
+    .ds <- data.frame(ID = unique(.o$ID), TIME = 0, DV = 0, AMT = .a, EVID = 1L, CMT = 1L, SS = 1L, II = 24)
+    if (ss2) {
+      .ds <- rbind(.ds, transform(.ds, TIME = 6, AMT = AMT / 2, SS = 2L))
+    }
+    .ds$RATE <- if (infusion) .ds$AMT / 2 else 0
+    .o <- data.frame(.o, AMT = 0, EVID = 0L, CMT = if (infusion) 1L else 2L, SS = 0L, II = 0, RATE = 0)
+    .r <- rbind(.ds, .o)
+    .r[order(.r$ID, .r$TIME, -.r$EVID), ]
+  }
+  # the objective and gradient the outer optimizer is handed at the start, and the Richardson extrapolation of
+  # central differences of the objective there
+  .probe <- function(mod, dat, adj, cores = 1L) {
+    .st <- new.env()
+    .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      .st$f <- fn(par)
+      .st$g <- as.numeric(gr(par))
+      .st$fd <- vapply(
+        seq_along(par),
+        function(.i) {
+          .D <- vapply(
+            c(2e-3, 1e-3),
+            function(.h) {
+              .e <- numeric(length(par))
+              .e[.i] <- .h * max(abs(par[.i]), 0.1)
+              (fn(par + .e) - fn(par - .e)) / (2 * .e[.i])
+            },
+            numeric(1)
+          )
+          (4 * .D[2] - .D[1]) / 3
+        },
+        numeric(1)
+      )
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    # the optimizer runs only with at least one outer iteration
+    .r <- .fitMsg(mod, dat, .ctl(adj, iter = 1L, cores = cores, outerOpt = .hook))
+    expect_gt(length(.st$g), 0L)
+    expect_length(.st$fd, length(.st$g))
+    expect_true(is.finite(.st$f))
+    expect_true(all(is.finite(c(.st$g, .st$fd))))
+    c(.r, list(f = .st$f, g = .st$g, fd = .st$fd))
+  }
+  .expectSs <- function(mod, dat, ss2) {
+    .p1 <- .probe(mod, dat, TRUE)
+    .p0 <- .probe(mod, dat, FALSE)
+    .m <- grep("adjointGrad:", .p1$msg, value = TRUE, fixed = TRUE)
+    .why <- if (!.foceiHessianSweepEvents()) {
+      "steady-state doses are not covered"
+    } else if (ss2 && !.foceiAdjointDoseCaps()[["ss2"]]) {
+      "steady-state doses with SS = 2 are not covered"
+    }
+    if (!is.null(.why)) {
+      # an rxode2 whose sweep is wrong here: the route declines
+      expect_length(.m, 1L)
+      expect_match(.m, .why, fixed = TRUE)
+      expect_equal(as.integer(.p1$fit$env$nAdjSeeded), 0L)
+      return(invisible(.p1))
+    }
+    expect_length(.m, 0L)
+    expect_gt(.p1$fit$env$nAdjSeeded, 0L)
+    expect_equal(as.integer(.p1$fit$env$nAdjCheck[["failed"]]), 0L)
+    # every subject took the adjoint, none its per-subject finite difference
+    expect_equal(as.integer(.p1$fit$env$nOuterFdInd), 0L)
+    expect_equal(as.integer(.p0$fit$env$nAdjSeeded), 0L)
+    expect_gt(.p0$fit$env$nAnalyticGradDirect, 0L)
+    expect_equal(.p1$g, .p0$g, tolerance = 1e-6)
+    expect_equal(.p1$g, .p1$fd, tolerance = 1e-4)
+    expect_equal(.p1$f, .p0$f, tolerance = 1e-8)
+    invisible(.p1)
+  }
+
+  test_that("steady-state bolus doses (SS = 1): the adjoint gradient is the forward one and finite differences", {
+    .skipAdj()
+    .expectSs(.gaussMod, .ssData(FALSE, FALSE), FALSE)
+  })
+
+  test_that("steady-state bolus doses (SS = 2): the adjoint gradient is the forward one and finite differences", {
+    .skipAdj()
+    .expectSs(.gaussMod, .ssData(FALSE, TRUE), TRUE)
+  })
+
+  test_that("steady-state infusions (SS = 1): the adjoint gradient is the forward one and finite differences", {
+    .skipAdj()
+    .expectSs(.ivMod, .ssData(TRUE, FALSE), FALSE)
+  })
+
+  test_that("steady-state infusions (SS = 2): the adjoint gradient is the forward one, also on four threads", {
+    .skipAdj()
+    .d <- .ssData(TRUE, TRUE)
+    .p1 <- .expectSs(.ivMod, .d, TRUE)
+    if (as.integer(.p1$fit$env$nAdjSeeded) > 0L) {
+      .p4 <- .probe(.ivMod, .d, TRUE, cores = 4L)
+      expect_gt(.p4$fit$env$nAdjSeeded, 0L)
+      expect_equal(.p4$g, .p1$g, tolerance = 1e-10)
+    }
   })
 
   test_that("a fit that does not set the option keeps the forward route", {
