@@ -218,10 +218,23 @@ nmTest({
 
   test_that("a zero prediction of a prop() endpoint makes no subject a penalty constant", {
     skip_on_cran()
-    # the guarded fast = TRUE model takes minutes to build
-    skip_if(!nzchar(Sys.getenv("NLMIXR2_SLOW_TESTS")), "set NLMIXR2_SLOW_TESTS to run")
     skip_if_not_installed("nlmixr2data")
-    .mod <- rxode2::model(.pgModel, cp ~ prop(prop.sd))
+    .mod <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45; wtcl <- 0.3
+        eta.cl ~ 0.3; eta.v ~ 0.1
+        prop.sd <- 0.2
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + wtcl * log(WT / 70))
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ prop(prop.sd)
+      })
+    }
     for (.pz in c("focei", "legacy")) {
       # nlmixr2ObjGrad() builds the guarded fast = TRUE model
       fit <- suppressMessages(suppressWarnings(
