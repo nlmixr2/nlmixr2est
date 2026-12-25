@@ -8749,8 +8749,12 @@ mat user_function(const mat &_phi, const mat &_evt, const List &_opt) {
 // rxode2 only keeps time-restarting reset episodes apart (and its model t,
 // tlast() and dosenum() equal rxSolve()'s) for a data.frame event table; a
 // matrix is time-sorted, merging the episodes (#455, #1638).
+// .configsaem() attaches the translated table the matrix came from, which
+// rxode2 solves without translating again; a fit saved before that has none.
 static RObject saemEvtDataFrame(SEXP evt) {
   if (!Rf_isMatrix(evt)) return RObject(evt);
+  SEXP et = Rf_getAttrib(evt, Rf_install("etTran"));
+  if (!Rf_isNull(et)) return RObject(et);
   Function asDataFrame("as.data.frame", R_BaseEnv);
   return asDataFrame(evt);
 }

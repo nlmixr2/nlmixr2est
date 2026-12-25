@@ -1,10 +1,14 @@
 # This acts like the global environment for nlmixr2est
 nlmixr2global <- new.env(parent = emptyenv())
+# last translations of a fit's data (.nmEtTransOnce()).  Not in the reset below: a
+# nested nlmixr2() shares it, and the outermost call clears it.
+nlmixr2global$etTransMemo <- NULL
 
 .nlmixr2globalReset <- function(ini = FALSE) {
   nlmixr2global$finalUiCompressed <- TRUE # is the final UI compressed?
   nlmixr2global$rxPredLlik <- FALSE # is this a log-likelihood?
   nlmixr2global$nlmeFitDataAll <- NULL # data for nlme fit
+  nlmixr2global$nlmeFitEvents <- NULL # last translated events for nlme fit
   nlmixr2global$nlmeFitRxModel <- NULL # rx model for nlme fit
   nlmixr2global$nlmeFitHasMtime <- FALSE # does that model declare mtime()? (#919)
   nlmixr2global$nlmeFitRxControl <- NULL # rx control for nlme fit

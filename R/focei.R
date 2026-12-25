@@ -6952,7 +6952,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' @param env focei environment where focei family is run
 #' @param ui rxode2 ui
 #' @param rxControl is the rxode2 control that is used to translate to the modeling dataset
-#' @return Nothing, called for side effects
+#' @return Called for side effects; invisibly the time-varying covariate columns, or `NULL` when subjects without
+#'   observations were dropped
 #' @author Matthew L. Fidler
 #' @keywords internal
 #' @export
@@ -7017,7 +7018,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   data$nlmixrRowNums <- seq_len(nrow(data))
   .keep <- unique(c("nlmixrRowNums", env$table$keep))
-  .et <- rxode2::etTrans(
+  .et <- .nmEtTransOnce(
     inData = data,
     obj = .mod,
     addCmt = TRUE,
@@ -7043,6 +7044,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # against the full .idLvl index catches both -- comparing only against IDs
   # present in .dat misses case (2) and leaves .idLvl longer than the solved
   # subject count (issue #606).
+  .tv <- .nmEtTimeVarying(.et, .mod)
   .obsId <- sort(unique(.dat$ID[.dat$EVID == 0]))
   .dropId <- setdiff(seq_along(.idLvl), .obsId)
   # Only drop no-observation subjects when at least one subject *does* have an
@@ -7056,10 +7058,12 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .keepLvl <- .idLvl[.obsId]
     .dat$ID <- match(.idLvl[.dat$ID], .keepLvl)
     .idLvl <- .keepLvl
+    .tv <- NULL
   }
   env$dataSav <- .dat
   env$idLvl <- .idLvl
   env$covLvl <- .lvls
+  invisible(.tv)
 }
 
 .thetaReset <- new.env(parent = emptyenv())

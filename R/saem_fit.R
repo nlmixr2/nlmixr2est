@@ -17,6 +17,18 @@
 ## You should have received a copy of the GNU General Public License
 ## along with nlmixr2.  If not, see <http://www.gnu.org/licenses/>.
 
+#' The model the saem kernel's solve pool is set up with
+#'
+#' @param opt saem kernel `opt` list
+#' @return rxode2 model, as `setupRx()` (`src/saem.cpp`) chooses it
+#' @noRd
+.saemSolveModel <- function(opt) {
+  if (is.null(opt$saemPhi1Pred)) {
+    return(opt$.rx)
+  }
+  if (is.null(opt$saemPhi1Hess2)) opt$saemPhi1Pred else opt$saemPhi1Hess2
+}
+
 #' Lay a subject's time-restarting reset episodes end to end
 #'
 #' Offsets each overlapping-time reset episode (started by `evid==3`) as a block
@@ -444,16 +456,14 @@
   }
   ## CHECKME
   .nobs <- 0
-  dat <- rxode2::etTrans(
+  dat <- .nmEtTransSolve(
     data$nmdat,
     attr(model$saem_mod, "rx"),
-    addCmt = TRUE,
+    rxControl,
     dropUnits = TRUE,
-    allTimeVar = TRUE,
-    addlKeepsCov = rxControl$addlKeepsCov,
-    addlDropSs = rxControl$addlDropSs,
-    ssAtDoseTime = rxControl$ssAtDoseTime
+    allTimeVar = TRUE
   )
+  .etSolve <- dat
   .nobs <- attr(class(dat), ".rxode2.lst")$nobs
   nmc <- .saemNmc(
     mcmc$nmc,
@@ -500,6 +510,11 @@
     opt$saemPhi1DvCol <- model$saemPhi1DvCol
     opt$saemPhi1DvColHess2 <- model$saemPhi1DvColHess2
     opt$saemGenCensIx <- model$saemGenCensIx
+  }
+  # the model setupRx() (src/saem.cpp) solves; a different one needs its own table
+  .solveRx <- .saemSolveModel(opt)
+  if (!identical(.nmLibName(.solveRx), .nmLibName(attr(model$saem_mod, "rx")))) {
+    .etSolve <- .nmEtTransSolve(data$nmdat, .solveRx, rxControl, dropUnits = TRUE)
   }
   ## opt$.dat <- dat;
   # normally drop 'dv' by name (the kernel gets observations separately as 'y').
@@ -805,7 +820,8 @@
     ntotal = ntotal,
     y = y,
     phiM = phiM,
-    evt = as.matrix(evt),
+    # the kernel reads the matrix; the solves use the table it came from
+    evt = structure(as.matrix(evt), etTran = .etSolve),
     mlen = mlen,
     indio = indio,
 

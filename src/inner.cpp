@@ -11239,6 +11239,14 @@ static inline void foceiNoteFitTol(double atol, double rtol) {
   op_focei.fitAtol = atol; op_focei.fitRtol = rtol;
 }
 
+// `data` translated for `obj`, once per fit however often it is set up
+static RObject foceiEtTrans(const RObject &data, const RObject &obj, const List &rxControl) {
+  Function loadNamespace("loadNamespace", R_BaseNamespace);
+  Environment nlmixr2 = loadNamespace("nlmixr2est");
+  Function etTransSolve = as<Function>(nlmixr2[".nmEtTransSolve"]);
+  return etTransSolve(data, obj, rxControl);
+}
+
 static bool restoreFitSolve_() {
   if (covSolveArgs_ == R_NilValue) return false;
   try {
@@ -12483,14 +12491,15 @@ NumericVector foceiSetup_(const RObject &obj,
     // (rxHess2 in calcEtaHessian) overflows -- so stash _poolObj, not obj.
     RObject _poolObj = (_poolSEXP != R_NilValue && odeSwapPlan().poolSlot != odeSlotInner) ?
       RObject(_poolSEXP) : obj;
+    RObject _events = foceiEtTrans(data, _poolObj, rxControl);
     if (_needSolveArgs) {
-      storeCovSolveArgs_(_poolObj, rxControl, params, data);
+      storeCovSolveArgs_(_poolObj, rxControl, params, _events);
     }
     rxode2::rxSolve_(_poolObj, rxControl,
                      R_NilValue,//const Nullable<CharacterVector> &specParams =
                      R_NilValue,//const Nullable<List> &extraArgs =
                      as<RObject>(params),//const RObject &params =
-                     data,//const RObject &events =
+                     _events,//const RObject &events =
                      R_NilValue, // inits
                      1);//const int setupOnly = 0
     rx = getRxSolve_();
