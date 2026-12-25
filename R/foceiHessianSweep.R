@@ -161,6 +161,8 @@
   why,
   kept = "keeping the exact Hessian from finite-differenced third-order sensitivities"
 ) {
+  # (a model bundle served from the cache says it again: rxUiGet.foceiModel)
+  nlmixr2global$hsDecline <- list(why = why, kept = kept)
   .foceiDecline(
     ui,
     "outerHessianSweep",
