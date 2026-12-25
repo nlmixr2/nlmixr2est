@@ -468,13 +468,6 @@
     nmcEm <- nmc
   }
   dat <- as.data.frame(dat) # convert back evid=3 oddness...
-  # mtime() records (EVID 10-99, AMT NA): the kernel translates this data
-  # again and regenerates them, and etTrans() refuses them as input
-  .mt <- dat$EVID >= 10 & dat$EVID <= 99
-  if (any(.mt)) {
-    dat <- dat[!.mt, , drop = FALSE]
-    rownames(dat) <- NULL
-  }
   ## if(length(dat) !=7) stop("SAEM doesn't support time varying covariates yet.");
   .rx <- attr(model$saem_mod, "rx")
   # saemControl(nonMuThetaOpt="newton"): solve the variant carrying exact
