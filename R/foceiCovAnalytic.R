@@ -2476,7 +2476,7 @@
     if (!is.null(.hit)) return(.hit)
   }
   .foceiAnalyticNote(NULL)
-  if (.modelDoseDepends(ui)) {
+  if (.modelDoseDependence(ui)$depends) {
     return(.foceiAnalyticNote("a dose the model gives whose amount or time depends on a parameter"))
   }
   .res <- tryCatch(

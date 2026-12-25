@@ -612,11 +612,9 @@ attr(rxUiGet.nlmParams, "rstudio") <- "params()"
   ## a delay() duration's thetas are finite-differenced in every mode (#1300)
   .dl <- .foceiDelayLagParams(s)$theta
   .eventTheta[.dl[.dl <= length(.eventTheta)]] <- 1L
-  if (!is.null(ui)) {
-    .dose <- .modelDoseEventPar(ui, role, 0L, length(.eventTheta))$theta
-    .eventTheta[.dose[.dose <= length(.eventTheta)]] <- 1L
-  }
-  if (!flag && !(!is.null(ui) && .modelDoseModified(ui))) {
+  .dose <- if (is.null(ui)) NULL else .modelDoseDependence(ui, role, 0L, length(.eventTheta))
+  .eventTheta[.dose$theta[.dose$theta <= length(.eventTheta)]] <- 1L
+  if (!flag && !isTRUE(.dose$modified)) {
     return(.eventTheta)
   }
   for (.v in s$..eventVars) {

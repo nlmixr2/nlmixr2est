@@ -87,7 +87,8 @@
   }
   if (as.character(x[[1]])[1] %in% env$fns) {
     .fn <- as.character(x[[1]])[1]
-    .cmt <- tryCatch(match.call(getExportedValue("rxode2", .fn), x)$cmt, error = function(e) NULL)
+    # (replace(), multiply() and reset() are not exported)
+    .cmt <- tryCatch(match.call(utils::getFromNamespace(.fn, "rxode2"), x)$cmt, error = function(e) NULL)
     .pre <- list()
     for (.i in seq_along(x)[-1]) {
       # a compartment name is no value; a state inside an expression (or as an amount) is
@@ -185,37 +186,38 @@
   paste(c(model, .lines), collapse = "\n")
 }
 
-# The etas and thetas a generated model cannot differentiate through its own
-# doses: those an amount, rate, duration or time depends on (all of them when one
-# reads a state).  A condition only moves a dose between records, so it is flat.
-.modelDoseEventPar <- function(ui, role, neta, ntheta) {
+# Does a dose the model gives depend on what an estimation moves, and how?  Every
+# method asks this one function.
+#   eta, theta: the ones an amount, rate, duration or time depends on (all of them
+#     when one reads a state).  A condition only moves a dose between records, so it
+#     is flat.
+#   modified: a lag, rate or duration modifier acts next to the doses; their event
+#     sensitivities at a pushed dose are not the derivative.
+#   depends: no analytic sensitivity (of any order) follows the doses
+.modelDoseDependence <- function(ui, role = "rxInner", neta = 1L, ntheta = 1L) {
+  .fns <- .modelDoseFns()
+  .none <- list(eta = integer(0), theta = integer(0), modified = FALSE, depends = FALSE)
+  if (!any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = .fns))) {
+    return(.none)
+  }
+  .ret <- .none
+  .ret$modified <- any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = c("alag", "lag", "rate", "dur")))
   .args <- grep("^rxDoseArg", .modelDoseLines(ui, role), value = TRUE)
   .args <- sub("^[^~]*~", "", .args)
   .vars <- unlist(lapply(.args, function(.a) all.vars(str2lang(.a))))
   if (any(.vars %in% c(ui$mv0$state, "depot", "central")) || any(grepl("linCmt", .args))) {
-    return(list(eta = seq_len(neta), theta = seq_len(ntheta)))
+    .ret$eta <- seq_len(neta)
+    .ret$theta <- seq_len(ntheta)
+    .ret$depends <- TRUE
+    return(.ret)
   }
   .num <- function(type) {
     .re <- paste0("(?<![A-Za-z0-9_.])", type, "(\\[|_)([0-9]+)(\\]|_)")
     .m <- unlist(regmatches(.args, gregexpr(.re, .args, perl = TRUE)))
     sort(unique(as.integer(gsub("[^0-9]", "", .m))))
   }
-  list(eta = .num("ETA"), theta = .num("THETA"))
-}
-
-# Does a lag, rate or duration modifier act next to the model's own doses?  Their
-# event sensitivities at a pushed dose are not the derivative.
-.modelDoseModified <- function(ui) {
-  .fns <- .modelDoseFns()
-  any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = .fns)) &&
-    any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = c("alag", "lag", "rate", "dur")))
-}
-
-# Can the analytic sensitivities not follow the model's own doses?
-.modelDoseDepends <- function(ui) {
-  if (.modelDoseModified(ui)) {
-    return(TRUE)
-  }
-  .p <- .modelDoseEventPar(ui, "rxInner", 1L, 1L)
-  length(.p$eta) + length(.p$theta) > 0L
+  .ret$eta <- .num("ETA")
+  .ret$theta <- .num("THETA")
+  .ret$depends <- .ret$modified || length(.ret$eta) + length(.ret$theta) > 0L
+  .ret
 }

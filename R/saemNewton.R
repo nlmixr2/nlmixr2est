@@ -73,7 +73,7 @@
   .phi0 <- .saemNewtonPhi0(ui, model)
   .free <- free
   # the Newton model carries no sensitivity of a dose whose value or time depends on a parameter
-  if (.modelDoseDepends(ui)) {
+  if (.modelDoseDependence(ui)$depends) {
     return(NULL)
   }
   .st <- rxode2::rxModelVars(attr(model$saem_mod, "rx"))$state

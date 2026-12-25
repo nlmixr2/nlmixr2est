@@ -3159,7 +3159,7 @@ rxUiGet.foceiEtaS <- function(x, ..., theta = FALSE) {
   if (
     isTRUE(rxode2::rxGetControl(x[[1]], "combSens", FALSE)) &&
       length(.dl$theta) + length(.dl$eta) == 0L && # #1300: no delay() lag sensitivities
-      !.modelDoseDepends(x[[1]]) # nor of a dose the model gives
+      !.modelDoseDependence(x[[1]])$depends # nor of a dose the model gives
   ) {
     # combined eta+theta sensitivity build (#958): the inner model also
     # carries d/d(theta) forward sensitivities for the estimated non-mu
@@ -4925,10 +4925,11 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     .eventEtaAll[] <- NA_integer_
   }
   .eventThetaAll <- .eventTheta
+  .dose <- .modelDoseDependence(ui, "rxInner", length(.eventEta), length(.eventTheta))
   if (identical(.eventSens, "jump")) {
     .eventEta[] <- 0L
     .eventTheta[] <- 0L
-    if (.modelDoseModified(ui)) {
+    if (.dose$modified) {
       .eventEta[which(.eventEtaAll == 1L)] <- 1L
       .eventTheta[which(.eventThetaAll == 1L)] <- 1L
     }
@@ -4936,12 +4937,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   ## A delay() duration's parameters are finite-differenced in every mode (#1300)
   .delayLag <- .foceiDelayLagParams(s)
   ## nor through the value or time of a dose the model itself gives
-  .dose <- .modelDoseEventPar(ui, "rxInner", length(.eventEta), length(.eventTheta))
   .eventEta[.dose$eta[.dose$eta <= length(.eventEta)]] <- 1L
   .eventTheta[.dose$theta[.dose$theta <= length(.eventTheta)]] <- 1L
-  if (.modelDoseDepends(ui)) {
-    .minfo("the model's own doses depend on parameters or lag: sensitivities by finite differences")
-  }
   .eventEta[.delayLag$eta[.delayLag$eta <= length(.eventEta)]] <- 1L
   .eventTheta[.delayLag$theta[.delayLag$theta <= length(.eventTheta)]] <- 1L
   pred.opt <- NULL
@@ -4958,6 +4955,10 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   if (.stateLag) {
     .eventEta[] <- 1L
     .eventTheta[] <- 1L
+  }
+  ## neither a state-reading alag() nor a dose of the model that depends on a parameter or state
+  ## has second-order or outer sensitivities: those models are not built
+  if (.stateLag || .dose$depends) {
     skip <- c(skip, "innerHess2", "outer")
   }
   .foceiNoteLinCmtCarryN(ui, inner)
@@ -5152,6 +5153,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     ## an alag() reads a state (.foceiStateLag()) and the etas are differenced for it, or cannot be
     stateLag = .stateLag,
     stateLagNoFd = .stateLagNoFd,
+    ## a dose the model gives depends on a parameter or state (.modelDoseDependence())
+    doseDepends = .dose$depends,
     ## an estimated parameter reaches a delay() duration (#1300)
     delayLag = length(.delayLag$eta) + length(.delayLag$theta) > 0L
     ## ,
@@ -7174,7 +7177,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' @param why the reason said with each change
 #' @return `TRUE` when the control changed
 #' @noRd
-.foceiStateLagRestart <- function(ui, why) {
+.foceiNoSensRestart <- function(ui, why) {
   .old <- get("control", envir = ui)
   .new <- .old
   if (isTRUE(.new$fast)) {
@@ -8309,6 +8312,12 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # the model of an adjointGrad fit declined at build time: the fit starts again as the same call without the flag
   # (the fit of the forward model is not the plain fit: its control was defaulted by the flag)
   .stateLagWhy <- "an alag() reads a state, so the sensitivities are finite differences"
+  ## why the sensitivities of this model are finite differences, NULL when they are analytic
+  .fdWhy <- if (isTRUE(.env$model$stateLag)) {
+    .stateLagWhy
+  } else if (isTRUE(.env$model$doseDepends)) {
+    "the model's own doses depend on parameters or lag, so the sensitivities are finite differences"
+  }
   if (isTRUE(.env$model$stateLagNoFd) && !restart) {
     # under "jump" rxode2 has no sensitivity for the lag; under "fd" the differences move the record order
     warning(
@@ -8323,8 +8332,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(.env$model$outerMeta$adj)) {
     .foceiAdjointSay(
-      if (isTRUE(.env$model$stateLag)) {
-        .stateLagWhy
+      if (!is.null(.fdWhy)) {
+        .fdWhy
       } else if (is.null(.env$model$outerMeta$adjWhy)) {
         "the adjoint model did not build"
       } else {
@@ -8335,10 +8344,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .foceiAdjointUndo(ui)
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
   }
-  if (isTRUE(.env$model$stateLag) && !restart) {
-    .minfo(.stateLagWhy)
+  if (!is.null(.fdWhy) && !restart) {
+    .minfo(.fdWhy)
   }
-  if (isTRUE(.env$model$stateLag) && .foceiStateLagRestart(ui, .stateLagWhy)) {
+  if (!is.null(.fdWhy) && .foceiNoSensRestart(ui, .fdWhy)) {
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
   }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)

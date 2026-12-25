@@ -156,4 +156,35 @@ nmTest({
     expect_equal(.a$objective, .b$objective, tolerance = 1e-3)
     expect_equal(.a$theta, .b$theta, tolerance = 1e-2)
   })
+
+  test_that("replace() and multiply() take a compartment name", {
+    skip_if_not(.resolves)
+    for (.l in c("if (t > 5 & t < 6) replace(30, center)", "if (t > 5 & t < 6) multiply(0.5, center)")) {
+      .check(.l)
+    }
+  })
+
+  test_that("laplace fast = TRUE does not use a second-order model without the dose's derivative", {
+    skip_if_not(.resolves)
+    # (evid_() in a window the pushed record does not reach: a chain of pushes changes their number with eta)
+    for (.l in c("if (t > 5 & t < 8) bolus(v / 2, depot)", "if (t > 5 & t < 5.5) evid_(t + v / 40, 1, 20, 1)")) {
+      .ctlL <- function(fast) {
+        laplaceControl(print = 0L, covMethod = "", maxOuterIterations = 0L, etaPolish = "none", fast = fast)
+      }
+      .a <- .check(.l, "laplace", .ctlL(TRUE))
+      .b <- .check(.l, "laplace", .ctlL(FALSE))
+      expect_equal(.a$objective, .b$objective, tolerance = 1e-6)
+    }
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.mk("if (t > 5 & t < 8) bolus(v / 2, depot)")))
+    .m <- suppressMessages(.ui$foceiModel)
+    expect_true(.m$doseDepends)
+    expect_null(.m$innerHess2)
+  })
+
+  test_that("a dose lagged by an eta just past a record has finite differences to solve", {
+    skip_if_not(.resolves)
+    # the difference solves of the etas push the dose at t = 7.03 and lag it past there
+    .f <- .fit(.mk("alag(depot) <- exp(eta.v - 1)\n if (t > 5 & t < 8) bolus(20, depot)"), "focei", .ctl())
+    expect_false(any(grepl("neither side", .f$runInfo)))
+  })
 })
