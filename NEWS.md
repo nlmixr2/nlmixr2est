@@ -43,7 +43,8 @@
 
 - A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the
   installed second-order sensitivities would be silently wrong; such a fit also runs with `fast = FALSE` (the analytic
-  gradient reads the same sensitivities): reset, replace, multiply or classic compartment-off records (nlmixr2/rxode2#2927 with
+  gradient reads the same sensitivities): an estimated `alag()`, `rate()` or `dur()` that no exact route serves; reset,
+  replace, multiply or classic compartment-off records (nlmixr2/rxode2#2927 with
   nlmixr2/rxode2lincmt#58); an infusion with a covariate that changes within a subject (nlmixr2/rxode2lincmt#53).
   A conditional Hessian that is asked for (`flaplace`, `fagq`, `innerHessian` / `detHessian = "conditional"`) has no
   finite-difference route and stops for these cases.

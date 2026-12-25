@@ -99,11 +99,14 @@
 #' Why the second-order `linCmt()` reads of the installed packages cannot serve this fit
 #' @param ui rxode2 ui
 #' @param data the fit's data
+#' @param timing also ask for estimated dose times?
 #' @return the reason, or `NULL`
 #' @noRd
-.foceiLinCmtReadsWhy <- function(ui, data) {
+.foceiLinCmtReadsWhy <- function(ui, data, timing = TRUE) {
   if (!.foceiUsesLinCmt(ui)) {
     NULL
+  } else if (timing && !is.null(.why <- .foceiLinCmtTimingWhy(ui))) {
+    .why
   } else if (.foceiLinCmtHasEvents(data) && !.foceiLinCmtEventsOk()) {
     paste0(
       "the data hold a reset, replace, multiply or compartment-off record, which the linCmt() sensitivities ",

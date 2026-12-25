@@ -832,8 +832,9 @@ test_that("`fast = TRUE` has one verdict for every method name and for a dose pa
   .ui <- suppressMessages(rxode2::rxode2(.m))
   skip_if_not(.rxFoceiLinCmtDoseDirs(), "rxode2 / rxode2lincmt without the dose derivatives by direction")
   for (.est in c("focei", "foceif", "mfoceif", "ifoceif")) {
-    expect_named(.linCmtDoseNoSens(.ui, .est, .d, list(fast = TRUE)), "f", info = .est)
-    expect_null(.linCmtDoseNoSens(.ui, .est, .d, list(fast = FALSE)), info = .est)
+    for (.fast in c(TRUE, FALSE)) {
+      expect_null(.linCmtDoseNoSens(.ui, .est, .d, list(fast = .fast)), info = .est)
+    }
   }
   # the analytic gradient is there, not turned off
   expect_true(isTRUE(.lcVaryFit(.m, .d, "foceif")$control$fast))

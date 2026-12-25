@@ -157,13 +157,14 @@ nmTest({
     expect_true(.fail$env$nInnerSolves[["hess2"]] >= .ref$env$nInnerSolves[["hess2"]])
   })
 
+  # (the dose parameter rules: test-lincmt-dose-second-order.R)
   test_that("a lag time that depends on an eta", {
     .withLag <- function(f) {
       rxode2::model(rxode2::rxode2(f), alag(central) <- exp(-3 + eta.v), append = TRUE)
     }
     .l <- .fit(.withLag(.lin), .data(), FALSE)
-    if (.foceiLinCmtHasLagChain()) {
-      expect_null(.l$env$declines$innerHessian)
+    if (!.foceiLinCmtHasLagChain()) {
+      expect_match(.l$env$declines$innerHessian, "estimated lag")
     }
     expect_equal(.l$objf, .fit(.withLag(.ode), .data(), FALSE)$objf, tolerance = 1e-5)
   })

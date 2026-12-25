@@ -4263,16 +4263,15 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return the reason, or `NULL` when the second-order model can give the Hessian
 #' @noRd
 .foceiLlHess2Why <- function(ui, control, data) {
-  .why <- .foceiHess2Why(ui, control)
-  if (!is.null(.why)) {
-    .why
-  } else if (.nlmixrDataHasCens(data)) {
-    "censored data"
-  } else if (.nlmixr2estUiHasTte(ui)) {
-    "a tte() endpoint"
-  } else if (!.foceiLLGradInScope(ui)) {
-    "no second-order model for this model"
+  if (.nlmixrDataHasCens(data)) {
+    return("censored data")
   }
+  # (before the shared reasons: a tte() endpoint is written with lag() of a calculated variable)
+  if (.nlmixr2estUiHasTte(ui)) {
+    return("a tte() endpoint")
+  }
+  .why <- .foceiHess2Why(ui, control)
+  if (is.null(.why) && !.foceiLLGradInScope(ui)) "no second-order model for this model" else .why
 }
 
 #' Decide the eta Hessian of a fit from its options and data, and say why it is not the exact one
@@ -8213,7 +8212,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   # the analytic gradient reads the same second-order linCmt() sensitivities as the exact inner Hessian
   if (isTRUE(.control$fast)) {
-    .why <- .foceiLinCmtReadsWhy(.ui, env$data)
+    # (the dose parameters are decided above: the tape or the adjoint may serve them)
+    .why <- .foceiLinCmtReadsWhy(.ui, env$data, timing = FALSE)
     if (!is.null(.why)) {
       .minfo(paste0("linCmt(): the analytic 'fast' gradient does not apply -- using fast = FALSE (", .why, ")"))
       .control <- .foceiDowngradeFast(.control)
