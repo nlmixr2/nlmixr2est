@@ -17,8 +17,12 @@ nmTest({
     if (est == "focei") {
       .ui <- rxode2::.copyUi(rxode2::rxode2(model))
       assign("control", ctl, envir = .ui)
-      # the fit's model bundle is cached on disk; drop it so every model is built
-      unlink(.ui$foceiModelCache)
+      # a model kept from an earlier fit is not built (and not captured): drop the bundles on disk (the fit's digest
+      # need not be this ui's) and the session's models
+      unlink(list.files(dirname(.ui$foceiModelCache), "^focei-.*[.]rds$", full.names = TRUE))
+      for (.cache in list(.foceiAnalyticAugCache, .foceiLazySetCache)) {
+        rm(list = ls(.cache, all.names = TRUE), envir = .cache)
+      }
     }
     .caps <- list()
     .orig <- .nlmixr2estRxode2
