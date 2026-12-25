@@ -538,6 +538,15 @@
 #'   `0.1`), so the burn-in always solves looser than the EM phase; `NULL` keeps the burn-in at the
 #'   full tolerance.
 #'
+#' @param llikLow,llikHi Lower and upper bound of each observation's
+#'   log-likelihood for an `ll()` (or other non-normal) endpoint.  The default
+#'   (`-Inf`, `700`) only keeps the sampler from chasing an unbounded
+#'   log-density.  Other bounds also apply to the likelihood steps that
+#'   estimate the thetas, and change what is estimated.  They are an error
+#'   for a model without such an endpoint.  A failed solve is penalized
+#'   whatever the bounds.  The quadrature methods take the same arguments,
+#'   see [foceiControl()].
+#'
 #' @param residWarmStart Boolean (default `TRUE`); warm-start the residual-error
 #'   parameters from the observed per-endpoint moments at the initial predictions
 #'   (additive SD from `sqrt(mean(err^2))`, proportional SD from
@@ -674,6 +683,8 @@ saemControl <- function(
   phi1ThetaMaxEval = 50L,
   phi1ThetaEvery = 1L,
   phi1Hessian = FALSE,
+  llikLow = -Inf,
+  llikHi = 700,
   residWarmStart = TRUE,
   censOption = c("gauss", "laplace"),
   ebe = c("mode", "saem"),
@@ -843,6 +854,7 @@ saemControl <- function(
   checkmate::assertIntegerish(phi1ThetaMaxEval, any.missing = FALSE, len = 1, lower = 0)
   checkmate::assertIntegerish(phi1ThetaEvery, any.missing = FALSE, len = 1, lower = 1)
   checkmate::assertLogical(phi1Hessian, any.missing = FALSE, len = 1)
+  .llikClampAssert(llikLow, llikHi)
   checkmate::assertLogical(residWarmStart, any.missing = FALSE, len = 1)
   ebe <- match.arg(ebe)
   checkmate::assertIntegerish(ebeMaxEval, any.missing = FALSE, len = 1, lower = 1)
@@ -919,6 +931,13 @@ saemControl <- function(
   if (identical(.covMethod, "imp")) {
     covMethodDeferred <- "imp"
     .covMethod <- ""
+  }
+
+  if (identical(covMethodDeferred, "imp") || identical(.covMethod, "analytic")) {
+    .llikClampRefuse(
+      structure(list(llikLow = llikLow, llikHi = llikHi), class = "saemControl"),
+      paste0("covMethod=\"", if (identical(.covMethod, "analytic")) "analytic" else "imp", "\"")
+    )
   }
 
   covFallback <- .covFallbackCheck(
@@ -1031,6 +1050,8 @@ saemControl <- function(
     phi1ThetaMaxEval = as.integer(phi1ThetaMaxEval),
     phi1ThetaEvery = as.integer(phi1ThetaEvery),
     phi1Hessian = isTRUE(phi1Hessian),
+    llikLow = as.double(llikLow),
+    llikHi = as.double(llikHi),
     residWarmStart = residWarmStart,
     nuFirst = as.integer(nuFirst),
     nu1B = as.integer(nu1B),

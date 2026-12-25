@@ -74,13 +74,25 @@
   control
 }
 
+#' The clamp a control asks for, without saem's default upper bound
+#' @param control a control
+#' @return `c(low, high)`, infinite where nothing is asked for
+#' @noRd
+.llikClampAsked <- function(control) {
+  .ask <- .llikClamp(control)
+  if (inherits(control, "saemControl") && .ask[2] == .saemLlikHi) {
+    .ask[2] <- Inf
+  }
+  .ask
+}
+
 #' Stop when a control asks for a clamp its method does not apply
 #' @param control a control
 #' @param method the method, as named in the message
 #' @return nothing, called for the error
 #' @noRd
 .llikClampRefuse <- function(control, method) {
-  if (any(is.finite(.llikClamp(control)))) {
+  if (any(is.finite(.llikClampAsked(control)))) {
     stop("'llikLow'/'llikHi' are not supported by ", method, call. = FALSE)
   }
   invisible(NULL)
@@ -102,13 +114,64 @@
   if (!is.list(control) || est[1] %in% .llikClampNotEst) {
     return(invisible(NULL))
   }
-  .ask <- .llikClamp(control)
+  .ask <- .llikClampAsked(control)
   .got <- if (is.list(valid)) .llikClamp(valid) else c(-Inf, Inf)
   if (any(is.finite(.ask) & .ask != .got)) {
-    if (is.list(valid) && isTRUE(valid$nAGQ > 0)) {
+    if (is.list(valid) && (isTRUE(valid$nAGQ > 0) || inherits(valid, "saemControl"))) {
       stop("'llikLow'/'llikHi' of ", class(control)[1], "() do not carry over to est=\"", est[1], "\"", call. = FALSE)
     }
     .llikClampRefuse(control, paste0("est=\"", est[1], "\""))
+  }
+  invisible(NULL)
+}
+
+#' Check the bounds given to a control constructor
+#' @param llikLow,llikHi the bounds
+#' @return nothing, called for the error
+#' @noRd
+.llikClampAssert <- function(llikLow, llikHi) {
+  checkmate::assertNumeric(llikLow, len = 1, any.missing = FALSE)
+  checkmate::assertNumeric(llikHi, len = 1, any.missing = FALSE)
+  if (llikLow >= llikHi) {
+    stop("'llikLow' must be less than 'llikHi'", call. = FALSE)
+  }
+  invisible(NULL)
+}
+
+#' Default `saemControl(llikHi=)`, `_saemLlikHiDefault` in src/saem.cpp
+#' @noRd
+.saemLlikHi <- 700
+
+#' The bounds a saem fit applies in every step
+#'
+#' @param ui rxode2 ui with the fit's `saemControl()`
+#' @return `c(low, high)`, or `NULL` for the default bounds.  An error when
+#'   bounds are asked for and no endpoint reports a log-likelihood.
+#' @noRd
+.saemLlikClamp <- function(ui) {
+  .low <- as.double(rxode2::rxGetControl(ui, "llikLow", -Inf))
+  .high <- as.double(rxode2::rxGetControl(ui, "llikHi", .saemLlikHi))
+  if (.low == -Inf && .high == .saemLlikHi) {
+    return(NULL)
+  }
+  if (!.saemGeneralLik(ui)) {
+    if (is.finite(.low) || is.finite(.high)) {
+      stop("'llikLow'/'llikHi' in est=\"saem\" need a non-normal endpoint, such as ll()", call. = FALSE)
+    }
+    return(NULL)
+  }
+  c(.low, .high)
+}
+
+#' Stop when a covariance would evaluate the likelihood of a saem fit without
+#' the bounds it was estimated under
+#' @param fit nlmixr2 fit
+#' @param method the covariance, as named in the message
+#' @return nothing, called for the error
+#' @noRd
+.saemClampCovRefuse <- function(fit, method) {
+  if (inherits(fit$control, "saemControl")) {
+    .llikClampRefuse(fit$control, method)
   }
   invisible(NULL)
 }

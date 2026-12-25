@@ -327,6 +327,7 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
     # residual SD makes the per-subject log-density large enough that
     # exp(ltot) overflows to Inf (#903)
     lQ <- rep(-Inf, N)
+    .llikClamp <- saem.cfg$opt$llikClamp # bounds of the user's own (.saemLlikClamp())
     for (j in seq_len(nrow(.x))) {
       if (.nd > 0L) {
         phi[, i1[.act]] <- a + b * matrix(rep(.x[j, ], N), ncol = .nd, byrow = TRUE)
@@ -341,7 +342,11 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
       # one in the quadrature.  Score it the way the kernel's MCMC does
       # (_saemGenLikBadSolvePenalty, src/saem.cpp).
       .ll <- fsave[.isLL]
-      .ll[!is.finite(.ll) | .ll >= 1.0e99] <- -1.0e10
+      .bad <- !is.finite(.ll) | .ll >= 1.0e99
+      if (!is.null(.llikClamp)) {
+        .ll <- pmin(pmax(.ll, .llikClamp[1]), .llikClamp[2])
+      }
+      .ll[.bad] <- -1.0e10
       .dyf[.isLL] <- .ll
       DYF[ind.io] <- .dyf
       ly <- colSums(DYF)

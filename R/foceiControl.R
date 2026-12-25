@@ -2686,11 +2686,7 @@ foceiControl <- function(
 
   checkmate::assertNumeric(smatPer, any.missing = FALSE, lower = 0, upper = 1, len = 1)
   checkmate::assertIntegerish(nAGQ, lower = 0, len = 1, any.missing = FALSE)
-  checkmate::assertNumeric(llikHi, len = 1, any.missing = FALSE)
-  checkmate::assertNumeric(llikLow, len = 1, any.missing = FALSE)
-  if (llikLow >= llikHi) {
-    stop("'llikLow' must be less than 'llikHi'", call. = FALSE)
-  }
+  .llikClampAssert(llikLow, llikHi)
   if (nAGQ == 0) {
     .llikClampRefuse(
       list(llikLow = llikLow, llikHi = llikHi),
