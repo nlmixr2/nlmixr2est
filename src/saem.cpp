@@ -656,7 +656,7 @@ static arma::ivec _saemPhi0SensIx;
 // censored general likelihoods: lhs offsets of d(rx_cmu_) then d(rx_csd_)
 static arma::ivec _saemPhi0SensCensIx;
 static arma::mat _saemPhi0SensG;
-static long _saemPhi0NewtonN = 0, _saemPhi0NewtonEvalN = 0;
+static long _saemPhi0NewtonN = 0, _saemPhi0NewtonEvalN = 0, _saemPhi0NewtonDampN = 0;
 // Test hook: when armed, the next Newton step stores its assembled score and
 // the central-difference gradient of the same objective, then disarms
 static bool _saemPhi0NewtonCheck = false;
@@ -1720,12 +1720,34 @@ public:
     return true;
   }
 
+  // Largest move of a solve-driving phi0 theta in one iteration.
+  static constexpr double phi0TrustRadius = 0.75;
+
+  // Newton step, re-solved with a ridge when it leaves the trust radius: along a
+  // combination the data do not inform, the raw step is MCMC noise over a near-zero
+  // curvature, and clipping it random-walks the thetas.  The ridge is relative to
+  // diag(H), capped at the information of a standard error equal to the radius (H
+  // sums nmc chains) so a combination known better than that keeps its step.
+  bool phi0NewtonDirection(const mat &H, const vec &grad, double radius, vec &step) {
+    if (!newtonRidgeSolveSaem(H, grad, step)) return false;
+    if (max(abs(step)) <= radius) return true;
+    mat Hd = H;
+    Hd.diag() += arma::min(1e-2 * H.diag(), vec(H.n_rows, fill::value(nmc / (radius * radius))));
+    vec damped;
+    if (newtonRidgeSolveSaem(Hd, grad, damped)) {
+      step = damped;
+      _saemPhi0NewtonDampN++;
+    }
+    return true;
+  }
+
   // nonMuThetaOpt="newton": one Newton step on the free phi0 coordinates from
   // the exact sensitivities of the solve at the current phi0, projected into
   // [lo, hi] and step-halved until the objective decreases (at most
   // nonMuThetaMaxEval evaluations).  xmin stays at par0 when no step helps.
+  // radius is the trust radius behind [lo, hi] (Inf without one).
   void phi0NewtonStep(const Rcpp::NumericVector &par0, const Rcpp::NumericVector &lo,
-                      const Rcpp::NumericVector &hi, bool doFreeze,
+                      const Rcpp::NumericVector &hi, double radius, bool doFreeze,
                       Rcpp::NumericVector &xmin) {
     for (int c = 0; c < nphi0; c++) xmin[c] = par0[c];
     const int nF = (int)gPhi0FreeIx.size();
@@ -1742,7 +1764,7 @@ public:
       _saemPhi0NewtonCheck = false;
       phi0NewtonCheck(par0, grad);
     }
-    if (!newtonRidgeSolveSaem(H, grad, step)) return;
+    if (!phi0NewtonDirection(H, grad, radius, step)) return;
     phi0NewtonLineSearch(par0, lo, hi, step, f0, p, xmin);
   }
 
@@ -1838,8 +1860,7 @@ public:
       if (trustBounds) {
         // ABSOLUTE trust radius (not relative to par0): a relative radius lets a
         // param that starts to drift grow its own step and run away.
-        double trust = 0.75;
-        double tl = par0[c] - trust, th = par0[c] + trust;
+        double tl = par0[c] - phi0TrustRadius, th = par0[c] + phi0TrustRadius;
         lo[c] = std::isfinite(userLo) ? std::max(userLo, tl) : tl;
         hi[c] = std::isfinite(userHi) ? std::min(userHi, th) : th;
       } else {
@@ -1860,7 +1881,7 @@ public:
       for (int c = 0; c < nphi0; c++) xmin[c] = par0[c];
       _saemSkipPhi0N++;
     } else if (nonMuThetaOptType == 3 && _saemPhi0SensIx.n_elem == (unsigned int)nphi0) {
-      phi0NewtonStep(par0, lo, hi, doFreeze, xmin);
+      phi0NewtonStep(par0, lo, hi, trustBounds ? phi0TrustRadius : R_PosInf, doFreeze, xmin);
     } else if (localTrust) {
       // Normal-model phi0 objective is extremely ill-conditioned (a tiny
       // proportional-error SD makes it change by orders of magnitude over a
@@ -8243,7 +8264,8 @@ Rcpp::List saemPhi0NewtonCheck_(bool on) {
 //[[Rcpp::export]]
 Rcpp::NumericVector saemPhi0NewtonN_() {
   return Rcpp::NumericVector::create(Rcpp::_["step"] = (double)_saemPhi0NewtonN,
-                                     Rcpp::_["eval"] = (double)_saemPhi0NewtonEvalN);
+                                     Rcpp::_["eval"] = (double)_saemPhi0NewtonEvalN,
+                                     Rcpp::_["damped"] = (double)_saemPhi0NewtonDampN);
 }
 
 //[[Rcpp::export]]
