@@ -129,7 +129,11 @@
         if (!is.null(.amA)) {
           .nodeAdj <- .foceiAdjointSetup(.amA)
           .colsNode <- if (!is.null(.nodeAdj)) .foceiAdjNodeCols(.amA)
-          if (is.null(.colsNode)) .nodeAdj <- NULL
+          if (is.null(.colsNode)) {
+            .nodeAdj <- NULL
+          }
+          # a censored fit: the node model's columns of f and r
+          if (!is.null(.nodeAdj) && !is.null(.amA$adj$nodeCens)) .nodeAdj$lapCens <- .amA$adj$nodeCens
         }
       }
       if (.nAGQ > 1L && is.null(am$adj)) {

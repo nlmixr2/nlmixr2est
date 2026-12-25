@@ -228,7 +228,7 @@ nmTest({
     expect_equal(.f$env$nAdjSeeded, 0L)
   })
 
-  test_that("a censored dnorm() endpoint with nAGQ > 1 declines: the plain node model has no censoring outputs", {
+  test_that("censored observations (M2 / M3 / M4) of a dnorm() endpoint with nAGQ > 1: the censored density at every node", {
     .skipAdj()
     .cMod <- function() {
       ini({
@@ -236,12 +236,13 @@ nmTest({
         tcl <- log(2.7)
         tv <- log(31.5)
         eta.cl ~ 0.3
+        eta.v ~ 0.1
         add.sd <- 0.7
       })
       model({
         ka <- exp(tka)
         cl <- exp(tcl + eta.cl)
-        v <- exp(tv)
+        v <- exp(tv + eta.v)
         d/dt(depot) <- -ka * depot
         d/dt(center) <- ka * depot - cl / v * center
         cp <- center / v
@@ -268,29 +269,77 @@ nmTest({
         )
       })
     )
-    .msg <- character(0)
-    .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(
-        .cMod,
-        .dc,
-        "agq",
-        agqControl(
-          nAGQ = 3L,
-          adjointGrad = TRUE,
-          print = 0L,
-          covMethod = "",
-          calcTables = FALSE,
-          fast = TRUE,
-          maxOuterIterations = 1L,
-          rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L)
-        )
-      )),
-      message = function(m) {
-        .msg <<- c(.msg, conditionMessage(m))
-        invokeRestart("muffleMessage")
+    .m4 <- .dc
+    .m4$LIMIT <- 0
+    .m2 <- .dc
+    .m2$CENS <- 0L
+    .m2$LIMIT <- 0.2
+    .fd <- function(par, fn, h) {
+      vapply(
+        seq_along(par),
+        function(i) {
+          .D <- vapply(
+            h,
+            function(.h) {
+              .e <- numeric(length(par))
+              .e[i] <- .h * max(abs(par[i]), 0.1)
+              (fn(par + .e) - fn(par - .e)) / (2 * .e[i])
+            },
+            1
+          )
+          for (.l in seq_len(length(h) - 1L)) {
+            .D <- (4^.l * .D[-1] - .D[-length(.D)]) / (4^.l - 1)
+          }
+          .D
+        },
+        1
+      )
+    }
+    .run <- function(dat, ...) {
+      .st <- new.env()
+      .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        .st$g <- gr(par)
+        .st$fd <- .fd(par, fn, c(1.6e-2, 8e-3, 4e-3, 2e-3))
+        list(x = par, convergence = 0L, message = "hook")
       }
-    )
-    expect_equal(sum(grepl("adjointGrad: censored observations are not covered with nAGQ > 1", .msg)), 1L)
-    expect_equal(.f$env$nAdjSeeded, 0L)
+      .msg <- character(0)
+      .f <- withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          .cMod,
+          dat,
+          "agq",
+          agqControl(
+            nAGQ = 3L,
+            adjointGrad = TRUE,
+            print = 0L,
+            covMethod = "",
+            calcTables = FALSE,
+            fast = TRUE,
+            sigdig = 10,
+            maxInnerIterations = 1000L,
+            rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-10, rtol = 1e-10, cores = 1L),
+            outerOpt = .hook,
+            ...
+          )
+        )),
+        message = function(m) {
+          .msg <<- c(.msg, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+      list(fit = .f, g = .st$g, fd = .st$fd, msg = .msg)
+    }
+    for (.dat in list(.dc, .m4, .m2)) {
+      .r <- .run(.dat)
+      expect_equal(.r$msg[grepl("adjointGrad:", .r$msg)], character(0))
+      expect_gt(.r$fit$env$nAdjSeeded, 0L)
+      # the nodes ran on the plain (states-only) node model, which carries the censored density's f and r
+      expect_gt(.r$fit$env$nAgqPlainNode, 0L)
+      expect_lt(max(abs(.r$g - .r$fd)) / max(abs(.r$g)), 1e-5)
+    }
+    # a fixed grid
+    .r <- .run(.dc, agqCenter = "start")
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    expect_lt(max(abs(.r$g - .r$fd)) / max(abs(.r$g)), 1e-6)
   })
 })

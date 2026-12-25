@@ -776,7 +776,9 @@
   Laplace one with the inverse Hessian replaced by the fixed matrix of the quadrature.  The gradient agrees with the finite
   differences of the AGQ objective to 1e-8 (Poisson, Bernoulli) and 1e-6 (a Gaussian endpoint written as `ll()`; the
   finite differences are the limit there) and is about 10 times faster per gradient than the finite-difference one.
-  Whatever it does not cover (`agqCenter` other than "mode", finite `llikLow` / `llikHi`, `cholSEOpt`, censored data, another
+  Censored observations (M2 / M3 / M4) of a `dnorm()` endpoint enter every node with the censored normal density; the
+  plain node model carries the prediction and variance for them (#1874).
+  Whatever it does not cover (`agqCenter` other than "mode", finite `llikLow` / `llikHi`, `cholSEOpt`, another
   solver, `etaPolish` other than "none", ...) is said once at set-up and the fit keeps the finite-difference gradient.
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
