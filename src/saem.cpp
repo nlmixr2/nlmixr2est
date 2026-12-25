@@ -63,8 +63,8 @@ extern "C" void nelder_fn_abs(fn_ptr func, int n, double *start, double *step,
 double *_saemYptr;
 double *_saemFptr;
 int _saemLen;
-// raw LIMIT of the M2 rows (CENS = 0 with a LIMIT) and NaN for the others, or
-// nullptr when no row has one
+// CENS and raw LIMIT of the rows, or nullptr when no row has either
+static double *_saemCensPtr = nullptr;
 static double *_saemLimPtr = nullptr;
 int _saemYj;
 int _saemAddProp;
@@ -244,18 +244,24 @@ static inline double saemTbsJac2(int i, double lambda) {
   return 2.0*_powerL(_saemYptr[i], lambda, _saemYj, _saemLow, _saemHi);
 }
 
-// -2 log-likelihood of observation i, conditioned on its M2 limit when it has
-// one, on the scale transformed by lambda
+// -2 log-likelihood of observation i given its CENS and LIMIT (M2, M3 or M4), on
+// the scale transformed by lambda
 static inline double saemRowTerm(int i, double ytr, double ft, double g, double lambda) {
   const double cur = (ytr - ft)/g, m2 = cur*cur + 2*log(g);
-  if (_saemLimPtr == nullptr || !R_FINITE(_saemLimPtr[i])) return m2;
-  const double lim = _powerD(_saemLimPtr[i], lambda, _saemYj, _saemLow, _saemHi);
-  return -2.0*doCensNormal1(0.0, ytr, lim, -0.5*m2, ft, g*g);
+  // a failed solve (1e99, Inf) keeps the Gaussian loss: its censored one can be 0
+  if (_saemCensPtr == nullptr || !(std::fabs(_saemFptr[i]) < 1e99)) return m2;
+  const double cens = _saemCensPtr[i];
+  double lim = _saemLimPtr[i];
+  if (cens == 0.0 && !R_FINITE(lim)) return m2;
+  lim = R_FINITE(lim) ? _powerD(lim, lambda, _saemYj, _saemLow, _saemHi) : R_NegInf;
+  return -2.0*doCensNormal1(cens, ytr, lim, -0.5*m2, ft, g*g);
 }
 
-// saemRowTerm() for the lambda objectives, on the DV's scale
+// saemRowTerm() for the lambda objectives, on the DV's scale; a censored row is a
+// probability, which has no jacobian
 static inline double saemLamTerm(int i, double ytr, double ft, double g, double lambda) {
-  return saemRowTerm(i, ytr, ft, g, lambda) - saemTbsJac2(i, lambda);
+  const bool dens = _saemCensPtr == nullptr || _saemCensPtr[i] == 0.0;
+  return saemRowTerm(i, ytr, ft, g, lambda) - (dens ? saemTbsJac2(i, lambda) : 0.0);
 }
 
 #define toLambda(x) _powerDi(x, 1.0, 4, -_saemLambdaR, _saemLambdaR)
@@ -6981,7 +6987,7 @@ private:
   // M2 (CENS = 0 with a LIMIT) rows in the residual M-step
   vec censS, limitS;    // CENS and raw LIMIT, sorted by endpoint
   uvec hasM2;           // per endpoint
-  vec limitB;           // M2 limits of buildFsbYsb()'s rows
+  vec censB, limitB;    // CENS and LIMIT of buildFsbYsb()'s rows
   mat resyCurv;         // resyCurv(b, k): M2 part of the log-sigma2 curvature
   double _m2Curv = 0.0; // its running sum for the current endpoint and chain
   double arFirstSSR[MAXENDPNT];
@@ -7146,11 +7152,11 @@ private:
     }
     fsb = fsM(fsb_idx);
     ysb = arma::repmat(ys(idx), (arma::uword)nmc, 1);
-    _saemLimPtr = nullptr;
-    if (any(hasM2)) {
-      vec lim = limitS(idx);
-      lim.elem(find(censS(idx) != 0.0)).fill(NA_REAL);
-      limitB = arma::repmat(lim, (arma::uword)nmc, 1);
+    _saemCensPtr = _saemLimPtr = nullptr;
+    if (any(hasM2) || any(censS != 0.0)) {
+      censB = arma::repmat(censS(idx), (arma::uword)nmc, 1);
+      limitB = arma::repmat(limitS(idx), (arma::uword)nmc, 1);
+      _saemCensPtr = censB.memptr();
       _saemLimPtr = limitB.memptr();
     }
   }

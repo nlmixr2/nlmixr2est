@@ -219,6 +219,9 @@
 - `est = "vae"`, `"emvi"` and `"fbvi"` fits of an ODE model with an eta in `f()`, `alag()`, `rate()` or
   `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
   the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
+- `est = "saem"` read a censored row (`CENS = 1` or `-1`) as an observation at the limit when it optimized a combined,
+  power or Box-Cox/Yeo-Johnson residual model, which biased the residual parameters.  Such a row now takes its
+  censored likelihood, as an `add()` or `prop()` endpoint already did by simulation (#2406).
 - `est = "saem"` with the default `nonMuTheta = "regress"` read an M2 row (`CENS = 0` with a `LIMIT`) as an ordinary
   observation when it refined a theta without an eta.  After the burn-in the refinement now conditions on `LIMIT` (#2406).
 - `est = "saem"` with the default `nonMuTheta = "regress"` refined a theta without an eta with the residual SD
