@@ -22,39 +22,27 @@
   d[order(d$id, d$time, d$evid != 1), ]
 }
 
-.endpointLinCmt <- function() {
-  ini({
-    tcl <- log(3)
-    tv <- log(30)
-    sd <- 0.3
-    sd2 <- 0.3
-  })
-  model({
-    cl <- exp(tcl) * wt
-    v <- exp(tv)
-    cp <- linCmt()
-    cp2 <- cp * 2
-    cp ~ add(sd)
-    cp2 ~ add(sd2)
-  })
-}
-
-.endpointOde <- function() {
-  ini({
-    tcl <- log(3)
-    tv <- log(30)
-    sd <- 0.3
-    sd2 <- 0.3
-  })
-  model({
-    cl <- exp(tcl) * wt
-    v <- exp(tv)
-    d/dt(central) <- -cl / v * central
-    cp <- central / v
-    cp2 <- cp * 2
-    cp ~ add(sd)
-    cp2 ~ add(sd2)
-  })
+# two endpoints that share one prediction: linCmt(), or the ODE model, with `f` an estimated f()
+.endpointMod <- function(lin, f = FALSE) {
+  eval(parse(
+    text = c(
+      "function() {",
+      paste("ini({ tcl <- log(3); tv <- log(30);", if (f) "tf <- 0;", "sd <- 0.3; sd2 <- 0.3 })"),
+      "model({",
+      "cl <- exp(tcl) * wt",
+      "v <- exp(tv)",
+      if (lin) {
+        "cp <- linCmt()"
+      } else {
+        c("d/dt(central) <- -cl / v * central", if (f) "f(central) <- exp(tf)", "cp <- central / v")
+      },
+      "cp2 <- cp * 2",
+      "cp ~ add(sd)",
+      "cp2 ~ add(sd2)",
+      "})",
+      "}"
+    )
+  ))
 }
 
 # at the initial estimates: the prediction solve, the sensitivity solve, its
@@ -91,9 +79,9 @@ test_that("with several endpoints the nlm prediction and sensitivity solves agre
 
   for (constant in c(TRUE, FALSE)) {
     d <- .endpointData(constant)
-    mods <- list(ode = .endpointOde)
+    mods <- list(ode = .endpointMod(FALSE))
     if (constant || .rxFoceiLinCmtCarryCapable()) {
-      mods$linCmt <- .endpointLinCmt
+      mods$linCmt <- .endpointMod(TRUE)
     }
     for (m in names(mods)) {
       info <- paste(m, if (constant) "constant" else "changing", "covariate")
@@ -107,26 +95,7 @@ test_that("with several endpoints the nlm prediction and sensitivity solves agre
 test_that("with several endpoints a finite-differenced event parameter has its gradient", {
   skip_on_cran()
 
-  mod <- function() {
-    ini({
-      tcl <- log(3)
-      tv <- log(30)
-      tf <- 0
-      sd <- 0.3
-      sd2 <- 0.3
-    })
-    model({
-      cl <- exp(tcl) * wt
-      v <- exp(tv)
-      d/dt(central) <- -cl / v * central
-      f(central) <- exp(tf)
-      cp <- central / v
-      cp2 <- cp * 2
-      cp ~ add(sd)
-      cp2 ~ add(sd2)
-    })
-  }
-  r <- .endpointEval(mod, .endpointData(FALSE), eventSens = "fd")
+  r <- .endpointEval(.endpointMod(FALSE, f = TRUE), .endpointData(FALSE), eventSens = "fd")
   # the event parameter's own difference is a one-sided one
   expect_equal(r$grad, r$fd, tolerance = 1e-2)
 })
@@ -141,8 +110,8 @@ test_that("nlm, nlminb and bobyqa fit several endpoints, linCmt() as the ODE mod
     d <- .endpointData(constant)
     for (est in c("nlm", "nlminb", "bobyqa")) {
       info <- paste(est, if (constant) "constant" else "changing", "covariate")
-      ode <- suppressMessages(suppressWarnings(nlmixr2(.endpointOde, d, est, list(print = 0L))))
-      lin <- suppressMessages(suppressWarnings(nlmixr2(.endpointLinCmt, d, est, list(print = 0L))))
+      ode <- suppressMessages(suppressWarnings(nlmixr2(.endpointMod(FALSE), d, est, list(print = 0L))))
+      lin <- suppressMessages(suppressWarnings(nlmixr2(.endpointMod(TRUE), d, est, list(print = 0L))))
       expect_equal(lin$theta[c("tcl", "tv")], ode$theta[c("tcl", "tv")], tolerance = 0.01, info = info)
       # both leave the initial estimates, towards a half lower clearance
       expect_lt(ode$theta[["tcl"]], 1.05)

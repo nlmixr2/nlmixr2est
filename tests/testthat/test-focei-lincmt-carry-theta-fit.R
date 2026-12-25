@@ -178,31 +178,8 @@ test_that("theta-side carry through a real est='nls' fit reaches its ODE twin", 
 test_that("nlm and nls with steady-state rows: carried, or finite differences with packages that cannot", {
   skip_on_cran()
   skip_if_not(.rxFoceiLinCmtCarryCapable())
-  mod <- function() {
-    ini({
-      tcl <- 0.1
-      tv <- 2.3
-      add.sd <- 0.5
-    })
-    model({
-      cl <- exp(tcl) * (wt / 70)^0.75
-      v <- exp(tv) * (wt / 70)^0.9
-      cp <- linCmt()
-      cp ~ add(add.sd)
-    })
-  }
-  tobs <- c(1, 4, 8, 13, 15, 19, 26)
-  d <- data.frame(
-    id = 1,
-    time = c(0, 12, tobs),
-    evid = c(1, 1, 0 * tobs),
-    amt = c(100, 100, 0 * tobs),
-    ii = c(0, 12, 0 * tobs),
-    ss = c(0, 1, 0 * tobs),
-    dv = c(0, 0, 9 * exp(-0.07 * (tobs %% 12)))
-  )
-  d$wt <- 60 * (1 + 0.02 * d$time)
-  d <- d[order(d$time), ]
+  mod <- .carryNoEtaMod()
+  d <- .carryNoEtaDat(1)
   flags <- function(data, ctl = nlmixr2est::nlmControl) {
     u <- rxode2::.copyUi(suppressMessages(nlmixr2est::nlmixr2(mod)))
     assign("control", ctl(print = 0), envir = u)

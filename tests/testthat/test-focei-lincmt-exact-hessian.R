@@ -231,61 +231,34 @@ test_that("laplace, fast = TRUE, steady-state doses and a changing covariate: th
   # the second-order inner model reads the prediction again after the carry's
   # calls, within one solver step
   mod <- function(lin) {
-    eval(parse(
-      text = paste(
-        "function() {",
-        "  ini({ tcl <- -0.1; tv <- 2.3; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.7 })",
-        "  model({",
-        "    cl <- exp(tcl + eta.cl + 0.75 * log(wt / 70))",
-        "    v <- exp(tv + eta.v + 0.9 * log(wt / 70))",
-        if (lin) "    cp <- linCmt()" else "    d/dt(central) <- -cl / v * central\n    cp <- central / v",
-        "    cp ~ add(add.sd)",
-        "  })",
-        "}",
-        sep = "\n"
-      )
-    ))
+    .carrySsMod(
+      lin,
+      "tcl <- -0.1; tv <- 2.3; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.7",
+      "cl <- exp(tcl + eta.cl + 0.75 * log(wt / 70)); v <- exp(tv + eta.v + 0.9 * log(wt / 70))"
+    )
   }
   tobs <- c(1, 3, 5, 7.3, 9, 13, 16, 24)
   dat <- function(ss, classic) {
-    do.call(
-      rbind,
-      lapply(1:4, function(i) {
-        x <- data.frame(
-          id = i,
-          time = c(0, 6, tobs),
-          evid = c(1, 1, 0 * tobs),
-          amt = c(60, 100, 0 * tobs),
-          ii = c(0, 12, 0 * tobs),
-          ss = c(0, ss, 0 * tobs),
-          dv = c(0, 0, 8 * exp(-0.08 * tobs) * (1 + 0.05 * i))
-        )
-        x$wt <- (60 + 3 * i) * (1 + 0.02 * x$time)
-        if (classic) {
-          x$evid <- ifelse(x$evid == 0, 0, c(101, 110, 120)[x$ss + 1])
-          x$ss <- NULL
-        }
-        x[order(x$time), ]
-      })
+    .carrySsDat(
+      4,
+      data.frame(time = c(0, 6), amt = c(60, 100), ii = c(0, 12), ss = c(0, ss)),
+      tobs,
+      function(i) 8 * exp(-0.08 * tobs) * (1 + 0.05 * i),
+      function(i, time) (60 + 3 * i) * (1 + 0.02 * time),
+      classic
     )
   }
   fit <- function(lin, d) {
-    suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
+    .carrySsFit(
       mod(lin),
       d,
-      est = "laplace",
-      control = nlmixr2est::laplaceControl(
-        print = 0L,
-        covMethod = "",
-        calcTables = FALSE,
-        fast = TRUE,
-        outerOpt = "nlminb",
-        sigdig = 8,
-        maxOuterIterations = 0L,
-        maxInnerIterations = 500L,
-        rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, ssAtol = 1e-11, ssRtol = 1e-11, maxSS = 5000L)
-      )
-    )))
+      "laplace",
+      fast = TRUE,
+      outerOpt = "nlminb",
+      sigdig = 8,
+      maxInnerIterations = 500L,
+      rx = list(maxSS = 5000L)
+    )
   }
   for (ss in 1:2) {
     d <- dat(ss, FALSE)
@@ -305,63 +278,32 @@ test_that("laplace, fast = TRUE, steady-state doses and a changing covariate: th
 
 test_that("an eta in f() with an ss = 2 dose: focei and laplace fit as the ODE model", {
   skip_on_cran()
-  mod <- function(lin) {
-    eval(parse(
-      text = paste(
-        "function() {",
-        "  ini({ tcl <- -0.1; tv <- 2.3; tf <- -0.2; eta.cl ~ 0.1; eta.f ~ 0.06; add.sd <- 0.7 })",
-        "  model({",
-        "    cl <- exp(tcl + eta.cl)",
-        "    v <- exp(tv)",
-        if (lin) "    cp <- linCmt()" else "    d/dt(central) <- -cl / v * central\n    cp <- central / v",
-        "    f(central) <- exp(tf + eta.f)",
-        "    cp ~ add(add.sd)",
-        "  })",
-        "}",
-        sep = "\n"
-      )
-    ))
-  }
   tobs <- c(1, 3, 5, 7.3, 9, 13, 16, 24)
-  d <- do.call(
-    rbind,
-    lapply(1:3, function(i) {
-      data.frame(
-        id = i,
-        time = c(0, 6, tobs),
-        evid = c(1, 1, 0 * tobs),
-        amt = c(60, 100, 0 * tobs),
-        ii = c(0, 12, 0 * tobs),
-        ss = c(0, 2, 0 * tobs),
-        dv = c(0, 0, 8 * exp(-0.08 * tobs) * (1 + 0.05 * i))
-      )
-    })
-  )
-  d <- d[order(d$id, d$time), ]
-  cls <- d[, names(d) != "ss"]
-  cls$evid <- ifelse(d$evid == 0, 0, c(101, 110, 120)[d$ss + 1])
+  dat <- function(ss, classic = FALSE) {
+    .carrySsDat(
+      3,
+      data.frame(time = c(0, 6), amt = c(60, 100), ii = c(0, 12), ss = c(0, ss)),
+      tobs,
+      function(i) 8 * exp(-0.08 * tobs) * (1 + 0.05 * i),
+      function(i, time) 70,
+      classic
+    )
+  }
+  d <- dat(2)
   fit <- function(lin, data, est, fast = FALSE) {
-    ctl <- if (est == "laplace") nlmixr2est::laplaceControl else nlmixr2est::foceiControl
-    suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
-      mod(lin),
-      data,
-      est = est,
-      control = ctl(
-        print = 0L,
-        covMethod = "",
-        calcTables = FALSE,
-        fast = fast,
-        sigdig = 6,
-        maxOuterIterations = 0L,
-        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, ssAtol = 1e-10, ssRtol = 1e-10, maxSS = 5000L)
-      )
-    )))
+    mod <- .carrySsMod(
+      lin,
+      "tcl <- -0.1; tv <- 2.3; tf <- -0.2; eta.cl ~ 0.1; eta.f ~ 0.06; add.sd <- 0.7",
+      "cl <- exp(tcl + eta.cl); v <- exp(tv)",
+      mod = "f(central) <- exp(tf + eta.f)"
+    )
+    .carrySsFit(mod, data, est, fast = fast, sigdig = 6, tol = 1e-10, rx = list(maxSS = 5000L))
   }
   cases <- list(
     list("focei", d, FALSE),
     list("laplace", d, FALSE),
     list("laplace", d, TRUE),
-    list("laplace", cls, FALSE)
+    list("laplace", dat(2, classic = TRUE), FALSE)
   )
   for (case in cases) {
     # solved as ODEs, or by an rxode2lincmt that has the sensitivity
@@ -371,7 +313,7 @@ test_that("an eta in f() with an ss = 2 dose: focei and laplace fit as the ODE m
     expect_equal(as.matrix(f$eta[, -1]), as.matrix(o$eta[, -1]), tolerance = 1e-4)
   }
   # a replacing steady state is served
-  d$ss[d$ss == 2] <- 1
+  d <- dat(1)
   expect_equal(
     fit(TRUE, d, "laplace")$objective,
     fit(FALSE, d, "laplace")$objective,

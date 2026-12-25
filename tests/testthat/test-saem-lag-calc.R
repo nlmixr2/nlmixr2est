@@ -24,12 +24,18 @@ nmTest({
     .d
   }
 
-  .lagCalcModel <- function(term, err = "cp ~ add(add.sd)", ini = "add.sd <- 0.5") {
+  .lagCalcModel <- function(
+    term,
+    err = "cp ~ add(add.sd)",
+    ini = "add.sd <- 0.5",
+    tcl = "tcl <- 0",
+    cl = "exp(tcl + eta.cl)"
+  ) {
     eval(str2lang(sprintf(
       "function() {
-        ini({ tcl <- 0; tv <- 2.1; eta.cl ~ 0.1; %s })
+        ini({ %s; tv <- 2.1; eta.cl ~ 0.1; %s })
         model({
-          cl <- exp(tcl + eta.cl)
+          cl <- %s
           v <- exp(tv)
           kw <- wt / 70
           d/dt(central) <- -cl / v * central
@@ -37,7 +43,9 @@ nmTest({
           %s
         })
       }",
+      tcl,
       ini,
+      cl,
       term,
       err
     )))
@@ -122,20 +130,11 @@ nmTest({
   test_that("saem mix() with a lag()ged calculated variable", {
     skip_on_cran()
     .mix <- function(term) {
-      eval(str2lang(sprintf(
-        "function() {
-          ini({ tcl1 <- -0.2; tcl2 <- 0.5; p1 <- 0.5; tv <- 2.1; eta.cl ~ 0.1; add.sd <- 0.5 })
-          model({
-            cl <- mix(exp(tcl1 + eta.cl), p1, exp(tcl2 + eta.cl))
-            v <- exp(tv)
-            kw <- wt / 70
-            d/dt(central) <- -cl / v * central
-            cp <- central / v * (1 + 0.3 * %s)
-            cp ~ add(add.sd)
-          })
-        }",
-        term
-      )))
+      .lagCalcModel(
+        term,
+        tcl = "tcl1 <- -0.2; tcl2 <- 0.5; p1 <- 0.5",
+        cl = "mix(exp(tcl1 + eta.cl), p1, exp(tcl2 + eta.cl))"
+      )
     }
     .d <- .lagCalcData()
     .expectSameFit(.lagCalcFit(.mix("lag0(kw)"), .d), .lagCalcFit(.mix("lw"), .d))

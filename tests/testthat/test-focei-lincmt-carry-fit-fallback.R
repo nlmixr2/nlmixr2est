@@ -16,67 +16,34 @@ test_that("steady-state rows keep the carry: ODE objective, gradient of the obje
   skip_on_cran()
   skip_if_not(.rxFoceiLinCmtCarryCapable())
   mod <- function(lin) {
-    fun <- eval(parse(
-      text = paste(
-        "function() {",
-        "  ini({ tcl <- -1; tv <- 1.5; wcl <- 0.75; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.3 })",
-        "  model({",
-        "    cl <- exp(tcl + eta.cl + wcl * log(wt / 70))",
-        "    v <- exp(tv + eta.v)",
-        if (lin) "    cp <- linCmt()" else "    d/dt(central) <- -cl / v * central\n    cp <- central / v",
-        "    cp ~ add(add.sd)",
-        "  })",
-        "}",
-        sep = "\n"
-      )
+    rxode2::rxode2(.carrySsMod(
+      lin,
+      "tcl <- -1; tv <- 1.5; wcl <- 0.75; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.3",
+      "cl <- exp(tcl + eta.cl + wcl * log(wt / 70)); v <- exp(tv + eta.v)"
     ))
-    rxode2::rxode2(fun)
   }
   tobs <- c(0.5, 2, 4.3, 8, 11.5, 15, 24)
-  d <- do.call(
-    rbind,
-    lapply(1:4, function(i) {
-      data.frame(
-        id = i,
-        time = c(0, tobs),
-        evid = c(1, 0 * tobs),
-        amt = c(100, 0 * tobs),
-        ii = c(12, 0 * tobs),
-        ss = c(1, 0 * tobs),
-        dv = c(0, 20 * exp(-0.08 * tobs) * (1 + 0.05 * i)),
-        wt = 60 + 6 * i + c(0, tobs)
-      )
-    })
-  )
-  # the same records with the classic event id instead of the ss column
-  cls <- d[, setdiff(names(d), "ss")]
-  cls$evid[cls$evid == 1] <- 110
-  tight <- rxode2::rxControl(atol = 1e-12, rtol = 1e-12, ssAtol = 1e-12, ssRtol = 1e-12)
+  dat <- function(classic) {
+    .carrySsDat(
+      4,
+      data.frame(time = 0, amt = 100, ii = 12, ss = 1),
+      tobs,
+      function(i) 20 * exp(-0.08 * tobs) * (1 + 0.05 * i),
+      function(i, time) 60 + 6 * i + time,
+      classic
+    )
+  }
   fit <- function(m, data, theta = NULL) {
     if (!is.null(theta)) {
       m <- rxode2::ini(m, tcl = theta[1], tv = theta[2], wcl = theta[3])
     }
-    suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
-      m,
-      data,
-      est = "focei",
-      control = nlmixr2est::foceiControl(
-        print = 0L,
-        covMethod = "",
-        calcTables = FALSE,
-        fast = TRUE,
-        outerOpt = "nlminb",
-        sigdig = 8,
-        maxOuterIterations = 0L,
-        maxInnerIterations = 500L,
-        rxControl = tight
-      )
-    )))
+    .carrySsFit(m, data, fast = TRUE, outerOpt = "nlminb", sigdig = 8, maxInnerIterations = 500L)
   }
   p0 <- c(-1, 1.5, 0.75)
   lin <- mod(TRUE)
   ode <- mod(FALSE)
-  for (data in list(d, cls)) {
+  # the ss column, and the same records with the classic event id
+  for (data in list(dat(FALSE), dat(TRUE))) {
     f <- fit(lin, data)
     if (!.rxFoceiLinCmtCarrySsPartCapable()) {
       # an rxode2lincmt without which1 = -15
@@ -107,66 +74,24 @@ test_that("a steady state after other records, weight on CL and V: ODE objective
   skip_if_not(.rxFoceiLinCmtCarryCapable())
   skip_if_not(.rxFoceiLinCmtCarrySsPartCapable())
   mod <- function(lin) {
-    eval(parse(
-      text = paste(
-        "function() {",
-        "  ini({ tcl <- -0.1; tv <- 2.3; wcl <- 0.75; wv <- 0.9; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.7 })",
-        "  model({",
-        "    cl <- exp(tcl + eta.cl + wcl * log(wt / 70))",
-        "    v <- exp(tv + eta.v + wv * log(wt / 70))",
-        "    q <- 1.1; v2 <- 6",
-        if (lin) {
-          "    cp <- linCmt()"
-        } else {
-          paste(
-            "    d/dt(central) <- -(cl + q) / v * central + q / v2 * p1",
-            "    d/dt(p1) <- q / v * central - q / v2 * p1",
-            "    cp <- central / v",
-            sep = "\n"
-          )
-        },
-        "    cp ~ add(add.sd)",
-        "  })",
-        "}",
-        sep = "\n"
-      )
-    ))
+    .carrySsMod(
+      lin,
+      "tcl <- -0.1; tv <- 2.3; wcl <- 0.75; wv <- 0.9; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.7",
+      "cl <- exp(tcl + eta.cl + wcl * log(wt / 70)); v <- exp(tv + eta.v + wv * log(wt / 70)); q <- 1.1; v2 <- 6",
+      "2"
+    )
   }
   tobs <- c(1, 3, 5, 7.3, 9, 13, 16, 24)
   for (ss in 1:2) {
-    d <- do.call(
-      rbind,
-      lapply(1:4, function(i) {
-        x <- data.frame(
-          id = i,
-          time = c(0, 4, tobs),
-          evid = c(1, 1, 0 * tobs),
-          amt = c(60, 100, 0 * tobs),
-          ii = c(0, 12, 0 * tobs),
-          ss = c(0, ss, 0 * tobs),
-          dv = c(0, 0, 8 * exp(-0.08 * tobs) * (1 + 0.05 * i))
-        )
-        x$wt <- (60 + 6 * i) * (1 + 0.012 * x$time)
-        x[order(x$time), ]
-      })
+    d <- .carrySsDat(
+      4,
+      data.frame(time = c(0, 4), amt = c(60, 100), ii = c(0, 12), ss = c(0, ss)),
+      tobs,
+      function(i) 8 * exp(-0.08 * tobs) * (1 + 0.05 * i),
+      function(i, time) (60 + 6 * i) * (1 + 0.012 * time)
     )
     fit <- function(lin) {
-      suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
-        mod(lin),
-        d,
-        est = "focei",
-        control = nlmixr2est::foceiControl(
-          print = 0L,
-          covMethod = "",
-          calcTables = FALSE,
-          fast = TRUE,
-          outerOpt = "nlminb",
-          sigdig = 8,
-          maxOuterIterations = 0L,
-          maxInnerIterations = 500L,
-          rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, ssAtol = 1e-12, ssRtol = 1e-12)
-        )
-      )))
+      .carrySsFit(mod(lin), d, fast = TRUE, outerOpt = "nlminb", sigdig = 8, maxInnerIterations = 500L)
     }
     f <- fit(TRUE)
     if (!.rxFoceiLinCmtCarrySsServed(d)) {
@@ -184,72 +109,34 @@ test_that("a steady state as the first record, weight changing at the next: ODE 
   skip_on_cran()
   skip_if_not(.rxFoceiLinCmtCarryCapable())
   mod <- function(lin) {
-    eval(parse(
-      text = paste(
-        "function() {",
-        "  ini({ tcl <- -0.1; tv <- 2.3; wcl <- 0.75; wv <- 0.9; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.7 })",
-        "  model({",
-        "    cl <- exp(tcl + eta.cl + wcl * log(wt / 70))",
-        "    v <- exp(tv + eta.v + wv * log(wt / 70))",
-        if (lin) "    cp <- linCmt()" else "    d/dt(central) <- -cl / v * central\n    cp <- central / v",
-        "    cp ~ add(add.sd)",
-        "  })",
-        "}",
-        sep = "\n"
-      )
-    ))
+    .carrySsMod(
+      lin,
+      "tcl <- -0.1; tv <- 2.3; wcl <- 0.75; wv <- 0.9; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.7",
+      "cl <- exp(tcl + eta.cl + wcl * log(wt / 70)); v <- exp(tv + eta.v + wv * log(wt / 70))"
+    )
   }
   tobs <- c(1, 3, 5, 7.3, 9, 13, 16, 24)
   # weight up after the dose record, and one that is back at the last records:
   # under midpoint the intervals around the later steady state have one mean
   dat <- function(second) {
-    do.call(
-      rbind,
-      lapply(1:4, function(i) {
-        x <- data.frame(
-          id = i,
-          time = c(0, tobs),
-          evid = c(1, 0 * tobs),
-          amt = c(100, 0 * tobs),
-          ii = c(12, 0 * tobs),
-          ss = c(1, 0 * tobs),
-          dv = c(0, 12 * exp(-0.09 * tobs) * (1 + 0.05 * i))
-        )
-        x$wt <- (60 + 3 * i) * ifelse(x$time > 0, 1.25, 1)
-        if (second) {
-          x$wt <- 60 + 3 * i
-          y <- x[1, ]
-          y$time <- 4
-          y$wt <- 1.5 * y$wt
-          x <- rbind(x, y)
-        }
-        x[order(x$time), ]
-      })
+    .carrySsDat(
+      4,
+      data.frame(time = c(0, if (second) 4), amt = 100, ii = 12, ss = 1),
+      tobs,
+      function(i) 12 * exp(-0.09 * tobs) * (1 + 0.05 * i),
+      function(i, time) (60 + 3 * i) * if (second) ifelse(time == 4, 1.5, 1) else ifelse(time > 0, 1.25, 1)
     )
   }
   fit <- function(lin, d, interp) {
-    suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
+    .carrySsFit(
       mod(lin),
       d,
-      est = "focei",
-      control = nlmixr2est::foceiControl(
-        print = 0L,
-        covMethod = "",
-        calcTables = FALSE,
-        fast = TRUE,
-        outerOpt = "nlminb",
-        sigdig = 8,
-        maxOuterIterations = 0L,
-        maxInnerIterations = 500L,
-        rxControl = rxode2::rxControl(
-          atol = 1e-12,
-          rtol = 1e-12,
-          ssAtol = 1e-12,
-          ssRtol = 1e-12,
-          covsInterpolation = interp
-        )
-      )
-    )))
+      fast = TRUE,
+      outerOpt = "nlminb",
+      sigdig = 8,
+      maxInnerIterations = 500L,
+      rx = list(covsInterpolation = interp)
+    )
   }
   for (second in c(FALSE, TRUE)) {
     d <- dat(second)
@@ -274,71 +161,27 @@ test_that("alag() with a covariate that changes at a later dose: objective and e
   # rxode2 changes the covariates at the dose's own time, in a hidden record
   # (EVID 8) ahead of the lagged dose, which every record walk has to evaluate
   mod <- function(lin) {
-    eval(parse(
-      text = paste(
-        "function() {",
-        "  ini({ tcl <- -0.1; tv <- 2.3; tlag <- -0.7; eta.cl ~ 0.1; eta.lag ~ 0.08; add.sd <- 0.7 })",
-        "  model({",
-        "    ka <- 1.3",
-        "    cl <- exp(tcl + eta.cl + 0.75 * log(wt / 70))",
-        "    v <- exp(tv)",
-        if (lin) {
-          "    cp <- linCmt(ka, cl, v)"
-        } else {
-          "    d/dt(depot) <- -ka * depot\n    d/dt(central) <- ka * depot - cl / v * central\n    cp <- central / v"
-        },
-        "    alag(depot) <- exp(tlag + eta.lag)",
-        "    cp ~ add(add.sd)",
-        "  })",
-        "}",
-        sep = "\n"
-      )
-    ))
+    .carrySsMod(
+      lin,
+      "tcl <- -0.1; tv <- 2.3; tlag <- -0.7; eta.cl ~ 0.1; eta.lag ~ 0.08; add.sd <- 0.7",
+      "ka <- 1.3; cl <- exp(tcl + eta.cl + 0.75 * log(wt / 70)); v <- exp(tv)",
+      "depot",
+      "alag(depot) <- exp(tlag + eta.lag)"
+    )
   }
   tobs <- c(1, 3, 5, 7.3, 9, 13, 16, 24)
   dat <- function(ss, every, classic) {
-    do.call(
-      rbind,
-      lapply(1:4, function(i) {
-        x <- data.frame(
-          id = i,
-          time = c(0, 4, tobs),
-          evid = c(1, 1, 0 * tobs),
-          amt = c(60, 100, 0 * tobs),
-          ii = c(0, if (ss) 12 else 0, 0 * tobs),
-          ss = c(0, ss, 0 * tobs),
-          dv = c(0, 0, 8 * exp(-0.09 * tobs) * (1 + 0.05 * i))
-        )
-        x$wt <- (60 + 3 * i) * if (every) 1 + 0.02 * x$time else ifelse(x$time >= 4, 1.4, 1)
-        if (classic) {
-          x$evid <- ifelse(x$evid == 0, 0, ifelse(x$ss == 2, 120, 101))
-          x$ss <- NULL
-        }
-        x[order(x$time), ]
-      })
+    .carrySsDat(
+      4,
+      data.frame(time = c(0, 4), amt = c(60, 100), ii = c(0, if (ss) 12 else 0), ss = c(0, ss)),
+      tobs,
+      function(i) 8 * exp(-0.09 * tobs) * (1 + 0.05 * i),
+      function(i, time) (60 + 3 * i) * if (every) 1 + 0.02 * time else ifelse(time >= 4, 1.4, 1),
+      classic
     )
   }
   fit <- function(lin, d, interp) {
-    suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
-      mod(lin),
-      d,
-      est = "focei",
-      control = nlmixr2est::foceiControl(
-        print = 0L,
-        covMethod = "",
-        calcTables = FALSE,
-        sigdig = 8,
-        maxOuterIterations = 0L,
-        maxInnerIterations = 500L,
-        rxControl = rxode2::rxControl(
-          atol = 1e-12,
-          rtol = 1e-12,
-          ssAtol = 1e-12,
-          ssRtol = 1e-12,
-          covsInterpolation = interp
-        )
-      )
-    )))
+    .carrySsFit(mod(lin), d, sigdig = 8, maxInnerIterations = 500L, rx = list(covsInterpolation = interp))
   }
   cases <- list(
     list(0, FALSE, FALSE, "locf"),
@@ -537,62 +380,23 @@ test_that("a carry-eligible fit survives foceiControl(fast=TRUE)", {
 test_that("classic steady-state records without a depot, weight changing: the fit runs as the ODE model", {
   skip_on_cran()
   skip_if_not(.rxFoceiLinCmtCarryCapable())
-  mod <- function(lin) {
-    eval(parse(
-      text = paste(
-        "function() {",
-        "  ini({ tcl <- -0.1; tv <- 2.3; wcl <- 0.75; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.7 })",
-        "  model({",
-        "    cl <- exp(tcl + eta.cl + wcl * log(wt / 70))",
-        "    v <- exp(tv + eta.v)",
-        "    q <- 1.1",
-        "    v2 <- 6",
-        if (lin) {
-          "    cp <- linCmt()"
-        } else {
-          paste(
-            "    d/dt(central) <- -(cl + q) / v * central + q / v2 * p1",
-            "    d/dt(p1) <- q / v * central - q / v2 * p1",
-            "    cp <- central / v",
-            sep = "\n"
-          )
-        },
-        "    cp ~ add(add.sd)",
-        "  })",
-        "}",
-        sep = "\n"
-      )
-    ))
-  }
   tobs <- c(1, 3, 5, 7.3, 9, 13, 16, 24)
-  d <- do.call(
-    rbind,
-    lapply(1:3, function(i) {
-      x <- data.frame(
-        id = i,
-        time = c(0, 4, tobs),
-        evid = c(101, 110, 0 * tobs),
-        amt = c(60, 100, 0 * tobs),
-        ii = c(0, 12, 0 * tobs),
-        dv = c(0, 0, 8 * exp(-0.08 * tobs) * (1 + 0.05 * i))
-      )
-      x$wt <- (60 + 5 * i) * (1 + 0.012 * x$time)
-      x[order(x$time, -x$evid), ]
-    })
+  d <- .carrySsDat(
+    3,
+    data.frame(time = c(0, 4), amt = c(60, 100), ii = c(0, 12), ss = c(0, 1)),
+    tobs,
+    function(i) 8 * exp(-0.08 * tobs) * (1 + 0.05 * i),
+    function(i, time) (60 + 5 * i) * (1 + 0.012 * time),
+    classic = TRUE
   )
   fit <- function(lin, data) {
-    suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
-      mod(lin),
-      data,
-      est = "focei",
-      control = nlmixr2est::foceiControl(
-        print = 0L,
-        covMethod = "",
-        calcTables = FALSE,
-        maxOuterIterations = 0L,
-        rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12, ssAtol = 1e-12, ssRtol = 1e-12, maxSS = 5000L)
-      )
-    )))
+    mod <- .carrySsMod(
+      lin,
+      "tcl <- -0.1; tv <- 2.3; wcl <- 0.75; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.7",
+      "cl <- exp(tcl + eta.cl + wcl * log(wt / 70)); v <- exp(tv + eta.v); q <- 1.1; v2 <- 6",
+      "2"
+    )
+    .carrySsFit(mod, data, rx = list(maxSS = 5000L))
   }
   # 110: ss = 1; 111: ss = 3
   for (evid in c(110, 111)) {
@@ -611,28 +415,8 @@ test_that("classic steady-state records without a depot, weight changing: the fi
 
 test_that("a linCmt() model without etas fits with an ss = 2 dose", {
   skip_on_cran()
-  mod <- function() {
-    ini({
-      tcl <- 0.1
-      tv <- 2.3
-      add.sd <- 0.5
-    })
-    model({
-      cl <- exp(tcl)
-      v <- exp(tv)
-      linCmt() ~ add(add.sd)
-    })
-  }
-  tobs <- c(1, 4, 8, 13, 15, 19, 26)
-  d <- data.frame(
-    id = 1,
-    time = c(0, 12, tobs),
-    evid = c(1, 1, 0 * tobs),
-    amt = c(100, 100, 0 * tobs),
-    ii = c(0, 12, 0 * tobs),
-    ss = c(0, 2, 0 * tobs),
-    dv = c(0, 0, 9 * exp(-0.07 * (tobs %% 12)))
-  )
+  mod <- .carryNoEtaMod(wt = FALSE)
+  d <- .carryNoEtaDat(2)
   ode <- suppressMessages(rxode2::linToOde(rxode2::assertRxUi(mod)))
   for (est in c("nlminb", "focei")) {
     obj <- vapply(
@@ -649,47 +433,28 @@ test_that("laplace with an iterated steady state and a changing weight: the ODE 
   skip_if_not(.rxFoceiLinCmtCarryCapable())
   # an rxode2lincmt without which1 = -15 has no steady-state carry
   skip_if_not(.rxFoceiLinCmtCarrySsPartCapable())
-  mod <- function(lin) {
-    eval(parse(
-      text = paste(
-        "function() {",
-        "  ini({ tcl <- log(4); tv <- log(20); eta.cl ~ 0.09; eta.v ~ 0.04; add.sd <- 0.3 })",
-        "  model({",
-        "    cl <- exp(tcl + eta.cl) * (wt / 70)^0.75",
-        "    v <- exp(tv + eta.v) * (wt / 70)",
-        if (lin) "    cp <- linCmt()" else "    d/dt(central) <- -cl / v * central\n    cp <- central / v",
-        "    cp ~ add(add.sd)",
-        "  })",
-        "}",
-        sep = "\n"
-      )
-    ))
-  }
   # half life 3.5 h against ii = 24: rxode2 converges by iteration, the carry's second order reads NA
-  tobs <- c(24.5, 26, 30, 36, 47)
-  d <- do.call(
-    rbind,
-    lapply(1:4, function(i) {
-      x <- data.frame(
-        id = i,
-        time = c(0, 2, 24, tobs),
-        evid = c(1, 0, 1, 0 * tobs),
-        amt = c(100, 0, 100, 0 * tobs),
-        ii = c(24, 0, 24, 0 * tobs),
-        ss = c(1, 0, 1, 0 * tobs),
-        dv = c(0, 3 + 0.1 * i, 0, c(4.6, 3.4, 1.5, 0.45, 0.05) * (1 + 0.1 * i))
-      )
-      x$wt <- 55 + 3 * i + x$time / 6
-      x
-    })
+  d <- .carrySsDat(
+    4,
+    data.frame(time = c(0, 24), amt = 100, ii = 24, ss = 1),
+    c(2, 24.5, 26, 30, 36, 47),
+    function(i) c(3 + 0.1 * i, c(4.6, 3.4, 1.5, 0.45, 0.05) * (1 + 0.1 * i)),
+    function(i, time) 55 + 3 * i + time / 6
   )
   fit <- lapply(c(TRUE, FALSE), function(lin) {
-    suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(
-      mod(lin),
-      d,
-      "laplace",
-      nlmixr2est::laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, fast = TRUE, maxOuterIterations = 0L)
-    )))
+    mod <- .carrySsMod(
+      lin,
+      "tcl <- log(4); tv <- log(20); eta.cl ~ 0.09; eta.v ~ 0.04; add.sd <- 0.3",
+      "cl <- exp(tcl + eta.cl) * (wt / 70)^0.75; v <- exp(tv + eta.v) * (wt / 70)"
+    )
+    ctl <- nlmixr2est::laplaceControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      maxOuterIterations = 0L
+    )
+    suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(mod, d, "laplace", ctl)))
   })
   expect_equal(fit[[1]]$objf, fit[[2]]$objf, tolerance = 1e-4)
   # the exact Hessian was asked for and could not be used: the fit stayed fast and says so
@@ -801,31 +566,8 @@ test_that("nlm and nlminb with linCmt(), a covariate and a steady-state dose", {
   # R crashed in the prediction solve without nlmixr2/rxode2#2923
   skip_if_not_installed("callr")
   skip_if_not(.rxPeerSsRepaired())
-  mod <- function() {
-    ini({
-      tcl <- 0.1
-      tv <- 2.3
-      add.sd <- 0.5
-    })
-    model({
-      cl <- exp(tcl) * (wt / 70)^0.75
-      v <- exp(tv) * (wt / 70)^0.9
-      cp <- linCmt()
-      cp ~ add(add.sd)
-    })
-  }
-  tobs <- c(1, 4, 8, 13, 15, 19, 26)
-  d <- data.frame(
-    id = 1,
-    time = c(0, 12, tobs),
-    evid = c(1, 1, 0 * tobs),
-    amt = c(100, 100, 0 * tobs),
-    ii = c(0, 12, 0 * tobs),
-    ss = c(0, 1, 0 * tobs),
-    dv = c(0, 0, 9 * exp(-0.07 * (tobs %% 12)))
-  )
-  d$wt <- 60 * (1 + 0.02 * d$time)
-  d <- d[order(d$time), ]
+  mod <- .carryNoEtaMod()
+  d <- .carryNoEtaDat(1)
   ode <- suppressMessages(rxode2::linToOde(rxode2::assertRxUi(mod)))
   for (est in c("nlm", "nlminb")) {
     obj <- vapply(
