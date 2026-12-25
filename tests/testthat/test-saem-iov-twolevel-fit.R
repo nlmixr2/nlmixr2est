@@ -230,12 +230,15 @@ test_that("iovMethod='collapsed' imposes both constraints exactly", {
   expect_equal(names(.f$env$shrink$occ), "iov.cl")
   expect_equal(.f$parFixedDf["tcl", "Shrink(SD)%"], .f$env$shrink$id["sd shrinkage (%)", "eta.cl"], ignore_attr = TRUE)
 
-  # for K = 2 the deviations are exactly antisymmetric within a subject,
-  # because b_i is defined as the subject's mean over occasions
+  # b_i is the conditional mean given both occasions: the copies' mean shrunk
+  # by K*omega/(psi + K*omega) with K = 2 (#2182)
   .iov <- .f$iov[[1]]
   expect_true(all(c("ID", "occ", "iov.cl") %in% names(.iov)))
   .s <- tapply(.iov$iov.cl, .iov$ID, sum)
-  expect_true(max(abs(.s)) < 1e-8)
+  .b <- .f$ranef$eta.cl[match(names(.s), .f$ranef$ID)]
+  .w <- .saemIovBlupWeight(.f$omega$id["eta.cl", "eta.cl"], .f$omega$occ[1, 1], 2)
+  expect_equal(.b, .w * (.b + .s / 2), ignore_attr = TRUE, tolerance = 1e-6)
+  expect_gt(max(abs(.s)), 1e-4)
 
   # both variances are positive and finite
   expect_true(is.finite(.f$omega$occ[1, 1]) && .f$omega$occ[1, 1] > 0)
