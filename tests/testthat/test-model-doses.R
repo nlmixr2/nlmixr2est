@@ -177,7 +177,7 @@ nmTest({
     }
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.mk("if (t > 5 & t < 8) bolus(v / 2, depot)")))
     .m <- suppressMessages(.ui$foceiModel)
-    expect_true(.m$doseDepends)
+    expect_match(.m$fdWhy, "own doses")
     expect_null(.m$innerHess2)
   })
 

@@ -603,18 +603,16 @@ attr(rxUiGet.nlmParams, "rstudio") <- "params()"
 #' @param ui,role ui and model role, for the thetas the model's own doses read
 #' @return 0/1 integer vector, one element per THETA
 #' @noRd
-.nlmFamilyEventTheta <- function(s, flag = TRUE, ui = NULL, role = "rxNlm") {
+.nlmFamilyEventTheta <- function(s, flag = TRUE, ui, role = "rxNlm") {
   if (exists("..maxTheta", s)) {
     .eventTheta <- rep(0L, s$..maxTheta)
   } else {
     .eventTheta <- integer(0)
   }
-  ## a delay() duration's thetas are finite-differenced in every mode (#1300)
-  .dl <- .foceiDelayLagParams(s)$theta
-  .eventTheta[.dl[.dl <= length(.eventTheta)]] <- 1L
-  .dose <- if (is.null(ui)) NULL else .modelDoseDependence(ui, role, 0L, length(.eventTheta))
-  .eventTheta[.dose$theta[.dose$theta <= length(.eventTheta)]] <- 1L
-  if (!flag && !isTRUE(.dose$modified)) {
+  ## the thetas of a delay() duration (#1300) or of a dose the model gives: differenced in every mode
+  .fd <- .foceiFdParams(s, ui, role)
+  .eventTheta[.fd$theta[.fd$theta <= length(.eventTheta)]] <- 1L
+  if (!flag && !.fd$modified) {
     return(.eventTheta)
   }
   for (.v in s$..eventVars) {

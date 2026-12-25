@@ -61,22 +61,16 @@
 
 # The model the family of a generated model is pruned from
 .modelDoseModel0 <- function(ui, role) {
-  if (grepl("^rxSaemPred", role)) {
-    return(ui$saemModelPred0)
-  }
-  if (grepl("^rxSaem", role)) {
-    return(ui$saemModel0)
-  }
-  if (startsWith(role, "rxNlme")) {
-    return(ui$nlmeModel0)
-  }
-  if (startsWith(role, "rxNlm")) {
-    return(ui$nlmModel0)
-  }
-  if (startsWith(role, "rxNls")) {
-    return(ui$nlsModel0)
-  }
-  ui$foceiModel0
+  .model0 <- c(
+    "^rxSaemPred" = "saemModelPred0",
+    "^rxSaem" = "saemModel0",
+    "^rxNlme" = "nlmeModel0",
+    "^rxNlm" = "nlmModel0",
+    "^rxNls" = "nlsModel0",
+    "." = "foceiModel0"
+  )
+  .n <- .model0[[which(vapply(names(.model0), grepl, logical(1), x = role))[1L]]]
+  eval(call("$", quote(ui), as.name(.n)))
 }
 
 # Give the values a dosing call reads their own variables, assigned right before
@@ -188,13 +182,13 @@
 
 # Does a dose the model gives depend on what an estimation moves, and how?  Every
 # method asks this one function.
-#   eta, theta: the ones an amount, rate, duration or time depends on (all of them
-#     when one reads a state).  A condition only moves a dose between records, so it
-#     is flat.
+#   eta, theta: the numbers of those an amount, rate, duration or time depends on (all
+#     of them when one reads a state).  A condition only moves a dose between records,
+#     so it is flat.
 #   modified: a lag, rate or duration modifier acts next to the doses; their event
 #     sensitivities at a pushed dose are not the derivative.
 #   depends: no analytic sensitivity (of any order) follows the doses
-.modelDoseDependence <- function(ui, role = "rxInner", neta = 1L, ntheta = 1L) {
+.modelDoseDependence <- function(ui, role = "rxInner") {
   .fns <- .modelDoseFns()
   .none <- list(eta = integer(0), theta = integer(0), modified = FALSE, depends = FALSE)
   if (!any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = .fns))) {
@@ -206,8 +200,8 @@
   .args <- sub("^[^~]*~", "", .args)
   .vars <- unlist(lapply(.args, function(.a) all.vars(str2lang(.a))))
   if (any(.vars %in% c(ui$mv0$state, "depot", "central")) || any(grepl("linCmt", .args))) {
-    .ret$eta <- seq_len(neta)
-    .ret$theta <- seq_len(ntheta)
+    .ret$eta <- seq_len(max(0, ui$iniDf$neta1, na.rm = TRUE))
+    .ret$theta <- seq_len(max(0, ui$iniDf$ntheta, na.rm = TRUE))
     .ret$depends <- TRUE
     return(.ret)
   }

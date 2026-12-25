@@ -2476,15 +2476,15 @@
     if (!is.null(.hit)) return(.hit)
   }
   .foceiAnalyticNote(NULL)
-  if (.modelDoseDependence(ui)$depends) {
-    return(.foceiAnalyticNote("a dose the model gives whose amount or time depends on a parameter"))
-  }
   .res <- tryCatch(
     {
       # dnorm/t/cauchy on the ll() route: rx_pred_ is the closed-form log-density
       .s <- if (isTRUE(llik)) .foceiWithLlik(ui$loadPruneSens) else ui$loadPruneSens
       .st <- rxode2::rxStateOde(.s)
-      .dl <- .foceiDelayLagParams(.s)
+      .dl <- .foceiFdParams(.s, ui)
+      if (.dl$dose) {
+        return(.foceiAnalyticNote("a dose the model gives whose amount or time depends on a parameter"))
+      }
       if (any(c(paste0("THETA_", .dl$theta, "_"), paste0("ETA_", .dl$eta, "_")) %in% dirs)) {
         return(.foceiAnalyticNote("a delay() duration parameter"))
       }

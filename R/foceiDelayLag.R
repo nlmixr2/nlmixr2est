@@ -47,3 +47,27 @@
   .ret$theta <- .num("THETA")
   .ret
 }
+
+#' Parameters whose effect the symbolic sensitivities miss, so that they are finite-differenced
+#'
+#' Those that reach a delay() duration (`.foceiDelayLagParams()`) or a dose the model itself gives
+#' (`.modelDoseDependence()`).
+#' @param s symengine environment
+#' @param ui rxode2 ui
+#' @param role role of the generated model
+#' @return list with the parameter numbers `eta` and `theta`; `delay`: one reaches a delay() duration; `dose`
+#'   (`modified`): `depends` (`modified`) of `.modelDoseDependence()`; `any`: `delay` or `dose`
+#' @noRd
+.foceiFdParams <- function(s, ui, role = "rxInner") {
+  .dl <- .foceiDelayLagParams(s)
+  .dose <- .modelDoseDependence(ui, role)
+  .delay <- length(.dl$eta) + length(.dl$theta) > 0L
+  list(
+    eta = union(.dl$eta, .dose$eta),
+    theta = union(.dl$theta, .dose$theta),
+    delay = .delay,
+    dose = .dose$depends,
+    modified = .dose$modified,
+    any = .delay || .dose$depends
+  )
+}

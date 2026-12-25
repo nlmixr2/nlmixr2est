@@ -132,12 +132,8 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
   if (!exists("..maxTheta", .s)) {
     return(NULL)
   }
-  .dl <- .foceiDelayLagParams(.s)
-  if (length(.dl$theta) + length(.dl$eta) > 0L) {
-    return(NULL) # #1300: the symbolic sensitivities miss a delay() lag's term
-  }
-  if (.modelDoseDependence(.ui)$depends) {
-    return(NULL) # nor do they carry a parameter-dependent dose the model gives
+  if (.foceiFdParams(.s, .ui)$any) {
+    return(NULL) # the symbolic sensitivities miss the term of a delay() lag (#1300) or of the model's own dose
   }
   .stateVars <- .rxode2stateOdeNoOutput(.s)
   # State sensitivities only for the structural thetas.
