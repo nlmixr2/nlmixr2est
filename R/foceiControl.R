@@ -2309,9 +2309,7 @@ foceiControl <- function(
   outerOptBounded <- .xtra$outerOptBounded
   if (is.null(outerOptGradient) || is.null(outerOptBounded)) {
     # a control built before the flags existed: take them from the registry
-    .e <- if (is.character(.xtra$outerOptTxt)) {
-      get0(.xtra$outerOptTxt, envir = .foceiOuterOptRegistry(), inherits = FALSE)
-    }
+    .e <- .foceiOuterOptLookup(.xtra$outerOptTxt)
     if (is.null(outerOptGradient)) {
       outerOptGradient <- if (is.null(.e)) NA else .e$gradient
     }
