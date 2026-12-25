@@ -1772,6 +1772,7 @@ struct focei_ind {
   double *x;
   unsigned int uzm;
   int doChol=1;
+  int cholCorrected=0; // the last generalized Cholesky (doChol = 0) corrected the eta Hessian
   int doFD=0;
   int doEtaNudge;
   int badSolve=0;
@@ -4818,7 +4819,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
     }
     H0 = Hout;
   } else {
-    H0=cholSE__(H, op_focei.cholSEtol);
+    H0=foceiCholSE(H, op_focei.cholSEtol, fInd->cholCorrected);
   }
   H = H0.t() * H0;
   return true;
@@ -7804,7 +7805,7 @@ void innerOpt() {
     std::fill_n(&op_focei.goldEta[0], op_focei.gEtaGTransN, INNER_ETA_RESET_TO);
     for (int id = 0; id < getRxNsubAndMix(rx); id++){
       focei_ind *indF = &(inds_focei[id]);
-      indF->doChol = 1;
+      const int doChol0 = indF->doChol; // the factor cholSEOpt / cholSECov asks for
       if (!innerEval(id)) {
         indF->doChol = 0; // Use generalized cholesky decomposition
         if (innerEval(id)) {
@@ -7814,7 +7815,7 @@ void innerOpt() {
           // failed solve: lik[0] was not written, so take the bad-solve penalty
           indF->lik[0] = NA_REAL;
         }
-        indF->doChol = 1; // Cholesky again.
+        indF->doChol = doChol0;
       }
     }
   } else {
@@ -10206,6 +10207,7 @@ static inline void foceiBestEvalStart(const double *theta) {
 static bool declineIsTransient(int site) {
   switch (site) {
   case 10: case 11:                                   // eta Newton failed; AGQ subject flagged
+  case 34:                                            // cholSEOpt corrected an eta Hessian
   case 17: case 18: case 19: case 20: case 22:        // AGQ Hessian / node subject not usable
   case 23:                                            // non-finite gradient
   case 27: case 28: case 29: case 30:                 // conditional-Hessian flagged / non-finite
@@ -11607,17 +11609,17 @@ CovLlikObsGuard::~CovLlikObsGuard() {
 // legs get that inner budget, and its supplied ETAs give eta-hat the same way.
 // The per-subject inner fields covInnerFresh() resets that FdInnerStateGuard does not keep
 struct CovInnerExtra {
-  int doEtaNudge = 0, doChol = 0, doFD = 0, badSolve = 0, nInnerF = 0, nInnerG = 0, etaHasPrevQN = 0;
+  int doEtaNudge = 0, doChol = 0, cholCorrected = 0, doFD = 0, badSolve = 0, nInnerF = 0, nInnerG = 0, etaHasPrevQN = 0;
   std::vector<double> etaHessQN, etaGradPrevQN, etaPrevQN;
   void save(focei_ind *f, int ne) {
-    doEtaNudge = f->doEtaNudge; doChol = f->doChol; doFD = f->doFD; badSolve = f->badSolve;
+    doEtaNudge = f->doEtaNudge; doChol = f->doChol; cholCorrected = f->cholCorrected; doFD = f->doFD; badSolve = f->badSolve;
     nInnerF = f->nInnerF; nInnerG = f->nInnerG; etaHasPrevQN = f->etaHasPrevQN;
     fdSaveVec(etaHessQN, f->etaHessQN, ne*ne);
     fdSaveVec(etaGradPrevQN, f->etaGradPrevQN, ne);
     fdSaveVec(etaPrevQN, f->etaPrevQN, ne);
   }
   void restore(focei_ind *f) const {
-    f->doEtaNudge = doEtaNudge; f->doChol = doChol; f->doFD = doFD; f->badSolve = badSolve;
+    f->doEtaNudge = doEtaNudge; f->doChol = doChol; f->cholCorrected = cholCorrected; f->doFD = doFD; f->badSolve = badSolve;
     f->nInnerF = nInnerF; f->nInnerG = nInnerG; f->etaHasPrevQN = etaHasPrevQN;
     fdRestoreVec(etaHessQN, f->etaHessQN);
     fdRestoreVec(etaGradPrevQN, f->etaGradPrevQN);
@@ -12464,6 +12466,8 @@ NumericVector foceiSetup_(const RObject &obj,
   params.names() = paramsNames;
   params.attr("class") = "data.frame";
   params.attr("row.names") = IntegerVector::create(NA_INTEGER,-expected_nsub);
+  // the subject set-up below reads it (after rxOptionsFreeFocei(), which resets op_focei)
+  op_focei.cholSEOpt=as<double>(foceiO["cholSEOpt"]);
   // Now pre-fill parameters.
   if (!Rf_isNull(obj)) {
     // Don't force cores=1: the user-requested core count must propagate to
@@ -12954,7 +12958,6 @@ NumericVector foceiSetup_(const RObject &obj,
     stop(_("hessianMethod= requires innerOpt=\"trust\"; \"auto\" picked \"n1qn1\" here"));
   }
 
-  op_focei.cholSEOpt=as<double>(foceiO["cholSEOpt"]);
   op_focei.cholSECov=as<double>(foceiO["cholSECov"]);
   op_focei.fo=as<int>(foceiO["fo"]);
   if (op_focei.neta == 0) op_focei.fo = 0;
@@ -25392,6 +25395,17 @@ static int lamThetaPos(const FoceiGradPooledSetup &G, size_t q) {
   for (size_t p = 0; p < G.dirTh.size(); ++p) if (G.dirTh[p] == G.lamDir[q]) return (int)p;
   return -1;
 }
+
+// cholSEOpt: whether the objective's log|Ht| (or its adaptive grid) used a corrected Ht, which the
+// kernels do not differentiate.
+static bool cholSECorrectedAny() {
+  if (_aqn > 1 && op_focei.aqCenter != 0) return false;   // a fixed grid does not use Ht
+  const int nind = (int)getRxNsubAndMix(getRxSolve_());
+  for (int i = 0; i < nind; ++i)
+    if (!inds_focei[i].doChol && inds_focei[i].cholCorrected) return true;
+  return false;
+}
+
 static bool gradPooledCore(const FoceiGradPooledSetup &G,
                            const std::vector<double> &thVals, const arma::mat &ebes,
                            const arma::mat &Oi, const arma::cube &dOiEst,
@@ -25399,6 +25413,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                            arma::vec &gOut, arma::cube &etaPOut, arma::vec &jacLam) {
   _gradIndKer.reset();
   if (!G.ok) return declineHere(1);
+  if (cholSECorrectedAny()) return declineHere(34);
   // Shape gate.  .foceiGradPooledSetup reports interaction = 0 for an ll() fit as well as
   // for FOCE, so isLL is tested FIRST -- an ll() endpoint has no variance model and its
   // rx_pred_ is the log-density, so assembling it with the (f,R) kernel would be silently
@@ -33817,6 +33832,7 @@ static void foceiHessianPrepare(void *ptr) {
     else if (!std::isfinite(foceiOfv0(d.x.memptr()))) return;
     for (int id = 0; id < getRxNsub(rx); ++id)
       if (!R_FINITE(inds_focei[id].lik[0])) return;
+    if (cholSECorrectedAny()) return;
     if (gradDirectEbes(getRxNsub(rx),op_focei.neta,d.eta)) d.status = 0;
   } catch (...) { d.status = -3; }
 }

@@ -302,6 +302,9 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- `cholSEOpt = TRUE` was read after the subjects were set up, so it was ignored.  It now selects the generalized
+  Cholesky decomposition, for the final objective too.  Where that decomposition corrected an ETA Hessian,
+  `fast = TRUE` uses the finite-difference gradient (#1842).
 - `fast = TRUE` with `nAGQ = 1` and `agqCenter = "prior"` or `"start"` used the gradient of the Laplace
   objective, which is not the objective of that fit; it now uses finite differences (#1842).
 - Quadrature fits (`est = "agq"`, `"stieltjes"` and their variants with `nAGQ > 1`) of a model with correlated

@@ -545,6 +545,15 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
   g_out = g; etaP_out = etaP;
 }
 
+arma::mat cholSE__(arma::mat A, double tol);   // cholse.cpp
+
+mat foceiCholSE(const mat &M, double cholSEtol, int &corrected) {
+  const mat Use = cholSE__(M, cholSEtol);
+  mat U;
+  corrected = !Use.is_finite() || !chol(U, symmatu(M)) || abs(Use - U).max() > 1e-10 * abs(U).max();
+  return Use;
+}
+
 // (f,R) FOCEI per-subject observed-information R.
 // Analytic 1st/2nd-order sensitivities a/A (prediction) + aR/AR (variance); the 3rd-order
 // tensors Ath/AthR come from Shi-FD and are passed reshaped to cubes (nobs, ndir, ndir*ndir):
