@@ -98,8 +98,17 @@ nmTest({
   # max |analytic - central difference| of rx__sens_<v>_BY_<par>___ per
   # parameter, from a solve of the model text `txt`; `skipFirst` drops the
   # first record (where diff() is NA)
-  .lagFd <- function(mod, txt, par, idx, at = 0.2, dat = .lagDat, method = "liblsoda",
-                     skipFirst = FALSE, vars = c("rx_pred_", "rx_r_")) {
+  .lagFd <- function(
+    mod,
+    txt,
+    par,
+    idx,
+    at = 0.2,
+    dat = .lagDat,
+    method = "liblsoda",
+    skipFirst = FALSE,
+    vars = c("rx_pred_", "rx_r_")
+  ) {
     .ui <- rxode2::rxode2(mod)
     .m <- rxode2::rxode2(txt)
     .th <- .ui$iniDf$est[!is.na(.ui$iniDf$ntheta)]
