@@ -295,6 +295,8 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- The `fast = TRUE` gradient of an `ll()` / Laplace fit was 0 for a parameter that moves an `mtime()` or a
+  time switch: rxode2 adds no moving-time jump at third order.  Such a fit now uses finite differences (#2290).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)

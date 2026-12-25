@@ -47,3 +47,21 @@
   .ret$theta <- .num("THETA")
   .ret
 }
+
+#' Parameters that move an `mtime()` or a time switch
+#'
+#' rxode2 adds no moving-time jump to a third-order sensitivity model, so these
+#' directions get no derivative through the switch time there.  `s$..mtime`
+#' also holds the switches declared for `t >= g(theta, eta)`.
+#'
+#' @param s symengine environment
+#' @return list with integer vectors `eta` and `theta` (parameter numbers)
+#' @noRd
+.foceiMtimeParams <- function(s) {
+  .rhs <- sub("^[^~=]*[~=]", "", grep("^\\s*mtime\\(", get0("..mtime", envir = s, inherits = FALSE), value = TRUE))
+  .num <- function(what) {
+    .m <- unlist(regmatches(.rhs, gregexpr(paste0("\\b", what, "\\[[0-9]+\\]"), .rhs)), use.names = FALSE)
+    sort(unique(as.integer(sub(".*\\[([0-9]+)\\]$", "\\1", .m))))
+  }
+  list(eta = .num("ETA"), theta = .num("THETA"))
+}

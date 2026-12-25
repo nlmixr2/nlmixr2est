@@ -2485,6 +2485,15 @@
       if (any(c(paste0("THETA_", .dl$theta, "_"), paste0("ETA_", .dl$eta, "_")) %in% dirs)) {
         return(.foceiAnalyticNote("a delay() duration parameter"))
       }
+      # the third order has no moving-time jump (rxode2 keeps the smoothed step), so finite differences
+      .mt <- .foceiMtimeParams(.s)
+      if (
+        isTRUE(third) &&
+          order >= 2L &&
+          any(c(paste0("THETA_", .mt$theta, "_"), paste0("ETA_", .mt$eta, "_")) %in% dirs)
+      ) {
+        return(.foceiAnalyticNote("an mtime() parameter at third order"))
+      }
       # matExp()/indLin(): the base ODEs are materialized into the pruned env (via
       # .rxJacobian -> .rxInjectMatExpOdes) with correct RHS, but rxStateOde() can return
       # them reversed (an indLin() state parses as compartment 1).  The augmented model
