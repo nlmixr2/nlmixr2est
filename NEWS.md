@@ -568,6 +568,10 @@
   log-likelihood.  Those endpoints added nothing to the classification, so
   every subject went to one component and the fit fell back to soft EM (#1923).
 
+- A SAEM `mix()` fit with an `ar()` residual counted every residual once per
+  component, which biased the AR correlation and the additive error low; this
+  included the default `mixSampleMethod = "parallel"` (#2340).
+
 ## Changed defaults
 
 - A FOCEi-family fit of a model with `ini({})` priors now reports the

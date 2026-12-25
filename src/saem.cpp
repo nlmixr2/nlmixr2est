@@ -2503,7 +2503,7 @@ public:
     for (int b = 0; b < nendpnt; ++b) {
       arPairR[b].clear(); arPairP[b].clear();
       arPairDt[b].clear(); arPairW[b].clear();
-      arFirstSSR[b] = 0.0; arNobs[b] = 0;
+      arFirstSSR[b] = 0.0; arNobs[b] = 0.0;
     }
   }
 
@@ -2514,7 +2514,7 @@ public:
   void arUpdateCor(int b) {
     const double double_xmin = 1.0e-200;
     size_t np = arPairR[b].size();
-    if (np == 0 || arNobs[b] == 0) return;
+    if (np == 0 || arNobs[b] <= 0.0) return;
     double best = std::numeric_limits<double>::infinity();
     double corHat = arCor(b);
     for (int gi = 0; gi <= 99; ++gi) {
@@ -2588,7 +2588,8 @@ public:
           arPairR[b].push_back(r_ji); arPairP[b].push_back(rp);
           arPairDt[b].push_back(arDt(idx_orig)); arPairW[b].push_back(w);
         }
-        arNobs[b] += 1;
+        // weighted, so a mixture's rows count once, not once per component
+        arNobs[b] += w;
         if (contrib > xmax) contrib = xmax;
         else if (contrib < double_xmin) contrib = double_xmin;
         resk += w * contrib;
@@ -6803,7 +6804,7 @@ private:
   vec _arRorig;
   std::vector<double> arPairR[MAXENDPNT], arPairP[MAXENDPNT], arPairDt[MAXENDPNT], arPairW[MAXENDPNT];
   double arFirstSSR[MAXENDPNT];
-  int arNobs[MAXENDPNT];
+  double arNobs[MAXENDPNT];
 
   int DEBUG;
   // every estimation iteration's phiM, laid out as an N x nmc x niter x nphi array
