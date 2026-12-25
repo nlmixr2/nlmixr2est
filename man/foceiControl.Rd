@@ -222,8 +222,8 @@ foceiControl(
   mcetaTrace = FALSE,
   warm = c("calc", "save", "none"),
   nAGQ = 0,
-  agqLow = -Inf,
-  agqHi = Inf,
+  llikLow = -Inf,
+  llikHi = Inf,
   agqRule = c("hermite", "legendre", "stieltjes"),
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
@@ -509,8 +509,8 @@ boxCox/yeoJohnson lambdas.  A single non-Gaussian
 log-density directly, giving an exact inner Hessian and analytic outer
 gradient.  Out of scope are \code{linCmt()}, \code{fo}, a theta
 mu-referenced by several random effects,
-and (for the non-Gaussian path) multiple endpoints, censoring or
-\code{nAGQ > 1}; those fall back to the finite-difference gradient with
+and (for the non-Gaussian path) multiple endpoints or censoring; those
+fall back to the finite-difference gradient with
 a message (linCmt() and out-of-scope log-likelihood models downgrade to
 \code{fast=FALSE} up front).  When unspecified,
 the outer optimizer defaults to \code{"trust"} for FOCEi and FOCE and
@@ -1569,13 +1569,14 @@ disables AGQ; `1` is equivalent to Laplace. Cost grows quickly with
 ETAs: once the EBE is found, expect `nAGQ^neta` (even `nAGQ`) or
 `(nAGQ^neta)-1` (odd `nAGQ`) additional evaluations per subject.}
 
-\item{agqLow}{The lower bound for adaptive quadrature
-log-likelihood. By default this is -Inf; in the original nlmixr's
-gnlmm it was -700.}
-
-\item{agqHi}{The upper bound for adaptive quadrature
-log-likelihood.  By default this is Inf; in the original nlmixr's
-gnlmm was 400.}
+\item{llikLow, llikHi}{Lower and upper bound of a log-likelihood
+contribution (default `-Inf` and `Inf`, no bound).  The quadrature
+methods (`"agq"`, `"laplace"` and their mu-referenced variants) bound
+each node's log value for a subject; the original nlmixr's gnlmm used
+-700 and 400.  A finite bound is an error for a method that does not
+apply it, such as FOCEI (`nAGQ = 0`).  A clamped Laplace fit
+(`nAGQ = 1`) uses finite differences.  These replace `agqLow` and
+`agqHi`, which still work with a warning.}
 
 \item{agqRule}{Quadrature rule used when `nAGQ > 1`: `"hermite"`
 (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
