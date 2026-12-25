@@ -142,6 +142,7 @@
   .ctl$xform <- .iterPrintXParFromUi(ui, names(par))
   .env$control <- .ctl
   .env$data <- nlmixr2global$nlmEnv$data
+  .nlmixr2estLoadModels(list(.env$predOnly, .env$thetaGrad))
   .nlmixr2estSetModelBand(list(.env$predOnly, .env$thetaGrad), .env$rxControl)
   .Call(`_nlmixr2est_nlmSetup`, .env)
   .nlmLikPenaltySetup(ui, names(par))
