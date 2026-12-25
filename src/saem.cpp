@@ -4591,7 +4591,18 @@ public:
 
         // on this iteration's weights, so each eta is credited to the component
         // it now serves.
-        if (mixOwn0.n_elem > 0) mixShiftRecenter(gainSa);
+        if (mixOwn0.n_elem > 0) {
+          mixShiftRecenter(gainSa);
+          // the shift moves phiM, so the residual statistics need its predictions (#2288)
+          for (int mHyp = 0; mHyp < nMix; mHyp++) {
+            current_saem_state->_saemMixest = mHyp + 1;
+            mat hypMat = user_fn(phiM, evt, optM);
+            fsave_hyp(mHyp) = hypMat.col(0);
+            cens_hyp(mHyp) = hypMat.col(1);
+            limit_hyp(mHyp) = hypMat.col(2);
+          }
+          current_saem_state->_saemMixest = 0;
+        }
         if (kiter < (unsigned int)niter) savePhiM(kiter, phiM);
 
         // AE-step: unweighted accumulation (phi doesn't vary by hypothesis, so
