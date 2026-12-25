@@ -2,6 +2,12 @@
 
 ## New features
 
+- The exact-gradient covariance (`foceiControl(covGrad = TRUE)`, the default of `fast = TRUE`) now
+  takes AGQ and exact Laplace (`ll()`) gradients at individual modes predicted to first order, as it did
+  for FOCEI and FOCE, instead of re-solving the inner problem at each perturbed parameter (#1799).  At the
+  default tolerances the standard errors are closer to the exact ones, so they can move slightly;
+  `fit$env$covRGradModes` says how the modes were found (`"predicted"` or `"re-converged"`).
+  The Laplace gradient of `adjointGrad = TRUE` still re-converges them.
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
@@ -876,7 +882,7 @@
   the exact per-subject scores of the analytic gradient and `R` from central
   differences of the exact gradient (`2 * npar + 1` gradients instead of the
   objective's `npar^2` stencil).  The gradient at each perturbed point is taken
-  at the modes predicted to first order for FOCEI and FOCE, so no inner problem
+  at the modes predicted to first order, so no inner problem
   is re-solved there (`fit$env$covRGrad` marks it).  The covariance step of a
   FOCEI fit is one to two orders of magnitude faster; a Laplace fit gains about
   a factor of two, since its theta-only stage still uses the stencil.  The
