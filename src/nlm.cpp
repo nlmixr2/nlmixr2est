@@ -589,7 +589,7 @@ void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
     kk = getIndIx(ind, j);
     curT = getTime(kk, ind);
     double *lhs = getIndLhs(ind);
-    if (isDose(getIndEvid(ind, kk))) {
+    if (lhsWalkOnly(getIndEvid(ind, kk))) {
       lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, id, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
@@ -760,7 +760,7 @@ arma::mat nlmSolveGradId(arma::vec &theta, int id) {
     kk = getIndIx(ind, j);
     curT = getTime(kk, ind);
     double *lhs = getIndLhs(ind);
-    if (isDose(getIndEvid(ind, kk))) {
+    if (lhsWalkOnly(getIndEvid(ind, kk))) {
       lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxInner, id, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
