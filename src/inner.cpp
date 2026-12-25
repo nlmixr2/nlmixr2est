@@ -5011,11 +5011,6 @@ static void lagClear() {
   std::fill(_lagHave.begin(), _lagHave.end(), (char)0);
   std::fill(_lagCorr.begin(), _lagCorr.end(), 0.0);
 }
-// subject i takes the plain objective (no multiplier of an earlier call), e.g. a subject left to the finite difference
-static void lagDrop(int i) {
-  if ((size_t)i < _lagHave.size()) _lagHave[(size_t)i] = 0;
-  if ((size_t)i < _lagCorr.size()) _lagCorr[(size_t)i] = 0.0;
-}
 // a set-up outside foceiFitCpp_ (vae) evaluates the plain objective: nothing of an earlier fit carries over
 static void lagOff() {
   _lagMode = 0; _lagAuto = false;
