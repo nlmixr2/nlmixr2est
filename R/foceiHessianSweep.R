@@ -201,7 +201,9 @@
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
   .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", .eta), paste0("rx_rvar1_", .eta))
-  .outE <- vapply(.outs, .outRhs, character(1))
+  .outE <- .foceiShareInline(.lines, vapply(.outs, .outRhs, character(1)))
+  # the shared sub-expressions of the sensitivity text that these lines read come first
+  .rev <- c(.lines[.foceiShareDefs(.lines, .rev)], .rev)
   .fix <- function(.t) {
     for (.o in names(.ren)[-seq_along(st)]) {
       .t <- gsub(.o, .ren[[.o]], .t, fixed = TRUE)
@@ -504,7 +506,7 @@
         }
         .m
       },
-      error = function(e) NULL
+      error = function(e) .foceiAnalyticNote(conditionMessage(e))
     )
     if (is.null(.m)) {
       return(NULL)

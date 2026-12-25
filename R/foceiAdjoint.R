@@ -731,6 +731,54 @@
   modTxt
 }
 
+#' Shared sub-expression definitions that some model lines read
+#'
+#' `rxode2::.rxSens(share = TRUE)` writes the sensitivity equations over `rx_expr_*~rhs` definitions (an
+#' lhs that stays out of the output); the equations read them. The reverse sweeps (the adjoint expansion,
+#' the Hessian sweep) take the ODE, dosing and initial-condition lines apart from the outputs, so the
+#' definitions the kept lines read (and those the definitions read in turn) go with them, in model order.
+#' @param lines model lines
+#' @param roots text that reads definitions (the lines kept, the output expressions)
+#' @return logical, `TRUE` for each line that is a definition `roots` reads
+#' @noRd
+.foceiShareDefs <- function(lines, roots) {
+  .re <- "^\\s*(rx_expr_[A-Za-z0-9_.]*)\\s*~"
+  .isDef <- grepl(.re, lines)
+  .need <- rep(FALSE, length(lines))
+  if (!any(.isDef)) {
+    return(.need)
+  }
+  .nm <- ifelse(.isDef, sub(paste0(.re, ".*$"), "\\1", lines), NA_character_)
+  .tok <- function(.x) unique(unlist(strsplit(.x, "[^A-Za-z0-9_.]+")))
+  .seen <- .tok(roots)
+  repeat {
+    .new <- .isDef & .nm %in% .seen & !.need
+    if (!any(.new)) {
+      return(.need)
+    }
+    .need <- .need | .new
+    .seen <- unique(c(.seen, .tok(lines[.new])))
+  }
+}
+
+#' Output expressions with the shared sub-expression definitions written into them
+#'
+#' `rxode2::.rxAdjointExpand()` differentiates the output expressions as they are and its companion does not
+#' compute the model's `rx_expr_*~rhs` temporaries, so an output may not read one.  A definition reads only
+#' earlier ones, so writing them in from the last to the first leaves none.
+#' @param lines model lines
+#' @param expr output expressions
+#' @return `expr` without shared definitions
+#' @noRd
+.foceiShareInline <- function(lines, expr) {
+  .re <- "^\\s*(rx_expr_[A-Za-z0-9_.]*)\\s*~\\s*(.*)$"
+  for (.l in rev(grep(.re, lines, value = TRUE))) {
+    .tok <- paste0("(?<![A-Za-z0-9_.])", sub(.re, "\\1", .l), "(?![A-Za-z0-9_.])")
+    expr <- gsub(.tok, paste0("(", sub(.re, "\\2", .l), ")"), expr, perl = TRUE)
+  }
+  expr
+}
+
 #' Replace the augmented model by its adjoint expansion
 #'
 #' Renames the eta-sensitivity states (`rx__sens_<x>_BY_<eta>__`) to base states `rx_as_<x>_<eta>`,
@@ -798,7 +846,18 @@
   .jump$lines <- .foceiUnbracket(.jump$lines)
   # the directive stays in the model (rxode2's split is idempotent): its translation finds the copies of a
   # steady-state dose through the model's splitBolus() targets
-  .rev <- c(.jump$lines, .rev)
+  # the shared sub-expressions that these lines read come first; the kernel outputs have theirs written in
+  .outs <- outs
+  if (is.null(.outs)) {
+    .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+  }
+  .outRhs <- function(.nm) {
+    .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines[.isOut], value = TRUE)
+    if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
+  }
+  .outE <- .foceiShareInline(.lines, vapply(.outs, .outRhs, character(1)))
+  .dfs <- .foceiShareDefs(.lines, c(.rev, .jump$lines))
+  .rev <- c(.lines[.dfs], .jump$lines, .rev)
   # the sweep's quadrature parameters: the swept thetas, then the eta directions
   .cs <- c(split$adjTheta, mfDirs)
   # a quadrature parameter that only the outputs read has no reverse term, only its explicit
@@ -811,15 +870,6 @@
   if (any(!.thIn)) {
     .rev <- c(sprintf("param(%s)", paste(.cs[!.thIn], collapse = ", ")), .rev)
   }
-  # kernel outputs: f, R, then df/deta_k and dR/deta_k
-  .outRhs <- function(.nm) {
-    .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines[.isOut], value = TRUE)
-    if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
-  }
-  .outs <- outs
-  if (is.null(.outs)) {
-    .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
-  }
   .x <- rxode2::.rxAdjointExpand(
     rxode2::rxModelVars(paste(.rev, collapse = "\n")),
     .cs,
@@ -830,7 +880,7 @@
       .stiff <- .nmRxFun(".rxAdjointMethodStiff")
       !is.null(.stiff) && isTRUE(.stiff("liblsodaadj"))
     },
-    outputs1 = vapply(.outs, .outRhs, character(1))
+    outputs1 = .outE
   )
   if (!setequal(.x$st, .base)) {
     return("adjoint base-state layout mismatch")

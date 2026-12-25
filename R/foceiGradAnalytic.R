@@ -1051,10 +1051,16 @@ rxUiGet.foceiOuter <- function(x, ...) {
     } else {
       .foceiLapAugModel(.ui, .dir, .adj)
     }
-    if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am))) {
-      return(.am)
+    .why <- .foceiAnalyticWhy$detail
+    if (!is.null(.am)) {
+      # only what the companion build itself notes explains its failure
+      .foceiAnalyticNote(NULL)
+      if (!is.null(.foceiAdjointSetup(.am))) {
+        .foceiAnalyticWhy$detail <- .why
+        return(.am)
+      }
+      .why <- paste(c("the adjoint companion did not build", .foceiAnalyticWhy$detail), collapse = ": ")
     }
-    .why <- if (is.null(.am)) .foceiAnalyticWhy$detail else "the adjoint companion did not build"
     if (is.null(.why)) .why <- "the adjoint model build declined"
   }
   # the gradient reads only S_eta,dir: build the minimal second-order grid unless a consumer reads

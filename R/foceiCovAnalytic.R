@@ -2321,16 +2321,11 @@
 #' (`rxode2:::.rxSeShare()`) and the text needs no `rxOptExpr()` pass; the values equal the unshared ones to
 #' round-off.  Set by `foceiControl(outerShare=)`; a control without it (saem, nlm, vae) does not share.  Needs an
 #' rxode2 whose `.rxSens()` takes `share`.
-#'
-#' The adjoint gradient and the outer Hessian sweep drop the shared definitions from their companion models
-#' (nlmixr2/nlmixr2est#2217), so a fit asking for either keeps the unshared text.
 #' @param ui model UI holding the fit's control
 #' @return logical
 #' @noRd
 .foceiOuterShare <- function(ui) {
   isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE)) &&
-    !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
-    !isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
     "share" %in% names(formals(rxode2::.rxSens)) &&
     exists(".rxSeShare", envir = asNamespace("rxode2"), inherits = FALSE)
 }
@@ -3277,6 +3272,11 @@
         ),
         collapse = "\n"
       )
+      # shared text writes `pi` as M_PI (.nlmixr2estRxode2()); the reverse routes read this text before that
+      if (.shr) {
+        .modTxt <- .nlmixr2estModelPi(.modTxt)
+        .dose <- vapply(.dose, .nlmixr2estModelPi, character(1))
+      }
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
       .hsWhy <- NULL
@@ -3304,8 +3304,9 @@
       # Optimize common subexpressions exactly once: the augmented text is built from
       # symengine (no rx_expr_ temporaries), and re-optimizing optimized text can
       # make old and new temporaries collide.  rxOptExpr() chunks large models.
+      # Shared text needs no pass, but its adjoint expansion does: the reverse lines are not shared.
       .cores <- .optExprCores(ui)
-      if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE)) && !.shr) {
+      if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE)) && (!.shr || !is.null(.adj))) {
         .modTxt <- tryCatch(
           rxode2::rxOptExpr(.modTxt, "FOCEi outer gradient model", parallel = .cores),
           error = function(e) .modTxt
