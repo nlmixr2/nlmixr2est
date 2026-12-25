@@ -227,6 +227,8 @@
   states (needs the matching rxode2; with an older one nothing changes).
 - `foceiControl(adjointGrad = TRUE)`: fixes a wrong outer gradient with the same eta in `f()` and `dur()` of a modeled-duration infusion, and with a `RATE` or `DUR` column beside a classic `EVID` (rxode2 does not read those).
 - `foceiControl(adjointGrad = TRUE)`: an eta in a dose modifier is served by the adjoint only for combinations of `f()`, `alag()`, `rate()` and `dur()` in one compartment that are checked against the forward gradient; the others (some gave a wrong gradient, e.g. a number as `f()` beside an eta in `alag()`) take the forward gradient, as do a reset (`EVID` 3 or 4) with infusions and such an eta in `f()` / `alag()`, and `rate()` with `dur()` on one compartment with modeled-duration doses.
+- `linCmt()` models: the rules that choose between `linCmt()` and the ODE form read a classic `EVID` for a compartment
+  above 99, a classic constant infusion with `SS = 3`, and data with `MDV` but no `EVID` as rxode2 does.
 - `adjointGrad = TRUE` counts a steady-state constant infusion at a modeled rate (`AMT = 0`,
   `RATE = -1`, `SS = 1` or `3`) as a dose, and not as a fixed-rate one.
 - `adjointGrad = TRUE`, the sweep Hessian and the Laplace adjoint read classic `EVID`
