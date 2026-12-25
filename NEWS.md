@@ -208,6 +208,13 @@
 
 ## Bug fixes
 
+- FOCE/FOCEi/Laplace: the inner eta search now stops on the Newton decrement (the -2LL still to gain) instead of a
+  small step.  A subject whose search stopped short of its mode, for example on a flat ridge with a nearly singular
+  Hessian, took a falsely low objective that depended on the warm start, so the outer optimizer could end in false
+  convergence.  Such a subject now takes line-searched Newton steps until its decrement is at most
+  `foceiControl(etaDecrementTol=)` (default `10^(-2*sigdig)`) divided by the number of subjects; `fit$env$nEtaDecrement`
+  counts them (#2110).
+
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the

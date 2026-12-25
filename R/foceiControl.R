@@ -481,6 +481,13 @@
 #'     than finite-differenced on its own.  Set it explicitly to test whether a fit's
 #'     finite-difference fallbacks are tolerance-driven.
 #'
+#' @param etaDecrementTol The inner search's stopping rule: a subject's eta is
+#'     taken as its mode once the Newton decrement \eqn{g' H^{-1} g} (the
+#'     \eqn{-2LL} decrease the inner problem still has to gain) is at most
+#'     \code{etaDecrementTol} divided by the number of subjects.  A subject above it takes line-searched
+#'     Newton steps with the eta Hessian of the objective.  \code{NULL} (default)
+#'     uses \code{10^(-2*sigdig)}; \code{0} or \code{Inf} turns the check off.
+#'
 #' @param etaPolish How the etas are finished for the analytic outer gradient
 #'     (\code{fast=TRUE}).  The inner optimizer stops at its own tolerance, but the
 #'     analytic gradient is the exact derivative of the objective only at the eta
@@ -1723,6 +1730,7 @@ foceiControl <- function(
   # norm of weights = 1/0.225
   # hessEps = (1/0.225*.Machine$double.eps)^(1 / 4), #
   foceEbeTol = NULL, #
+  etaDecrementTol = NULL,
   etaPolish = getOption("nlmixr2est.etaPolish", "newton"),
   hessEps = (.Machine$double.eps)^(1 / 3),
   # hessEpsLlik =(1/0.225*.Machine$double.eps)^(1/4),
@@ -1979,6 +1987,10 @@ foceiControl <- function(
     if (is.null(epsilon)) {
       epsilon <- 10^(-.sigdigT)
     }
+    if (is.null(etaDecrementTol)) {
+      # a subject crossing it moves its inner objective about this much: keep it below what the outer search resolves
+      etaDecrementTol <- 10^(-2 * .sigdigT)
+    }
     if (is.null(abstol)) {
       abstol <- 10^(-.sigdigT)
     }
@@ -2163,6 +2175,10 @@ foceiControl <- function(
     foceEbeTol <- 1e-9
   }
   checkmate::assertNumeric(foceEbeTol, lower = 0, finite = TRUE, any.missing = FALSE, len = 1)
+  if (is.null(etaDecrementTol)) {
+    etaDecrementTol <- 1e-6
+  }
+  checkmate::assertNumber(etaDecrementTol, lower = 0)
   etaPolish <- match.arg(etaPolish, c("none", "newton1", "newton"))
   .assertPositiveEps(hessEpsLlik)
   checkmate::assertNumeric(centralDerivEps, lower = 0, any.missing = FALSE, len = 2)
@@ -2776,6 +2792,7 @@ foceiControl <- function(
     foceType = foceType,
     cholSEtol = as.double(cholSEtol),
     foceEbeTol = as.double(foceEbeTol),
+    etaDecrementTol = as.double(etaDecrementTol),
     etaPolish = etaPolish,
     hessEps = as.double(hessEps),
     hessEpsLlik = as.double(hessEpsLlik),

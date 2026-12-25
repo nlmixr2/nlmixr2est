@@ -416,7 +416,8 @@ nmTest({
       .mod,
       nlmixr2data::theo_sd,
       "focei",
-      foceiControl(print = 0, eventSens = "fd", covMethod = "", maxOuterIterations = 0, shi21maxFD = 0L)
+      # etaDecrementTol = Inf: the inner etas as the inner optimizer leaves them, the pinned objective (#2110)
+      foceiControl(print = 0, eventSens = "fd", covMethod = "", maxOuterIterations = 0, shi21maxFD = 0L, etaDecrementTol = Inf)
     ))
     expect_equal(.fit$objective, 228.486290852, tolerance = 1e-8)
     expect_false(any(grepl("^eta finite differences", .fit$runInfo)))
