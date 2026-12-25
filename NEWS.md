@@ -299,6 +299,8 @@
   `CMT` with the wrong compartments (the first endpoint as `peripheral1`, the second as the first).  Each
   observation is now labeled with its own endpoint; the fit itself was right (#2343).  Under
   `tableControl(addDosing = TRUE)` observations still have a missing `CMT`, as for every model.
+- `est = "npag"` and `est = "npb"` on such a model matched the first endpoint's observations to no endpoint and the
+  second's to the first when starting the residual error search; each endpoint now starts from its own (#2343).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
