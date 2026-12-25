@@ -92,8 +92,14 @@
 #' @return logical; `TRUE` when the data cannot be read
 #' @noRd
 .foceiLinCmtHasInfusion <- function(data) {
-  .kinds <- .foceiAdjointDoseKinds(data)
-  !isFALSE(.kinds$infDur || .kinds$infRate)
+  # (the data as given, not yet translated: RATE / DUR, or the kind in a classic EVID)
+  .rd <- .foceiEventFrame(data)
+  if (is.null(.rd)) {
+    return(TRUE)
+  }
+  .classic <- .foceiClassicEvid(suppressWarnings(as.numeric(.rd[["EVID"]])))
+  .on <- function(n) any(suppressWarnings(as.numeric(.rd[[n]])) != 0, na.rm = TRUE)
+  .on("RATE") || .on("DUR") || any(.classic$kind %in% c(1:2, 6:9) | .classic$flag == 40)
 }
 
 #' Why the second-order `linCmt()` reads of the installed packages cannot serve this fit

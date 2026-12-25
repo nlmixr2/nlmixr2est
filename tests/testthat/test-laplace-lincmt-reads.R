@@ -163,7 +163,8 @@ nmTest({
       rxode2::model(rxode2::rxode2(f), alag(central) <- exp(-3 + eta.v), append = TRUE)
     }
     .l <- .fit(.withLag(.lin), .data(), FALSE)
-    if (!.foceiLinCmtHasLagChain()) {
+    # (the costate sweep needs no lag argument of linCmtB())
+    if (!.foceiLinCmtHasLagChain() && !is.null(.foceiLinCmtTapeSolveWhy(.l$control))) {
       expect_match(.l$env$declines$innerHessian, "estimated lag")
     }
     expect_equal(.l$objf, .fit(.withLag(.ode), .data(), FALSE)$objf, tolerance = 1e-5)
