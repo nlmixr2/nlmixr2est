@@ -442,6 +442,10 @@
 #' @noRd
 .covWarn <- function(w) {
   .w <- .covClip(w)
+  # a recompute suppresses its nested fit's warnings; these are handed to the caller
+  if (is.environment(.covExactBusy$log)) {
+    .covExactBusy$log$w <- c(.covExactBusy$log$w, .w)
+  }
   warning(.w, call. = FALSE)
   invisible(.w)
 }
@@ -829,26 +833,47 @@
   # gate bypassed (#938) -- .baseEst (e.g. "focei") declares no prior support,
   # and the try() below would otherwise silently swallow the gate error and
   # abort the covariance step of a prior-carrying fit
+  # a converged theta of exactly 0 stays there (.preProcessZeroTheta() reads this)
+  .pinned <- .covExactBusy$pinned
+  .covExactBusy$pinned <- TRUE
+  on.exit(.covExactBusy$pinned <- .pinned, add = TRUE)
+  # the nested fit's covariance warnings, which are suppressed with the rest of its output
+  .log <- new.env(parent = emptyenv())
+  .oldLog <- .covExactBusy$log
+  .covExactBusy$log <- .log
+  on.exit(.covExactBusy$log <- .oldLog, add = TRUE)
+  # nlmixr2() looks up user functions (backTransform("fun")) where the fit was called from
+  .envir <- nlmixr2global$nlmixrEvalEnv$envir
+  on.exit(nlmixr2global$nlmixrEvalEnv$envir <- .envir, add = TRUE)
   .fit2 <- try(
     suppressMessages(suppressWarnings(
       .nlmixr2PriorGateBypass(
-        nlmixr2(
+        .nlmixr2KeepTiming(nlmixr2(
           .ui,
           data = getData(fit),
           est = .baseEst,
           control = .control,
-          likPenalty = .likPenaltyRefitSpecs(fit)
-        )
+          likPenalty = .likPenaltyRefitSpecs(fit),
+          envir = .envir
+        ))
       )
     )),
     silent = TRUE
   )
   if (inherits(.fit2, "try-error")) {
-    return(list(what = .what, error = conditionMessage(attr(.fit2, "condition"))))
+    return(list(what = .what, error = conditionMessage(attr(.fit2, "condition")), covWarn = unique(.log$w)))
   }
   if (is.null(.fit2$cov)) {
-    return(list(what = .what))
+    return(list(
+      what = .what,
+      why = .fit2$env$covExactWhy,
+      covTried = if (is.data.frame(.fit2$env$covTried)) .fit2$env$covTried,
+      covWarn = unique(.log$w)
+    ))
   }
+  # the C++ step's own warnings (gradient problems, loosened tolerances, repaired or
+  # approximated derivatives) are not .covWarn()s; the nested fit kept them
+  .log$w <- c(.log$w, grep("covariance|eta Hessian|eta finite differences", .fit2$runInfo, value = TRUE))
   .env2 <- .fit2$env
   # The base-model re-fit rendered a correct parameter table (SEs computed from its
   # cov) for the SAME parameters at the SAME estimates, so carry its cov + already-
@@ -879,7 +904,21 @@
     "parFixedDf",
     "parFixed",
     "se",
-    "covRGrad"
+    "covRGrad",
+    "covExactNote",
+    "covRSweep",
+    "covRSource",
+    "covSweepWhy",
+    # the covariance step's own matrices and full-stage stash, as an in-fit step leaves them
+    "R.0",
+    "R.pd",
+    "S0",
+    "S.pd",
+    ".fdFullR",
+    ".fdFullH",
+    ".fdFullX0",
+    ".fdFullS",
+    ".fdFullCov"
   )) {
     if (exists(.n, envir = .env2, inherits = FALSE)) .extras[[.n]] <- get(.n, envir = .env2)
   }
@@ -888,7 +927,10 @@
     covMethod = .fit2$covMethod,
     extras = .extras,
     what = .what,
-    covTried = if (is.data.frame(.env2$covTried)) .env2$covTried
+    covTried = if (is.data.frame(.env2$covTried)) .env2$covTried,
+    # its message was suppressed with the rest of the nested fit's output
+    sweepDecline = .env2$declines$covSweep,
+    covWarn = unique(.log$w)
   )
 }
 
@@ -1028,7 +1070,357 @@
   if (is.null(.r) || !is.environment(.env)) {
     return(invisible(FALSE))
   }
+  .ok <- .covInstall(.env, .r$cov, .r$covMethod, what = .r$what, extras = .r$extras, refresh = "none")
+  # the nested fit's decline message was suppressed with the rest of its output
+  if (isTRUE(.ok) && !is.null(.r$extras$covExactNote)) {
+    .foceiExactCovSay(.env, .r$extras$covExactNote)
+  }
+  invisible(.ok)
+}
+
+#' Whether the quadrature grid stays put when the ETA modes move (`agqCenter` "start" / "prior")
+#'
+#' The analytic derivatives are of a grid centred on each mode, so none of them applies; that
+#' includes the one-node grid (`nAGQ = 1`).
+#' @param nAGQ,agqCenter as in `foceiControl()`
+#' @return single logical
+#' @noRd
+.foceiAgqFixedGrid <- function(nAGQ, agqCenter) {
+  isTRUE(nAGQ >= 1) && isTRUE(agqCenter %in% c("start", "prior"))
+}
+
+#' A one-node grid that does not follow the ETA modes (`nAGQ > 1` has its own declines)
+#' @param ui rxode2 ui
+#' @return single logical
+#' @noRd
+.foceiOneNodeFixedGrid <- function(ui) {
+  .n <- rxode2::rxGetControl(ui, "nAGQ", 1L)
+  isTRUE(.n == 1) && .foceiAgqFixedGrid(.n, rxode2::rxGetControl(ui, "agqCenter", "mode"))
+}
+
+#' Why the exact covariance route does not apply to a control, or `NULL` when it does
+#' @param est estimation method string
+#' @param control the fit's `foceiControl()`
+#' @return `character(1)` reason, `""` when the fit is not eligible and nothing is to be
+#'   said, or `NULL` when the route applies
+#' @noRd
+.foceiExactCovControlSkip <- function(est, control) {
+  if (!est %in% c("focei", "foce", "laplace", "agq", "foceif", "focef", "focep") || !is.list(control)) {
+    return("")
+  }
+  if (!isTRUE(control$covExact) || isTRUE(control$fast)) {
+    return("")
+  }
+  .cm <- control$covMethod
+  if (identical(est, "laplace") && is.numeric(.cm) && !identical(as.integer(.cm), 0L)) {
+    # the exact Laplace covariance is the Laplace sweep Hessian (not in this build): the
+    # exact-gradient recompute is slower than the stencil here, so the stencil stays
+    return("Laplace has no exact route in this build")
+  }
+  if (!is.numeric(.cm) || identical(as.integer(.cm), 0L) || identical(control$covType, "analytic")) {
+    return("")
+  }
+  .d <- control$covMethodDeferred
+  if (length(.d) == 1L && !is.na(.d) && nzchar(.d)) {
+    return("")
+  }
+  if (is.character(control$muModel) && !identical(control$muModel, "none")) {
+    return("")
+  }
+  if (!est %in% c("focei", "foce", "agq")) {
+    return(paste0("est = \"", est, "\" has no exact route"))
+  }
+  if (isFALSE(control$covGradDefault) && isFALSE(control$covGrad)) {
+    return("covGrad = FALSE asks for no analytic gradient")
+  }
+  if (!isTRUE(control$covFull)) {
+    return("covFull = FALSE has no exact route")
+  }
+  if (isTRUE(as.logical(control$fo))) {
+    return("fo = TRUE has no exact route")
+  }
+  if (.foceiAgqFixedGrid(control$nAGQ, control$agqCenter)) {
+    # the exact gradient moves the grid with the ETA modes, the objective does not; and a
+    # second run would place a "start" grid at the estimates (another objective)
+    return(paste0("agqCenter = \"", control$agqCenter, "\" has no exact route"))
+  }
+  if (isTRUE(.Call(`_nlmixr2est_hasNnOuterFn`))) {
+    # the recompute is another fit: it would step the network weights again, on another model
+    return("a neural network outer step is registered")
+  }
+  if (.foceiEtasHeld(control)) {
+    # the exact routes differentiate the eta modes; held etas ask for the conditional covariance
+    return("maxInnerIterations = 0 asks for the covariance conditional on the ETAs, which has no exact route")
+  }
+  NULL
+}
+
+#' The one decision whether a fit's covariance can take the exact route
+#'
+#' Asked by the post-fit install and by `setCov()`; a `fast = TRUE` fit takes the route inside its
+#' covariance step, which asks `.foceiExactScoresWhy()` when the fit is set up.
+#' @param est estimation method string
+#' @param control the `foceiControl()` of the request
+#' @param fit nlmixr2 fit (its model and data)
+#' @return as `.foceiExactCovControlSkip()`
+#' @noRd
+.foceiExactCovSkip <- function(est, control, fit) {
+  .skip <- .foceiExactCovControlSkip(est, control)
+  if (!is.null(.skip)) {
+    return(.skip)
+  }
+  if (.foceiInvWishartPrior(fit$ui)) {
+    return("an invWishart() omega prior takes its scale from the initial values, which a recompute moves")
+  }
+  .foceiExactScoresWhy(fit$ui, getData(fit))
+}
+
+#' Whether an omega block has an `invWishart()` prior
+#'
+#' Its scale matrix is the block's own initial values, so a covariance recomputed with the
+#' estimates pinned on the model would be taken under a different prior.
+#' @param ui rxode2 ui
+#' @return single logical
+#' @noRd
+.foceiInvWishartPrior <- function(ui) {
+  .d <- ui$iniDf
+  !is.null(.d$prior) && any(!is.na(.d$neta1) & grepl("invWishart", .d$prior, fixed = TRUE))
+}
+
+#' Leave the in-fit finite-difference covariance out when the exact route will replace it
+#'
+#' A `fast = FALSE` fit has no gradient model, so its covariance step can only run the stencil.
+#' When the exact route applies (`.foceiExactCovControlSkip()` is `NULL`) the step is dropped
+#' (`covMethod` slot 0) and the requested slot kept in `covExactSlot`; `.foceiInstallExactCov()`
+#' restores it, and runs the stencil only if the exact route declines.
+#' @param control the fit's `foceiControl()`
+#' @param type class name of the control the caller works with
+#' @param noOuter the caller runs no outer iterations whatever the control says
+#' @return `control`, possibly with `covMethod = 0L` and `covExactSlot`
+#' @noRd
+.foceiExactCovDefer <- function(control, type, noOuter = FALSE) {
+  .est <- c(foceiControl = "focei", foceControl = "foce", agqControl = "agq")[type]
+  # only nlmixr2Est0() runs the post-fit install: a direct nlmixr2Est() call keeps its in-fit step
+  if (isTRUE(noOuter) || is.na(.est) || !isTRUE(.covExactBusy$postFit)) {
+    return(control)
+  }
+  if (!is.null(.foceiExactCovControlSkip(.est, control))) {
+    return(control)
+  }
+  control$covExactSlot <- as.integer(control$covMethod)
+  control$covMethod <- 0L
+  control
+}
+
+#' State of a running covariance recompute
+#'
+#' `on`: exact routes only (the refit does not start another recompute); `postFit`: nlmixr2Est0() runs the post-fit
+#' hooks; `pinned`: the refit stands at the estimates; `log`: the refit's covariance warnings.
+#' @noRd
+.covExactBusy <- new.env(parent = emptyenv())
+
+#' Install the exact covariance on a `fast = FALSE` FOCEi fit (`covExact`)
+#'
+#' The fit's own covariance step ran the finite-difference stencil (a `fast = FALSE` fit has
+#' no gradient model).  The covariance is recomputed at the converged estimates on the
+#' analytic gradient model (`fast = TRUE`, `covGrad = TRUE`, no outer iteration), which takes R
+#' from the exact sweep Hessian or the central difference of the exact gradient, and S from the
+#' exact scores.  A recompute that did not serve the exact route (`covRGrad`) leaves the
+#' stencil covariance and says why once.
+#' @param fit completed nlmixr2 fit (object or its env)
+#' @param est estimation method string
+#' @return invisibly TRUE if installed
+#' @noRd
+.foceiInstallExactCov <- function(fit, est) {
+  .env <- if (is.environment(fit)) fit else tryCatch(fit$env, error = function(e) NULL)
+  if (!is.environment(.env)) {
+    return(invisible(FALSE))
+  }
+  .control <- .foceiExactCovRestore(.env)
+  if (isTRUE(.covExactBusy$on)) {
+    # the refit of a recompute that lost its gradient model: its step was left out, and the recompute says why
+    return(invisible(FALSE))
+  }
+  .has <- function(.n) isTRUE(get0(.n, envir = .env, inherits = FALSE))
+  if (.has("covExactDeferred")) {
+    # the covariance step runs here: its time goes where the in-fit step's would
+    .pt <- proc.time()
+    on.exit(.foceiExactCovTime(.env, (proc.time() - .pt)["elapsed"]), add = TRUE)
+  }
+  # the step left out of the fit prints its line and bar here; the recompute's own output is suppressed
+  if (.has("covExactDeferred") && !.has("covBoundary")) {
+    nmSuppressMsg()
+    rxode2::rxSuppressMsg()
+    .Call(`_nlmixr2est_covProgressTitle`)
+    # (drawn at the end: the recompute's own bars would clear an open one)
+    on.exit(
+      {
+        # the recompute ran under suppressMessages(), which silences the C output until asked again
+        nmSuppressMsg()
+        rxode2::rxSuppressMsg()
+        .Call(`_nlmixr2est_covProgressDone`)
+      },
+      add = TRUE
+    )
+  }
+  if (.has("covBoundary")) {
+    # a theta at its bound: the in-fit step refused a covariance, neither route computes one
+    return(invisible(FALSE))
+  }
+  .skip <- if (isTRUE(fit$env$covRGrad)) "" else .foceiExactCovSkip(est, .control, fit)
+  if (!is.null(.skip)) {
+    if (nzchar(.skip)) {
+      .foceiExactCovSay(.env, .skip)
+    }
+    return(invisible(.foceiExactCovStencil(fit, est, .env, .control)))
+  }
+  .r <- .foceiExactCovRecompute(fit, est, .control)
+  if (is.null(.r$cov) || !isTRUE(.r$extras$covRGrad)) {
+    .tried <- unique(.r$covTried$outcome[.r$covTried$outcome != "used"])
+    .tried <- if (length(.tried) > 0L) paste(.tried, collapse = "; ")
+    .why <- c(.r$error, .r$why, .tried, "the analytic gradient model does not cover this fit")[[1L]]
+    # linCmt()'s exact derivatives do not cover every modeled dose parameter: name the model's
+    .dose <- .foceiLinCmtDoseLines(fit$ui)
+    if (is.null(.r$error) && length(.dose) > 0L) {
+      .why <- paste0("linCmt() with a modeled ", paste(.dose, collapse = ", "), " is not covered (", .why, ")")
+    }
+    if (!is.null(.tried)) {
+      .covTriedNote(.env, .r$what, paste0("exact route: ", .tried))
+    }
+    .foceiExactCovSay(.env, .why)
+    return(invisible(.foceiExactCovStencil(fit, est, .env, .control)))
+  }
+  .foceiExactCovRecord(.env, .r)
   .covInstall(.env, .r$cov, .r$covMethod, what = .r$what, extras = .r$extras, refresh = "none")
+}
+
+#' Add the post-fit covariance step to the fit's `covariance` time
+#' @param env fit environment
+#' @param elapsed seconds
+#' @return invisibly `NULL`
+#' @noRd
+.foceiExactCovTime <- function(env, elapsed) {
+  .time <- get0("time", envir = env, inherits = FALSE)
+  if (is.data.frame(.time)) {
+    .old <- if (is.null(.time$covariance)) 0 else .time$covariance
+    .time$covariance <- .old + unname(elapsed)
+    assign("time", .time, envir = env)
+  }
+  invisible()
+}
+
+#' Recompute a fit's covariance on the analytic gradient model, exact routes only
+#' @inheritParams .foceiExactCovStencil
+#' @return `.foceiRecomputeCov()`'s list, or `list(error = )`
+#' @noRd
+.foceiExactCovRecompute <- function(fit, est, control) {
+  # the recompute is a zero-iteration fit: a gradient-based outer optimizer keeps `fast` on
+  .ctl <- .foceiOuterOptSet(control, "trust")
+  .ctl$fast <- TRUE
+  .ctl$covGrad <- TRUE
+  .ctl$covGradDefault <- TRUE
+  if (isTRUE(.ctl$sensPruneDefault)) {
+    .ctl$sensPrune <- TRUE
+  }
+  # exact routes only: when the sweep and the differenced exact gradient both decline at run time
+  # the covariance step ends at once, not after a stencil on the (slow) fast-gradient model
+  .oldOpt <- options(nlmixr2est.covExactOnly = TRUE)
+  .old <- .covExactBusy$on
+  .covExactBusy$on <- TRUE
+  on.exit(.covExactBusy$on <- .old, add = TRUE)
+  tryCatch(
+    .foceiRecomputeCov(fit, est, .ctl),
+    error = function(e) list(error = conditionMessage(e)),
+    finally = options(.oldOpt)
+  )
+}
+
+#' Keep the record of the covariance choice of a recompute (`covTried`) and give its warnings
+#' @param env fit environment
+#' @param r `.foceiRecomputeCov()`'s list
+#' @return invisibly `NULL`
+#' @noRd
+.foceiExactCovRecord <- function(env, r) {
+  .w <- r$covWarn
+  # the full covariance installed is the one asked for: the theta-only stage's rejection of
+  # that method does not describe it
+  .asked <- .covIsName(r$covMethod) && identical(r$covMethod, .covFullName(r$what))
+  if (.asked) {
+    .w <- .w[!startsWith(.w, sprintf("\"%s\" not usable", r$what))]
+  }
+  if (is.data.frame(r$covTried)) {
+    env$covTried <- if (is.data.frame(env$covTried)) rbind(env$covTried, r$covTried) else r$covTried
+    .sum <- .covTriedSummary(r$what, r$covTried, if (!is.null(r$cov)) r$covMethod)
+    if (!is.null(.sum) && !.asked) {
+      .w <- c(.w, .covClip(.sum))
+    }
+  }
+  for (.i in unique(.w)) {
+    .covWarn(.i)
+  }
+  if (!is.null(r$sweepDecline)) {
+    .foceiCovSweepDecline(env, r$sweepDecline, r$extras$covRSource)
+  }
+  invisible()
+}
+
+#' Give the covariance back to the requested slot on the fit's stored controls
+#'
+#' `.foceiExactCovDefer()` dropped the in-fit covariance step and kept its slot in
+#' `covExactSlot`; the controls the fit carries get the slot back.
+#' @param env fit environment
+#' @return the fit's `foceiControl()` with the requested `covMethod` (or `NULL`)
+#' @noRd
+.foceiExactCovRestore <- function(env) {
+  for (.n in c("control", "foceiControl0", "foceiControl", "laplaceControl", "foceControl", "agqControl")) {
+    .c <- get0(.n, envir = env, inherits = FALSE)
+    if (is.list(.c) && !is.null(.c$covExactSlot)) {
+      .c$covMethod <- as.integer(.c$covExactSlot)
+      .c$covExactSlot <- NULL
+      assign(.n, .c, envir = env)
+      assign("covExactDeferred", TRUE, envir = env)
+    }
+  }
+  # an AGQ fit keeps its control as agqControl only
+  .ret <- tryCatch(env$foceiControl, error = function(e) NULL)
+  if (is.null(.ret)) get0("agqControl", envir = env, inherits = FALSE) else .ret
+}
+
+#' The finite-difference covariance of a fit whose in-fit step was left out
+#'
+#' Only a fit whose step `.foceiExactCovDefer()` dropped needs it: the covariance is recomputed
+#' at the converged estimates on the model the fit used (`covExact = FALSE`, no gradient model).
+#' @param fit completed nlmixr2 fit (object or its env)
+#' @param est estimation method string
+#' @param env fit environment
+#' @param control the fit's `foceiControl()`
+#' @return invisibly TRUE if installed
+#' @noRd
+.foceiExactCovStencil <- function(fit, est, env, control) {
+  if (!isTRUE(get0("covExactDeferred", envir = env, inherits = FALSE))) {
+    return(FALSE)
+  }
+  .ctl <- control
+  .ctl$covExact <- FALSE
+  .r <- tryCatch(.foceiRecomputeCov(fit, est, .ctl), error = function(e) list(error = conditionMessage(e)))
+  .foceiExactCovRecord(env, .r)
+  if (is.null(.r$cov)) {
+    env$covMethod <- "failed"
+    .covWarn(paste(c("covariance step failed", .r$error), collapse = ": "))
+    return(FALSE)
+  }
+  .covInstall(env, .r$cov, .r$covMethod, what = .r$what, extras = .r$extras, refresh = "none")
+}
+
+#' Say once why the exact covariance was not used and the stencil was kept
+#' @param env fit environment
+#' @param why reason
+#' @return invisibly `NULL`
+#' @noRd
+.foceiExactCovSay <- function(env, why) {
+  assign("covExactNote", why, envir = env)
+  message("covExact: using the finite-difference covariance, ", why)
+  invisible()
 }
 
 #' Do two covariance-method names refer to the same estimator and shape?
@@ -1191,7 +1583,15 @@ setCov <- function(fit, method, ...) {
   }
   .cached <- !is.null(.covCacheGet(.env)[[method]]) &&
     .covOptionsMatch(.env, method, .req, .explicit)
-  if (!.cached || !.setCovFromCache(.env, method)) {
+  # covRGrad / covRSource describe the installed covariance: keep each one's own
+  .covRouteKeep(.env)
+  .was <- .covRouteOf(.env)
+  .covRoutePut(.env, list())
+  .done <- FALSE
+  on.exit(if (!.done) .covRoutePut(.env, .was), add = TRUE)
+  if (.cached && .setCovFromCache(.env, method)) {
+    .covRoutePut(.env, .env$.covRoute[[method]])
+  } else {
     .m <- structure(method, class = c(.covBaseName(method), "nlmixr2SetCov"))
     .setCovInstall(.env, method, setCov(fit, .m, ...))
     # a method that installed itself may have left an older copy in the cache
@@ -1202,7 +1602,10 @@ setCov <- function(fit, method, ...) {
     for (.n in unique(c(method, .env$covMethod))) {
       .covOptionsSet(.env, .n, .req)
     }
+    .env$.covRoute[[.env$covMethod]] <- .covRouteOf(.env)
+    .covRouteKeep(.env)
   }
+  .done <- TRUE
   .env$time$covariance <- (proc.time() - .pt)["elapsed"]
   invisible(fit)
 }
@@ -1549,7 +1952,14 @@ setCov.imp <- function(fit, method, control = impCovControl(), ...) {
   # an explicit request falls back only as its control lists (none by default)
   .fb <- .args$covFallback
   .args$covFallback <- if (is.list(.fb)) .fb else list()
-  .fit2 <- do.call(.setCovRefit, c(list(fit, covMethod = base, covFull = .covIsFull(method)), .args))
+  # default rsControl(): no finite-difference setting is asked for
+  .fit2 <- if (is.null(control) || identical(control, rsControl())) .setCovExact(fit, env, method, base)
+  if (isTRUE(.fit2)) {
+    return(invisible(TRUE))
+  }
+  if (is.null(.fit2)) {
+    .fit2 <- do.call(.setCovRefit, c(list(fit, covMethod = base, covFull = .covIsFull(method)), .args))
+  }
   .label <- .fit2$covMethod
   .listed <- nzchar(.covFdType(.label)) &&
     .covFdType(.label) %in% .args$covFallback[[base]] &&
@@ -1572,8 +1982,105 @@ setCov.imp <- function(fit, method, control = impCovControl(), ...) {
   if (!.ok) {
     .setCovFail(method, attr(.ok, "reason"))
   }
+  .covRoutePut(env, .covRouteOf(.fit2$env), note = FALSE)
   .covCacheDrop(env, method)
   invisible(TRUE)
+}
+
+#' `setCov()` of a FOCEi covariance by the exact route, whatever the fit's own covariance is
+#' @inheritParams .setCovFd
+#' @return `TRUE` when a theta-only shape was installed, the refit as `.setCovRefit()` gives it for
+#'   a full shape, or `NULL` when the exact route does not serve (said once)
+#' @noRd
+.setCovExact <- function(fit, env, method, base) {
+  .ctl <- env$foceiControl
+  if (!is.list(.ctl)) {
+    return(NULL)
+  }
+  .full <- .covIsFull(method)
+  .ctl$covMethod <- .covMethodSlot[[base]]
+  .ctl$covMethodExplicit <- TRUE
+  .ctl$covType <- "fd"
+  .ctl$covFallback <- list()
+  if (.full) {
+    .ctl$covFull <- TRUE
+  } else if (!isTRUE(.ctl$covFull)) {
+    # a theta-only shape of a covFull = FALSE fit is that fit's own (stencil) route
+    return(NULL)
+  }
+  # (with covFull = TRUE the theta-only shapes come out of the full exact covariance)
+  .skip <- .foceiExactCovSkip(as.character(env$est), .ctl, fit)
+  if (!is.null(.skip)) {
+    if (nzchar(.skip)) {
+      .foceiExactCovSay(env, .skip)
+    }
+    return(NULL)
+  }
+  .r <- .foceiExactCovRecompute(fit, as.character(env$est), .ctl)
+  .theta <- if (!.full) .r$extras$covList[[method]]
+  if (is.null(.r$cov) || !isTRUE(.r$extras$covRGrad) || (!.full && is.null(.theta))) {
+    .foceiExactCovSay(env, c(.r$error, .r$why, "the exact route declined")[[1L]])
+    return(NULL)
+  }
+  if (!.full) {
+    .covCacheAdd(env, method, .theta)
+    .setCovFromCache(env, method)
+    .covRoutePut(env, .r$extras, note = FALSE)
+    return(TRUE)
+  }
+  list(
+    cov = .r$cov,
+    covMethod = .r$covMethod,
+    parFixedDf = .r$extras$parFixedDf,
+    parFixed = .r$extras$parFixed,
+    env = list2env(.r$extras, parent = emptyenv())
+  )
+}
+
+#' The record of the route a fit's covariance took
+#' @noRd
+.covRouteFields <- c("covRGrad", "covRSweep", "covRSource", "covSweepWhy", "covExactNote")
+
+#' The route record as an environment holds it
+#' @param env fit environment
+#' @return named list, `NULL` entries for what it does not hold
+#' @noRd
+.covRouteOf <- function(env) {
+  if (!is.environment(env)) {
+    return(list())
+  }
+  mget(.covRouteFields, envir = env, ifnotfound = list(NULL))
+}
+
+#' Put a route record on the fit
+#' @param env fit environment
+#' @param route `.covRouteOf()`'s list
+#' @param note also the message of a decline (`covExactNote`), which `setCov()` says itself
+#' @return invisibly `NULL`
+#' @noRd
+.covRoutePut <- function(env, route, note = TRUE) {
+  for (.n in if (note) .covRouteFields else setdiff(.covRouteFields, "covExactNote")) {
+    if (!is.null(route[[.n]])) {
+      assign(.n, route[[.n]], envir = env)
+    } else if (exists(.n, envir = env, inherits = FALSE)) {
+      rm(list = .n, envir = env)
+    }
+  }
+  invisible()
+}
+
+#' Record the fit's present route for the covariances that have no record yet
+#' @param env fit environment
+#' @return invisibly `NULL`
+#' @noRd
+.covRouteKeep <- function(env) {
+  .l <- as.list(get0(".covRoute", envir = env, inherits = FALSE))
+  .names <- c(names(.covCacheGet(env)), if (.covIsName(env$covMethod)) env$covMethod)
+  for (.n in setdiff(.names, names(.l))) {
+    .l[[.n]] <- .covRouteOf(env)
+  }
+  assign(".covRoute", .l, envir = env)
+  invisible()
 }
 
 #' Recompute a decoupled covariance ("sa"/"imp") at the converged estimates

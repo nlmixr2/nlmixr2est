@@ -1309,6 +1309,9 @@
       if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L && interaction != 1L) {
         return(.foceiAnalyticFallback("adaptive Gaussian quadrature (nAGQ > 1) without interaction"))
       }
+      if (.foceiOneNodeFixedGrid(ui)) {
+        return(.foceiAnalyticFallback("a quadrature grid not centred on each EBE"))
+      }
       ef <- .foceiAnalyticErrFull(ui)
       if (is.null(ef)) {
         return(.foceiAnalyticFallback("a residual error model the analytic covariance cannot read", keep = TRUE))
@@ -2323,14 +2326,20 @@
 #' rxode2 whose `.rxSens()` takes `share`.
 #'
 #' The adjoint gradient and the outer Hessian sweep drop the shared definitions from their companion models
-#' (nlmixr2/nlmixr2est#2217), so a fit asking for either keeps the unshared text.
+#' (nlmixr2/nlmixr2est#2217), so an adjoint fit, and a fit the sweep serves (by default one with `fast = TRUE`),
+#' keep the unshared text.
+#'
+#' A `linCmt()` model keeps it too: the shared writer never makes a temporary of an expression holding a `linCmtB()`
+#' call, while `rxOptExpr()` shares the calls that only read the record's state.
 #' @param ui model UI holding the fit's control
 #' @return logical
 #' @noRd
 .foceiOuterShare <- function(ui) {
   isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE)) &&
+    !.foceiUsesLinCmt(ui) &&
     !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
     !isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
+    !.foceiHessianSweepServes(ui) &&
     "share" %in% names(formals(rxode2::.rxSens)) &&
     exists(".rxSeShare", envir = asNamespace("rxode2"), inherits = FALSE)
 }
@@ -2450,7 +2459,7 @@
       if (isTRUE(llik)) "|llk",
       if (.foceiOuterShare(ui)) "|shr",
       if (minimal) "|min",
-      if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
+      if (minimal && .foceiHessianSweepServes(ui)) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
         # the facts with their names: the per-compartment dose kinds differ only in which compartment holds them
         .fa <- unlist(adj$facts)
@@ -3280,7 +3289,7 @@
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
       .hsWhy <- NULL
-      .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
+      .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepServes(ui)) {
         if (identical(.foceiHessianSweepCurv(.covMap, .fDirs), NA)) {
           .hsWhy <- "an extended mu-referenced scale that reads a theta and a covariate is not covered by the sweep"
         }
@@ -5103,6 +5112,9 @@
   .why <- .foceiAnalyticDataDecline(ui, fit$dataSav, .hasCens)
   if (!is.null(.why)) {
     return(.foceiAnalyticFallback(.why))
+  }
+  if (.foceiOneNodeFixedGrid(ui)) {
+    return(.foceiAnalyticFallback("a quadrature grid not centred on each EBE"))
   }
   ef <- .foceiAnalyticErrFull(ui)
   if (is.null(ef)) {

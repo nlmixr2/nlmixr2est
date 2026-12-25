@@ -153,7 +153,8 @@
     return(NULL)
   }
   .mag <- if (inherits(control, "foceiControl")) control$zeroTheta else NULL
-  .nudge <- is.numeric(.mag) && length(.mag) == 1L && is.finite(.mag) && .mag > 0
+  # a covariance recompute evaluates a fit at its estimates: a converged 0 stays 0
+  .nudge <- is.numeric(.mag) && length(.mag) == 1L && is.finite(.mag) && .mag > 0 && !isTRUE(.covExactBusy$pinned)
   .scale <- unname(.zeroThetaTypical(.ui, .iniDf$name[.w], data))
   if (.nudge) {
     for (.i in .w) {

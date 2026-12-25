@@ -185,6 +185,8 @@ nmTest({
     .env <- .fit$env
     .fc <- get("foceiControl0", envir = .env)
     .fc$hessEps <- 1e-3
+    # hessEps is the stencil's: with covExact = FALSE setCov() refits
+    .fc$covExact <- FALSE
     assign("foceiControl0", .fc, envir = .env)
     expect_equal(.fit$foceiControl$hessEps, 1e-3)
     setCov(.fit, "r,s")

@@ -987,15 +987,6 @@ is.latex <- function() {
   .ret
 }
 
-#' Does `outerTrustHessian = "auto"` read the exact outer Hessian?
-#'
-#' Only when `options(nlmixr2est.outerHessianSweep = TRUE)` makes the exact Hessian cheap (one reverse sweep).
-#' @return logical(1)
-#' @noRd
-.foceiOuterAutoExact <- function() {
-  isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))
-}
-
 #' Which curvature source `outerOpt="trust"` starts from
 #'
 #' `"auto"` is the damped-BFGS update; the exact Hessian is `"analytic"`.
@@ -1019,8 +1010,13 @@ is.latex <- function() {
     if (.method %in% c("analytic", "hybrid", "auto")) .method <- "bfgs"
   } else if (.method == "auto") {
     # BFGS reached the exact-Hessian optimum in less time than the hybrid; the one-sweep exact Hessian
-    # (an opt-in option) is cheap, so it serves every iteration
-    .method <- if (.foceiOuterAutoExact()) "analytic" else "bfgs"
+    # is cheap, so with the option set it serves every iteration
+    # (a fit records whether it does; a fit the sweep declines keeps BFGS)
+    .exact <- control$outerAutoExact
+    if (is.null(.exact)) {
+      .exact <- .foceiSweepExplicit()
+    }
+    .method <- if (isTRUE(.exact)) "analytic" else "bfgs"
   }
   .method
 }
@@ -3916,6 +3912,19 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .foceiLinCmtDoseModeled(ui, c("alag", "lag", "rate", "dur"))
 }
 
+#' The dosing modifiers a `linCmt()` model assigns, as `alag(depot)`
+#' @param ui rxode2 ui
+#' @return character, empty without `linCmt()`
+#' @noRd
+.foceiLinCmtDoseLines <- function(ui) {
+  if (!.foceiUsesLinCmt(ui)) {
+    return(character(0))
+  }
+  .txt <- tryCatch(rxode2::rxModelVars(ui)$model[["normModel"]], error = function(e) "")
+  .l <- strsplit(.txt, "\n", fixed = TRUE)[[1]]
+  unique(regmatches(.l, regexpr("^(f|alag|lag|rate|dur)[(][^)]*[)]", .l)))
+}
+
 #' Does a `linCmt()` model assign one of these dosing modifiers?
 #' @param ui rxode2 ui
 #' @param fns modifier names as the normalized model writes them (`F()` is `f()`)
@@ -5012,6 +5021,14 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
       ifelse(.getRxPredLlikOption(), "compiling Llik EBE model...", "compiling EBE model...")
     )
   }
+  # The events FD model needs no outer-model result: it is handed to the background compile (rxode2.compile.async)
+  # before the outer model's long symbolic build, so its C compile overlaps that work instead of trailing it.
+  .predNoLhs <- .toRx(
+    pred.opt,
+    role = "rxPredNoLhs",
+    ui = ui,
+    ifelse(.getRxPredLlikOption(), "compiling events Llik FD model...", "compiling events FD model...")
+  )
   # Augmented outer-gradient model (fast=TRUE): built here, once, with the compiled
   # rxode2 model at top level (`outer`) so rxUiGet.foceiModel's rxLoad reloads
   # it; the direction metadata travels separately in `outerMeta`.
@@ -5108,12 +5125,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     # top level so the rxLoad reloads it, metadata separately.
     outerNode = if (is.null(.nodeAm)) NULL else .nodeAm$augMod,
     outerNodeMeta = if (is.null(.nodeAm)) NULL else .nodeAm[setdiff(names(.nodeAm), "augMod")],
-    predNoLhs = .toRx(
-      pred.opt,
-      role = "rxPredNoLhs",
-      ui = ui,
-      ifelse(.getRxPredLlikOption(), "compiling events Llik FD model...", "compiling events FD model...")
-    ),
+    predNoLhs = .predNoLhs,
     theta = NULL,
     ## warn=.zeroSens,
     pred.minus.dv = .predMinusDv,
@@ -5201,17 +5213,67 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   unclass(.ret)[.foceiLazyPlainNames]
 }
 
+#' The lazy sets built last, kept across fits of the same model
+#'
+#' A repeated fit (its tables ask for the plain set) rebuilds the ui and so the
+#' lazy set, and the set is the same for the same model: it is keyed on the bundle's
+#' digest (`rxUiGet.foceiModelDigest()`, which carries the model text, the
+#' codegen controls and the data facts), the kind and which set it is.  One
+#' entry per set; a different key replaces it.
+#' @noRd
+.foceiLazySetCache <- new.env(parent = emptyenv())
+
+# (the caller is not in the digest: a SAEM phi1 build leaves the outer models out)
+.foceiLazySetKey <- function(spec) {
+  paste(rxUiGet.foceiModelDigest(spec$x), spec$kind, .analyticGradCaller(spec$x[[1]]), sep = "|")
+}
+
+#' Did the build give every model a fit solves?  A set missing one (a build that failed, or one that leaves the
+#' outer models out) is not kept, so the next request builds it again
+#' @noRd
+.foceiLazySetComplete <- function(set, ui, plain) {
+  .names <- if (plain) {
+    c("inner", "predOnly")
+  } else {
+    c("predOnlyLlik", "outerLlik", if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) "outerNodeLlik")
+  }
+  all(vapply(set[.names], inherits, logical(1), what = "rxode2"))
+}
+
+#' Can a kept lazy set still be solved?  `FALSE` when a dll is gone and cannot be rebuilt
+#' @noRd
+.foceiLazySetLoads <- function(set) {
+  all(vapply(
+    set,
+    function(m) {
+      !inherits(m, "rxode2") || isTRUE(tryCatch(rxode2::rxLoad(m), error = function(e) FALSE))
+    },
+    logical(1)
+  ))
+}
+
 .foceiLazyBuild <- function(spec, name) {
   if (exists(name, envir = spec$env, inherits = FALSE)) {
     return(get(name, envir = spec$env, inherits = FALSE))
   }
   .envFun <- switch(spec$kind, focei = rxUiGet.foceiEnv, foce = rxUiGet.foceEnv, ebe = rxUiGet.getEBEEnv)
   # the bundle already holds predNoLhsLlik; keep only the lazy models, so one build serves every name
-  .names <- if (name %in% .foceiLazyPlainNames) .foceiLazyPlainNames else .foceiLazyLlikNames
-  .set <- if (name %in% .foceiLazyPlainNames) {
-    .foceiPlainSet(spec$x, .envFun)
-  } else {
-    .foceiLlikSet(spec$x, .envFun, skip = "predNoLhs")
+  .plain <- name %in% .foceiLazyPlainNames
+  .names <- if (.plain) .foceiLazyPlainNames else .foceiLazyLlikNames
+  # the set another fit of the same model (a refit at a new theta) already built
+  .key <- .foceiLazySetKey(spec)
+  .grp <- if (.plain) "plain" else "llik"
+  .hit <- .foceiLazySetCache[[.grp]]
+  .set <- if (identical(.hit$key, .key) && .foceiLazySetLoads(.hit$set)) .hit$set
+  if (is.null(.set)) {
+    .set <- if (.plain) {
+      .foceiPlainSet(spec$x, .envFun)
+    } else {
+      .foceiLlikSet(spec$x, .envFun, skip = "predNoLhs")
+    }
+    if (.foceiLazySetComplete(.set, spec$x[[1]], .plain)) {
+      .foceiLazySetCache[[.grp]] <- list(key = .key, set = .set)
+    }
   }
   for (.n in .names) {
     assign(.n, .set[[.n]], envir = spec$env)
@@ -5544,7 +5606,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     {
       .plan <- .foceiHessianSweepPlan(.ui)
       # the dose kinds decide whether the companion accepts a parameter-dependent dosing modifier
-      c(.plan$ask, .plan$why, if (.plan$ask) .foceiHessianSweepDoses(.ui))
+      # ("auto" trust keeps the minimal model when the companion does not build, an exact Hessian the full grid)
+      c(.plan$ask, .plan$why, if (.plan$ask) c(.foceiHessianSweepDoses(.ui), .foceiOuterAutoTrust(.ui)))
     },
     # the adjoint route builds another outer model, from the data facts
     if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
@@ -5681,10 +5744,22 @@ rxUiGet.foceiModel <- function(x, ...) {
     for (.w in attr(.ret, "carryCapWarnings")) {
       warning(.w, call. = FALSE)
     }
+    # and why the sweep Hessian is not used
+    .hs <- attr(.ret, "hsDecline")
+    if (!is.null(.hs)) {
+      do.call(.foceiHessianSweepSay, c(list(x[[1]]), .hs))
+    }
     return(.ret)
   }
   nlmixr2global$carryCapWarnings <- NULL
-  on.exit(nlmixr2global$carryCapWarnings <- NULL, add = TRUE)
+  nlmixr2global$hsDecline <- NULL
+  on.exit(
+    {
+      nlmixr2global$carryCapWarnings <- NULL
+      nlmixr2global$hsDecline <- NULL
+    },
+    add = TRUE
+  )
   .ui <- x[[1]]
   # the pred, inner and sensitivity models compile in the background
   # (rxode2.compile.async); all are joined before the bundle is cached
@@ -5693,6 +5768,7 @@ rxUiGet.foceiModel <- function(x, ...) {
     cores = .nlmixr2estCompileCores(.ui)
   )
   attr(.ret, "carryCapWarnings") <- nlmixr2global$carryCapWarnings
+  attr(.ret, "hsDecline") <- nlmixr2global$hsDecline
   .store <- .ret
   attr(.store, "nlmixr2estLazy") <- NULL
   .store[] <- lapply(.store, .foceiModelCacheDeflate)
@@ -7197,6 +7273,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     exists("model", .ret) &&
       isTRUE(.ret$control$adjointGrad) &&
       !is.null(.ret$model$innerLlik) &&
+      # (a bundle built with the closed-form set alone has that model as its `innerHess2`; asking for `innerHess2Llik`
+      # would build the whole set a second time)
+      !isTRUE(attr(.ret$model, "nlmixr2estLazyPlain", exact = TRUE)) &&
       !is.null(.ret$model$innerHess2Llik)
   ) {
     .ret$model$innerHess2 <- .ret$model$innerHess2Llik
@@ -7207,8 +7286,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .esInner <- if (exists("model", .ret)) {
     if (!is.null(.ret$model$innerLlik)) .ret$model$innerLlik else .ret$model$inner
   }
-  ## before the shape install below: registering a band loads the model
+  ## before the shape install below: registering a band, or a model, loads it
   if (exists("model", .ret) && is.list(.ret$model)) {
+    .nlmixr2estLoadModels(.ret$model)
     .nlmixr2estSetModelBand(.ret$model, .ret$control$rxControl)
   }
   if (
@@ -7814,6 +7894,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .control$covMethod <- 1L
   }
   .control <- .foceiEtaPriorWeightControl(.ui, .control, noOuter = noOuter)
+  if (!.foceiInvWishartPrior(.ui)) {
+    .control <- .foceiExactCovDefer(.control, type, noOuter = noOuter)
+  }
   assign("control", .control, envir = .ui)
 }
 
@@ -8063,6 +8146,16 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
   .foceiAdjointPrepare(ui, env$data)
   .foceiHessianSweepPrepare(ui, env$data)
+  # (a restart finds covGrad already FALSE on the ui, with covGradDefault still TRUE)
+  if (
+    isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
+      (isTRUE(rxode2::rxGetControl(ui, "covGrad", FALSE)) || isTRUE(rxode2::rxGetControl(ui, "covGradDefault", FALSE)))
+  ) {
+    env$covGradWhy <- .foceiExactScoresWhy(ui, env$data)
+    if (!is.null(env$covGradWhy)) {
+      rxode2::rxAssignControlValue(ui, "covGrad", FALSE)
+    }
+  }
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE))) {
     .foceiSensPruneDeclines(ui, env$data)
@@ -8149,6 +8242,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .data <- env$data
   .env$ui <- ui
   .env$est <- est
+  .env$covGradWhy <- env$covGradWhy
   if (.asyncOwn) {
     .env$compileAsyncOwn <- TRUE
   }
@@ -8540,6 +8634,16 @@ attr(nlmixr2Est.focei, "nlmixr2Priors") <- "general"
 attr(nlmixr2Est.focei, "covPresent") <- TRUE
 attr(nlmixr2Est.focei, "unbounded") <- .foUnbounded
 attr(nlmixr2Est.focei, "iov") <- TRUE
+
+#' Are the ETAs held at the values given (`maxInnerIterations = 0`, and no marginal legs asked for)?
+#' @param control the fit's `foceiControl()`
+#' @return logical(1)
+#' @noRd
+.foceiEtasHeld <- function(control) {
+  !isTRUE(as.logical(control$fo)) &&
+    identical(as.integer(control$maxInnerIterations), 0L) &&
+    is.null(control$covMaxInnerIterations)
+}
 
 #' Warn that a fit's finite-difference covariance held its ETAs fixed
 #'

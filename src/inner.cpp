@@ -2946,6 +2946,26 @@ static inline bool nnOuterUsable() {
   return true;
 }
 
+// the covariance step's line for a step run after the fit: silent under suppressMessages(),
+// as the in-fit one is
+extern "C" SEXP _nlmixr2est_covProgressTitle(void) {
+  RSprintf(_("calculating covariance matrix\n"));
+  return R_NilValue;
+}
+
+// a finished covariance bar, for a covariance computed after the fit (rxProgress() does not
+// reset par_progress()'s 100 % latch, nmProgressStart() does)
+extern "C" SEXP _nlmixr2est_covProgressDone(void) {
+  clock_t t0 = clock();
+  bool inPlace = nmProgressInPlace();
+  nmProgressEnd(1, nmProgressStart(1, t0), t0, inPlace);
+  return R_NilValue;
+}
+
+extern "C" SEXP _nlmixr2est_hasNnOuterFn(void) {
+  return Rf_ScalarLogical(_nnOuterFn != NULL);
+}
+
 // Outer-problem NN training: hand the current per-observation prediction + state
 // matrix to the registered callback (nlmixr2nn) so it can step the network
 // weights.  Only on real objective evaluations (not gradient FD) and when the
@@ -13966,6 +13986,7 @@ void foceiLbfgsb(Environment e){
   foceiStopMessage(e);
 }
 
+static bool foceiOuterAutoExactOk();
 void foceiCustomFun(Environment e, RObject optFun = R_NilValue){
   NumericVector x(op_focei.npars);
   NumericVector lower(op_focei.npars);
@@ -13979,6 +14000,8 @@ void foceiCustomFun(Environment e, RObject optFun = R_NilValue){
   Function g = as<Function>(nlmixr2["foceiOuterG"]);
   List ctl = clone(as<List>(e["control"]));
   ctl["hessian"] = nlmixr2["foceiOuterH"];
+  // trust's "auto" reads the exact Hessian only when the loaded outer model carries the sweep
+  if (ctl.containsElementNamed("outerAutoExact") && !foceiOuterAutoExactOk()) ctl["outerAutoExact"] = false;
   ctl["outerRecord"] = nlmixr2[".foceiOuterRecord"];
   ctl["outerHold"] = nlmixr2[".foceiOuterHold"];
   Function opt = as<Function>(optFun.isNULL() ? RObject(ctl["outerOptFun"]) : optFun);
@@ -15064,9 +15087,11 @@ struct EsShapeKeep {
     if (buf.empty() || !rxode2EventSensShapeRestore(buf.data(), (int)buf.size())) rxode2EventSensDeactivate();
   }
 };
-// options(nlmixr2est.outerHessianSweep = TRUE) and a fit with the sweep model: the full stage takes R from
+// the sweep Hessian is on (the default) and a fit with the sweep model: the full stage takes R from
 // the one sweep (finite-difference "r,s" sandwich shape), so the augmented solves are not run
 static bool covSweepTakesR(Environment e, std::string &rung) {
+  // "analytic" (observed information) is another estimator: only the option set explicitly replaces it
+  if (Rf_GetOption1(Rf_install("nlmixr2est.outerHessianSweep")) == R_NilValue) return false;
   if (!op_focei.covFull || !foceiCovSweepAsked() || !foceiHessianSweepOn(_gradPooled)) return false;
   int slot = covAnalyticFallbackSlot(e, rung);
   if (slot == 0) return false;
@@ -15557,6 +15582,9 @@ void setupAq0_(Environment e) {
 }
 
 
+// thrown by the full stage of an exact-only covariance recompute when no exact route served; caught
+// by the catch-all of foceiCalcCov() (covMethod "failed"), always on the main thread
+struct CovExactDeclined {};
 static bool foceiFdFullMerge(Environment e);
 // calcGrad as the covariance step found it (CovCalcGradGuard), for the full stage, which
 // runs with the fit's setting wherever it runs
@@ -15649,8 +15677,56 @@ static int foceiCovSelect(Environment e, int req, int rState, int sState,
   return as<int>(r["slot"]);
 }
 
+// Whether theta k (optimizer index) is within boundTol of one of its bounds
+static bool foceiCovAtBound(int k) {
+  if (op_focei.nbd[k] == 0) return false;
+  // nbd: 1 lower only, 2 both, 3 upper only
+  double cur = op_focei.fullTheta[op_focei.fixedTrans[k]];
+  if (op_focei.nbd[k] != 3 && std::fabs((cur - op_focei.lower[k])/cur) < op_focei.boundTol) return true;
+  return op_focei.nbd[k] != 1 && std::fabs((op_focei.upper[k] - cur)/cur) < op_focei.boundTol;
+}
+
+// The thetas at a boundary (Omega boundaries are not counted): no covariance is computed for such a fit
+static std::vector<std::string> foceiCovBoundaryNames(const CharacterVector &thetaNames) {
+  // the check needs the bounds on the parameters' own scale
+  if (op_focei.boundsScaled) {
+    for (unsigned int k = op_focei.npars; k--;) {
+      if (R_FINITE(op_focei.lower[k])) op_focei.lower[k] = scaleUnscalePar(&op_focei, op_focei.lower, k);
+      if (R_FINITE(op_focei.upper[k])) op_focei.upper[k] = scaleUnscalePar(&op_focei, op_focei.upper, k);
+    }
+    op_focei.boundsScaled = false;
+  }
+  std::vector<std::string> names;
+  if (op_focei.boundTol <= 0) return names;
+  for (unsigned int k = op_focei.npars - op_focei.nEstOmega; k--;) {
+    if (op_focei.fixedTrans[k] < thetaNames.size() && foceiCovAtBound(k)) {
+      names.push_back(as<std::string>(thetaNames[op_focei.fixedTrans[k]]));
+    }
+  }
+  return names;
+}
+
+// Leave the fit without a covariance because of thetas at a boundary; e$covBoundary keeps covExact from
+// computing one across the bound afterwards
+static void foceiCovBoundaryBail(Environment e, const std::vector<std::string> &names) {
+  std::string boundStr;
+  for (const std::string &n : names) boundStr += "\"" + n + "\" ";
+  // clipped to one line in R; covMethod keeps every name
+  Environment nlmixr2est = Environment::namespace_env("nlmixr2est");
+  Function boundWarn = as<Function>(nlmixr2est[".covBoundaryWarn"]);
+  boundWarn(names);
+  e["covMethod"] = "Boundary issue; Get SEs with `getVarCov()`: " + boundStr;
+  e["covBoundary"] = true;
+}
+
+// Whether covExact dropped the requested covariance step (.foceiExactCovDefer())
+static bool foceiCovStepDeferred(Environment e) {
+  if (!e.exists("control")) return false;
+  List ctl = as<List>(e["control"]);
+  return ctl.containsElementNamed("covExactSlot") && as<int>(ctl["covExactSlot"]) != 0;
+}
+
 NumericMatrix foceiCalcCov(Environment e){
-  std::string boundStr = "";
   std::vector<std::string> boundNames;
   CharacterVector thetaNames=as<CharacterVector>(e["thetaNames"]);
   // covType="analytic" stashes the fit's solve args (foceiSetup_); restoreFitSolve_
@@ -15685,61 +15761,10 @@ NumericMatrix foceiCalcCov(Environment e){
         return ret;
       }
       op_focei.derivMethodSwitch=0;
-      // Check boundaries
-      unsigned int j, k;
-      double cur;
-      bool boundary=false;
-      bool checkLowerBound=false;
-      bool checkUpperBound=false;
       rx = getRxSolve_();
       if (op_focei.neta == 0) op_focei.covMethod = 2; // Always use hessian for NLS
-      // the boundary check below needs the bounds on the parameters' own scale
-      if (op_focei.boundsScaled) {
-        for (unsigned int k = op_focei.npars; k--;){
-          if (R_FINITE(op_focei.lower[k])){
-            op_focei.lower[k]=scaleUnscalePar(&op_focei, op_focei.lower,k);
-          }
-          if (R_FINITE(op_focei.upper[k])) {
-            op_focei.upper[k]=scaleUnscalePar(&op_focei, op_focei.upper,k);
-          }
-        }
-        op_focei.boundsScaled = false;
-      }
-      if (op_focei.boundTol > 0){
-        // Subtract nEstOmega so that Omega boundaries are not counted.
-        for (k = op_focei.npars-op_focei.nEstOmega; k--;){
-          if (op_focei.nbd[k] != 0){
-            // bounds
-            j=op_focei.fixedTrans[k];
-            cur = op_focei.fullTheta[j];
-            if (op_focei.nbd[k] == 1){
-              // Lower only
-              checkLowerBound = true;
-            } else if (op_focei.nbd[k] == 2) {
-              // Upper and lower
-              checkLowerBound = true;
-              checkUpperBound = true;
-            } else {
-              // Upper only
-              checkUpperBound = true;
-            }
-            if (checkLowerBound &&
-                j < thetaNames.size() &&
-                (std::fabs((cur-op_focei.lower[k])/cur) < op_focei.boundTol)) {
-              boundary = true;
-              boundStr += "\"" + thetaNames[j] + "\" ";
-              boundNames.push_back(as<std::string>(thetaNames[j]));
-            }
-            if (checkUpperBound &&
-                j < thetaNames.size() &&
-                (std::fabs((op_focei.upper[k]-cur)/cur) < op_focei.boundTol)) {
-              boundary = true;
-              boundStr += "\"" + thetaNames[j] + "\" ";
-              boundNames.push_back(as<std::string>(thetaNames[j]));
-            }
-          }
-        }
-      }
+      boundNames = foceiCovBoundaryNames(thetaNames);
+      bool boundary = !boundNames.empty();
       for (unsigned int j = getRxNsub(rx); j--;){
         focei_ind *fInd = &(inds_focei[j]);
         fInd->doChol=!(op_focei.cholSECov);
@@ -16047,16 +16072,14 @@ NumericMatrix foceiCalcCov(Environment e){
         NumericMatrix ret;
         return ret;
       } else {
-        if (op_focei.covMethod && boundary){
-          // clipped to one line in R; covMethod keeps every name
-          Environment nlmixr2est = Environment::namespace_env("nlmixr2est");
-          Function boundWarn = as<Function>(nlmixr2est[".covBoundaryWarn"]);
-          boundWarn(boundNames);
-          e["covMethod"] = "Boundary issue; Get SEs with `getVarCov()`: " + boundStr;
-        }
+        if (op_focei.covMethod && boundary) foceiCovBoundaryBail(e, boundNames);
         NumericMatrix ret;
         return ret;
       }
+    } else if (foceiCovStepDeferred(e)) {
+      // covExact left the stencil out: the boundary refusal still belongs to this fit
+      boundNames = foceiCovBoundaryNames(thetaNames);
+      if (!boundNames.empty()) foceiCovBoundaryBail(e, boundNames);
     }
   } catch (...) {
     warning(_("covariance step failed"));
@@ -16426,6 +16449,162 @@ static bool foceiFdFullKerToX(const FdFullCtx &c, const std::vector<int> &row, i
   for (int q = 0; q < c.nom; ++q) out[c.nth + q] = k[G.nth + G.nsg + q];
   return out.is_finite();
 }
+// d/du of r(u) = d/du log(erfc(u)) = -2/sqrt(pi) exp(-u^2) / erfc(u) is -r (2 u + r); log(erfc(u))
+// by its asymptotic series once erfc() underflows (rxode2's priorDensity.cpp)
+static double foceiPriorDLogErfc2(double u) {
+  double lerfc;
+  if (u < 26.0) {
+    lerfc = std::log(std::erfc(u));
+  } else {
+    double iu2 = 1.0 / (2.0 * u * u);
+    double series = 1.0 - iu2 * (1.0 - 3.0 * iu2 * (1.0 - 5.0 * iu2 * (1.0 - 7.0 * iu2)));
+    lerfc = -u * u - std::log(u) - 0.5 * std::log(M_PI) + std::log(series);
+  }
+  double r = -2.0 / std::sqrt(M_PI) * std::exp(-u * u - lerfc);
+  return -r * (2.0 * u + r);
+}
+// types 5-12: the families on a bounded support
+static bool foceiPriorUniD2Support(int type, const double *p, double x, double &h) {
+  switch (type) {
+  case 5: h = (1.0 - (1.0 - (std::log(x) - p[0])) / (p[1] * p[1])) / (x * x); return true;
+  case 6: h = p[0] == 1.0 ? 0.0 : -(p[0] - 1.0) / (x * x); return true;
+  case 7: h = (p[0] + 1.0) / (x * x) - 2.0 * p[1] / (x * x * x); return true;
+  case 8: h = p[0] == 1.0 ? 0.0 :
+      -(p[0] - 1.0) / (x * x) - p[0] * (p[0] - 1.0) / (p[1] * p[1]) * std::pow(x / p[1], p[0] - 2.0);
+    return true;
+  case 9: h = (1.0 + p[0]) * (1.0 - p[0] * std::pow(x / p[1], -p[0])) / (x * x); return true;
+  case 10: h = (p[1] + 1.0) / (x * x); return true;
+  case 11: h = (p[2] + 1.0) / ((p[1] + x - p[0]) * (p[1] + x - p[0])); return true;
+  case 12: h = (p[0] == 1.0 ? 0.0 : -(p[0] - 1.0) / (x * x)) -
+      (p[1] == 1.0 ? 0.0 : (p[1] - 1.0) / ((1.0 - x) * (1.0 - x)));
+    return true;
+  default: return false;
+  }
+}
+// d^2 log p / dx^2 of one univariate prior term (rx_prior_term_t types 0, 1 and 5-21, p its
+// hyperparameters).  The normalizing and truncation constants do not depend on x.  False for a
+// type this build does not know.
+static bool foceiPriorUniD2(const rx_prior_term_t &term, double x, double &h) {
+  const double *p = term.mu;
+  switch (term.type) {
+  case 0: h = -1.0 / (term.scale[0] * term.scale[0]); return true;
+  case 1: {
+    double s2 = term.scale[0] * term.scale[0], d2 = (x - p[0]) * (x - p[0]);
+    h = -2.0 * (s2 - d2) / ((s2 + d2) * (s2 + d2));
+    return true;
+  }
+  case 13: case 15: case 18: h = 0.0; return true; // flat or piecewise linear
+  case 14: {
+    double d2 = (x - p[1]) * (x - p[1]), ns2 = p[0] * p[2] * p[2];
+    h = -(p[0] + 1.0) * (ns2 - d2) / ((ns2 + d2) * (ns2 + d2));
+    return true;
+  }
+  case 16: {
+    double t = std::tanh(0.5 * (x - p[0]) / p[1]);
+    h = -(1.0 - t * t) / (2.0 * p[1] * p[1]);
+    return true;
+  }
+  case 17: h = -std::exp(-(x - p[0]) / p[1]) / (p[1] * p[1]); return true;
+  case 19: {
+    double u = (p[0] + p[2] * p[1] * p[1] - x) / (p[1] * M_SQRT2);
+    h = foceiPriorDLogErfc2(u) / (2.0 * p[1] * p[1]);
+    return true;
+  }
+  case 20: {
+    double u = -p[2] * (x - p[0]) / p[1] * M_SQRT1_2;
+    h = (-1.0 + foceiPriorDLogErfc2(u) * 0.5 * p[2] * p[2]) / (p[1] * p[1]);
+    return true;
+  }
+  case 21: h = -p[1] * std::cos(x - p[0]); return true;
+  default: return foceiPriorUniD2Support(term.type, p, x, h);
+  }
+}
+// The stage's Omega element patterns (same() copies included): cell (a, b) of D[q] is 1 where x_q moves it
+static std::vector<arma::mat> foceiFdFullOmegaPat(const FdFullCtx &c, int neta) {
+  std::vector<arma::mat> D((size_t)c.nom, arma::mat(neta, neta, arma::fill::zeros));
+  for (int q = 0; q < c.nom; ++q) {
+    D[q](c.omA[q] - 1, c.omB[q] - 1) = D[q](c.omB[q] - 1, c.omA[q] - 1) = 1.0;
+  }
+  for (int k = 0; k < c.cpA.size(); ++k) {
+    D[c.cpOf[k]](c.cpA[k] - 1, c.cpB[k] - 1) = D[c.cpOf[k]](c.cpB[k] - 1, c.cpA[k] - 1) = 1.0;
+  }
+  return D;
+}
+// The x index a prior member reads (-1: fixed), and its value at x
+static int foceiFdFullPriorMember(const FdFullCtx &c, const std::vector<arma::mat> &D,
+                                  const std::vector<double> &x0, const rx_prior_term_t &term, int k,
+                                  double &val) {
+  if (term.thetaIdx[k] > 0) {
+    const int j = term.thetaIdx[k] - 1;
+    val = op_focei.fullTheta[j];
+    for (int i = 0; i < c.nth; ++i) {
+      if (c.thPos[i] == j) { val = x0[i]; return i; }
+    }
+    return -1;
+  }
+  const int a = term.etaIdx[k] - 1;
+  const int b = (term.etaIdx2 != NULL && term.etaIdx2[k] > 0) ? term.etaIdx2[k] - 1 : a;
+  val = c.Om0(a, b);
+  for (int q = 0; q < c.nom; ++q) {
+    if (D[q](a, b) != 0.0) return c.nth + q;
+  }
+  return -1;
+}
+// multiNormal: -Sigma^-1 between the free members
+static bool foceiFdFullPriorMvn(const FdFullCtx &c, const std::vector<arma::mat> &D,
+                                const std::vector<double> &x0, const rx_prior_term_t &term, arma::mat &P) {
+  arma::mat Si;
+  if (!arma::inv_sympd(Si, arma::mat(term.scale, term.n, term.n))) return false;
+  std::vector<int> at((size_t)term.n);
+  double val;
+  for (int k = 0; k < term.n; ++k) at[k] = foceiFdFullPriorMember(c, D, x0, term, k, val);
+  for (int k = 0; k < term.n; ++k) {
+    for (int l = 0; l < term.n; ++l) {
+      if (at[k] >= 0 && at[l] >= 0) P(at[k], at[l]) -= Si(k, l);
+    }
+  }
+  return true;
+}
+// invWishart (3 "general", 4 "nwpri"): d log p = tr(G dOm), G = -c1 Oi + c2 Oi Psi Oi
+static bool foceiFdFullPriorWishart(const FdFullCtx &c, const std::vector<arma::mat> &D,
+                                    const rx_prior_term_t &term, arma::mat &P) {
+  const int p = term.n;
+  arma::uvec at((arma::uword)p);
+  for (int k = 0; k < p; ++k) at[k] = (arma::uword)(term.etaIdx[k] - 1);
+  arma::mat Oi, Psi(term.scale, p, p);
+  if (!arma::inv_sympd(Oi, arma::mat(c.Om0.submat(at, at)))) return false;
+  const double c1 = term.type == 3 ? 0.5 * (term.nu + p + 1) : 0.5 * term.nu;
+  const double c2 = term.type == 3 ? 0.5 : 0.5 * term.nu;
+  const arma::mat B = Oi * Psi * Oi;
+  for (int r = 0; r < c.nom; ++r) {
+    const arma::mat V = D[r].submat(at, at);
+    const arma::mat dG = c1 * Oi * V * Oi - c2 * (Oi * V * B + B * V * Oi);
+    for (int q = 0; q < c.nom; ++q) P(c.nth + q, c.nth + r) += arma::accu(dG % D[q].submat(at, at));
+  }
+  return true;
+}
+// The second derivative of the priors' log density over x, in closed form: the differenced
+// gradient is the data's alone, so a narrow prior does not depend on the differencing step.
+static bool foceiFdFullPriorHess(const FdFullCtx &c, const std::vector<double> &x0, arma::mat &P) {
+  P.zeros(c.nth + c.nom, c.nth + c.nom);
+  if (op_focei.priorSpec == NULL) return true;
+  const std::vector<arma::mat> D = foceiFdFullOmegaPat(c, op_focei.neta);
+  for (int t = 0; t < op_focei.priorSpec->nTerms; ++t) {
+    const rx_prior_term_t &term = op_focei.priorSpec->terms[t];
+    if (term.type == 2) {
+      if (!foceiFdFullPriorMvn(c, D, x0, term, P)) return false;
+    } else if (term.type == 3 || term.type == 4) {
+      if (!foceiFdFullPriorWishart(c, D, term, P)) return false;
+    } else {
+      double val, h;
+      const int at = foceiFdFullPriorMember(c, D, x0, term, 0, val);
+      if (at < 0) continue;
+      if (!foceiPriorUniD2(term, val, h)) return false;
+      P(at, at) += h;
+    }
+  }
+  return P.is_finite();
+}
 // The kernel's gradient at the state's thetas and Omega, taken at the etas `ebes`; the
 // caller has not necessarily solved the inner problem there (see foceiFdFullGradPred).
 // g: gradient on x; sub: each subject's d(-2LL_i)/dx; etaP: d eta / d kernel parameter.
@@ -16435,6 +16614,10 @@ static bool foceiFdFullKernelAt(const FdFullCtx &c, const std::vector<int> &row,
   ScopedRestore<bool> _keepTol(OdeFitTolGuard::covKeep);
   OdeFitTolGuard::covKeep = true;
   const FoceiGradPooledSetup &G = _gradPooled;
+  // the kernel's Omega columns are the dOi slices given here: the stage's free elements,
+  // without the fixed ones and same() copies its own (optimizer) count carries
+  ScopedRestore<int> _nom(_gradPooled.nom);
+  _gradPooled.nom = c.nom;
   rx = getRxSolve_();
   const int neta = op_focei.neta, nsub = (int)getRxNsub(rx), nKer = G.nth + G.nsg + G.nom;
   std::vector<double> thv(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta);
@@ -16482,15 +16665,16 @@ static bool foceiFdFullGradAt(const FdFullCtx &c, const std::vector<int> &row,
   return true;
 }
 
-// Kernel row of each fullTheta slot (natural scale), through the optimizer's maps;
-// false when the stage narrowed npars below the kernel's.
-static bool foceiFdFullRows(std::vector<int> &row) {
+// Kernel row of each fullTheta slot (natural scale).  gMap is over the estimation's parameters: the free
+// thetas in order (the stage's c.thPos), then Omega.  Not through fixedTrans: the covariance step has dropped
+// the skipCov thetas (an IOV standard deviation) from it, which the full stage keeps.
+static bool foceiFdFullRows(const FdFullCtx &c, std::vector<int> &row) {
   const FoceiGradPooledSetup &G = _gradPooled;
-  if ((int)G.gMap.size() < (int)op_focei.npars) return false;
+  if ((int)G.gMap.size() < c.nth) return false;
   row.assign((size_t)op_focei.ntheta, -1);
-  for (int p = 0; p < (int)op_focei.npars; ++p) {
-    int j = op_focei.fixedTrans[p];
-    if (j >= 0 && j < (int)op_focei.ntheta) row[(size_t)j] = G.gMap[(size_t)p];
+  for (int i = 0; i < c.nth; ++i) {
+    const int j = c.thPos[i];
+    if (j >= 0 && j < (int)op_focei.ntheta) row[(size_t)j] = G.gMap[(size_t)i];
   }
   return true;
 }
@@ -16508,11 +16692,11 @@ static bool foceiFdFullS(const FdFullCtx &c, const std::vector<int> &row,
 // per-subject columns
 static bool foceiFdFullGradOk(const FdFullCtx &c) {
   const FoceiGradPooledSetup &G = _gradPooled;
-  if (G.nom != c.nom || G.nLam > 0 || op_focei.mixIdxN != 0) return false;
+  if (G.nom < c.nom || op_focei.mixIdxN != 0) return false;
   // ETAs held fixed (a conditional covariance, CovEtaStart): the gradient assumes the modes;
   // an external likelihood contribution is invisible to the kernel
   if (op_focei.maxInnerIterations <= 0 || nlmixrContribBreaksAnalyticGrad()) return false;
-  return op_focei.priorSpec == NULL && nlmixrPenNSubject() == 0 && nlmixrPenNPop() == 0;
+  return nlmixrPenNSubject() == 0 && nlmixrPenNPop() == 0;
 }
 // Scale below which a parameter's relative step stops shrinking: 0.1 for a theta, the
 // variance itself for a diagonal Omega element, sqrt(Om_aa Om_bb) for an off-diagonal one
@@ -16577,15 +16761,33 @@ static bool foceiFdFullGradDiff(const FdFullCtx &c, const std::vector<int> &row,
 }
 static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
                               bool needS, arma::mat &R, arma::mat &S, std::string &why);
-// options(nlmixr2est.outerHessianSweep = TRUE): the covariance's R from the sweep when the fit has its model
-static bool foceiCovSweepAsked() {
-  SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.outerHessianSweep"));
+// the covariance's R from the sweep when the fit has its model: on unless options(nlmixr2est.outerHessianSweep = FALSE)
+// or covGrad = FALSE, which asks for the stencil (an explicit TRUE goes past it)
+static bool foceiOptionOn(const char *name, bool unset) {
+  SEXP o = Rf_GetOption1(Rf_install(name));
+  if (o == R_NilValue) return unset;
   return TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 1;
+}
+static bool foceiCovSweepAsked() { return foceiOptionOn("nlmixr2est.outerHessianSweep", op_focei.covGrad != 0); }
+// options(nlmixr2est.covExactOnly = TRUE): the exact-covariance recompute asks for the exact routes only.  When
+// both decline, the covariance step ends at once (no stencil on the fast model, which costs minutes) and
+// e$covExactWhy says why; the caller then runs the stencil on the plain model.
+static bool foceiCovExactOnly() { return foceiOptionOn("nlmixr2est.covExactOnly", false); }
+// R = half the Hessian of -2LL - 2 log p, from the data's differenced H
+static bool foceiFdFullRFromH(const FdFullCtx &c, const std::vector<double> &x0, const arma::mat &H,
+                              arma::mat &R) {
+  // the differenced Hessian of a smooth objective is symmetric up to the differencing
+  // error: a large asymmetry means noise, so the objective stencil takes over
+  if (!H.is_finite() || arma::norm(H - H.t(), "fro") > 1e-2 * arma::norm(H, "fro")) return false;
+  arma::mat P;
+  if (!foceiFdFullPriorHess(c, x0, P)) return false;
+  R = 0.25 * (H + H.t()) - P;
+  return true;
 }
 static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
                               std::vector<double> &h, bool needS, arma::mat &R, arma::mat &S) {
   std::vector<int> row;
-  if (!foceiFdFullGradOk(c) || !foceiFdFullRows(row)) return false;
+  if (!foceiFdFullGradOk(c) || !foceiFdFullRows(c, row)) return false;
   // the centre: the exact gradient at the solved modes, its per-subject scores for S, and
   // the modes' sensitivities for the predictor
   arma::vec g0; arma::mat sub, ebes0; arma::cube etaP0;
@@ -16605,11 +16807,7 @@ static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
     ok = foceiFdFullGradDiff(c, row, x0, false, 1e-3, ebes0, etaP0, h, H);
   }
   if (!ok) return false;
-  // the differenced Hessian of a smooth objective is symmetric up to the differencing
-  // error: a large asymmetry means noise, so the objective stencil takes over
-  if (!H.is_finite() || arma::norm(H - H.t(), "fro") > 1e-2 * arma::norm(H, "fro")) return false;
-  R = 0.25 * (H + H.t());
-  return true;
+  return foceiFdFullRFromH(c, x0, H, R);
 }
 
 // Whether the analytic outer gradient is live, so the exact scores and gradient exist
@@ -16623,7 +16821,7 @@ static bool foceiFdFullTrySweep(Environment e, const FdFullCtx &c, const std::ve
   CovStageScope _st(covStFullR);
   std::vector<int> row;
   std::string why;
-  if (foceiFdFullRows(row) && foceiFdFullSweepR(c, row, x0, needS, res.R, res.S, why)) {
+  if (foceiFdFullRows(c, row) && foceiFdFullSweepR(c, row, x0, needS, res.R, res.S, why)) {
     res.h.assign(c.nth + c.nom, NA_REAL);
     res.okS = needS;
     e["covRGrad"] = true;     // R and S from the exact derivatives: the store's grad flag
@@ -16649,6 +16847,26 @@ static bool foceiFdFullTryGrad(Environment e, const FdFullCtx &c, const std::vec
   e["covRGrad"] = true;
   return true;
 }
+// e$covExactWhy: why neither exact route served
+static void foceiCovExactWhy(Environment e) {
+  std::string why = "the analytic gradient model does not cover this fit";
+  if (foceiFdFullFastOn()) {
+    why = "the sweep Hessian and the differenced exact gradient both declined";
+    if (e.exists("covSweepWhy")) why += " (sweep: " + as<std::string>(e["covSweepWhy"]) + ")";
+  }
+  e["covExactWhy"] = why;
+}
+// The exact routes in turn; on an exact-only recompute (covExactOnly) a decline of both ends the covariance
+// step (CovExactDeclined) instead of running the stencil.
+static bool foceiFdFullTryExact(Environment e, const FdFullCtx &c, const std::vector<double> &x0, bool needS,
+                                FdFullResult &res) {
+  if (foceiFdFullTrySweep(e, c, x0, needS, res) || foceiFdFullTryGrad(e, c, x0, needS, res)) return true;
+  if (foceiCovExactOnly()) {
+    foceiCovExactWhy(e);
+    throw CovExactDeclined();
+  }
+  return false;
+}
 // The full stage about the fit: a step search per coordinate (the estimation's settings,
 // or with covKnobs the covariance stage's), R = H/2 by the shared stencil (a coordinate
 // whose search fails takes the step-halving diagonal and its step), and S from the
@@ -16672,7 +16890,7 @@ static bool foceiFdFullCompute(Environment e, bool covKnobs, bool needS, FdFullR
     f0 = foceiFdObjAt(c, x0.data());
   }
   bool ok = R_FINITE(f0);
-  if (ok && (foceiFdFullTrySweep(e, c, x0, needS, res) || foceiFdFullTryGrad(e, c, x0, needS, res))) return true;
+  if (ok && foceiFdFullTryExact(e, c, x0, needS, res)) return true;
   // A hint R0 seeds each step search with its diagonal (the objective's Hessian is 2 R0).
   // With covShortcut, the full R it predicts from the measured diagonal D and its own
   // correlations, D^1/2 rho0 D^1/2, is checked along fixed directions after the
@@ -16789,7 +17007,7 @@ static bool foceiFdFullFromStore(Environment e, bool needS, FdFullResult &res) {
     // a covGrad R stored without S: the exact scores, as the compute would have taken
     std::vector<int> row;
     res.okS = grad && foceiFdFullFastOn() && foceiFdFullGradOk(c) &&
-      foceiFdFullRows(row) && foceiFdFullS(c, row, res.x0, res.S);
+      foceiFdFullRows(c, row) && foceiFdFullS(c, row, res.x0, res.S);
     if (!res.okS) res.okS = foceiFdSFull(c, res.x0, res.h, res.S);
   }
   return true;
@@ -16800,7 +17018,10 @@ static bool foceiFdFullFromStore(Environment e, bool needS, FdFullResult &res) {
 // e[".fdFullCov"], its repair as e[".fdFullRepair"] and S as e[".fdFullS"].
 static bool foceiFdFullStash(Environment e, const FdFullResult &res) {
   arma::mat cov;
-  if (!foceiFdFullCovOf(res, cov)) return false;   // cov = Rinv
+  if (!foceiFdFullCovOf(res, cov)) {   // cov = Rinv
+    e[".fdFullSingular"] = true;       // said by .foceiInstallFdFullCov
+    return false;
+  }
   NumericMatrix covR = wrap(cov);
   covR.attr("dimnames") = List::create(res.nm, res.nm);
   e[".fdFullCov"] = covR;                       // Rinv_full (feeds "r" and the sandwich)
@@ -16898,12 +17119,16 @@ static bool foceiFdFullMerge(Environment e) {
     throw;
   } catch (Rcpp::LongjumpException&) {
     throw;
+  } catch (CovExactDeclined&) {
+    throw;
   } catch (...) {
     return false;
   }
   arma::uvec idx;
   arma::mat cov;
-  if (!foceiFdFullThetaIdx(res, idx) || !foceiFdFullCovOf(res, cov)) return false;
+  // a singular full R: the stencil's theta stage takes over; an exact R keeps its theta block
+  // (no second, differenced one on the recompute's model)
+  if (!foceiFdFullThetaIdx(res, idx) || (!e.exists("covRGrad") && !foceiFdFullCovOf(res, cov))) return false;
   foceiFdFullInstallTheta(e, res, idx);
   foceiFdFullStash(e, res);
   _fdFullDone = true;
@@ -34438,6 +34663,12 @@ static bool foceiHessianObservationSupport() {
   if (g.nAGQ > 1 && g.interaction == 0) return false;
   for (int k : g.gMap) if (k < 0 || k >= g.nth+g.nsg+g.nom) return false;
   return true;
+}
+
+// trust's "auto": the loaded outer model carries the sweep and the Hessian entry would not refuse the fit
+static bool foceiOuterAutoExactOk() {
+  return foceiHessianSweepOn(_gradPooled) && foceiHessianSensitivitySupport((int)op_focei.npars) &&
+    foceiHessianObjectiveSupport() && foceiHessianObservationSupport();
 }
 
 static bool foceiHessianInputValid(const double *theta, int n, double relStep, double *out) {

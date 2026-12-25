@@ -788,8 +788,8 @@ test_that("outerOpt='trust' fits and consumes the analytic outer Hessian", {
   expect_equal(fitB$env$optReturn$hessianEvaluations, 0L)
   expect_equal(fitB$objf, fitA$objf, tolerance = 1e-3)
 
-  # the default ("auto") is the BFGS update: no Hessian is asked for, the same optimum
-  fitD <- .nlmixr(model, d, "focei", ctl(fast = TRUE))
+  # "auto" is the BFGS update by default: no Hessian is asked for, the same optimum
+  fitD <- withr::with_options(list(nlmixr2est.outerHessianSweep = NULL), .nlmixr(model, d, "focei", ctl(fast = TRUE)))
   expect_equal(fitD$env$optReturn$hessianEvaluations, 0L)
   expect_equal(fitD$objf, fitA$objf, tolerance = 1e-3)
 
@@ -875,6 +875,9 @@ test_that("outerOpt='trust' reaches the optimum from a start that floors an omeg
 })
 
 test_that("outerTrustHessian = \"auto\" is the BFGS update, \"hybrid\" reseeds from the exact Hessian", {
+  # by default "auto" is the BFGS update, also for a control that records nothing (a direct nlmixr2Est() call)
+  withr::local_options(nlmixr2est.outerHessianSweep = NULL)
+  expect_identical(.trustOuterMethod(list(outerTrustHessian = "auto", fast = TRUE, hessian = identity)), "bfgs")
   .fn <- function(x) sum(x^2)
   .gr <- function(x) 2 * x
   .box <- c(-Inf, -Inf)

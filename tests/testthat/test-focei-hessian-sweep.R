@@ -446,7 +446,9 @@ nmTest({
       sum(grepl("outer Hessian sweep: the installed rxode2 does not provide the sweep", .m, fixed = TRUE)),
       1L
     )
-    expect_false(any(.grid))
+    # "auto" with a sweep the rxode2 cannot serve is the BFGS update: no consumer of theta-theta rows, so only
+    # the minimal grid is built (main's full grid is for an explicit outerTrustHessian = "analytic")
+    expect_true(length(.grid) > 0L && all(.grid))
   })
 
   test_that("a subject the engine refuses at run time: the Hessian call names the reason and trust continues with BFGS, once", {
@@ -528,6 +530,7 @@ nmTest({
   test_that("the trust curvature supplier warns with the reason and keeps BFGS for the rest of the fit", {
     .env <- new.env()
     .env$n <- 0L
+    # an explicit "analytic" says so; the "auto" default falls back to BFGS silently (the sweep is on by default)
     .cur <- .trustOuterCurvature(
       .refusingCtl("analytic", .env),
       function(x) sum(x^2),
@@ -674,7 +677,7 @@ nmTest({
     expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-7)
   })
 
-  test_that("a trust fit on AGQ takes the same steps and reaches main's objective with the sweep Hessian", {
+  test_that("a trust fit on AGQ takes no more steps and reaches main's objective with the sweep Hessian", {
     skip_on_cran()
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     .fit <- function(sweep) {
@@ -700,7 +703,8 @@ nmTest({
     .on <- .fit(TRUE)
     .off <- .fit(FALSE)
     .it <- function(f) max(f$parHistData$iter[f$parHistData$type %in% c("Unscaled", "Scaled")])
-    expect_identical(.it(.on), .it(.off))
+    # the exact Hessian reaches the same optimum in no more steps than the BFGS update ("auto" with the sweep off)
+    expect_lte(.it(.on), .it(.off))
     expect_equal(.on$objf, .off$objf, tolerance = 1e-6)
     expect_equal(.on$theta, .off$theta, tolerance = 1e-5)
   })
@@ -1134,5 +1138,213 @@ nmTest({
       expect_false(identical(.sweep, .main))
       expect_lt(max(abs(.sweep - .main)) / max(abs(.main)), 1e-7)
     }
+  })
+
+  test_that("by default a trust fit the sweep declines keeps BFGS: no exact Hessian, even on the full grid", {
+    skip_if_not(.foceiSweepEngine())
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .fit <- function(..., model = one, sweep = NULL) {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
+        suppressMessages(suppressWarnings(nlmixr2(
+          model,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 3L,
+            fast = TRUE,
+            outerOpt = "trust",
+            maxOuterIterations = 3L,
+            ...
+          )
+        )))
+      })
+    }
+    .fixed <- rxode2::rxControl(method = "rk4")
+    # the minimal grid, and the full grid a conditional inner Hessian builds
+    for (.f in list(.fit(rxControl = .fixed), .fit(innerHessian = "conditional", rxControl = .fixed))) {
+      expect_identical(.f$env$optReturn$hessianEvaluations, 0L)
+    }
+    # declines the plan's data facts do not see: an ll() endpoint, and a companion that does not build
+    .ll <- rxode2::model(one, cp ~ add(add.sd) + dnorm())
+    .time <- rxode2::model(one, cl <- exp(tcl + eta.cl) * (1 + 0.01 * t))
+    for (.m in list(.ll, .time)) {
+      .f <- .fit(model = .m)
+      expect_identical(.f$env$optReturn$hessianEvaluations, 0L)
+      expect_equal(.f$objf, .fit(model = .m, sweep = FALSE)$objf)
+    }
+    # a fit the sweep serves keeps BFGS by default, and reads the exact Hessian when the option asks
+    expect_identical(.fit()$env$optReturn$hessianEvaluations, 0L)
+    .served <- .fit(sweep = TRUE)
+    expect_gt(.served$env$optReturn$hessianEvaluations, 0L)
+    expect_false(isTRUE(.served$env$optReturn$hessianFallback))
+  })
+
+  test_that("a trust 'auto' fit whose sweep plan declines says it keeps the BFGS update", {
+    skip_if_not(.foceiSweepEngine())
+    withr::local_options(list(nlmixr2est.outerHessianSweep = TRUE))
+    .one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .m <- character(0)
+    .f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(
+        .one,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(
+          print = 0L,
+          fast = TRUE,
+          outerOpt = "trust",
+          maxOuterIterations = 2L,
+          covMethod = "",
+          rxControl = rxode2::rxControl(method = "dop853")
+        )
+      )),
+      message = function(m) {
+        .m <<- c(.m, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    .said <- grep("outer Hessian sweep", .m, value = TRUE)
+    expect_true(length(.said) > 0L && all(grepl("keeping the BFGS update", .said)))
+    expect_identical(.f$env$optReturn$hessianEvaluations, 0L)
+  })
+
+  test_that("the model key separates trust 'auto' from 'analytic' when the sweep is asked for", {
+    .ui <- function(h) {
+      .u <- rxode2::rxUiDecompress(rxode2::rxode2(function() {
+        ini({
+          tcl <- 1
+          eta.cl ~ 0.3
+          add.sd <- 0.7
+        })
+        model({
+          cl <- exp(tcl + eta.cl)
+          cl ~ add(add.sd)
+        })
+      }))
+      rxode2::rxAssignControlValue(.u, "outerOptTxt", "trust")
+      rxode2::rxAssignControlValue(.u, "outerTrustHessian", h)
+      rxode2::rxAssignControlValue(.u, "fast", TRUE)
+      .u
+    }
+    # the cache keys themselves: the plan and the grid agree here, so only the "auto" flag differs
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      .a <- .ui("auto")
+      .b <- .ui("analytic")
+      expect_true(.foceiHessianSweepPlan(.a)$ask && .foceiHessianSweepPlan(.b)$ask)
+      expect_false(identical(rxUiGet.foceiModelDigest(list(.a)), rxUiGet.foceiModelDigest(list(.b))))
+    })
+    expect_true(.foceiOuterAutoTrust(.ui("auto")))
+    expect_true(.foceiOuterAutoTrust(.ui(NULL)))
+    expect_false(.foceiOuterAutoTrust(.ui("analytic")))
+  })
+
+  test_that("the sweep's plan declines what the Hessian entry refuses: priors and an estimated lambda", {
+    .ui <- function(model) rxode2::rxUiDecompress(rxode2::rxode2(model))
+    .m <- function() {
+      ini({
+        tcl <- 1
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+        lambda <- c(-2, 1, 2)
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        cl ~ add(add.sd) + boxCox(lambda)
+      })
+    }
+    expect_match(.foceiHessianSweepWhy(.ui(.m)), "boxCox / yeoJohnson lambda is not covered")
+    .fixed <- rxode2::ini(.ui(.m), lambda <- fix(1))
+    expect_false(grepl("lambda", paste0("", .foceiHessianSweepWhy(.fixed))))
+    .prior <- .ui(.m)
+    rxode2::rxAssignControlValue(.prior, "priorSpec", list(1))
+    expect_match(.foceiHessianSweepWhy(.prior), "priors is not covered")
+  })
+
+  test_that("an explicit covMethod = \"analytic\" is kept unless the option asks for the sweep", {
+    skip_if_not(.foceiSweepEngine())
+    .fit <- function(opt, ...) {
+      .m <- character(0)
+      withr::with_options(list(nlmixr2est.outerHessianSweep = opt), {
+        .f <- withCallingHandlers(
+          suppressWarnings(nlmixr2(
+            .sweepModel,
+            nlmixr2data::theo_sd,
+            "focei",
+            foceiControl(print = 0L, calcTables = FALSE, fast = TRUE, ...)
+          )),
+          message = function(m) {
+            .m <<- c(.m, conditionMessage(m))
+            invokeRestart("muffleMessage")
+          }
+        )
+      })
+      list(fit = .f, msg = .m)
+    }
+    .said <- "R is from the exact sweep Hessian"
+    # the sweep on by default: the requested observed-information covariance stays
+    .a <- .fit(NULL, covMethod = "analytic")
+    expect_false(isTRUE(.a$fit$env$covRSweep))
+    expect_identical(.a$fit$env$covRSource, "analytic")
+    expect_false(any(grepl(.said, .a$msg, fixed = TRUE)))
+    # the option set explicitly: the sweep's R replaces it, and the fit says so
+    .b <- .fit(TRUE, covMethod = "analytic")
+    skip_if_not(isTRUE(.b$fit$env$covRSweep), "the sweep did not serve this covariance")
+    expect_equal(sum(grepl(.said, .b$msg, fixed = TRUE)), 1L)
+  })
+
+  test_that("by default only trust \"auto\" asks for the sweep: a curvature or optimizer asked for by name does not", {
+    skip_if_not(.foceiSweepEngine())
+    .ask <- function(..., option = NULL) {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = option), {
+        .ui <- rxode2::rxUiDecompress(nlmixr2est::nlmixr2(.sweepModel))
+        .c <- foceiControl(fast = TRUE, ...)
+        assign("control", .c, envir = .ui)
+        .foceiHessianSweepPlan(.ui, caller = "focei")$ask
+      })
+    }
+    expect_true(.ask())
+    expect_false(.ask(outerTrustHessian = "analytic"))
+    expect_false(.ask(outerTrustHessian = "hybrid"))
+    expect_false(.ask(outerOpt = function(...) NULL))
+    expect_true(.ask(outerTrustHessian = "analytic", option = TRUE))
+    expect_true(.ask(outerOpt = function(...) NULL, option = TRUE))
   })
 })

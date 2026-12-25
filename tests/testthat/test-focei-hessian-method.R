@@ -98,7 +98,8 @@ nmTest({
         .ui,
         .poisData,
         est = "focei",
-        control = foceiControl(print = 0L, innerOpt = "trust", hessianMethod = .hm)
+        # covExact = FALSE: the counter is per fit, and the exact-covariance recompute is a second fit
+        control = foceiControl(print = 0L, innerOpt = "trust", hessianMethod = .hm, covExact = FALSE)
       )
     }
     .fFd <- .fit("fd")
@@ -207,7 +208,8 @@ nmTest({
         .ivBolusLL,
         .dat,
         est = "focei",
-        control = foceiControl(print = 0L, innerOpt = "trust", hessianMethod = .hm)
+        # covExact = FALSE: the counter is per fit, and the exact-covariance recompute is a second fit
+        control = foceiControl(print = 0L, innerOpt = "trust", hessianMethod = .hm, covExact = FALSE)
       ))
       # A QN method drifting off is the known, not-yet-fixed bias -- assert
       # only that a caller who explicitly opts into it still gets a finite

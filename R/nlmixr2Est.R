@@ -317,6 +317,10 @@ nlmixr2Est.default <- function(env, ...) {
 nlmixr2Est0 <- function(env, ...) {
   # the zero-start scales are for this estimation only (#1228)
   on.exit(nlmixr2global$nlmixr2EstEnv$zeroThetaScale <- NULL, add = TRUE)
+  # this wrapper runs the post-fit hooks (.foceiExactCovDefer() asks)
+  .postFit <- .covExactBusy$postFit
+  .covExactBusy$postFit <- TRUE
+  on.exit(.covExactBusy$postFit <- .postFit, add = TRUE)
   rxode2::rxUnloadAll()
   .ui <- rxode2::rxUiDecompress(get("ui", env))
   assign("ui", .ui, envir = env)
@@ -533,6 +537,9 @@ nlmixr2Est0 <- function(env, ...) {
   ) {
     try(.foceiInstallMuCov(ret, .estName), silent = TRUE)
   }
+  # a fast = FALSE fit has no gradient model: its covariance step used the stencil, so
+  # the exact route is run post-fit (covExact), and the stencil kept where it declines
+  try(.foceiInstallExactCov(ret, .estName), silent = TRUE)
   # A foreign covariance ("sa"/"imp") requested via covMethod= on a family
   # whose kernel does not compute it (focei/saem/imp/vae/vi/np): recompute at
   # the converged estimates and install.  Native requests carry no deferred
