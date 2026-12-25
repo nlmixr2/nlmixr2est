@@ -64,6 +64,15 @@ struct LhsWalk {
   int evidPrev = 0;
 };
 
+// A record whose calc_lhs a walk runs without reading an observation: every
+// other record rxode2's output walk runs it for (all but EVID 9), such as a
+// dose, or the hidden EVID 8 record at a lagged dose's data time, where its
+// covariates start.  lag() of a calculated variable and the linCmt()
+// sensitivity carry step from record to record, so none may be left out.
+static inline bool lhsWalkOnly(int evid) {
+  return evid != 0 && evid != 9;
+}
+
 // Every lhs walk here calls this before a record's calc_lhs, with the
 // record's index j, so the record sees what rxode2's own output walk
 // (rxode2_df.cpp's rxDfWalkStep()) would show it:
