@@ -222,6 +222,10 @@
 - `est = "saem"` with the default `nonMuTheta = "regress"` read a censored row (`CENS = 1` or `-1`) of a normal
   endpoint as an observation at the limit when it refined a theta without an eta, which biased that theta and
   the ones it trades off with.  Such a row now takes its censored likelihood there, as in the rest of the fit (#2385).
+- `est = "saem"` on a `mix()` model with a normal endpoint now estimates a theta without an eta by the same direct
+  refinement as other fits (`nonMuTheta = "regress"`), weighting each subject by its component membership.  Sampled
+  separately in each component, such a theta was badly biased (a `ka` of 1.7 was estimated as 3 to 6) and overlapping
+  components merged.  `nonMuTheta = "eta"` restores the previous update (#2385).
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
@@ -246,8 +250,7 @@
   `1e-15` once the non-mu theta refinement started and stayed there, and `tf`
   absorbed the average effect.  Such a covariate now stays in the model, where
   the refinement estimates its coefficient as a theta of its own (as it already
-  did for general-likelihood fits).  `nonMuTheta = "eta"` and mixture fits are
-  unchanged.
+  did for general-likelihood fits).  `nonMuTheta = "eta"` fits are unchanged.
 - `est = "saem"` with `phi1Hessian = TRUE` and a general likelihood (`ll()`) crashed R while computing the
   Gaussian-quadrature objective after the fit: the post-fit prediction did not load the pooled `innerHess2` and
   `predNoLhs` models, whose compiled entry points were stale by then.  It now loads them first.

@@ -708,14 +708,30 @@ test_that("the newton score of a general-likelihood mixture matches finite diffe
   }
 })
 
-test_that("a normal-model mixture keeps its stochastic non-mu theta update", {
+test_that("the newton score of a normal-model mixture matches finite differences (#2385)", {
   skip_on_cran()
   .mod <- .newtonMixMod |> model(cp ~ add(add.sd))
+  for (.m in c("regress", "regularized", "msaem")) {
+    .ctl <- if (.m == "msaem") list(mixSampleMethod = .m) else list(mixProbMethod = .m)
+    .r <- do.call(.newtonScoreCheck, c(list(.mod, nlmixr2data::theo_sd), .ctl))
+    expect_true(any(grepl("numerical (newton): tka, tv", .r$fit$runInfo, fixed = TRUE)), info = .m)
+    expect_length(.r$grad, 2L)
+    expect_equal(.r$grad, .r$fd, tolerance = 1e-4, info = .m)
+  }
+  # nonMuTheta = "eta" still carries them stochastically
   .f <- suppressWarnings(nlmixr2(
     .mod,
     nlmixr2data::theo_sd,
     est = "saem",
-    control = saemControl(nBurn = 2, nEm = 2, print = 0, calcTables = FALSE, covMethod = "", seed = 1042)
+    control = saemControl(
+      nBurn = 2,
+      nEm = 2,
+      print = 0,
+      calcTables = FALSE,
+      covMethod = "",
+      seed = 1042,
+      nonMuTheta = "eta"
+    )
   ))
   expect_true(any(grepl("stochastic: tka, tv", .f$runInfo, fixed = TRUE)))
 })

@@ -61,13 +61,11 @@
 #' @inheritParams .saemNewtonAttach
 #' @param free free phi0 names (`.saemNewtonFreePhi0()`)
 #' @return list(rx, ix, censIx), or `NULL` when the fit's shape is not
-#'   covered (normal-model mixtures, the pooled general-likelihood phi1 path,
-#'   delay/lag models, a censored likelihood whose DV/limit/df moves with a
-#'   phi0)
+#'   covered (the pooled general-likelihood phi1 path, delay/lag models, a
+#'   censored likelihood whose DV/limit/df moves with a phi0)
 #' @noRd
 .saemNewtonIx <- function(ui, model, censOut, free) {
-  # a normal-model mixture never regresses its non-mu thetas (stochastic phi0)
-  if (!is.null(model$saemPhi1Pred) || (length(ui$mixProbs) > 0L && !.saemGeneralLik(ui))) {
+  if (!is.null(model$saemPhi1Pred)) {
     return(NULL)
   }
   .phi0 <- .saemNewtonPhi0(ui, model)
