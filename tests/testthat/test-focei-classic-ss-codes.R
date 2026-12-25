@@ -3,8 +3,8 @@ nmTest({
   # gate that decides on steady state from a classic EVID has to treat them as the SS = 1 codes
   test_that("classic SS = 3 flags are read as their SS = 1 forms", {
     expect_equal(
-      .foceiClassicDoseFlag(c(109, 110, 140, 111, 112, 113, 10111, 101, 119, 120, NA)),
-      c(9, 10, 40, 10, 9, 40, 10, 1, 19, 20, NA)
+      .foceiClassicEvid(c(109, 110, 140, 111, 112, 113, 10111, 101, 119, 120, NA))$flag,
+      c(9, 10, 40, 10, 9, 40, 10, 1, 19, 20, 0)
     )
   })
 

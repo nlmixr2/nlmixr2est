@@ -167,58 +167,56 @@
 
 #' Does the regimen contain an infusion (RATE/DUR)?
 #' @noRd
-.rxFoceiCarryHasInfusion <- function(dose) {
-  .inf <- FALSE
-  if ("RATE" %in% names(dose)) {
-    .inf <- .inf || any(dose[["RATE"]] != 0, na.rm = TRUE)
-  }
-  if ("DUR" %in% names(dose)) {
-    .inf <- .inf || any(dose[["DUR"]] != 0, na.rm = TRUE)
-  }
-  .inf
-}
+.rxFoceiCarryHasInfusion <- function(dose) any(dose$RATE != 0)
 
-#' Event data with upper-case names and `EVID`, `CMT`, `RATE` and `SS` columns
+#' Event data with upper-case names and every dose record in the same columns
 #'
-#' A missing `EVID` is read as 1 where `AMT` is not 0.  A classic event id (100
-#' and up) is written as the columns it stands for: the compartment is in its
-#' hundreds, the last two digits are 1 (a dose) or a steady state (9 to 13, 19,
-#' 20, 40) and the ten thousands 1, 2 (an infusion), 6 to 9 (a modeled one),
-#' 4 (replace) or 5 (multiply).  Every other id becomes `EVID` 7.
+#' The one reader of what kind of dose a record is.  A classic event id (> 100) is written as the columns it stands
+#' for (`.foceiClassicEvid()`): rxode2 does not read its `RATE`, `DUR`, `SS` and `CMT`.  An id that is neither a dose
+#' nor a replace / multiply record becomes `EVID` 7.
 #' @param data event data.frame
-#' @return data.frame; `RATE` is 1 for a classic infusion
+#' @return data.frame with numeric `EVID`, `AMT`, `SS` and `RATE` (the duration where there is no rate; 1 for a classic
+#'   infusion, -1 / -2 for one with a modeled rate / duration) and `KIND`: `"bolus"`, `"infDur"` (a duration in the
+#'   data), `"infFixed"` (a rate in the data), `"infModelRate"` or `"infModelDur"`; `NULL` when `data` cannot be read
 #' @noRd
 .rxFoceiCarryPlainEvid <- function(data) {
-  .d <- as.data.frame(data)
-  names(.d) <- toupper(names(.d))
+  .d <- .foceiEventFrame(data)
+  if (is.null(.d)) {
+    return(NULL)
+  }
   .num <- function(n) {
     .v <- if (n %in% names(.d)) suppressWarnings(as.numeric(as.character(.d[[n]]))) else rep(0, nrow(.d))
     .v[is.na(.v)] <- 0
     .v
   }
   .e <- if ("EVID" %in% names(.d)) .num("EVID") else as.numeric(.num("AMT") != 0)
-  .rate <- ifelse(.num("RATE") == 0, .num("DUR"), .num("RATE"))
+  .rate <- .num("RATE")
+  .dur <- .num("DUR")
   .ss <- .num("SS")
-  .cl <- which(.e >= 100)
+  .id <- .foceiClassicEvid(.e)
+  .cl <- which(.id$cls)
   if (length(.cl) > 0L) {
-    .how <- (.e[.cl] %/% 10000) %% 10
-    .flag <- .e[.cl] %% 100
-    if (!("CMT" %in% names(.d))) {
-      .d$CMT <- 1L
-    }
-    .d$CMT[.cl] <- (.e[.cl] %/% 100) %% 100
-    .rate[.cl] <- as.numeric(.how %in% c(1, 2, 6:9))
-    # EVID0_* of rxode2: 9 is the steady state that goes with a lagged dose, 40 a constant infusion
-    .code <- match(.flag, c(1, 9, 10, 11:13, 19, 20, 40))
-    .ss[.cl] <- c(0, 1, 1, 3, 3, 3, 2, 2, 1)[.code]
-    .rate[.cl[.flag == 40]] <- 1
+    .how <- .id$kind[.cl]
+    .flag <- .id$flag[.cl]
+    .cmt <- if ("CMT" %in% names(.d)) as.character(.d$CMT) else rep("1", nrow(.d))
+    .cmt[.cl] <- as.character((.e[.cl] %/% 100) %% 100 + 100 * (.e[.cl] %/% 100000))
+    .d$CMT <- utils::type.convert(.cmt, as.is = TRUE)
+    # 9 and 7 start and stop a modeled rate, 8 and 6 a modeled duration; 40 is a constant infusion
+    .rate[.cl] <- ifelse(.how == 1 | (.how == 0 & .flag == 40), 1, -(.how %in% c(7, 9)) - 2 * (.how %in% c(6, 8)))
+    .dur[.cl] <- as.numeric(.how == 2)
+    .code <- match(.flag, c(1, 9, 10, 40, 19, 20))
+    .ss[.cl] <- ifelse(.id$ss3[.cl], 3, c(0, 1, 1, 1, 2, 2)[.code])
     # the others change, stop or skip a dose; no code is read as "nothing there"
     .e[.cl] <- ifelse(.how == 4, 5, ifelse(.how == 5, 6, ifelse(is.na(.code), 7, 1)))
     .ss[is.na(.ss)] <- 0
   }
   .d$EVID <- .e
-  .d$RATE <- .rate
+  .d$AMT <- .num("AMT")
+  .d$RATE <- ifelse(.rate == 0, .dur, .rate)
   .d$SS <- .ss
+  .d$KIND <- ifelse(.dur > 0, "infDur", "bolus")
+  .d$KIND[.rate > 0] <- "infFixed"
+  .d$KIND[.rate < 0] <- ifelse(.rate[.rate < 0] == -2, "infModelDur", "infModelRate")
   .d
 }
 

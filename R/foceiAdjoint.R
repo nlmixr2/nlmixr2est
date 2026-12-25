@@ -106,11 +106,10 @@
     any(is.finite(suppressWarnings(as.numeric(.rd[["LIMIT"]]))) & .foceiAdjointObsRows(.rd))
   # replace / multiply records set a state, not its tangents (rx_as_*, base states of the adjoint model): declined
   # even where rxode2's pair rows cross them for the sweep
-  if (!is.null(.rd) && "EVID" %in% names(.rd)) {
-    .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
-    .f$reset <- any(.ev %in% c(3, 4))
-    .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
-    if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evBad <- TRUE
+  .ev <- .rxFoceiCarryPlainEvid(data)$EVID
+  .f$reset <- any(.ev %in% c(3, 4))
+  if (any(.ev %in% c(5, 6))) {
+    .f$evBad <- TRUE
   }
   .f
 }
@@ -126,8 +125,7 @@
 .foceiAdjointRateDurBoth <- function(dose, facts) {
   .cmt <- function(.fn) sub("^[^(]*\\(\\s*([^) ]*).*$", "\\1", grep(paste0("^\\s*", .fn, "\\("), dose, value = TRUE))
   .both <- intersect(.cmt("rate"), .cmt("dur"))
-  .by <- facts$doseCmt[intersect(c(.both, ".unknown"), names(facts$doseCmt))]
-  if (length(.both) && any(vapply(.by, function(.k) isTRUE(.k$infModelDur), logical(1)))) {
+  if (length(.both) && isTRUE(.foceiAdjointDoseKindsInto(facts, .both)$infModelDur)) {
     "rate() and dur() on one compartment with modeled-duration doses is not covered"
   }
 }
@@ -138,64 +136,23 @@
 #' fixed (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the
 #' translated start and stop of a split record do not pair again when the pooled solve translates them once more).
 #' @param data the fit's data
+#' @param plain its records, `.rxFoceiCarryPlainEvid()`
 #' @return list(bolus, infDur, infRate, infFixed, infModel, infModelRate, infModelDur)
 #' @noRd
-.foceiAdjointDoseKinds <- function(data) {
-  .rd <- .foceiEventFrame(data)
-  if (is.null(.rd)) {
-    return(list(
-      bolus = TRUE,
-      infDur = TRUE,
-      infRate = TRUE,
-      infFixed = TRUE,
-      infModel = TRUE,
-      infModelRate = TRUE,
-      infModelDur = TRUE
-    ))
+.foceiAdjointDoseKinds <- function(data, plain = .rxFoceiCarryPlainEvid(data)) {
+  .is <- function(kind) {
+    if (is.null(plain)) {
+      return(TRUE)
+    }
+    # (a steady-state constant infusion, SS = 1 or 3, has AMT = 0 and a fixed or modeled rate)
+    .const <- plain$SS %in% c(1, 3) & plain$KIND %in% c("infFixed", "infModelRate")
+    any(plain$EVID %in% c(1, 4) & (plain$AMT != 0 | .const) & plain$KIND %in% kind)
   }
-  .col <- function(.n) if (.n %in% names(.rd)) suppressWarnings(as.numeric(.rd[[.n]])) else rep(0, nrow(.rd))
-  .evid <- .col("EVID")
-  .rate <- .col("RATE")
-  .rate[is.na(.rate)] <- 0
-  .dur <- .col("DUR")
-  .dur[is.na(.dur)] <- 0
-  # a classic EVID (> 100) carries the kind of its dose itself: rxode2 does not read its RATE or DUR
-  .old <- !is.na(.evid) & .evid > 100
-  .rate[.old] <- 0
-  .dur[.old] <- 0
-  .ss <- .col("SS")
-  .amt <- .col("AMT")
-  .amt[is.na(.amt)] <- 0
-  # (a steady-state constant infusion, SS = 1 or 3: AMT = 0 with a fixed or modeled (-1) rate; as a classic EVID
-  # a modeled one has no rate, only the digit of the modeled rate and the flag of the constant infusion)
-  .constModel <- !is.na(.evid) &
-    .evid > 100 &
-    (.evid %/% 10000) %% 10 %in% c(7, 9) &
-    .foceiClassicDoseFlag(.evid) %in% 40
-  .dose <- !is.na(.evid) &
-    (.evid == 1 | .evid == 4 | .evid > 100) &
-    (.amt != 0 | ((.rate > 0 | .rate == -1) & .ss %in% c(1, 3)) | .constModel)
-  # classic EVIDs carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
-  # and a steady-state constant infusion (last two digits 40) its rate in AMT
-  .cls <- .dose & .old
-  .whI <- ifelse(.cls, (.evid %/% 10000) %% 10, 0)
-  .wh0 <- ifelse(.cls, .foceiClassicDoseFlag(.evid), 0)
-  .cFixed <- .cls & (.whI == 1 | (.wh0 == 40 & .whI == 0))
-  .cDur <- .cls & .whI == 2
-  .cModel <- .cls & .whI %in% 6:9
-  # (9 / 7 start and stop a modeled rate, 8 / 6 a modeled duration)
-  .cModelRate <- .cls & .whI %in% c(7, 9)
-  .cModelDur <- .cls & .whI %in% c(6, 8)
-  .plain <- !(.cFixed | .cDur | .cModel)
-  list(
-    bolus = any(.dose & .plain & .rate == 0 & .dur <= 0),
-    infDur = any(.cDur | (.dose & .plain & .rate == 0 & .dur > 0)),
-    infRate = any(.cFixed | .cModel | (.dose & (.rate > 0 | .rate < 0))),
-    infFixed = any(.cFixed | (.dose & .rate > 0)),
-    infModel = any(.cModel | (.dose & .rate < 0)),
-    infModelRate = any(.cModelRate | (.dose & .rate == -1)),
-    infModelDur = any(.cModelDur | (.dose & .rate == -2))
-  )
+  .kinds <- c("bolus", "infDur", "infFixed", "infModelRate", "infModelDur")
+  .ret <- lapply(stats::setNames(.kinds, .kinds), .is)
+  .ret$infModel <- .ret$infModelRate || .ret$infModelDur
+  .ret$infRate <- .ret$infFixed || .ret$infModel
+  .ret
 }
 
 #' The dose kinds of the data, by dosing compartment
@@ -208,23 +165,33 @@
 #' @return named list, or `NULL` when the data cannot be read
 #' @noRd
 .foceiAdjointDoseKindsByCmt <- function(data, states) {
-  .rd <- .foceiEventFrame(data)
-  if (is.null(.rd)) {
+  .d <- .rxFoceiCarryPlainEvid(data)
+  if (is.null(.d)) {
     return(NULL)
   }
-  .cmt <- if ("CMT" %in% names(.rd)) trimws(as.character(.rd[["CMT"]])) else rep(NA_character_, nrow(.rd))
+  .cmt <- if ("CMT" %in% names(.d)) trimws(as.character(.d$CMT)) else rep(NA_character_, nrow(.d))
   .num <- suppressWarnings(as.integer(.cmt))
-  # a classic EVID (> 100) carries its compartment in the hundreds (and 100000s) digits
-  .evid <- if ("EVID" %in% names(.rd)) suppressWarnings(as.numeric(.rd[["EVID"]])) else rep(NA_real_, nrow(.rd))
-  .cls <- !is.na(.evid) & .evid > 100
-  .num[.cls] <- as.integer((.evid[.cls] %/% 100) %% 100 + 100 * (.evid[.cls] %/% 100000))
-  .cmt[.cls] <- NA_character_
   .byNum <- !is.na(.num) & .num >= 1L & .num <= length(states)
   .cmt[.byNum] <- states[.num[.byNum]]
   .cmt[is.na(.cmt) | !(.cmt %in% states)] <- ".unknown"
-  lapply(split(seq_len(nrow(.rd)), factor(.cmt, levels = unique(.cmt))), function(.i) {
-    .foceiAdjointDoseKinds(.rd[.i, , drop = FALSE])
+  lapply(split(seq_len(nrow(.d)), factor(.cmt, levels = unique(.cmt))), function(.i) {
+    .foceiAdjointDoseKinds(plain = .d[.i, , drop = FALSE])
   })
+}
+
+#' The dose kinds into some compartments
+#' @param facts `.foceiAdjointFacts()`
+#' @param cmt compartment names
+#' @return the dose kinds, as `.foceiAdjointDoseKinds()`; the whole data's without the per-compartment ones
+#' @noRd
+.foceiAdjointDoseKindsInto <- function(facts, cmt) {
+  .by <- facts$doseCmt
+  if (!length(.by)) {
+    return(facts$dose)
+  }
+  .k <- .by[intersect(c(cmt, ".unknown"), names(.by))]
+  .kinds <- names(.foceiAdjointDoseKinds(plain = NULL))
+  lapply(stats::setNames(.kinds, .kinds), function(.n) any(vapply(.k, function(.x) isTRUE(.x[[.n]]), logical(1))))
 }
 
 #' The dose kinds of the compartments whose dosing modifiers carry an eta
@@ -238,8 +205,7 @@
 #' @return the dose kinds, as `.foceiAdjointDoseKinds()`
 #' @noRd
 .foceiAdjointDoseKindsActive <- function(facts, dose, ssGlobal = TRUE) {
-  .by <- facts$doseCmt
-  if (is.null(dose) || !length(.by) || (ssGlobal && (isTRUE(facts$ss) || isTRUE(facts$anySs)))) {
+  if (is.null(dose) || (ssGlobal && (isTRUE(facts$ss) || isTRUE(facts$anySs)))) {
     return(facts$dose)
   }
   .re <- "^\\s*(f|alag|lag|rate|dur)\\(\\s*([A-Za-z._][A-Za-z0-9._]*)\\s*\\)"
@@ -248,9 +214,7 @@
   if (!length(.cmt) || !all(.cmt %in% facts$states)) {
     return(facts$dose)
   }
-  .k <- .by[intersect(c(.cmt, ".unknown"), names(.by))]
-  .kinds <- c("bolus", "infDur", "infRate", "infFixed", "infModel", "infModelRate", "infModelDur")
-  stats::setNames(lapply(.kinds, function(.n) any(vapply(.k, function(.x) isTRUE(.x[[.n]]), logical(1)))), .kinds)
+  .foceiAdjointDoseKindsInto(facts, .cmt)
 }
 
 #' Does rxode2's adjoint serve a steady-state infusion with an eta in its modeled rate or duration for these data?
@@ -703,71 +667,17 @@
 
 #' The combinations of dosing modifiers of one compartment whose tangent jumps are checked against the forward gradient
 #'
-#' One list, by the kind of the compartment's dose records.  Each modifier the compartment declares is `n` (a number),
-#' `x` (an expression without an eta) or `e` (an eta); `same` marks an eta that `f()` shares with `rate()` or `dur()`.
-#' A combination that is not here keeps the forward gradient.
+#' By the kind of the compartment's dose records, a pattern for `.foceiAdjointDoseSignature()`: each modifier the
+#' compartment declares is `n` (a number), `x` (an expression without an eta) or `e` (an eta); `same` marks an eta that
+#' `f()` shares with `rate()` or `dur()`.  A combination that does not match keeps the forward gradient.
 #' @noRd
-.foceiAdjointDoseList <- list(
-  bolus = c(
-    "f=e",
-    "f=e dur=n",
-    "f=e dur=x",
-    "f=e lag=e",
-    "f=e lag=n",
-    "f=e lag=x",
-    "f=e rate=n",
-    "f=e rate=x",
-    "f=x lag=e",
-    "lag=e",
-    "lag=e dur=n",
-    "lag=e dur=x",
-    "lag=e rate=n",
-    "lag=e rate=x",
-    # (an eta only in rate() / dur() writes no tangent line for boluses: reached with steady state only)
-    "rate=e",
-    "dur=e"
-  ),
-  dataDur = c(
-    "f=e",
-    "f=e dur=n",
-    "f=e dur=x",
-    "f=e rate=n",
-    "f=e rate=x",
-    "lag=e",
-    "lag=e rate=n"
-  ),
-  fixRate = c(
-    "f=e",
-    "f=e rate=n",
-    "f=e rate=x",
-    "lag=e",
-    "lag=e rate=n"
-  ),
-  modRate = c(
-    "f=e rate=e",
-    "f=e rate=e same",
-    "f=e rate=n",
-    "f=e rate=x",
-    "f=x rate=e",
-    "rate=e",
-    "rate=e dur=n",
-    "rate=e dur=x"
-  ),
-  modDur = c(
-    "dur=e",
-    "f=e dur=e",
-    "f=e dur=e same",
-    "f=e dur=n",
-    "f=e dur=x",
-    "f=e lag=n dur=e",
-    "f=e lag=n dur=n",
-    "f=e lag=n dur=x",
-    "f=e lag=x dur=x",
-    "f=e rate=n dur=n",
-    "f=x dur=e",
-    "f=x lag=n dur=e",
-    "lag=n dur=e"
-  )
+.foceiAdjointDoseList <- c(
+  # (an eta only in rate() / dur() writes no tangent line for boluses: reached with steady state only)
+  bolus = "f=e( lag=[enx]| (rate|dur)=[nx])?|f=x lag=e|lag=e( (rate|dur)=[nx])?|(rate|dur)=e",
+  infDur = "f=e( (rate|dur)=[nx])?|lag=e( rate=n)?",
+  infFixed = "f=e( rate=[nx])?|lag=e( rate=n)?",
+  infModelRate = "f=e rate=([nx]|e( same)?)|f=x rate=e|rate=e( dur=[nx])?",
+  infModelDur = "f=e dur=([nx]|e( same)?)|f=e lag=(n dur=[enx]|x dur=x)|f=e rate=n dur=n|(f=x )?(lag=n )?dur=e"
 )
 
 #' How one compartment declares its dosing modifiers, as in `.foceiAdjointDoseList`
@@ -803,31 +713,19 @@
   # the split directive's first argument is the compartment
   .cmt <- trimws(sub("^[^(]*\\(([^,]*),.*$", "\\1", jump$lines[1L]))
   .sig <- .foceiAdjointDoseSignature(dose, .cmt)
-  .by <- facts$doseCmt[intersect(c(.cmt, ".unknown"), names(facts$doseCmt))]
-  if (!length(facts$doseCmt)) {
-    .by <- list(facts$dose)
-  }
-  .kinds <- c(
-    bolus = "bolus",
-    dataDur = "infDur",
-    fixRate = "infFixed",
-    modRate = "infModelRate",
-    modDur = "infModelDur"
-  )
-  .has <- vapply(.kinds, function(.n) any(vapply(.by, function(.k) isTRUE(.k[[.n]]), logical(1))), logical(1))
-  .has <- names(.kinds)[.has]
   .label <- c(
     bolus = "bolus",
-    dataDur = "data DUR",
-    fixRate = "fixed RATE",
-    modRate = "modeled rate",
-    modDur = "modeled duration"
+    infDur = "data DUR",
+    infFixed = "fixed RATE",
+    infModelRate = "modeled rate",
+    infModelDur = "modeled duration"
   )
+  .has <- names(which(unlist(.foceiAdjointDoseKindsInto(facts, .cmt))[names(.label)]))
   .what <- sprintf("compartment %s (%s; %s doses)", .cmt, .sig, paste(.label[.has], collapse = ", "))
   if (isTRUE(facts$reset) && grepl("(f|lag)=e", .sig) && any(.has != "bolus")) {
     return(paste("an infusion with a reset (EVID 3 or 4) into", .what, "is not covered"))
   }
-  if (!all(vapply(.has, function(.k) .sig %in% .foceiAdjointDoseList[[.k]], logical(1)))) {
+  if (!all(vapply(sprintf("^(%s)$", .foceiAdjointDoseList[.has]), grepl, logical(1), x = .sig))) {
     paste("this combination of dosing modifiers in", .what, "is not covered")
   }
 }

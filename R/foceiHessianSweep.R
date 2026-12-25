@@ -388,7 +388,7 @@
   # classic rxode2 EVIDs (> 100) carry the dose kind in their digits: the 10000s replace (4)
   # / multiply (5), the last two compartment off (30) / steady state
   .cls <- !is.na(.evid) & .evid > 100
-  .wh0 <- .foceiClassicDoseFlag(.evid[.cls])
+  .wh0 <- .foceiClassicEvid(.evid[.cls])$flag
   .whI <- (.evid[.cls] %/% 10000) %% 10
   .ss <- any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40))
   .cmt <- if ("CMT" %in% names(.rd)) .rd[["CMT"]] else NULL
@@ -453,6 +453,21 @@
   }
   names(.rd) <- toupper(names(.rd))
   tryCatch(.nmWithEvid(.rd), error = function(e) .rd)
+}
+
+#' The digits of classic rxode2 EVIDs (> 100)
+#' @param evid numeric EVID column
+#' @return list: `cls`, the record is a classic one; `kind`, its 10000s digit (1 rate, 2 duration infusion,
+#'   4 replace, 5 multiply, 6-9 modeled rate / duration); `flag`, its last two digits (30 compartment off,
+#'   9, 10 and 40 steady state, 40 a constant infusion, 19 and 20 `SS = 2`) with the `SS = 3` forms 12, 11 and 13
+#'   read as 9, 10 and 40, as rxode2's `getWh()` does; `ss3`, it is one of these.  0 / `FALSE` for other records.
+#' @noRd
+.foceiClassicEvid <- function(evid) {
+  .cls <- is.finite(evid) & evid > 100
+  .flag <- ifelse(.cls, evid %% 100, 0)
+  .ss3 <- .flag %in% 11:13
+  .flag[.ss3] <- c(10, 9, 40)[.flag[.ss3] - 10]
+  list(cls = .cls, kind = ifelse(.cls, (evid %/% 10000) %% 10, 0), flag = .flag, ss3 = .ss3)
 }
 
 #' Do the installed rxode2's pair rows cross event records (steady-state doses, replace / multiply,
