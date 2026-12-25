@@ -90,6 +90,10 @@
 
 ## Performance
 
+- The exact outer Hessian of FOCEi is assembled with less work: each second derivative of the determinant
+  matrix is formed once instead of up to four times, and its traces need no matrix products.  With 7 etas
+  this part of a Hessian call takes about a third of the instructions it took before.
+
 - The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
   models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
   term `(dc/dtheta) df/deta` of the moving scale is added from the weights of the sweep.  The Hessian of a
