@@ -191,25 +191,6 @@
     (!(.fn %in% fns) && any(vapply(as.list(e)[-1L], .foceiLinCmtReadsAmount, logical(1), fns = fns)))
 }
 
-#' Why steady-state doses keep a `linCmt()` model with dose parameters from the costate sweep
-#'
-#' The sweep refuses a steady-state record with a lag, or next to an estimated dose parameter, subject by subject.
-#' Declined from the data instead, so that FOCE, whose eta = 0 solve would fail first, says why too.
-#' @param ui rxode2 ui
-#' @param facts `.foceiAdjointFacts()`
-#' @return `NULL` or a reason (character)
-#' @noRd
-.foceiLinCmtSsDoseWhy <- function(ui, facts) {
-  if (!isTRUE(facts$anySs) || !.foceiLinCmtDoseModeled(ui, c("f", "alag", "lag", "rate", "dur"))) {
-    return(NULL)
-  }
-  .v <- .foceiLinCmtDoseReads(ui$loadPruneSens)
-  if (any(grepl("^rx_a?lag_", names(.v))) || any(grepl("^(THETA|ETA)($|_|\\[)", unlist(.v)))) {
-    return("steady-state doses with alag() or an estimated f(), rate() or dur() of a linCmt() model are not covered")
-  }
-  NULL
-}
-
 #' Does the inner problem differentiate every dose parameter of a `linCmt()` model?
 #'
 #' Not yet: see [.foceiLinCmtInnerDoseWhy()], which goes away with it.
