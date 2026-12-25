@@ -8558,19 +8558,6 @@ attr(nlmixr2Est.focei, "iov") <- TRUE
     is.null(control$covMaxInnerIterations)
 }
 
-#' `.foceiEtasHeld()` of the fit a ui belongs to
-#'
-#' @param ui rxode2 ui carrying the fit's control
-#' @return logical
-#' @noRd
-.foceiEtasHeldUi <- function(ui) {
-  .foceiEtasHeld(list(
-    fo = rxode2::rxGetControl(ui, "fo", FALSE),
-    maxInnerIterations = rxode2::rxGetControl(ui, "maxInnerIterations", 1000L),
-    covMaxInnerIterations = rxode2::rxGetControl(ui, "covMaxInnerIterations", NULL)
-  ))
-}
-
 #' Warn that a fit's covariance held its ETAs fixed
 #'
 #' With `maxInnerIterations = 0` a fit evaluates the ETAs it is given instead of

@@ -801,8 +801,7 @@
         ndirP,
         nom,
         as.integer(dirP),
-        ncores,
-        .foceiEtasHeldUi(ui)
+        ncores
       ),
       error = function(e) .foceiAnalyticNote(conditionMessage(e))
     )
@@ -965,8 +964,7 @@
       ndirP,
       nom,
       as.integer(dirP),
-      ncores,
-      .foceiEtasHeldUi(ui)
+      ncores
     ),
     error = function(e) .foceiAnalyticNote(conditionMessage(e))
   )
@@ -1006,7 +1004,11 @@
   interaction = 1L,
   foceType = 0L
 ) {
-  .held <- .foceiEtasHeldUi(ui)
+  .held <- .foceiEtasHeld(list(
+    fo = rxode2::rxGetControl(ui, "fo", FALSE),
+    maxInnerIterations = rxode2::rxGetControl(ui, "maxInnerIterations", 1000L),
+    covMaxInnerIterations = rxode2::rxGetControl(ui, "covMaxInnerIterations", NULL)
+  ))
   # Flag BEFORE building the augmented model: .foceiAnalyticAugModelDirs loads a new
   # compiled model, which calls rxSolveFree() on the fit's global solve.  If the build
   # then declines (is.null(am)/ndir mismatch), the C++ hook must still restore the freed
