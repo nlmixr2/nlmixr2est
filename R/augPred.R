@@ -82,8 +82,11 @@
     CMT = .allCmt
   )
   .covsi <- match.arg(covsInterpolation)
+  # the solve adds the mtime() records (EVID 10-99) again and refuses them as data
+  .given <- as.data.frame(.origData)
+  .given <- .given[!(.given$EVID >= 10 & .given$EVID <= 99), , drop = FALSE]
   .ret0 <- c(
-    list(as.data.frame(.origData)),
+    list(.given),
     lapply(seq_along(.idLvl), function(id) {
       .cur <- .origData[.origData$ID == id, ]
       if (length(.covs) > 0) {
@@ -581,7 +584,8 @@ nlmixr2AugPredSolve <- function(
   }
   levels(.stk$cmt) <- .lvl
   class(.stk$cmt) <- "factor"
-  .stk <- .stk[!is.na(.stk$values), ]
+  # the mtime() records the solve adds have no compartment, so no endpoint
+  .stk <- .stk[!is.na(.stk$values) & !is.na(.stk$cmt), ]
   class(.stk) <- c("nlmixr2AugPred", "data.frame")
   if (is.null(.omega)) {
     levels(.stk$ind) <- sub("pred", "Population", sub("DV", "Observed", levels(.stk$ind)))
