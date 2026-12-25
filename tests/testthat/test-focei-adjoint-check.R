@@ -289,8 +289,10 @@ nmTest({
     # the reversal check on these data depends on how liblsoda restarts at a dose, so that is not asked here
     .d0 <- .d
     .d0$TIME[.d0$EVID == 1L] <- rep(c(0, 12), .nsub)
+    # tight ODE tolerances: the adjoint and the forward gradient differ by their solver errors, which with the ETAs
+    # held reach the mu-referenced scores undamped (no H^-1): 2.7e-3 at rtol 1e-5 on the upstream runners
     .g <- function(adj) {
-      .f <- .fitMsg(.ctl(adj, etaMat = .eta, inner = 0L), mod = .ui, data = .d0)$fit
+      .f <- .fitMsg(.ctl(adj, etaMat = .eta, inner = 0L, tol = 1e-9), mod = .ui, data = .d0)$fit
       list(fit = .f, g = .foceiGradDirect(.f))
     }
     .a <- .g(TRUE)
@@ -301,8 +303,7 @@ nmTest({
     expect_equal(.a$fit$env$nOuterFdInd, 0L)
     # the post-fit re-entry is the counted adjoint evaluation, not a forward fallback
     expect_equal(unname(.a$g), as.numeric(.a$fit$env$.gradDirectFirst), tolerance = 1e-8)
-    # the adjoint differs from the forward gradient by its solver error (7e-4 at rtol 1e-5)
-    expect_lt(max(abs(.a$g - .f$g)) / max(abs(.f$g)), 2e-3)
+    expect_lt(max(abs(.a$g - .f$g)) / max(abs(.f$g)), 1e-5)
   })
 
   test_that("a subject forced to fail the check is solved again at a tighter tolerance, one that never verifies takes the finite difference", {
