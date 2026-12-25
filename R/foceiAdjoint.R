@@ -146,7 +146,8 @@
     }
     # (a steady-state constant infusion, SS = 1 or 3, has AMT = 0 and a fixed or modeled rate)
     .const <- plain$SS %in% c(1, 3) & plain$KIND %in% c("infFixed", "infModelRate")
-    any(plain$EVID %in% c(1, 4) & (plain$AMT != 0 | .const) & plain$KIND %in% kind)
+    # (replace and multiply records, EVID 5 and 6, count as well: `evBad` declines them first)
+    any(plain$EVID %in% c(1, 4:6) & (plain$AMT != 0 | .const) & plain$KIND %in% kind)
   }
   .kinds <- c("bolus", "infDur", "infFixed", "infModelRate", "infModelDur")
   .ret <- lapply(stats::setNames(.kinds, .kinds), .is)
