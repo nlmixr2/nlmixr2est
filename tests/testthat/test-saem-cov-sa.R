@@ -1051,15 +1051,75 @@ nmTest({
     expect_equal(.full["a", "a"], .cond["a", "a"])
     expect_equal(unname(.full["a", .m]), c(0, 0))
     expect_equal(.full["b", .m], .src["b", .m])
-    # a singular block of thetas without an eta falls back to the block splice, with a note
-    .sing <- .src
-    .sing["p2", ] <- .sing[, "p2"] <- .sing["p1", ] * c(1, 1, 1, 1)
-    .sing["p2", "p2"] <- .sing["p1", "p1"]
+    # a non-finite cross-term falls back to the block splice, with a note
+    .nf <- .src
+    .nf["a", "p1"] <- .nf["p1", "a"] <- Inf
     expect_warning(
-      .full <- .saemSpliceConditional(.cond, .sing, .m),
+      .full <- .saemSpliceConditional(.cond, .nf, .m),
       "without cross-terms"
     )
     expect_equal(unname(.full["a", .m]), c(0, 0))
+  })
+
+  test_that(".saemSpliceConditional() splices a singular block with a floored S (#2327)", {
+    .nm <- c("a", "b", "p1", "p2")
+    .r <- c("a", "b")
+    .m <- c("p1", "p2")
+    .cond <- matrix(c(0.3, 0.05, 0.05, 0.4), 2, dimnames = list(.r, .r))
+    for (.k in c(1e-6, 1e-4, 1 / 3, 2, 7, 1e4, 1e6)) {
+      # p2 = k * p1: the block of thetas without an eta is singular
+      .l <- matrix(c(1, 0, 0, 0.5, 1, 0, 0.8, 0.3, 1, 0.8 * .k, 0.3 * .k, .k), 4, byrow = TRUE)
+      .src <- .l %*% t(.l)
+      dimnames(.src) <- list(.nm, .nm)
+      expect_error(solve(.src[.m, .m]))
+      expect_warning(
+        .full <- .saemSpliceConditional(.cond, .src, .m),
+        "confounded \\(singular covariance block\\)"
+      )
+      # cross-terms are kept (not zeroed as in the block splice) and the result
+      # passes the covariance guard a fit applies
+      expect_equal(.full[.r, .m], .src[.r, .m], tolerance = 1e-6)
+      expect_equal(.full[.m, .m], .src[.m, .m], tolerance = 1e-6)
+      expect_true(.covGuard(.full)$ok)
+      # conditioning on the spliced rows gives back the conditional block
+      .dm <- sqrt(diag(.full[.m, .m]))
+      .x <- .full[.r, .m] / rep(.dm, each = 2)
+      .back <- .full[.r, .r] - .x %*% solve(.full[.m, .m] / outer(.dm, .dm), t(.x))
+      expect_equal(.back, .cond, tolerance = 1e-6)
+      # the condition-number note fires on the spliced covariance
+      expect_match(.covCondMsg(.covCondCor(.full), 1000), "condition number is large")
+    }
+  })
+
+  test_that("a singular phi0 linFim block is noted in the printed fit (#2327)", {
+    rxode2::rxWithSeed(42, {
+      d <- data.frame(ID = rep(1:40, each = 6), TIME = rep(c(.5, 1, 2, 4, 8, 12), 40))
+      d$C <- d$TIME * 0.05
+      eta <- rep(rxode2::rxnorm(0, 0.3, n = 40), each = 6)
+      d$DV <- 0.3 * d$C / (80 + d$C) * exp(eta) * 100 * exp(rxode2::rxnorm(0, 0.1, n = 240)) + d$C
+    })
+    mm <- function() {
+      ini({ lvm <- log(30); lkm <- log(300); slp <- 1; eta.vm ~ 0.1; prop.sd <- 0.1 })
+      model({ vm <- exp(lvm + eta.vm); km <- exp(lkm); y <- vm * C / (km + C) + slp * C; y ~ prop(prop.sd) })
+    }
+    .calc <- calc.COV
+    # make the linFim lkm/slp block exactly singular: slp = 2 * lkm
+    local_mocked_bindings(calc.COV = function(fit0) {
+      .cm <- .calc(fit0)
+      .i <- 2L
+      .j <- 3L
+      .cm[.j, ] <- 2 * .cm[.i, ]
+      .cm[, .j] <- 2 * .cm[, .i]
+      .cm[.j, .j] <- 4 * .cm[.i, .i]
+      .cm
+    })
+    .f <- .nlmixr(mm, d, est = "saem", control = saemControl(print = 0, seed = 1L, covMethod = "sa"))
+    expect_equal(.f$covMethod, "sa")
+    expect_true(any(grepl("confounded (singular covariance block)", .f$runInfo, fixed = TRUE)))
+    expect_true(all(is.finite(.f$cov)))
+    expect_false(isTRUE(all.equal(unname(.f$cov["lvm", c("lkm", "slp")]), c(0, 0))))
+    expect_true(any(grepl("condition number is large", .f$runInfo)))
+    expect_true(any(grepl("confounded (singular covariance block)", utils::capture.output(print(.f)), fixed = TRUE)))
   })
 
   test_that("covMethod='sa'/'fim' keep a confounded phi0 theta's correlation (#2307)", {

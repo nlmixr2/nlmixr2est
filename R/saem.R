@@ -1540,7 +1540,8 @@
 #' `[.cov + B S B', B S; S B', S]` with `S = .src[m, m]`: positive definite
 #' whenever `.cov` and `S` are, and its conditional block is `.cov` again.  A
 #' row `.src` reports as rank-deficient (`NA`) takes no part in `B` and is
-#' block-spliced as before.
+#' block-spliced as before.  A singular `S` (confounded `.miss` rows) has its
+#' correlation eigenvalues floored first, with a note.
 #' @param .cov covariance conditional on `.miss`
 #' @param .src covariance carrying the `.miss` rows and their cross-terms
 #' @param .miss names to splice in (all present in `.src`)
@@ -1557,6 +1558,13 @@
     .s <- .src[.m, .m, drop = FALSE]
     .d <- sqrt(diag(.s))
     .sInv <- tryCatch(solve(.s / outer(.d, .d)) / outer(.d, .d), error = function(e) NULL)
+    if (is.null(.sInv) && all(is.finite(.s)) && all(.d > 0)) {
+      # confounded thetas without an eta: a floored S keeps the joint covariance
+      # strictly PD (.covGuard) and its conditional block .cov
+      .s <- .saemFloorCor(.s, .d)
+      .sInv <- tryCatch(solve(.s / outer(.d, .d)) / outer(.d, .d), error = function(e) NULL)
+      .covWarn("thetas without an eta are confounded (singular covariance block)")
+    }
   }
   if (is.null(.sInv) || !all(is.finite(.sInv))) {
     if (length(.m) > 0L && length(.r) > 0L) {
@@ -1579,6 +1587,20 @@
     .full <- .saemSpliceBlock(.full, .src, .rest)
   }
   .full
+}
+#' Floor a covariance block's eigenvalues on the correlation scale
+#' @param .s symmetric covariance block
+#' @param .d its standard deviations (`sqrt(diag(.s))`)
+#' @return `.s` with its correlation eigenvalues raised to at least
+#'   `sqrt(eps)` times the largest
+#' @noRd
+.saemFloorCor <- function(.s, .d) {
+  .e <- eigen(.s / outer(.d, .d), symmetric = TRUE)
+  .ev <- pmax(.e$values, max(.e$values) * sqrt(.Machine$double.eps))
+  .f <- (.e$vectors %*% (t(.e$vectors) * .ev)) * outer(.d, .d)
+  .f <- (.f + t(.f)) / 2
+  dimnames(.f) <- dimnames(.s)
+  .f
 }
 #' Append parameters a SAEM covariance does not have as their own block
 #'
