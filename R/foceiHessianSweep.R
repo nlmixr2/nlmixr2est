@@ -387,9 +387,9 @@
   .evid <- .col("EVID")
   # classic rxode2 EVIDs (> 100) carry the dose kind in their digits: the 10000s replace (4)
   # / multiply (5), the last two compartment off (30) / steady state
-  .cls <- !is.na(.evid) & .evid > 100
-  .wh0 <- .foceiClassicEvid(.evid[.cls])$flag
-  .whI <- (.evid[.cls] %/% 10000) %% 10
+  .classic <- .foceiClassicEvid(.evid)
+  .wh0 <- .classic$flag[.classic$cls]
+  .whI <- .classic$kind[.classic$cls]
   .ss <- any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40))
   .cmt <- if ("CMT" %in% names(.rd)) .rd[["CMT"]] else NULL
   .cmtOff <- any(.wh0 == 30) ||

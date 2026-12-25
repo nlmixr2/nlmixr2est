@@ -205,13 +205,8 @@
     .ret$depends <- TRUE
     return(.ret)
   }
-  .num <- function(type) {
-    .re <- paste0("(?<![A-Za-z0-9_.])", type, "(\\[|_)([0-9]+)(\\]|_)")
-    .m <- unlist(regmatches(.args, gregexpr(.re, .args, perl = TRUE)))
-    sort(unique(as.integer(gsub("[^0-9]", "", .m))))
-  }
-  .ret$eta <- .num("ETA")
-  .ret$theta <- .num("THETA")
+  .ret$eta <- .foceiParNums(.args, "ETA")
+  .ret$theta <- .foceiParNums(.args, "THETA")
   .ret$depends <- .ret$modified || length(.ret$eta) + length(.ret$theta) > 0L
   .ret
 }

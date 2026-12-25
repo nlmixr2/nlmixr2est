@@ -38,14 +38,18 @@
   if (length(.taus) == 0L) {
     return(.ret)
   }
-  .num <- function(what) {
-    .m <- regmatches(.taus, gregexpr(paste0("\\b", what, "\\[[0-9]+\\]"), .taus))
-    .m <- unlist(.m, use.names = FALSE)
-    sort(unique(as.integer(sub(".*\\[([0-9]+)\\]$", "\\1", .m))))
-  }
-  .ret$eta <- .num("ETA")
-  .ret$theta <- .num("THETA")
-  .ret
+  list(eta = .foceiParNums(.taus, "ETA"), theta = .foceiParNums(.taus, "THETA"))
+}
+
+#' The numbers of the parameters that expressions read
+#' @param txt character, expressions with `ETA[n]` / `THETA[n]` or `ETA_n_` / `THETA_n_`
+#' @param type `"ETA"` or `"THETA"`
+#' @return sorted integer vector
+#' @noRd
+.foceiParNums <- function(txt, type) {
+  .re <- paste0("(?<![A-Za-z0-9_.])", type, "(\\[|_)([0-9]+)(\\]|_)")
+  .m <- unlist(regmatches(txt, gregexpr(.re, txt, perl = TRUE)))
+  sort(unique(as.integer(gsub("[^0-9]", "", .m))))
 }
 
 #' Parameters whose effect the symbolic sensitivities miss, so that they are finite-differenced
