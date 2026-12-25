@@ -5,12 +5,12 @@
 - A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
   `fit$env$declines`.
 
-- A repeated `nlmixr2ObjGrad()` call (and other refits of the same model) reuses the gradient
-  models built on request instead of building them again, which about halves the time per call of
-  a Laplace fit with `adjointGrad = TRUE`.
+- Fitting the last fitted model with a `dnorm()`, `t()` or `cauchy()` endpoint again reuses the models its
+  tables need instead of building them again.
 
 - A Laplace, `t()`, `cauchy()` or `dnorm()` fit with `adjointGrad = TRUE` no longer generates its inner
-  models a second time at the start of the fit.
+  models a second time at the start of the fit, which also about halves the time of an `nlmixr2ObjGrad()`
+  call on such a fit.
 
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
@@ -20,7 +20,8 @@
   The gradient is unchanged to round-off, but a fit can take a slightly different optimizer
   path.  `foceiControl(outerShare = FALSE)` restores the previous text.  It needs an rxode2
   with `.rxSens(share = )` (nlmixr2/rxode2#2221); a fit using `adjointGrad = TRUE` or the
-  outer Hessian sweep keeps the unshared text.
+  outer Hessian sweep, and a `linCmt()` model (whose repeated `linCmtB()` calls only the unshared text
+  shares), keeps the unshared text.
 
 - `est = "afoceif"` is `est = "focei"` with `foceiControl(adjointGrad = TRUE)` forced, as `est = "foceif"` forces
   `fast = TRUE`.
