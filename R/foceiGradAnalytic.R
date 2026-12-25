@@ -443,6 +443,11 @@
       return(.foceiAnalyticNote(paste0("subject ", labels[i], ": ", .foceiAnalyticWhy$detail)))
     }
     .keep <- .ri
+    # An NA read (e.g. a second-order linCmt() read the kernel cannot supply) must decline the
+    # analytic gradient, never reach the assembly where it would count as a 0.
+    if (anyNA(.M1[.keep, ]) || anyNA(.M2[.keep, ])) {
+      return(.foceiAnalyticNote(paste0("subject ", labels[i], ": NA sensitivity reads")))
+    }
     no <- length(.keep)
     a <- matrix(0, no, nd)
     a[, .cm$fDirIdx] <- .M1[.keep, , drop = FALSE]
