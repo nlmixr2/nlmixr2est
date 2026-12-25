@@ -395,6 +395,10 @@
   non-mu theta step no longer re-optimizes these thetas, which follow their
   eta's recentering.  The mixture E-step now also scores the general-likelihood
   observations, which it had left at zero.
+- The SAEM linearized-FIM covariance of a `mix()` model now solves each subject
+  under its assigned component.  It ran before the assignment was stored, so a
+  subject kept whichever component its last solve used; a general-likelihood
+  mixture could then report standard errors of about 3e4 for its component thetas.
 - `saemControl(mixSampleMethod = "msaem")` no longer merges shared-eta `mix()`
   components (e.g. `tcl1`/`tcl2` ended at 0.90/1.24 instead of 0.24/1.78): the
   component thetas now follow the eta's membership-weighted recentering, as

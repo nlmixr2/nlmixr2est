@@ -46,7 +46,7 @@ nmTest({
       .mod,
       .d,
       "saem",
-      control = saemControl(print = 0, seed = 99, calcTables = FALSE, covMethod = "")
+      control = saemControl(print = 0, seed = 99, calcTables = FALSE, covMethod = "linFim")
     )))
     # the components may swap labels
     .tcl <- sort(unname(.fit$theta[c("tcl1", "tcl2")]))
@@ -59,5 +59,21 @@ nmTest({
     # recentering keeps them at, unless the likelihood phi0 step moves them
     .m <- tapply(.fit$ranef$eta.cl, .fit$mixNum$mixnum, mean)
     expect_true(all(abs(.m) < 0.05))
+    # the linearized FIM solves each subject under its own component
+    .se <- .fit$parFixedDf[c("tcl1", "tcl2"), "SE"]
+    expect_true(all(is.finite(.se) & .se > 0.01 & .se < 0.2))
   })
+})
+
+test_that(".saemDopredOpt() assigns mixture components before mixIcov exists", {
+  .env <- new.env()
+  .env$saem <- list(mixWeights = rbind(c(0.9, 0.1), c(0.2, 0.8), c(0.4, 0.6)))
+  .cfg <- list(opt = list(a = 1), N = 3L)
+  expect_equal(.saemDopredOpt(.cfg, .env)$mixest, c(1L, 2L, 2L))
+  .env$mixIcov <- data.frame(ID = 1:3, mixest = c(2L, 2L, 1L))
+  expect_equal(.saemDopredOpt(.cfg, .env)$mixest, c(2L, 2L, 1L))
+  expect_null(.saemDopredOpt(.cfg, NULL)$mixest)
+  .env2 <- new.env()
+  .env2$saem <- list(mixWeights = matrix(1, 3, 1))
+  expect_null(.saemDopredOpt(.cfg, .env2)$mixest)
 })
