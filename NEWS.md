@@ -90,6 +90,10 @@
 
 ## Performance
 
+- The forward outer model of a `fast = TRUE` fit (FOCEi, Laplace, AGQ and `ll()`) is now
+  compiled at `-O1`: about half the gcc time (warfarin PK/PD Laplace outer model 8.3 to 4.1 s)
+  with the same solve speed and results.  A session `options(rxode2.compile.O=)` still takes
+  precedence (#1872).
 - The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
   models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
   term `(dc/dtheta) df/deta` of the moving scale is added from the weights of the sweep.  The Hessian of a
@@ -104,7 +108,6 @@
   each iteration, instead of the whole population.  Converged subjects keep their etas, so
   estimates and objective are unchanged; the cost per objective evaluation drops with the
   number of converged subjects.
-
 - `est = "laplace"` / `ll()` with `fast = TRUE` and a floored residual model (`prop()`, `add()` +
   `prop()`) builds its outer and inner Hessian models much faster: a derivative of the floored
   standard deviation is now taken piece by piece (`ifelse(c, da, db)`), not through symengine's
