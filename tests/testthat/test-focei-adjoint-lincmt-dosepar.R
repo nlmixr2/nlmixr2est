@@ -2,51 +2,6 @@
 # gradient of the same model written as ODEs.  Both gradients are taken at the ODE model's etas (no inner iterations): the
 # inner problem of a linCmt() model has no sensitivity to rate() and dur() yet, so its own etas would differ.  A fit is
 # declined for that reason (last test); the tests of the sweep itself lift the decline.
-.dpModel <- function(ncmt, oral, pars, ode = FALSE, err = "add(add.sd)") {
-  .val <- c(f = -0.3, alag = -0.9, rate = 3, dur = 0.6)
-  .ini <- c("tcl <- 1", "tv <- 3.45", "eta.cl ~ 0.09", "eta.v ~ 0.05", "add.sd <- 0.7")
-  if (grepl("prop.sd", err, fixed = TRUE)) {
-    .ini <- c(.ini, "prop.sd <- 0.2")
-  }
-  .mod <- c("cl <- exp(tcl + eta.cl)", "v <- exp(tv + eta.v)")
-  .par <- c(if (oral) c(ka = 0.1), if (ncmt >= 2) c(q = 0.5, vp = 3.9), if (ncmt >= 3) c(q2 = 0.1, vp2 = 3.2))
-  for (.n in names(.par)) {
-    .ini <- c(.ini, paste0("t", .n, " <- ", .par[[.n]]), paste0("eta.", .n, " ~ 0.05"))
-    .mod <- c(.mod, paste0(.n, " <- exp(t", .n, " + eta.", .n, ")"))
-  }
-  .dose <- character(0)
-  for (.i in seq_along(pars)) {
-    .n <- paste0(names(pars)[.i], pars[[.i]])
-    .ini <- c(.ini, paste0("t", .n, " <- ", .val[[names(pars)[.i]]]), paste0("eta.", .n, " ~ 0.05"))
-    .dose <- c(.dose, paste0(names(pars)[.i], "(", pars[[.i]], ") <- exp(t", .n, " + eta.", .n, ")"))
-  }
-  .cp <- if (ode) {
-    c(
-      if (oral) "d/dt(depot) <- -ka * depot",
-      paste0(
-        "d/dt(central) <- ",
-        if (oral) "ka * depot",
-        " - cl / v * central",
-        if (ncmt >= 2) " - q / v * central + q / vp * peripheral1",
-        if (ncmt >= 3) " - q2 / v * central + q2 / vp2 * peripheral2"
-      ),
-      if (ncmt >= 2) "d/dt(peripheral1) <- q / v * central - q / vp * peripheral1",
-      if (ncmt >= 3) "d/dt(peripheral2) <- q2 / v * central - q2 / vp2 * peripheral2",
-      .dose,
-      "cp <- central / v"
-    )
-  } else {
-    c(.dose, "cp <- linCmt()")
-  }
-  eval(str2lang(paste0(
-    "function() {\n ini({\n",
-    paste(.ini, collapse = "\n"),
-    "\n })\n model({\n",
-    paste(c(.mod, .cp, paste("cp ~", err)), collapse = "\n"),
-    "\n })\n }"
-  )))
-}
-
 # the model f with one more line before cp
 .dpLine <- function(f, line) {
   .t <- sub("cp <- ", paste0(line, "\ncp <- "), paste(deparse(body(f)), collapse = "\n"), fixed = TRUE)
@@ -71,48 +26,6 @@
       .z <- rbind(.d, .o)
       .z[order(.z$TIME), ]
     })
-  )
-}
-
-.dpGrad <- function(f, dat, adj, cores = 1L, eta = NULL, est = "focei") {
-  .g <- NULL
-  .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
-    fn(par)
-    .g <<- gr(par)
-    list(x = par, convergence = 0L, message = "hook")
-  }
-  .msg <- character(0)
-  .fit <- withCallingHandlers(
-    suppressWarnings(nlmixr2(
-      f,
-      dat,
-      est,
-      foceiControl(
-        print = 0L,
-        covMethod = "",
-        calcTables = FALSE,
-        fast = TRUE,
-        adjointGrad = adj,
-        etaMat = eta,
-        maxInnerIterations = if (is.null(eta)) 1000L else 0L,
-        resetEtaP = if (is.null(eta)) 0.15 else 0,
-        etaPolish = "none",
-        rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = cores),
-        outerOpt = .hook,
-        sigdig = 8
-      )
-    )),
-    message = function(c) {
-      .msg <<- c(.msg, conditionMessage(c))
-      invokeRestart("muffleMessage")
-    }
-  )
-  list(
-    g = .g,
-    eta = as.matrix(.fit$eta[, -1]),
-    n = .fit$env$nAdjSeeded,
-    newton = .fit$env$nNewtonFail[["maxit"]],
-    declined = any(grepl("declin|does not apply|not covered|fitting as with adjointGrad", .msg))
   )
 }
 
@@ -149,12 +62,12 @@ test_that("adjointGrad serves an estimated f(), alag(), rate() and dur() of linC
       .l <- paste(.n, "ncmt", .s[1], "oral", .s[2])
       .d <- .dpData(.s[2], .cs[[.n]][[2]])
       .o <- .dpModel(.s[1], .s[2], .cs[[.n]][[1]], ode = TRUE)
-      .eta <- .dpGrad(.o, .d, FALSE)$eta
-      .f <- .dpGrad(.o, .d, FALSE, .s[3], .eta)
-      .a <- .dpGrad(.dpModel(.s[1], .s[2], .cs[[.n]][[1]]), .d, TRUE, .s[3], .eta)
+      .eta <- .lcAdjFit(.o, .d, FALSE)$eta
+      .f <- .lcAdjFit(.o, .d, FALSE, .s[3], .eta)
+      .a <- .lcAdjFit(.dpModel(.s[1], .s[2], .cs[[.n]][[1]]), .d, TRUE, .s[3], .eta)
       expect_false(.a$declined, label = .l)
       expect_gt(.a$n, 0L, label = .l)
-      expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .l)
+      expect_lt(.lcAdjRel(.a, .f), 1e-8, label = .l)
     }
   }
 })
@@ -173,13 +86,13 @@ test_that("FOCE with a variance that depends on f: the eta = 0 solve carries the
   for (.n in names(.err)) {
     .d <- .dpData(1L, .cs[[.n]][[2]], n = if (.n == "rateAll") 1L else 2L)
     .o <- .dpModel(1L, 1L, .cs[[.n]][[1]], ode = TRUE, err = .err[[.n]])
-    .eta <- .dpGrad(.o, .d, FALSE, est = "foce")$eta
-    .f <- .dpGrad(.o, .d, FALSE, eta = .eta, est = "foce")
-    .a <- .dpGrad(.dpModel(1L, 1L, .cs[[.n]][[1]], err = .err[[.n]]), .d, TRUE, eta = .eta, est = "foce")
+    .eta <- .lcAdjFit(.o, .d, FALSE, est = "foce")$eta
+    .f <- .lcAdjFit(.o, .d, FALSE, eta = .eta, est = "foce")
+    .a <- .lcAdjFit(.dpModel(1L, 1L, .cs[[.n]][[1]], err = .err[[.n]]), .d, TRUE, eta = .eta, est = "foce")
     expect_equal(.f$newton, 0, label = .n)
     expect_false(.a$declined, label = .n)
     expect_gt(.a$n, 0L, label = .n)
-    expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .n)
+    expect_lt(.lcAdjRel(.a, .f), 1e-8, label = .n)
   }
 })
 
@@ -207,19 +120,23 @@ test_that("a replace or multiply record takes f() as the solve applies it, fixed
         .d <- rbind(.ev, .d)
         .d <- .d[order(.d$ID, .d$TIME), ]
         .l <- paste(.f, "evid", paste(.e, collapse = " "), "ncmt", .s[1], "oral", .s[2])
-        .eta <- .dpGrad(.m[[2]], .d, FALSE)$eta
-        .o <- .dpGrad(.m[[2]], .d, FALSE, .s[3], .eta)
-        .a <- tryCatch(.dpGrad(.m[[1]], .d, TRUE, .s[3], .eta), error = conditionMessage)
+        .eta <- .lcAdjFit(.m[[2]], .d, FALSE)$eta
+        .o <- .lcAdjFit(.m[[2]], .d, FALSE, .s[3], .eta)
+        .a <- tryCatch(.lcAdjFit(.m[[1]], .d, TRUE, .s[3], .eta), error = conditionMessage)
         # an rxode2lincmt without "doseSens" reads NA for the inner problem's f() after such a record: the fit then
         # fails on the forward gradient too, whatever the sweep does.  With "doseSens" it must fit.
         if (.f == "est" && is.character(.a) && !"doseSens" %in% rxode2lincmt::.linCmtCapabilities()) {
-          expect_identical(tryCatch(.dpGrad(.m[[1]], .d, FALSE, .s[3], .eta), error = conditionMessage), .a, label = .l)
+          expect_identical(
+            tryCatch(.lcAdjFit(.m[[1]], .d, FALSE, .s[3], .eta), error = conditionMessage),
+            .a,
+            label = .l
+          )
           next
         }
         expect_false(is.character(.a), label = .l)
         expect_false(.a$declined, label = .l)
         expect_gt(.a$n, 0L, label = .l)
-        expect_lt(max(abs(.a$g - .o$g) / (abs(.o$g) + 1)), 1e-8, label = .l)
+        expect_lt(.lcAdjRel(.a, .o), 1e-8, label = .l)
       }
     }
   }
@@ -243,7 +160,7 @@ test_that("an eta the inner problem has no linCmt() sensitivity to declines the 
   expect_null(.why(c(f = "central"), .bolus))
   expect_null(.why(c(alag = "central"), .rate))
   expect_null(.why(c(rate = "central"), .bolus))
-  .a <- .dpGrad(.dpModel(1L, 0L, c(rate = "central")), .dpData(0L, list(c(0, 100, 1, -1))), TRUE)
+  .a <- .lcAdjFit(.dpModel(1L, 0L, c(rate = "central")), .dpData(0L, list(c(0, 100, 1, -1))), TRUE)
   expect_true(.a$declined)
 })
 
@@ -258,11 +175,11 @@ test_that("a fixed f() that reads the dose history is taken as the solve applied
     .m <- lapply(c(FALSE, TRUE), function(ode) {
       .dpLine(.dpModel(1L, 1L, character(0), ode = ode), paste("f(central) <-", .f))
     })
-    .eta <- .dpGrad(.m[[2]], .d, FALSE)$eta
-    .o <- .dpGrad(.m[[2]], .d, FALSE, eta = .eta)
-    .a <- .dpGrad(.m[[1]], .d, TRUE, eta = .eta)
+    .eta <- .lcAdjFit(.m[[2]], .d, FALSE)$eta
+    .o <- .lcAdjFit(.m[[2]], .d, FALSE, eta = .eta)
+    .a <- .lcAdjFit(.m[[1]], .d, TRUE, eta = .eta)
     expect_gt(.a$n, 0L, label = .f)
-    expect_lt(max(abs(.a$g - .o$g) / (abs(.o$g) + 1)), 1e-8, label = .f)
+    expect_lt(.lcAdjRel(.a, .o), 1e-8, label = .f)
   }
 })
 
@@ -275,8 +192,8 @@ test_that("steady-state doses with a lag decline with a message, also with FOCE"
   .m <- .dpModel(1L, 1L, character(0))
   .lag <- .dpLine(.m, "alag(depot) <- 0.5")
   for (.est in c("focei", "foce")) {
-    expect_true(.dpGrad(.lag, .d, TRUE, est = .est)$declined, label = .est)
-    expect_gt(.dpGrad(.m, .d, TRUE, est = .est)$n, 0L, label = .est)
+    expect_true(.lcAdjFit(.lag, .d, TRUE, est = .est)$declined, label = .est)
+    expect_gt(.lcAdjFit(.m, .d, TRUE, est = .est)$n, 0L, label = .est)
   }
 })
 
@@ -291,11 +208,11 @@ test_that("a fixed f() with a bolus at the time of a steady-state dose", {
   for (.ss in 1:2) {
     .d$SS <- ifelse(.d$TIME == 12 & .d$AMT == 100, .ss, 0)
     .d$II <- ifelse(.d$SS > 0, 12, 0)
-    .eta <- .dpGrad(.m[[2]], .d, FALSE)$eta
-    .o <- .dpGrad(.m[[2]], .d, FALSE, eta = .eta)
-    .a <- .dpGrad(.m[[1]], .d, TRUE, eta = .eta)
+    .eta <- .lcAdjFit(.m[[2]], .d, FALSE)$eta
+    .o <- .lcAdjFit(.m[[2]], .d, FALSE, eta = .eta)
+    .a <- .lcAdjFit(.m[[1]], .d, TRUE, eta = .eta)
     expect_gt(.a$n, 0L, label = paste("ss", .ss))
-    expect_lt(max(abs(.a$g - .o$g) / (abs(.o$g) + 1)), 1e-8, label = paste("ss", .ss))
+    expect_lt(.lcAdjRel(.a, .o), 1e-8, label = paste("ss", .ss))
   }
 })
 
@@ -311,7 +228,7 @@ test_that("a dose parameter that reads a linCmt() amount declines, one that name
   expect_match(.why("c0 <- central / v\nf(depot) <- 0.5 + 0.1 * c0"), "f(depot) reads a linCmt() amount", fixed = TRUE)
   expect_null(.why("f(central) <- 0.5 + 0.1 * podo0(central) / 100"))
   expect_null(.why("f(depot) <- 0.5"))
-  .a <- .dpGrad(
+  .a <- .lcAdjFit(
     .dpLine(.dpModel(1L, 1L, character(0)), "f(depot) <- 0.5 + 0.005 * central"),
     .dpData(1L, list(c(0, 100, 1, 0), c(5, 80, 1, 0))),
     TRUE
@@ -331,11 +248,11 @@ test_that("a replace or multiply record that a reset cancels leaves the gradient
   for (.r in list(c(5, 30), c(6, 0.4))) {
     .x <- rbind(data.frame(ID = 1:2, TIME = 5, EVID = .r[1], AMT = .r[2], CMT = 2, RATE = 0, DV = NA), .d)
     .x <- .x[order(.x$ID, .x$TIME), ]
-    .eta <- .dpGrad(.m[[2]], .x, FALSE)$eta
-    .o <- .dpGrad(.m[[2]], .x, FALSE, eta = .eta)
-    .a <- .dpGrad(.m[[1]], .x, TRUE, eta = .eta)
+    .eta <- .lcAdjFit(.m[[2]], .x, FALSE)$eta
+    .o <- .lcAdjFit(.m[[2]], .x, FALSE, eta = .eta)
+    .a <- .lcAdjFit(.m[[1]], .x, TRUE, eta = .eta)
     expect_gt(.a$n, 0L, label = paste("evid", .r[1]))
-    expect_lt(max(abs(.a$g - .o$g) / (abs(.o$g) + 1)), 1e-8, label = paste("evid", .r[1]))
+    expect_lt(.lcAdjRel(.a, .o), 1e-8, label = paste("evid", .r[1]))
   }
 })
 
@@ -374,6 +291,10 @@ test_that("the kind of a dose is read from the translated records: DUR = -1 / -2
 test_that("a kernel that does not apply f() to a multiply record is named by what it lacks", {
   skip_on_cran()
   skip_if_not_installed("rxode2lincmt")
+  skip_if_not(
+    exists(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE),
+    "rxode2lincmt without .linCmtCapabilities()"
+  )
   withr::local_options(nlmixr2est.lincmtEntries = NULL)
   testthat::local_mocked_bindings(
     .linCmtCapabilities = function() c("etaOrder1", "sameTimeObs", "adjSteadyState", "adjEvents"),
@@ -396,7 +317,7 @@ test_that("a subject FOCE's solves refuse counts as refused, not only as one its
   )
   .d <- .dpSs3(.dpData(0L, list(c(0, 100, 1, 0))), id = 1L)
   for (.err in c("prop(add.sd)", "add(add.sd)")) {
-    .a <- .dpGrad(.dpModel(1L, 0L, c(f = "central"), err = .err), .d, TRUE, est = "foce")
+    .a <- .lcAdjFit(.dpModel(1L, 0L, c(f = "central"), err = .err), .d, TRUE, est = "foce")
     expect_true(.a$declined, label = .err)
     expect_equal(.a$n, 0L, label = .err)
   }
@@ -415,7 +336,7 @@ test_that("a setup whose linCmt() slots do not fit is refused when it is loaded"
     }
     .r
   })
-  .dpGrad(.dpModel(1L, 0L, character(0)), .dpData(0L, list(c(0, 100, 1, 0))), TRUE)
+  .lcAdjFit(.dpModel(1L, 0L, character(0)), .dpData(0L, list(c(0, 100, 1, 0))), TRUE)
   expect_true(foceiGradPooledSetupLoad_(.st))
   .bad <- list(
     used0 = function(l) replace(l, "used", list(replace(l$used, 1L, 0L))),
@@ -449,13 +370,13 @@ test_that("an observation exactly at an estimated lagged bolus takes the side th
   .eta <- matrix(0, 2, 3)
   for (.est in c("focei", "foce")) {
     for (.err in c("add(add.sd)", "prop(add.sd)")) {
-      .f <- .dpGrad(.model(TRUE, .err), .d, FALSE, eta = .eta, est = .est)
-      .o <- .dpGrad(.model(TRUE, .err), .d, TRUE, eta = .eta, est = .est)
-      .a <- .dpGrad(.model(FALSE, .err), .d, TRUE, eta = .eta, est = .est)
+      .f <- .lcAdjFit(.model(TRUE, .err), .d, FALSE, eta = .eta, est = .est)
+      .o <- .lcAdjFit(.model(TRUE, .err), .d, TRUE, eta = .eta, est = .est)
+      .a <- .lcAdjFit(.model(FALSE, .err), .d, TRUE, eta = .eta, est = .est)
       .l <- paste(.est, .err)
       expect_gt(.a$n, 0L, label = .l)
-      expect_lt(max(abs(.a$g - .o$g) / (abs(.o$g) + 1)), 1e-8, label = .l)
-      expect_lt(max(abs(.a$g - .f$g) / (abs(.f$g) + 1)), 1e-8, label = .l)
+      expect_lt(.lcAdjRel(.a, .o), 1e-8, label = .l)
+      expect_lt(.lcAdjRel(.a, .f), 1e-8, label = .l)
     }
   }
 })

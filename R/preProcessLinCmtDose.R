@@ -100,33 +100,19 @@
   list(theta = .theta, eta = .eta, inner = if (.inner) .ini$name[.est])
 }
 
-#' Does this build differentiate the estimated lag of the `linCmt()` doses?
+#' Does this fit differentiate the estimated lag of the `linCmt()` doses?
 #'
-#' True once nlmixr2est carries the lag as a `linCmtB()` argument, the
-#' installed rxode2 has its derivative and the model qualifies (one lag that is
-#' constant within a subject); such a lag needs no ODE form.
-#' @param ui rxode2 ui
-#' @param data the fit's data, for the covariates that are constant within a
-#'   subject, or `NULL` when the ui's control has them
+#' Then it needs no ODE form.
+#' @param ui rxode2 ui with the note of `.foceiNoteConstCovs()`
 #' @param est,control estimation method and its control list
 #' @return logical
 #' @noRd
-.linCmtDoseLagServed <- function(ui, data = NULL, est = "", control = list()) {
-  .served <- get0(".foceiLinCmtLagServed", mode = "function")
+.linCmtDoseLagServed <- function(ui, est = "", control = list()) {
   # the inner model of a method that puts the thetas on it does not have the lag
   .fused <- isTRUE(control$combSens) ||
     est %in% .npEstFamily ||
     (est %in% c("impmap", "imp", "its", "qrpem") && is.null(control$combSens) && !.impmapThetaSensDensityOk(ui))
-  if (is.null(.served) || .fused) {
-    return(FALSE)
-  }
-  .note <- get0(".foceiNoteConstCovs", mode = "function")
-  if (!is.null(.note) && !is.null(data)) {
-    # a copy: the note is kept in the control of the ui
-    ui <- rxode2::rxUiDecompress(rxode2::rxUiCompress(ui))
-    .note(ui, data)
-  }
-  isTRUE(.served(ui))
+  !.fused && .foceiLinCmtLagServed(ui)
 }
 
 #' Does this nlm-family fit use the model's theta gradient?
@@ -220,6 +206,10 @@
   if (any(!(.d$EVID %in% 1:6)) || any(.d$SS == 3) || .off) {
     return("a compartment turned off or an unusual dose record in the data")
   }
+  # rxode2 does not compare CMT, the endpoint selector, between a dose and the row where it acts
+  if ("CMT" %in% toupper(depends)) {
+    return("it reads CMT")
+  }
   if (llik && any(.inf & (.d$SS == 2 | (.ss & lagged)))) {
     return("infusions at steady state in the data, beside a log-likelihood")
   }
@@ -256,9 +246,6 @@
 #' @return the reason, for the warning, or `NULL`
 #' @noRd
 .linCmtDoseNoOuter <- function(ui, data, control) {
-  # a copy: the note is kept in the control of the ui
-  ui <- rxode2::rxUiDecompress(rxode2::rxUiCompress(ui))
-  .foceiNoteConstCovs(ui, data)
   # the forward outer model has every derivative, or the solve's tape gives them
   .tape <- get0(".foceiLinCmtTapeWhy", mode = "function")
   if (!.foceiLinCmtNoSecondOrder(ui) || (!is.null(.tape) && is.null(.tape(ui, control, data)))) {
@@ -378,11 +365,14 @@
   if (length(.dep) == 0L) {
     return(.slot)
   }
-  .served <- .linCmtDoseLagServed(ui, data, est, control)
+  # a copy: the note is kept in the control of the ui
+  .noted <- rxode2::rxUiDecompress(rxode2::rxUiCompress(ui))
+  .foceiNoteConstCovs(.noted, data)
+  .served <- .linCmtDoseLagServed(.noted, est, control)
   .fast <- isTRUE(control$fast) && length(.par$inner) > 0L
   .dirs <- .rxFoceiLinCmtDoseDirs()
   .llik <- .linCmtDoseLlik(ui, est, control)
-  .noOuter <- if (.dirs && .fast) .linCmtDoseNoOuter(ui, data, control)
+  .noOuter <- if (.dirs && .fast) .linCmtDoseNoOuter(.noted, data, control)
   .why <- lapply(stats::setNames(names(.dep), names(.dep)), function(.mod) {
     .theta <- intersect(.dep[[.mod]], .par$theta)
     .eta <- intersect(.dep[[.mod]], .par$eta)

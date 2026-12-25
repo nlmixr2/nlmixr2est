@@ -586,7 +586,7 @@ test_that("every linCmt() translation to ODEs notes the user's compartment numbe
 })
 
 test_that("a kernel with every dose derivative keeps linCmt(), except for the rows it has none for", {
-  local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() TRUE, .rxFoceiLinCmtDoseLanes = function() TRUE)
+  local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() TRUE)
   .ui <- function(par, cov = "") {
     suppressMessages(rxode2::rxode2(eval(parse(
       text = paste0(
@@ -876,4 +876,144 @@ test_that("one list says which names change within a subject", {
   expect_length(.const(.d[, names(.d) != "WT"]), 0L)
   expect_equal(.const(.d), "WT")
   expect_length(.const(NULL), 0L)
+})
+
+# a lagged dose whose row reads another CMT (two endpoints), and lagged doses that a reset or a steady-state dose
+# cancels before they arrive
+.lcLagFit <- function(lin, two, data, est, lag = "exp(tp + eta.p)") {
+  .m <- eval(parse(
+    text = paste0(
+      "function() {\n ini({ tcl <- -0.1; tv <- 2.3; tp <- 0.4; eta.cl ~ 0.1; eta.p ~ 0.1; add.sd <- 0.4",
+      if (two) "; tk <- 0.5; eff.sd <- 0.6",
+      " })\n model({ cl <- exp(tcl + eta.cl); v <- exp(tv)\n alag(central) <- ",
+      lag,
+      "\n ",
+      if (lin) "cp <- linCmt(cl, v)" else "d/dt(central) <- -cl / v * central\n cp <- central / v",
+      if (two) "\n eff <- exp(tk) * cp\n eff ~ add(eff.sd)",
+      "\n cp ~ add(add.sd) })\n}"
+    )
+  ))
+  suppressMessages(suppressWarnings(nlmixr2(
+    .m,
+    data,
+    est,
+    (if (est == "foce") foceControl else foceiControl)(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      maxOuterIterations = 0L,
+      rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, ssAtol = 1e-10, ssRtol = 1e-10)
+    )
+  )))
+}
+
+# observations of the ODE model itself at fixed etas; a reset or a steady-state dose cancels the dose at `second`
+.lcLagData <- function(second, evid = 1, amt = 100, two = FALSE) {
+  # away from the arrivals (about 1.5 after each dose): an IV bolus makes the prediction jump there
+  .tm <- c(0.5, 3.13, 4.61, 6.2, 7.9, 9.9, 16, 17.3, 18.7)
+  .d <- do.call(
+    rbind,
+    lapply(1:3, function(i) {
+      .r <- data.frame(
+        ID = i,
+        TIME = c(0, second, if (evid != 1) 10, .tm + i / 100),
+        EVID = c(1, 1, if (evid != 1) evid, 0 * .tm),
+        AMT = c(100, 100, if (evid != 1) amt, 0 * .tm),
+        SS = 0,
+        II = 0,
+        CMT = "central"
+      )
+      if (two) {
+        .r$CMT[.r$EVID == 0] <- rep_len(c("cp", "eff", "cp"), length(.tm))
+      }
+      .r[order(.r$TIME), ]
+    })
+  )
+  .lcLagDv(.d, two)
+}
+
+.lcLagDv <- function(d, two) {
+  .err <- c("cp ~ add(add.sd)", if (two) "eff ~ add(eff.sd)")
+  .m <- eval(parse(
+    text = paste0(
+      "function() {\n ini({ tcl <- -0.1; tv <- 2.3; tp <- 0.4; eta.cl ~ 0.1; eta.p ~ 0.1; add.sd <- 0.4",
+      if (two) "; tk <- 0.5; eff.sd <- 0.6",
+      " })\n model({ cl <- exp(tcl + eta.cl); v <- exp(tv)\n alag(central) <- exp(tp + eta.p)\n ",
+      "d/dt(central) <- -cl / v * central\n cp <- central / v\n ",
+      if (two) "eff <- exp(tk) * cp\n ",
+      paste(.err, collapse = "\n "),
+      " })\n}"
+    )
+  ))
+  .sim <- suppressMessages(rxode2::rxode2(.m))$simulationModel
+  d$DV <- NA_real_
+  for (.i in unique(d$ID)) {
+    .w <- which(d$ID == .i)
+    .o <- .w[d$EVID[.w] == 0]
+    .par <- c(
+      tcl = -0.1,
+      tv = 2.3,
+      tp = 0.4,
+      eta.cl = c(-0.2, 0.1, 0.25)[.i],
+      eta.p = c(0.2, -0.25, 0.1)[.i],
+      add.sd = 0,
+      rxerr.cp = 0,
+      if (two) c(tk = 0.5, eff.sd = 0, rxerr.eff = 0)
+    )
+    .s <- rxode2::rxSolve(.sim, .par, d[.w, names(d) != "DV"], returnType = "data.frame", addDosing = FALSE)
+    d$DV[.o] <- .s$sim + rep_len(c(0.3, -0.2, 0.1, -0.3, 0.2), length(.o))
+  }
+  d
+}
+
+test_that("an estimated alag() of linCmt() with two endpoints equals the ODE model", {
+  skip_on_cran()
+  .d <- .lcLagData(12, two = TRUE)
+  for (.e in c("focei", "foce")) {
+    .l <- .lcLagFit(TRUE, TRUE, .d, .e)
+    .o <- .lcLagFit(FALSE, TRUE, .d, .e)
+    expect_equal(.l$eta, .o$eta, tolerance = 1e-4, info = .e)
+    expect_equal(.l$objf, .o$objf, tolerance = 1e-5, info = .e)
+  }
+})
+
+test_that("a lagged linCmt() dose that a reset or steady-state dose cancels equals the ODE model", {
+  skip_on_cran()
+  # (not laplace: an IV bolus makes the prediction jump at its arrival, which linCmt()'s finite-difference inner
+  # Hessian can straddle)
+  # the dose at 9.5 (8.5) arrives after the record at 10 (9.5), for a lag of exp(0.4) = 1.5
+  .ss <- .lcLagData(8.5)
+  .ss <- do.call(
+    rbind,
+    lapply(split(.ss, .ss$ID), function(.s) {
+      .r <- .s[1, ]
+      .r[, c("TIME", "AMT", "SS", "II")] <- list(9.5, 80, 1, 12)
+      .s <- rbind(.s, .r)
+      .s[order(.s$TIME), ]
+    })
+  )
+  .ss <- .lcLagDv(.ss[, names(.ss) != "DV"], FALSE)
+  .cases <- list(reset = .lcLagData(9.5, evid = 3, amt = 0), resetDose = .lcLagData(9.5, evid = 4, amt = 80), ss = .ss)
+  for (.n in names(.cases)) {
+    for (.e in c("focei", "foce")) {
+      .l <- .lcLagFit(TRUE, FALSE, .cases[[.n]], .e)
+      .o <- .lcLagFit(FALSE, FALSE, .cases[[.n]], .e)
+      expect_equal(.l$eta, .o$eta, tolerance = 1e-4, info = paste(.n, .e))
+      expect_equal(.l$objf, .o$objf, tolerance = 1e-5, info = paste(.n, .e))
+    }
+  }
+})
+
+test_that("a linCmt() alag() that reads CMT is solved as ODEs", {
+  skip_on_cran()
+  # the rule of the derivatives by direction, reached with any installed kernel
+  local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() TRUE)
+  .d <- .lcLagData(12)
+  for (.e in c("focei", "foce")) {
+    .l <- .lcLagFit(TRUE, FALSE, .d, .e, lag = "exp(tp + eta.p + 0.01 * CMT)")
+    .o <- .lcLagFit(FALSE, FALSE, .d, .e, lag = "exp(tp + eta.p + 0.01 * CMT)")
+    expect_true(any(grepl("solved as ODEs: .*it reads CMT", .l$runInfo)), info = .e)
+    expect_equal(.l$eta, .o$eta, tolerance = 1e-4, info = .e)
+    expect_equal(.l$objf, .o$objf, tolerance = 1e-5, info = .e)
+  }
 })

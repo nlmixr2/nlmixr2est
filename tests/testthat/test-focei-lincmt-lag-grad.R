@@ -503,10 +503,6 @@ nmTest({
     .tvSens <- rxUiGet.impmapThetaSens(list(.tv))$thetaSens
     expect_false(.lagReads(.tvSens))
     expect_match(.tvSens, "rx__sens_rx_pred__BY_THETA_3___", fixed = TRUE)
-    expect_warning(.impmapWarnLinCmtLag(.tv, 0:4, combSens = FALSE), "'tlag' is not moved")
-    expect_silent(.impmapWarnLinCmtLag(.ui, 0:4, combSens = FALSE))
-    .dur <- rxode2::rxode2(.covMod("alag(depot) <- 0.2; dur(depot) <- exp(tlag)"))
-    expect_warning(.impmapWarnLinCmtLag(.dur, 0:4, combSens = FALSE), "'tlag' is not moved")
     .s <- suppressMessages(.nlmFamilyThetaS(list(.ui), "nlm"))
     expect_true(grepl("tlag|THETA_4_", paste(.s$rx_pred_)))
   })

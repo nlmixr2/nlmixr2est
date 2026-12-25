@@ -106,39 +106,33 @@
   .rf <- symengine::D(.sc$rF, .sc$F)
   .rff <- symengine::D(.rf, .sc$F)
   .ncmt <- as.integer(.txt[4])
-  .nm <- function(...) paste0(..., "_")
   .lines <- character(0)
-  .cols <- list(slot = character(0), d = character(0), d2 = character(0), rfs = character(0))
+  .cols <- list(slot = character(0), d = character(0), d2 = character(0))
   .pairs <- do.call(rbind, lapply(seq_along(eta), function(j) cbind(i = seq_len(j), j = j)))
   for (.n in seq_along(.used)) {
     .k <- .used[.n]
-    .e <- .sl[[.n]]
-    .nmS <- .nm("rx_lcSl", .k)
-    .lines <- c(.lines, paste0(.nmS, "=", .slTxt[.n]))
-    .cols$slot <- c(.cols$slot, .nmS)
-    .d <- lapply(eta, function(.v) symengine::D(.e, symengine::S(.v)))
-    for (.i in seq_along(eta)) {
-      .nmD <- .nm("rx_lcD", .k, "_", .i)
-      .lines <- c(.lines, paste0(.nmD, "=", .foceiEcSe(.d[[.i]])))
-      .cols$d <- c(.cols$d, .nmD)
-    }
-    for (.p in seq_len(nrow(.pairs))) {
-      .nmDD <- .nm("rx_lcDD", .k, "_", .pairs[.p, 1L], "_", .pairs[.p, 2L])
-      .lines <- c(
-        .lines,
-        paste0(.nmDD, "=", .foceiEcSe(symengine::D(.d[[.pairs[.p, 1L]]], symengine::S(eta[.pairs[.p, 2L]]))))
-      )
-      .cols$d2 <- c(.cols$d2, .nmDD)
-    }
+    .d <- lapply(eta, function(.v) symengine::D(.sl[[.n]], symengine::S(.v)))
+    .d2 <- lapply(seq_len(nrow(.pairs)), function(.p) {
+      symengine::D(.d[[.pairs[.p, 1L]]], symengine::S(eta[.pairs[.p, 2L]]))
+    })
+    .new <- list(
+      slot = paste0("rx_lcSl", .k, "_"),
+      d = paste0("rx_lcD", .k, "_", seq_along(eta), "_"),
+      d2 = paste0("rx_lcDD", .k, "_", .pairs[, 1L], "_", .pairs[, 2L], "_")
+    )
+    .cols <- Map(c, .cols, .new)
+    .lines <- c(.lines, paste0(unlist(.new), "=", c(.slTxt[.n], vapply(c(.d, .d2), .foceiEcSe, character(1)))))
   }
   .conc <- .foceiEcCall(.txt, "-1", -1L)
   .sub <- function(.x) gsub("rx_lcF_", .conc, .foceiEcSe(.x), fixed = TRUE)
-  .lines <- c(.lines, paste0("rx_lcRf_=", .sub(.rf)), paste0("rx_lcRff_=", .sub(.rff)))
-  for (.k in seq_along(sigTh)) {
-    .nmR <- .nm("rx_lcRfs", .k)
-    .lines <- c(.lines, paste0(.nmR, "=", .sub(symengine::D(.rf, symengine::S(paste0("THETA_", sigTh[.k], "_"))))))
-    .cols$rfs <- c(.cols$rfs, .nmR)
-  }
+  .rfs <- vapply(sigTh, function(.t) .sub(symengine::D(.rf, symengine::S(paste0("THETA_", .t, "_")))), character(1))
+  .cols$rfs <- paste0("rx_lcRfs", seq_along(sigTh), "_", recycle0 = TRUE)
+  .lines <- c(
+    .lines,
+    paste0("rx_lcRf_=", .sub(.rf)),
+    paste0("rx_lcRff_=", .sub(.rff)),
+    paste0(.cols$rfs, "=", .rfs, recycle0 = TRUE)
+  )
   .cols$rf <- "rx_lcRf_"
   .cols$rff <- "rx_lcRff_"
   c(
@@ -329,14 +323,13 @@
 #'
 #' The costate sweep's cs are the etas, so for each theta in a slot `d slot/d theta = d slot/d eta` must hold.
 #' @param ui rxode2 ui
-#' @param a the structural call's symengine arguments
-#' @param ix their indices of the used slots
+#' @param a the used slots' symengine expressions
 #' @param eta eta symbol names (`ETA_<i>_`)
 #' @return `NULL` or a reason (character)
 #' @noRd
-.foceiLinCmtSlotMuRef <- function(ui, a, ix, eta) {
-  .th <- unique(unlist(lapply(ix, function(.k) {
-    .v <- all.vars(str2lang(paste(a[[.k]])))
+.foceiLinCmtSlotMuRef <- function(ui, a, eta) {
+  .th <- unique(unlist(lapply(a, function(.e) {
+    .v <- all.vars(str2lang(paste(.e)))
     .v[grepl("^THETA_[0-9]+_$", .v)]
   })))
   if (length(.th) == 0L) {
@@ -354,8 +347,7 @@
     if (length(.ev) != 1L) {
       return(paste0("theta ", .tn, " of a linCmt() parameter is not mu-referenced"))
     }
-    for (.k in ix) {
-      .e <- a[[.k]]
+    for (.e in a) {
       .dd <- symengine::expand(symengine::D(.e, symengine::S(.t)) - symengine::D(.e, symengine::S(.ev)))
       if (!.rxFoceiCarryIsZero(.dd)) {
         return(paste0("theta ", .tn, " does not move a linCmt() parameter like its eta"))

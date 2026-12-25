@@ -105,7 +105,7 @@
   # (.laplaceGaussInScope(), R/focei.R)
   "detHessFd",
   # an ll() endpoint's exact inner Hessian under fast = FALSE
-  # (.foceiLlHess2Prepare(), R/focei.R)
+  # (.foceiHess2Prepare(), R/focei.R)
   "llHess2",
   # trust-region inner tolerance (trustFterm and trustMterm) of the
   # covariance step's inner problems; NULL derives each from the

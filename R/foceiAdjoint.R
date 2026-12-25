@@ -260,13 +260,13 @@
     ))
   }
   names(rd) <- toupper(names(rd))
-  .evid <- suppressWarnings(as.numeric(rd[["EVID"]]))
   .amt <- suppressWarnings(as.numeric(rd[["AMT"]]))
-  # (dosing records are the classic EVIDs, > 100: the 10000s digit is the infusion kind (1 rate, 2 duration, 6-9
-  # modeled), the last two digits the steady state; a steady-state constant infusion (40) has its rate in AMT)
-  .dose <- !is.na(.evid) & .evid > 100 & !is.na(.amt) & .amt != 0
-  .whI <- ifelse(.dose, (.evid %/% 10000) %% 10, 0)
-  .wh0 <- ifelse(.dose, .evid %% 100, 0)
+  # (dosing records are the classic EVIDs, > 100: infusion kind 1 rate, 2 duration, 6-9 modeled; a steady-state
+  # constant infusion, flag 40, has its rate in AMT)
+  .classic <- .foceiClassicEvid(suppressWarnings(as.numeric(rd[["EVID"]])))
+  .dose <- .classic$cls & !is.na(.amt) & .amt != 0
+  .whI <- ifelse(.dose, .classic$kind, 0)
+  .wh0 <- ifelse(.dose, .classic$flag, 0)
   .fixed <- .whI == 1 | .wh0 %in% c(13, 40)
   .dur <- .whI == 2
   .model <- .whI %in% 6:9

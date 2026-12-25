@@ -2,6 +2,17 @@
 
 ## Bug fixes
 
+- An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
+  model returned a wrong objective).  The subject takes finite differences and the fit says so.
+
+- `ar()` with two or more endpoints: `focei`, `foce`, `laplace`, `agq` and `impmap` stopped when one endpoint had
+  `ar()` beside another, and with `ar()` on two endpoints used an eta gradient without the correlation.  This needs
+  the matching rxode2 repair, which keeps each endpoint's previous residual; with an older rxode2 a model with
+  `ar()` and several endpoints now stops and asks for an update (`saem` still fits it).
+- `ar()` on a transformed endpoint (e.g. `lnorm()`): the eta gradient used the untransformed prediction.
+- `ar()` with the FOCEi family: the eta gradient at an observation after a dose or `evid=2` record used the previous
+  record's prediction instead of the previous observation's, so the individual estimates were off (ODE models too).
+
 - A `linCmt()` parameter that a random effect moves differently from record to record, through `t`, `tad()`,
   `dosenum()`, `tlast()` and the like, or through a random effect shared by two parameters that change with a covariate,
   gave wrong individual estimates and a wrong objective.  Such a model is now solved as ODEs, with a message.  One rule
@@ -30,6 +41,13 @@
   has no derivatives (those fits used finite differences).  Slots that change within a subject, initial amounts and
   steady-state doses beside dose parameters keep the earlier route.  It needs an rxode2 with
   `rxode2LinCmtAdjArmThread()` and an rxode2lincmt with the costate sweep.
+
+- A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the
+  installed second-order sensitivities would be silently wrong; such a fit also runs with `fast = FALSE` (the analytic gradient reads the same sensitivities): a lag time that depends on
+  an eta; reset, replace, multiply or classic compartment-off records (nlmixr2/rxode2#2927 with
+  nlmixr2/rxode2lincmt#58); an infusion with a covariate that changes within a subject (nlmixr2/rxode2lincmt#53).
+  A conditional Hessian that is asked for (`flaplace`, `fagq`, `innerHessian` / `detHessian = "conditional"`) has no
+  finite-difference route and stops for these cases.
 
 - `laplace` without `fast` solves the subjects in parallel again when the data contain doses and the exact
   inner Hessian is used (before, such fits ran one subject at a time whatever `cores` was).  Each thread solves
@@ -278,6 +296,11 @@
 
 ## Bug fixes
 
+- `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
+  missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
+  `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
+  covariates FOCEi and `rxSolve()` read.
+- `augPred()` of a model with `mtime()` no longer stops with "'amt' value NA for dose event".
 - The warning that a mixed `linCmt()` + ODE model is solved as ODEs no longer says this is slower: in timed
   FOCEi and Laplace fits the ODE form was the faster one.  Estimates and objective are unchanged.
 
