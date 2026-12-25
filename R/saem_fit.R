@@ -82,6 +82,30 @@
   dat
 }
 
+
+#' Let the sampler draw the collapsed IOV columns
+#'
+#' Under the collapsed form's compound-symmetric prior an absent occasion's
+#' column is correlated with the present ones, so freezing it as an
+#' uninformative eta pins `b_i + c_ik` to zero and shrinks Omega.  Drawing it
+#' from its conditional prior is the exact data augmentation (#1504).
+#'
+#' @param ue uninformative-eta mask, one column per phi column
+#' @param revisitCols 0-based phi columns the in-loop revisit re-decides
+#' @param i1 1-based phi1 columns
+#' @param omegaPool pool-group id per phi1 column (0 = not pooled)
+#' @param omegaPoolMean 1 for the collapsed form
+#' @return list of the updated `ue` and `revisitCols`
+#' @noRd
+.saemUeCollapsedPool <- function(ue, revisitCols, i1, omegaPool, omegaPoolMean) {
+  if (!identical(as.integer(omegaPoolMean), 1L) || length(omegaPool) != length(i1)) {
+    return(list(ue = ue, revisitCols = revisitCols))
+  }
+  .cols <- i1[omegaPool > 0L]
+  ue[, .cols] <- 1L
+  list(ue = ue, revisitCols = setdiff(revisitCols, .cols - 1L))
+}
+
 #' Configure an SAEM model
 #'
 #' Configure an SAEM model by generating an input list to the SAEM model function
@@ -164,29 +188,6 @@
 #'
 #' }
 #' @noRd
-#' Let the sampler draw the collapsed IOV columns
-#'
-#' Under the collapsed form's compound-symmetric prior an absent occasion's
-#' column is correlated with the present ones, so freezing it as an
-#' uninformative eta pins `b_i + c_ik` to zero and shrinks Omega.  Drawing it
-#' from its conditional prior is the exact data augmentation (#1504).
-#'
-#' @param ue uninformative-eta mask, one column per phi column
-#' @param revisitCols 0-based phi columns the in-loop revisit re-decides
-#' @param i1 1-based phi1 columns
-#' @param omegaPool pool-group id per phi1 column (0 = not pooled)
-#' @param omegaPoolMean 1 for the collapsed form
-#' @return list of the updated `ue` and `revisitCols`
-#' @noRd
-.saemUeCollapsedPool <- function(ue, revisitCols, i1, omegaPool, omegaPoolMean) {
-  if (!identical(as.integer(omegaPoolMean), 1L) || length(omegaPool) != length(i1)) {
-    return(list(ue = ue, revisitCols = revisitCols))
-  }
-  .cols <- i1[omegaPool > 0L]
-  ue[, .cols] <- 1L
-  list(ue = ue, revisitCols = setdiff(revisitCols, .cols - 1L))
-}
-
 .configsaem <- function(
   model,
   data,
