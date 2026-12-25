@@ -1733,9 +1733,8 @@ struct focei_ind {
   double *etaGradPrevQN; // [neta]
   double *etaPrevQN;     // [neta]
   int etaHasPrevQN;      // 0/1: reset once per trust_solve_c() attempt
-  // 1 once this subject's exact (model) eta Hessian was not finite: which
-  // records a linCmt() second-order read cannot follow is fixed by the data
-  // and the model, so later calls go straight to the finite difference
+  // 1 once this subject's exact (model) eta Hessian was not finite: counts the
+  // subject once for the warning; later calls try the exact one again
   int hess2Fail;
   double *thetaGrad; // Theta gradient; Calculated on the individual level for S matrix calculation
   double thVal[2]; // thVal[0] = lower; thVal[2] = upper
@@ -4415,11 +4414,13 @@ static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
   // read the rxHess2 buffer as the inner solve) -- mirrors impThetaSensCollect.
   fInd->setup = 0;
   // hess2 carries its own dose-event sensitivities: solving it under the inner
-  // model's installed shape drops its second-order jumps.  nmForceSerial keeps
-  // this outside any parallel region, where the shape can be swapped in.
+  // model's installed shape drops its second-order jumps.  A serial caller swaps
+  // the shape in; in a subject loop only this thread changes its shape.
   std::unique_ptr<OdeSwapEsBatch> _h2Es;
-  if (odeSwapHasEs(odeSlotHess2) && !omp_in_parallel()) {
-    _h2Es.reset(new OdeSwapEsBatch(odeSlotHess2));
+  std::unique_ptr<OdeSwapEsThread> _h2EsThread;
+  if (odeSwapHasEs(odeSlotHess2)) {
+    if (omp_in_parallel()) _h2EsThread.reset(new OdeSwapEsThread());
+    else _h2Es.reset(new OdeSwapEsBatch(odeSlotHess2));
   }
   OdeSwapScope _h2Guard(odeSlotHess2, ind, op);
   for (int j = 0; j < ne; ++j) setIndParPtr(ind, op_focei.etaTrans[j], eta[j]);
@@ -4506,23 +4507,20 @@ static void penEtaHessAdd(arma::mat &H, int id, double *eta, focei_ind *fInd) {
 static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
                                rx_solving_options_ind *ind, mat &H, bool conditional,
                                FoceiInnerResult *evaluation) {
-  // known not finite for this subject: the finite difference
-  if (fInd->hess2Fail && (op_focei.detHessFd || (!conditional && op_focei.needOptimHess))) return 0;
   if (op_focei.predHess2Offset < 0 && !conditional) return 0;
   FoceiInnerResult result;
   if (calcModelEtaHessian(eta,id,fInd,ind,H,conditional,result)) {
     if (evaluation) *evaluation = std::move(result);
     return 1;
   }
-  if (op_focei.detHessFd) {
-    fInd->hess2Fail = 1;
-    return 0;
-  }
-  if (conditional || !op_focei.needOptimHess || !op_focei.hess2LinCmt) return -1;
+  if (!op_focei.detHessFd &&
+      (conditional || !op_focei.needOptimHess || (op_focei.fast && !op_focei.hess2LinCmt))) return -1;
   // The exact Hessian is not finite for this subject (a linCmt() second-order
-  // read the kernel cannot follow reads NA): the finite difference, as
-  // without the exact Hessian.
-  op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
+  // read the kernel cannot follow reads NA; under fast = FALSE any failure of
+  // the second-order solve): the finite difference, for this evaluation only, so the
+  // objective at a point does not depend on the points evaluated before it.
+  // (Default Laplace asks for this Hessian as a conditional one.)
+  if (!fInd->hess2Fail) op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
   fInd->hess2Fail = 1;
   H.zeros();
   return 0;
@@ -4743,7 +4741,7 @@ static inline bool etaHessConditional(bool forOptimization) {
 
 // Whether the finite-difference Hessian stands in when the second-order model gave none (modelHess == 0).
 static bool etaHessFdRoute(int modelHess, bool forOptimization) {
-  return op_focei.needOptimHess || (modelHess == 0 && op_focei.detHessFd && !forOptimization);
+  return modelHess == 0 && (op_focei.needOptimHess || (op_focei.detHessFd && !forOptimization));
 }
 
 static void detHessFdRead(List &foceiO) {
@@ -4760,13 +4758,20 @@ static bool conditionalNeedsHess2() {
 // starting values of a warfarin PK/PD fit, trust ended about 2 units above n1qn1's best).
 static int innerOptAutoGauss() { return op_focei.detHessFd ? 1 : 3; }
 
-// Default Laplace (detHessFd): the second-order model sees the observations only and needs analytic eta
-// sensitivities; with a likelihood contributor or a differenced eta the Hessian is the finite difference.
-static void detHessFdSetup() {
-  if (!op_focei.detHessFd) return;
-  bool off = nlmixrHasLikContrib();
+// Without fast (default Laplace, ll() endpoints): the second-order model sees the observations only and needs
+// analytic eta sensitivities; with a likelihood contributor or a differenced eta the Hessian is the finite difference.
+static void detHessFdSetup(Environment e) {
+  if (!op_focei.detHessFd && (op_focei.fast || op_focei.predHess2Offset < 0)) return;
+  const bool contrib = nlmixrHasLikContrib();
+  bool off = contrib;
   for (int j = 0; j < op_focei.neta; ++j) off = off || op_focei.etaFD[j] != 0;
-  if (off) op_focei.conditionalHess2Offset = -1;
+  if (!off) return;
+  if (!op_focei.detHessFd) {
+    Environment ns = Environment::namespace_env("nlmixr2est");
+    Function decline = as<Function>(ns[".foceiLlHess2Decline"]);
+    decline(e, contrib ? "a likelihood contributor" : "an eta without analytic sensitivities");
+  }
+  op_focei.conditionalHess2Offset = op_focei.predHess2Offset = -1;
 }
 
 // The Laplace adjoint gradient keeps the inner Hessian of the exact model (the one it would otherwise compute itself).
@@ -4797,7 +4802,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
   // modelHess > 0: H is already the exact model Hessian, and none of the branches
   // below may run -- the Gauss-Newton ones ASSIGN H and would replace it.
   bool fd = etaHessFdRoute(modelHess, forOptimization);
-  if (modelHess == 0 && fd) {
+  if (fd) {
     calcEtaHessianFd(eta, id, fInd, ind, H);
   } else if (modelHess == 0 && !calcEtaHessianGN(fInd, ind, H)) {
     return false;
@@ -18940,10 +18945,10 @@ Environment foceiFitCpp_(Environment e){
   // around foceiSetup_ used to prevent.
   odeSwapClearAll();
   // set per fit once hess2 is registered; never outlives the fit
-  nmForceSerial = false;
-  struct NmForceSerialReset {
-    ~NmForceSerialReset() { nmForceSerial = false; }
-  } _nmForceSerialReset;
+  nmHess2Es = false;
+  struct NmHess2EsReset {
+    ~NmHess2EsReset() { nmHess2Es = false; }
+  } _nmHess2EsReset;
   // Same reason: globalCensFlag accumulates which censoring methods a fit used
   // and is only cleared once foceiFinalizeTables() has READ it, so a fit that
   // never reaches there leaves it set and the NEXT fit reports the previous
@@ -19181,8 +19186,8 @@ Environment foceiFitCpp_(Environment e){
               (hasRxCens(getRxSolve_()) || hasRxLimit(getRxSolve_()))) {
             op_focei.predHess2Offset = -1;
           }
-          // inner-loop hess2 solves swap in their own event-sensitivity shape
-          nmForceSerial = odeSwapHasEs(odeSlotHess2) &&
+          // inner-loop hess2 solves run under their own event-sensitivity shape
+          nmHess2Es = odeSwapHasEs(odeSlotHess2) &&
             (op_focei.predHess2Offset >= 0 || op_focei.conditionalHess2Offset >= 0);
           // pin the 1st-order inner Newton solves to innerNeq (pool sized for rxHess2)
           if ((op_focei.predHess2Offset >= 0 || op_focei.conditionalHess2Offset >= 0) && op_focei.innerNeq > 0) {
@@ -19196,7 +19201,7 @@ Environment foceiFitCpp_(Environment e){
         std::copy(eventEta.begin(), eventEta.end(),&op_focei.etaFD[0]);
         foceiRequireFdPred();
       }
-      detHessFdSetup();
+      detHessFdSetup(e);
       if (conditionalNeedsHess2()) {
         if (op_focei.conditionalHess2Offset < 0) stop("Conditional inner Hessian model is unavailable");
         for (int j = 0; j < op_focei.neta; ++j) {
@@ -19716,7 +19721,7 @@ RObject vaeInnerSetup_(Environment e) {
   // Same reason as foceiFitCpp_: the registry outlives a fit, so clear it before
   // declaring this fit's peers.
   odeSwapClearAll();
-  nmForceSerial = false;
+  nmHess2Es = false;
   op_focei.innerNeq = 0;
   op_focei.canDoFD = false;
   op_focei.nEstOmega = e.exists("nEstOmega") ? as<int>(e["nEstOmega"]) : 0;

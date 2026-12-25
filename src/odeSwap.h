@@ -150,6 +150,15 @@ private:
   OdeSwapAdjScope(const OdeSwapAdjScope &);
   OdeSwapAdjScope &operator=(const OdeSwapAdjScope &);
 };
+// The calling thread solves the second-order model under the shape nmHess2EsFork()
+// took; every other thread keeps the installed one.  For use inside a subject loop.
+struct OdeSwapEsThread {
+  OdeSwapEsThread();
+  ~OdeSwapEsThread();
+private:
+  OdeSwapEsThread(const OdeSwapEsThread &);
+  OdeSwapEsThread &operator=(const OdeSwapEsThread &);
+};
 // Whether this slot's event-sensitivity shape is the live one (an OdeSwapEsBatch
 // for a slot already live does not arm, but its solves are still bound).
 bool odeSwapEsSlotLive(int slot);

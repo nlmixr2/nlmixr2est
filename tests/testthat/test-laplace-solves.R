@@ -86,10 +86,10 @@ nmTest({
     # finite-difference Hessian, 2 solves per eta), about 1000 start solves for these 20 subjects
     # a kept Hessian seeds only a derivative leg or a repeated evaluation (same theta), not a line search's move
     expect_lte(.s[["seed"]], 6L * .n)
-    # a central difference of the eta gradient costs 2 solves per eta (here 1 eta): the number of Hessians
-    # is the evaluations of the covariance step (about 42 per subject), not twice that (about 76 before)
-    .nHess <- .s[["hessFd"]] / 2
-    expect_lte(.nHess, 50L * .n)
+    # one second-order solve per evaluation of the covariance step and of its derivative legs: about 57 per
+    # subject (a second Hessian per evaluation would double it), and no finite-difference Hessian
+    expect_equal(.s[["hessFd"]], 0L)
+    expect_lte(.s[["hess2"]], 65L * .n)
   })
 
   test_that("the covariance step's R keeps a non-identifiable direction singular at the default tolerance", {
@@ -180,7 +180,8 @@ nmTest({
     expect_equal(.fit$env$ofvType, "laplace")
     expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
     expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
-    expect_gt(.ref$env$nInnerSolves[["hessFd"]], 0L)
+    # the log-density form has a second-order model of its own
+    expect_equal(.ref$env$nInnerSolves[["hessFd"]], 0L)
     # what the user asked for is what the fit reports
     expect_identical(.fit$laplaceControl$detHessian, "focei")
   })
@@ -216,7 +217,8 @@ nmTest({
     expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
     expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
     expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
-    expect_gt(.ref$env$nInnerSolves[["hessFd"]], 0L)
+    # the log-density form has a second-order model of its own
+    expect_equal(.ref$env$nInnerSolves[["hessFd"]], 0L)
   })
 
   test_that("a proportional endpoint with zero predictions: finite-difference Hessian there, the same objective", {
@@ -264,8 +266,9 @@ nmTest({
       "laplace",
       laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, propZero = "legacy")
     )
-    expect_equal(.fit$env$nInnerSolves[["hess2"]], 0L)
-    expect_gt(.fit$env$nInnerSolves[["hessFd"]], 0L)
+    # the (f, R) form would build the conditional Hessian
+    expect_equal(.fit$env$nConditionalInnerHessian, 0L)
+    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
   })
 
   test_that("a power endpoint takes the second-order route, the same objective", {
@@ -278,5 +281,158 @@ nmTest({
     expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
     expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
     expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
+  })
+
+  # two-compartment oral linCmt() model, combined error
+  .linData <- function(wt = FALSE) {
+    set.seed(21)
+    .t <- c(0.37, 0.9, 1.6, 2.7, 4.3, 6.1, 9.2, 14.1)
+    do.call(
+      rbind,
+      lapply(1:8, function(i) {
+        .k <- 0.1 * exp(rnorm(1, 0, 0.3))
+        .cp <- 100 / 20 * exp(-.k * .t) * (1 - exp(-1.2 * .t)) * exp(rnorm(1, 0, 0.1))
+        .d <- rbind(
+          data.frame(ID = i, TIME = 0, DV = NA, AMT = 100, EVID = 1, CMT = 1),
+          data.frame(ID = i, TIME = .t, DV = .cp * (1 + 0.1 * rnorm(8)) + 0.1 * rnorm(8), AMT = 0, EVID = 0, CMT = 1)
+        )
+        if (wt) {
+          .d$WT <- 70 + 3 * i + 0.5 * .d$TIME
+        }
+        .d
+      })
+    )
+  }
+  .linMod <- function() {
+    ini({
+      tka <- log(1)
+      tcl <- log(2)
+      tv <- log(20)
+      tq <- log(3)
+      tvp <- log(30)
+      eta.cl ~ 0.09
+      eta.v ~ 0.04
+      add.sd <- 0.3
+      prop.sd <- 0.1
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      q <- exp(tq)
+      vp <- exp(tvp)
+      cp <- linCmt()
+      cp ~ add(add.sd) + prop(prop.sd)
+    })
+  }
+
+  test_that("a linCmt() model takes the second-order route, the same objective as + dnorm()", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder())
+    .d <- .linData()
+    .ctl <- laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, sigdig = 7)
+    .fit <- .nlmixr(.linMod, .d, "laplace", .ctl)
+    # a set step floor keeps the reference on the finite-difference Hessian
+    .refCtl <- laplaceControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      maxOuterIterations = 0L,
+      sigdig = 7,
+      hessEtaStepMin = 0.0501
+    )
+    .ref <- .nlmixr(rxode2::model(.linMod, cp ~ add(add.sd) + prop(prop.sd) + dnorm()), .d, "laplace", .refCtl)
+    expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
+    expect_equal(.fit$eta, .ref$eta, tolerance = 1e-4)
+    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
+    expect_equal(.fit$env$nInnerSolves[["hessFd"]], 0L)
+    expect_gt(.ref$env$nInnerSolves[["hessFd"]], 0L)
+  })
+
+  test_that("which linCmt() models take the second-order route of a default Laplace fit", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder())
+    .scope <- function(f, d = NULL) .laplaceGaussInScope(rxode2::rxode2(f), laplaceControl(), d)
+    .d <- .linData(TRUE)
+    expect_true(.scope(.linMod, .d))
+    # an option of the finite-difference Hessian keeps the log-density form
+    .u0 <- rxode2::rxode2(.linMod)
+    expect_false(.laplaceGaussInScope(.u0, laplaceControl(hessEtaStepMin = 0.1), .d))
+    expect_false(.laplaceGaussInScope(.u0, laplaceControl(innerOpt = "trust", hessianMethod = "bfgs"), .d))
+    # modeled bioavailability, lag, rate and duration: no second order
+    .lc <- laplaceControl()
+    .u <- rxode2::rxode2(.linMod)
+    expect_false(.laplaceGaussInScope(rxode2::model(.u, f(depot) <- 0.8, append = TRUE), .lc, .d))
+    expect_false(.laplaceGaussInScope(rxode2::model(.u, alag(depot) <- 0.3, append = TRUE), .lc, .d))
+    expect_false(.laplaceGaussInScope(rxode2::model(.u, rate(depot) <- 50, append = TRUE), .lc, .d))
+    expect_false(.laplaceGaussInScope(rxode2::model(.u, dur(depot) <- 2, append = TRUE), .lc, .d))
+    # an ODE state beside linCmt()
+    .mix <- rxode2::model(.u, d / dt(pd) <- -0.1 * pd + cl, append = TRUE)
+    .mix <- rxode2::model(.mix, cp <- linCmt() + 0 * pd)
+    expect_false(.laplaceGaussInScope(.mix, laplaceControl(), .d))
+    # a modeled initial amount
+    expect_false(.laplaceGaussInScope(rxode2::model(.u, central(0) <- 1, append = TRUE), .lc, .d))
+    # a covariate that changes within a subject keeps the log-density form
+    .cov <- rxode2::model(.u, cl <- exp(tcl + eta.cl) * (WT / 70)^0.75)
+    expect_false(.laplaceGaussInScope(.cov, .lc, .d))
+    # one that does not change
+    .dc <- .d
+    .dc$WT <- 70 + 3 * .dc$ID
+    expect_true(.laplaceGaussInScope(.cov, .lc, .dc))
+    # no data, or no data column for the covariate: cannot tell, so the log-density form
+    expect_false(.laplaceGaussInScope(.cov, .lc))
+    .dc$WT <- NULL
+    expect_false(.laplaceGaussInScope(.cov, .lc, .dc))
+  })
+
+  test_that("a factor ID with unused levels is a default Laplace fit like any other", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtHasSecondOrder())
+    .d <- nlmixr2data::theo_sd
+    .d$ID <- factor(.d$ID)
+    .d <- .d[.d$ID %in% c("1", "2", "3"), ] # levels "4" to "12" stay unused
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- 0.5
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl) * (WT / 70)^0.75
+        v <- exp(tv)
+        cp <- linCmt()
+        cp ~ add(add.sd)
+      })
+    }
+    expect_true(.laplaceGaussInScope(rxode2::rxode2(.mod), laplaceControl(), .d))
+    .ctl <- laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
+    .fit <- .nlmixr(.mod, .d, "laplace", .ctl)
+    expect_true(is.finite(.fit$objf))
+    expect_gt(.fit$env$nInnerSolves[["hess2"]], 0L)
+  })
+
+  test_that("an option only the finite-difference Hessian reads keeps a default Laplace fit off the second-order route", {
+    .scope <- function(...) .laplaceGaussInScope(rxode2::rxode2(.pkMod), laplaceControl(...), .pkData())
+    expect_true(.scope())
+    expect_false(.scope(optimHessType = "forward"))
+    expect_false(.scope(shi21maxInner = 0L))
+    # shi21hMax also bounds the steps of the gradient differences
+    expect_true(.scope(shi21hMax = 4))
+  })
+
+  test_that("a linCmt() carry without second order: default Laplace declines, a conditional Hessian asked for stops", {
+    skip_on_cran()
+    .u <- rxode2::rxUiDecompress(rxode2::rxode2(.linMod))
+    .s <- new.env()
+    .s$..linCmtCarryPairs <- data.frame(fD = 1, lagD = NA) # a modeled f(): no second order
+    rxode2::rxAssignControlValue(.u, "detHessFd", TRUE)
+    rxode2::rxAssignControlValue(.u, "detHessian", "conditional")
+    expect_message(.r <- .foceiMaybeAddHdEta2(list(.u), .s), "finite differences")
+    expect_identical(.r, .s)
+    rxode2::rxAssignControlValue(.u, "detHessFd", FALSE)
+    expect_error(.foceiMaybeAddHdEta2(list(.u), .s), "does not support this sensitivity carry")
   })
 })

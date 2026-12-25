@@ -2,6 +2,17 @@
 
 ## New features
 
+- A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the
+  installed second-order sensitivities would be silently wrong; such a fit also runs with `fast = FALSE` (the analytic gradient reads the same sensitivities): an estimated `alag()`, `rate()` or `dur()`
+  (theta or eta); reset, replace, multiply or classic compartment-off records (nlmixr2/rxode2#2927 with
+  nlmixr2/rxode2lincmt#58); an infusion with a covariate that changes within a subject (nlmixr2/rxode2lincmt#53).
+  A conditional Hessian that is asked for (`flaplace`, `fagq`, `innerHessian` / `detHessian = "conditional"`) has no
+  finite-difference route and stops for these cases.
+
+- `laplace` without `fast` solves the subjects in parallel again when the data contain doses and the exact
+  inner Hessian is used (before, such fits ran one subject at a time whatever `cores` was).  Each thread solves
+  the second-order model under its own dose-event sensitivities; results are identical for any number of threads.
+  Needs rxode2 with `rxode2EventSensThreadShape()`; with an older rxode2 the loop stays serial.
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
@@ -90,6 +101,17 @@
 
 ## Performance
 
+- Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints run on FOCEi's inner problem
+  and take the objective's Hessian from one solve of the second-order model, instead of two solves per eta of the
+  log-density model.  The objective is the same.  This includes `linCmt()` models.  The log-density
+  form is kept for:
+    - a `linCmt()` model with a modeled `f()`, `lag()`, `rate()`, `dur()` or initial amount (`cmt(0)`)
+    - a `linCmt()` model with an ODE state beside it
+    - a `linCmt()` model with a covariate that changes within a subject
+    - models with `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures
+    - a fit that sets an option of the finite-difference Hessian (`hessianMethod`, `optimHessType`,
+      `hessEtaStepMin`, `shi21maxInner`)
+
 - The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
   models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
   term `(dc/dtheta) df/deta` of the moving scale is added from the weights of the sweep.  The Hessian of a
@@ -152,6 +174,23 @@
   `prop()`/`pow()` both forms take FOCEi's zero residual-variance rule, and that subject's Hessian comes from finite
   differences.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures, and
   `prop()`/`pow()`-only endpoints under `propZero = "legacy"`, keep the log-density form.
+
+- Fits of `ll()` / generalized endpoints (`dpois()`, `t()`, `+ dnorm()`, ...) with `fast = FALSE` take the exact inner
+  Hessian of the objective from one solve of the second-order model, as `fast = TRUE` does, instead of two solves per
+  eta.  On one thread an objective evaluation is 1.5 to 3 times as fast, and the finite-difference error is gone from
+  the objective.  The set-up compiles one more model (2 to 6 seconds in the models tried).   Where the second-order model is not
+  available (censored data, `nAGQ > 1`, mixtures, `tte()`, `lag()` of a calculated variable, `ar()`, `delay()`,
+  `matExp()`) the fit says so and keeps the finite differences.  So does a fit that sets `hessianMethod` to a
+  quasi-Newton update, or `optimHessType`, `hessEtaStepMin` or `shi21maxInner` to another value than
+  the default: only that route reads them.  The reason is kept in `fit$env$declines$innerHessian`.
+- An `ll()` model that uses a function whose second derivative rxode2 does not know keeps the finite-difference inner
+  Hessian, with a message, with and without `fast`.  Before, `fast = TRUE` put a difference with a fixed step in the
+  exact Hessian without saying so.  This covers `f()`, `alag()`, `rate()`, `dur()` and `mtime()`, and the default `laplace` route of a
+  Gaussian endpoint, whose objective had the same error.
+- A subject whose second-order solve fails takes the finite-difference inner Hessian for that evaluation only.  Before,
+  it kept it for the rest of the fit, so the objective depended on the points evaluated earlier.
+- The exact inner Hessian of an `ll()` endpoint now includes a subject likelihood penalty on the etas
+  (`nlmixr2LikPenaltySpec()`), which `fast = TRUE` left out.
 
 - Fewer solves per objective evaluation when the inner optimizer is `n1qn1` (the default Laplace route and FOCEi
   alike).  The inner optimization starts from the Hessian at the subject's last mode instead of one computed at the

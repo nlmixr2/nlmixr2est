@@ -10,17 +10,21 @@
 # every other model keeps linCmt().  est = "saem" keeps it too: only its Newton
 # step needs the sensitivity (.saemNewtonOdeUi()).
 
+#' The kinds of dosing modifiers, by the function that sets them
+#' @noRd
+.linCmtDoseKind <- c(f = "f", F = "f", alag = "lag", lag = "lag", rate = "rate", dur = "dur")
+
 #' Dosing modifiers of a model and the names they depend on
 #'
 #' Follows the assignments of the model from `f()`, `alag()`, `rate()` and
-#' `dur()` back to the names that are not assigned in the model.
+#' `dur()`, and the conditions they are under, back to the model's inputs.
 #' @param ui rxode2 ui
+#' @param cmt only the modifiers of these compartments; `NULL`: all
 #' @return named list with, for each of `"f"`, `"lag"`, `"rate"` and `"dur"`
-#'   in the model, the names (parameters, covariates, `time`, ...); attribute
+#'   in the model, the names as [.foceiExprNames()] writes them; attribute
 #'   `"cmt"` has the compartments in the same way
 #' @noRd
-.linCmtDoseDepends <- function(ui) {
-  .kind <- c(f = "f", F = "f", alag = "lag", lag = "lag", rate = "rate", dur = "dur")
+.linCmtDoseDepends <- function(ui, cmt = NULL) {
   .acc <- new.env(parent = emptyenv())
   .acc$dep <- .acc$dose <- .acc$cmt <- list()
   .walk <- function(e, .cond = character(0)) {
@@ -30,20 +34,22 @@
     .op <- if (is.name(e[[1]])) as.character(e[[1]]) else ""
     if (.op %in% c("<-", "=", "~") && length(e) == 3L) {
       .lhs <- e[[2]]
-      # functions too: tad(), podo(), ...
-      .vars <- c(all.names(e[[3]]), .cond)
+      .vars <- c(.foceiExprNames(e[[3]]), .cond)
       if (is.name(.lhs)) {
         .n <- as.character(.lhs)
         .acc$dep[[.n]] <- union(.acc$dep[[.n]], .vars)
-      } else if (is.call(.lhs) && as.character(.lhs[[1]])[1] %in% names(.kind)) {
-        .n <- .kind[[as.character(.lhs[[1]])[1]]]
-        .acc$dose[[.n]] <- union(.acc$dose[[.n]], .vars)
-        .acc$cmt[[.n]] <- union(.acc$cmt[[.n]], as.character(.lhs[[2]]))
+      } else if (is.call(.lhs) && as.character(.lhs[[1]])[1] %in% names(.linCmtDoseKind)) {
+        .n <- .linCmtDoseKind[[as.character(.lhs[[1]])[1]]]
+        .to <- as.character(.lhs[[2]])[1]
+        if (is.null(cmt) || .to %in% cmt) {
+          .acc$dose[[.n]] <- union(.acc$dose[[.n]], .vars)
+          .acc$cmt[[.n]] <- union(.acc$cmt[[.n]], .to)
+        }
       }
       return(invisible(NULL))
     }
     if (.op == "if") {
-      .cond <- c(.cond, all.names(e[[2]]))
+      .cond <- c(.cond, .foceiExprNames(e[[2]]))
     }
     for (.x in as.list(e)[-1L]) {
       .walk(.x, .cond)
@@ -57,7 +63,7 @@
     repeat {
       .new <- union(vars, unlist(.dep[intersect(vars, names(.dep))]))
       if (length(.new) == length(vars)) {
-        return(setdiff(vars, names(.dep)))
+        return(vars)
       }
       vars <- .new
     }
@@ -168,7 +174,8 @@
   if (any(.kinds %in% c("other", if (mod == "f") c("ss", "inf")))) {
     return("infusions, steady state or resets in the data")
   }
-  if (mod == "lag" && any(depends %in% c(.varies, "t", "time", "tad", "tafd", "podo"))) {
+  # (the carry below follows the covariates of f())
+  if (any(depends %in% .foceiVaryNames(if (mod == "lag") .varies))) {
     return("it changes between doses")
   }
   # an output other than the one linCmt() call has no term (its etas stayed at 0)

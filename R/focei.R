@@ -2750,24 +2750,15 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @return logical
 #' @noRd
 .foceiSensPruneData <- function(data) {
-  .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  .rd <- .foceiEventFrame(data)
   if (is.null(.rd)) {
     return(TRUE)
   }
-  names(.rd) <- toupper(names(.rd))
   .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
-  .ev <- .ev[!is.na(.ev)]
-  .cmt <- .rd[["CMT"]]
-  if (is.factor(.cmt)) {
-    .cmt <- as.character(.cmt)
-  }
-  # classic rxode2 codes: infusion digit 4/5 is replace/multiply, last two digits 30 is off
-  .cl <- .ev >= 100
-  !(any(!.cl & !(.ev %in% 0:4)) ||
-    any((.ev[.cl] %/% 10000) %% 10 %in% 4:5) ||
-    any(.ev[.cl] %% 100 == 30) ||
-    (is.numeric(.cmt) && any(.cmt < 0, na.rm = TRUE)) ||
-    (is.character(.cmt) && any(startsWith(.cmt, "-"), na.rm = TRUE)))
+  .classic <- .foceiClassicEvid(.ev)
+  !(any(!is.na(.ev) & !.classic$cls & !(.ev %in% 0:4)) ||
+    any(.classic$kind %in% 4:5) ||
+    .foceiHasCmtOff(.rd[["CMT"]], .classic))
 }
 
 #' `rxode2::.rxSens()` with this fit's pruning decision passed explicitly
@@ -3469,10 +3460,50 @@ attr(rxUiGet.foceiHdEta, "rstudio") <- emptyenv()
 rxUiGet.foceiHdEta2 <- function(x, ...) .foceiAddHdEta2(rxUiGet.foceiEtaS(x))
 attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 
+#' Does generated model text carry rxode2's finite difference for a derivative it does not know?
+#'
+#' `rxFromSE()` writes such a derivative as a difference with one fixed absolute step.  Asked of the text, not of
+#' the rxode2 version: an rxode2 without the second derivatives of `llik*()` writes it even with
+#' `unknownDerivatives = "error"`, and the sensitivity equations are always written with the default.
+#' @param txt character lines
+#' @return logical
+#' @noRd
+.foceiHasFixedStep <- function(txt) {
+  .step <- sub("e.*$", "", format(.Machine$double.eps^(1 / 3), digits = 10)) # 6.055454452
+  any(grepl(.step, txt, fixed = TRUE))
+}
+
+#' Second eta derivatives of the dosing modifiers and modeled times, as rxode2 text
+#'
+#' rxode2 differentiates f(), alag(), rate(), dur() and mtime() itself and writes the result into the C code of the
+#' second-order model, not into the model text; this is the text [.foceiHasFixedStep()] reads for them.
+#' @param s symengine env
+#' @param eta eta symbol names
+#' @param g2 function(expression, p, q): the total second derivative
+#' @return character
+#' @noRd
+.foceiDoseHdEta2 <- function(s, eta, g2) {
+  .v <- c(.foceiAnalyticDoseVars(s), paste0("rx__mtimeRhs_", s$..mtimeOrd, "__"))
+  .ret <- character(0)
+  for (.n in .v[vapply(.v, exists, logical(1), envir = s, inherits = FALSE)]) {
+    for (.j in seq_along(eta)) {
+      for (.i in seq_len(.j)) {
+        .d <- g2(symengine::S(get(.n, envir = s)), eta[.i], eta[.j])
+        .ret <- c(.ret, rxode2::rxFromSE(.d))
+      }
+    }
+  }
+  .ret
+}
+
 #' Add `..HdEta2`/`..sens2` to a symengine env that already carries the first-order
 #' eta sensitivities (i.e. the output of [rxUiGet.foceiHdEta]/[rxUiGet.foceiEtaS]).
+#' @param .s symengine env
+#' @param conditional also the variance's second derivatives (the conditional Hessian of a Gaussian endpoint)
+#' @param pred expression to differentiate instead of `rx_pred_`
+#' @param fallback the caller can keep the finite-difference Hessian: stop at a derivative rxode2 does not know
 #' @noRd
-.foceiAddHdEta2 <- function(.s, conditional = FALSE, pred = NULL) {
+.foceiAddHdEta2 <- function(.s, conditional = FALSE, pred = NULL, fallback = !conditional) {
   .neta <- .s$..maxEta
   .etaVars <- paste0("ETA_", seq_len(.neta), "_")
   .st <- rxode2::rxStateOde(.s)
@@ -3480,7 +3511,14 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .pred <- if (is.null(pred)) get("rx_pred_", .s) else pred
   .Dn <- function(.e, .v) symengine::D(.e, symengine::S(.v))
   .sn1 <- function(.j, ...) .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
-  .toRx <- function(.l) rxode2::rxFromSE(.l)
+  # a derivative rxode2 does not know stops here (the caller keeps the finite-difference Hessian) instead of
+  # turning into a difference with a fixed step inside the exact Hessian; a conditional Hessian the user asked
+  # for has no such fallback
+  .unknown <- if (fallback) "error" else "forward"
+  # symengine folds an overflowing coefficient to infinity, which rxFromSE() writes as
+  # `inf.0`, a parameter name to the model parser.  Written as `Inf` the value reaches the
+  # solve, where a Hessian that is not finite is judged (calcEtaHessianModel()).
+  .toRx <- function(.l) gsub("\\binf\\.0\\b", "Inf", rxode2::rxFromSE(.l, unknownDerivatives = .unknown))
   # eta directions are always model directions, so the aug-model .g1/.g2 direction guards
   # are unconditionally true here.
   .g1 <- function(.ex, .p) {
@@ -3511,17 +3549,20 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       }
     }
   }
-  .s$..HdEta2 <- .lines
+  .rLines <- NULL
   if (conditional) {
     .variance <- get("rx_r_", .s)
-    .lines <- character()
     for (.j in seq_len(.neta)) {
       for (.i in seq_len(.j)) {
-        .lines <- c(.lines, paste0("rx__d2r_", .i, "_", .j, "__=", .toRx(.g2(.variance, .etaVars[.i], .etaVars[.j]))))
+        .rLines <- c(.rLines, paste0("rx__d2r_", .i, "_", .j, "__=", .toRx(.g2(.variance, .etaVars[.i], .etaVars[.j]))))
       }
     }
-    .s$..RdEta2 <- .lines
   }
+  if (fallback && .foceiHasFixedStep(c(.lines, .rLines, .s2, .foceiDoseHdEta2(.s, .etaVars, .g2)))) {
+    stop("a second derivative is a finite difference with a fixed step", call. = FALSE)
+  }
+  .s$..HdEta2 <- .lines
+  .s$..RdEta2 <- .rLines
   .s$..sens2 <- .s2
   .s
 }
@@ -3544,12 +3585,16 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' calcEtaHessian() does for a Hessian model that has it.
 #' @param .s symengine env with `rx_pred_` an `ll()` expression of one
 #'   `linCmtB()` value call
+#' @param conditional also the variance's second derivatives (the conditional Hessian of a Gaussian endpoint)
+#' @param fallback the caller can keep the finite-difference Hessian, so a fixed-step difference declines
 #' @return `.s` with `..HdEta2`, or NULL when out of scope (the finite
 #'   difference stays)
 #' @noRd
-.foceiAddHdEta2Carry <- function(.s) {
+.foceiAddHdEta2Carry <- function(.s, conditional = FALSE, fallback = !conditional) {
   .pc <- .rxFoceiCarryPredCall(.s)
-  if (is.null(.pc) || .pc$bare) {
+  # a bare `linCmtB()` prediction is a Gaussian endpoint: only the conditional
+  # Hessian (Gauss-Newton plus the second-order terms) reads its second order
+  if (is.null(.pc) || (.pc$bare && !conditional)) {
     return(NULL)
   }
   .neta <- .s$..maxEta
@@ -3568,7 +3613,20 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(NULL)
   }
   .lines <- .foceiEcCarryLines(.g, .txt, .neta, .E)
-  .s$..HdEta2 <- c(.lines, .foceiEcD2PredLines(.pc$predSym, .eta))
+  .lines <- c(.lines, .foceiEcD2PredLines(.pc$predSym, .eta))
+  .rLines <- NULL
+  if (conditional) {
+    .rLines <- .foceiEcD2PredLines(
+      symengine::subs(get("rx_r_", envir = .s), .pc$call, symengine::S("rx_lcConc_")),
+      .eta,
+      "rx__d2r_"
+    )
+  }
+  if (fallback && .foceiHasFixedStep(c(.lines, .rLines))) {
+    return(NULL)
+  }
+  .s$..HdEta2 <- .lines
+  .s$..RdEta2 <- .rLines
   .s
 }
 
@@ -3735,9 +3793,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' Outer chain rule of the `ll()` expression around the carried concentration
 #' @param P symengine `ll()` expression in `rx_lcConc_`
 #' @param eta eta symbol names
+#' @param prefix name prefix of the lines (`rx__d2r_` for the variance)
 #' @return character `rx__d2pred_i_j__` lines
 #' @noRd
-.foceiEcD2PredLines <- function(P, eta) {
+.foceiEcD2PredLines <- function(P, eta, prefix = "rx__d2pred_") {
   .neta <- length(eta)
   .C <- symengine::S("rx_lcConc_")
   .PC <- symengine::D(P, .C)
@@ -3754,7 +3813,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         symengine::D(.PC, symengine::S(eta[.i])) * .Ca[[.j]] +
         symengine::D(.PC, symengine::S(eta[.j])) * .Ca[[.i]] +
         symengine::D(symengine::D(P, symengine::S(eta[.i])), symengine::S(eta[.j]))
-      .lines <- c(.lines, paste0("rx__d2pred_", .i, "_", .j, "__=", .foceiEcSe(.e)))
+      .lines <- c(.lines, paste0(prefix, .i, "_", .j, "__=", .foceiEcSe(.e)))
     }
   }
   .lines
@@ -3865,6 +3924,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' A modeled bioavailability or initial amount counts too: neither `f()` nor
 #' `cmt(0)` is a `linCmtB()` argument, so their second derivatives would read a
 #' finite 0 instead of falling back.
+#' The same holds for an estimated rate or duration of a dose, and for an
+#' estimated lag outside `.foceiLinCmtLagServed()`.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
@@ -3872,7 +3933,134 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .foceiUsesLinCmt(ui) &&
     (!.foceiLinCmtHasSecondOrder() ||
       .foceiLinCmtDoseModeled(ui, "f") ||
-      .foceiLinCmtIniModeled(ui))
+      .foceiLinCmtIniModeled(ui) ||
+      !is.null(.foceiLinCmtTimingWhy(ui)))
+}
+
+#' Does the installed rxode2 differentiate the lag of a `linCmt()` dose?
+#'
+#' The lag is a trailing, solve-ignored argument of `linCmtB()` there
+#' (`rxS(linCmtLag=)`), and its derivative maps to rxode2lincmt's lag reads.
+#' @return logical
+#' @noRd
+.foceiLinCmtHasLagChain <- function() {
+  "linCmtLag" %in% names(formals(rxode2::rxS))
+}
+
+#' What the dose modifiers of the `linCmt()` compartments depend on
+#' @param ui rxode2 ui
+#' @return `.linCmtDoseDepends()` of those compartments; empty without `linCmt()`
+#' @noRd
+.foceiLinCmtDoseSyms <- function(ui) {
+  if (!.foceiUsesLinCmt(ui)) {
+    return(list())
+  }
+  .linCmtDoseDepends(ui, tryCatch(rxode2::.rxLinCmt(ui), error = function(e) c("depot", "central")))
+}
+
+#' Names whose value changes between the records of a subject
+#'
+#' The one list for every rule that asks whether a dose parameter or a `linCmt()` parameter is constant within a
+#' subject: the time, the functions of the time and of the dose history, and the covariates that vary.
+#' @param tv covariates that vary within a subject
+#' @return character, as [.foceiExprNames()] writes them
+#' @noRd
+.foceiVaryNames <- function(tv = character(0)) {
+  .fn <- c(
+    # the functions rxode2 itself treats as time-varying
+    get0(".rxToSEDualVarFunction", envir = asNamespace("rxode2"), inherits = FALSE),
+    c("tad", "tad0", "tafd", "tafd0", "tlast", "tlast0", "tfirst", "tfirst0", "dosenum", "podo", "podo0"),
+    c("dose", "dose0", "lag", "lag0", "lead", "diff", "first", "last", "mtime")
+  )
+  # rxS(pkTime = TRUE) loads a PK-type `t` as rx_time_pk
+  unique(c("t", "time", .rxFoceiCarryTimeSyms, "newind", "NEWIND", "rxFlag", paste0(.fn, "()"), tv))
+}
+
+#' Does an expression change between the records of a subject?
+#' @param e expression
+#' @inheritParams .foceiVaryNames
+#' @return logical
+#' @noRd
+.foceiVaries <- function(e, tv = character(0)) any(.foceiExprNames(e) %in% .foceiVaryNames(tv))
+
+#' The variables, and the functions as `"fun()"`, of an expression
+#' @param e expression
+#' @return character
+#' @noRd
+.foceiExprNames <- function(e) {
+  .all <- table(all.names(e))
+  .var <- table(all.names(e, functions = FALSE))
+  .n <- .var[match(names(.all), names(.var))]
+  .n[is.na(.n)] <- 0L
+  c(names(.var), if (any(.all > .n)) paste0(names(.all)[.all > .n], "()"))
+}
+
+#' The parameters a fit moves: every eta, and the thetas that are not fixed
+#'
+#' An eta with a fixed variance still has its individual values estimated.
+#' @param ui rxode2 ui
+#' @return character
+#' @noRd
+.foceiMovingPars <- function(ui) {
+  .ini <- ui$iniDf
+  .ini$name[!is.na(.ini$neta1) | !(.ini$fix %in% TRUE)]
+}
+
+#' Can the lag of the `linCmt()` doses be differentiated?
+#'
+#' The lag argument of `linCmtB()` stands for one lag per subject: its chain
+#' rule takes the derivative of the lag at the observation for every dose.
+#' @param ui rxode2 ui; without `foceiConstCovs` in its control every covariate
+#'   counts as one that changes within a subject
+#' @return `list(est, why)`: does an estimated parameter drive the lag, and if
+#'   so the reason it has no derivative (`NULL` when it has one)
+#' @noRd
+.foceiLinCmtLag <- function(ui) {
+  .dep <- .foceiLinCmtDoseSyms(ui)
+  if (!any(.foceiMovingPars(ui) %in% .dep$lag)) {
+    return(list(est = FALSE))
+  }
+  .const <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
+  .vary <- intersect(.dep$lag, .foceiVaryNames(setdiff(ui$allCovs, .const)))
+  .why <- if (!.foceiLinCmtHasLagChain()) {
+    "an estimated lag needs an rxode2 with rxS(linCmtLag=)"
+  } else if (length(attr(.dep, "cmt")$lag) > 1L) {
+    "both the depot and the central compartment have a lag"
+  } else if (length(.vary) > 0L) {
+    paste0("an estimated lag depends on '", paste(.vary, collapse = "', '"), "', which may change within a subject")
+  }
+  list(est = TRUE, why = .why)
+}
+
+#' Does `linCmt()` have every derivative of the estimated lag?
+#'
+#' The one place that decides between `linCmt()` and another route for an
+#' estimated lag: `TRUE` when the lag is constant within a subject, one
+#' compartment is lagged and no estimated parameter is in `rate()` or `dur()`.
+#' The constant covariates must be known (`.foceiNoteConstCovs()`).
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiLinCmtLagServed <- function(ui) {
+  .foceiLinCmtLag(ui)$est && is.null(.foceiLinCmtTimingWhy(ui))
+}
+
+#' Why an estimated dose timing parameter of a `linCmt()` model has no analytic gradient
+#'
+#' The augmented outer model has no derivative of `linCmtB()` with respect to a
+#' dose rate or duration, so the analytic gradient column of such a parameter would
+#' be a silent 0 (and its mixed second-order terms are not emitted either).  The
+#' lag has one in the cases of `.foceiLinCmtLag()`.  Fixed thetas are constants
+#' and stay analytic.
+#' @param ui rxode2 ui
+#' @return the reason, or `NULL`
+#' @noRd
+.foceiLinCmtTimingWhy <- function(ui) {
+  .dep <- .foceiLinCmtDoseSyms(ui)
+  if (any(.foceiMovingPars(ui) %in% c(.dep$rate, .dep$dur))) {
+    return("an estimated rate or duration")
+  }
+  .foceiLinCmtLag(ui)$why
 }
 
 #' Does a `linCmt()` model set an initial amount, `cmt(0)`, on a `linCmt()`
@@ -3968,96 +4156,194 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   TRUE
 }
 
-#' Exact inner Hessian for a model with the `linCmt()` sensitivity carry
-#'
-#' Uses the eta-space second-order carry (#1498 phase 2) when in scope; a
-#' modeled F or lag on a dose (the carry's jump channels) keeps the finite
-#' difference.
-#' @param ui rxode2 ui
-#' @param .s symengine env with `..linCmtCarryPairs`
-#' @param conditional logical, full conditional Hessian requested
-#' @return `.s`, with `..HdEta2` when the carry applies
+#' Say and record that a fit keeps the finite-difference inner Hessian
+#' @param ui rxode2 ui (or the fit's environment)
+#' @param why the reason
+#' @return invisibly, see [.foceiDecline()]
 #' @noRd
-.foceiMaybeAddHdEta2Carry <- function(ui, .s, conditional) {
-  if (conditional) {
-    stop("Conditional inner Hessian does not support this sensitivity carry", call. = FALSE)
+.foceiLlHess2Decline <- function(ui, why) {
+  .foceiDecline(ui, "innerHessian", why, paste0("inner Hessian by finite differences (", why, ")"), fun = .minfo)
+}
+
+#' Does this build carry the second-order model of an `ll()` endpoint's exact inner Hessian?
+#' @param ui rxode2 ui
+#' @return logical: `fast = TRUE`, or `llHess2` of a `fast = FALSE` fit ([.foceiHess2Prepare])
+#' @noRd
+.foceiWantsLlHess2 <- function(ui) {
+  isTRUE(as.logical(rxode2::rxGetControl(ui, "fast", FALSE))) ||
+    isTRUE(rxode2::rxGetControl(ui, "llHess2", FALSE))
+}
+
+#' Why no second-order model gives the eta Hessian of a fit, whatever its endpoint
+#' @param ui rxode2 ui
+#' @param control the method's control
+#' @return the reason, or `NULL`
+#' @noRd
+.foceiHess2Why <- function(ui, control) {
+  .fd <- .foceiFdHessOptionWhy(control)
+  if (!is.null(.fd)) {
+    .fd
+  } else if (as.integer(control$nAGQ) > 1L) {
+    "nAGQ > 1"
+  } else if (length(ui$thetaMixIndex) > 0L) {
+    "a mixture model"
+  } else if (any(grepl("(^|[^A-Za-z0-9_.])(delay|matExp|indLin)\\(", vapply(ui$lstExpr, deparse1, character(1))))) {
+    "a delay(), matExp() or indLin() model"
+  } else if (.foceiUsesLagVar(ui)) {
+    "lag() of a calculated variable"
   }
-  .pairs <- .s$..linCmtCarryPairs
-  .jump <- any(!is.na(.pairs$fD)) || any(!is.na(.pairs$lagD))
-  # the -32 advance steps covariates locf/nocb only; midpoint reads NA
-  .interp <- .rxFoceiLinCmtCarryInterp(ui, ui$allCovs)
-  if (
-    .jump ||
-      !all(.interp %in% c("locf", "nocb")) ||
-      !.foceiLinCmtHasSecondOrder() ||
-      !isTRUE(as.logical(rxode2::rxGetControl(ui, "fast", FALSE))) ||
-      !.foceiLLGradInScope(ui)
-  ) {
-    return(.s)
+}
+
+#' `.foceiHess2Why()` for an `ll()` endpoint
+#' @param ui rxode2 ui
+#' @param control the method's control
+#' @param data fit data
+#' @return the reason, or `NULL` when the second-order model can give the Hessian
+#' @noRd
+.foceiLlHess2Why <- function(ui, control, data) {
+  if (.nlmixrDataHasCens(data)) {
+    return("censored data")
   }
-  .malert("calculate d2(f)/d(eta) through the linCmt() eta-space carry")
-  .r <- tryCatch(.foceiAddHdEta2Carry(.s), error = function(e) NULL)
-  if (is.null(.r)) .s else .r
+  # (before the shared reasons: a tte() endpoint is written with lag() of a calculated variable)
+  if (.nlmixr2estUiHasTte(ui)) {
+    return("a tte() endpoint")
+  }
+  .why <- .foceiHess2Why(ui, control)
+  if (is.null(.why) && !.foceiLLGradInScope(ui)) "no second-order model for this model" else .why
+}
+
+#' Decide the eta Hessian of a fit from its options and data, and say why it is not the exact one
+#'
+#' The second-order `linCmt()` reads of the installed packages first: a fit they cannot serve keeps the finite
+#' differences (`.foceiFamilyControl()` took its `fast` away for the same reason), and a conditional Hessian that
+#' the user asks for has no other route: an error.  Then an `ll()` endpoint under `fast = FALSE`.
+#' @param ui rxode2 ui, with the fit's control
+#' @param data fit data
+#' @return invisibly NULL; sets the internal control `llHess2` when an `ll()` endpoint's second-order model is to
+#'   be built
+#' @noRd
+.foceiHess2Prepare <- function(ui, data) {
+  .ctl <- ui$control
+  .conditional <- .foceiWantsConditional(.ctl) && !isTRUE(.ctl$detHessFd)
+  .ll <- isTRUE(.ctl$needOptimHess)
+  if (!(.ll || .conditional) || isTRUE(as.logical(.ctl$fo)) || inherits(.ctl, "impmapControl")) {
+    return(invisible(NULL))
+  }
+  .why <- .foceiLinCmtReadsWhy(ui, data)
+  if (!is.null(.why) && .conditional) {
+    stop("full conditional Hessian cannot be used: ", .why, "; use laplace or agq", call. = FALSE)
+  }
+  if (!.ll || isTRUE(as.logical(.ctl$fast))) {
+    return(invisible(NULL))
+  }
+  if (is.null(.why)) {
+    .why <- .foceiLlHess2Why(ui, .ctl, data)
+  }
+  if (!is.null(.why)) {
+    .foceiLlHess2Decline(ui, .why)
+    return(invisible(NULL))
+  }
+  rxode2::rxAssignControlValue(ui, "llHess2", TRUE)
+  # its states grow with the square of the etas: pruned as under fast, unless the user chose
+  if (.foceiSensPruneFollows(.ctl)) {
+    rxode2::rxAssignControlValue(ui, "sensPrune", TRUE)
+  }
+  invisible(NULL)
+}
+
+#' Is the full conditional Hessian used, in the inner search or in the determinant?
+#' @param control the fit's control
+#' @return logical
+#' @noRd
+.foceiWantsConditional <- function(control) {
+  identical(control$innerHessian, "conditional") || identical(control$detHessian, "conditional")
+}
+
+#' Does `sensPrune` follow the route of the fit (neither the argument nor the option is set)?
+#' @param control the fit's control
+#' @return logical
+#' @noRd
+.foceiSensPruneFollows <- function(control) {
+  isTRUE(control$sensPruneDefault) && is.null(getOption("nlmixr2est.sensPrune"))
+}
+
+#' Can the eta-space second-order carry (#1498 phase 2) follow these carry pairs?
+#'
+#' Not a modeled F or lag on a dose (the carry's jump channels), and the -32 advance steps covariates by locf / nocb
+#' only (midpoint reads NA).
+#' @param ui rxode2 ui
+#' @param pairs `..linCmtCarryPairs`
+#' @return logical
+#' @noRd
+.foceiCarryHasHdEta2 <- function(ui, pairs) {
+  all(is.na(pairs$fD) & is.na(pairs$lagD)) &&
+    all(.rxFoceiLinCmtCarryInterp(ui, ui$allCovs) %in% c("locf", "nocb"))
 }
 
 #' Add the second-order eta expansion ([.foceiAddHdEta2]) to an inner-model symengine env
-#' when the fit is a `fast=TRUE` log-likelihood / generalized endpoint, so the inner model
+#' when the fit is a `fast=TRUE` (or `llHess2`) log-likelihood / generalized endpoint, so the inner model
 #' carries `d2(logLik)/deta2` (`rx__d2pred_i_j__`) and `calcEtaHessian` assembles the exact
 #' inner Hessian analytically instead of a Shi21 finite difference.  No-op otherwise (the
 #' ordinary Gaussian / non-fast inner model is unchanged).  Used by both the FOCEi
 #' (interaction=1) and FOCE (interaction=0 -- the `ll()`/generalized path) inner builders.
 #' @noRd
 .foceiMaybeAddHdEta2 <- function(x, .s) {
-  .conditional <- identical(rxode2::rxGetControl(x[[1]], "innerHessian", "focei"), "conditional") ||
-    identical(rxode2::rxGetControl(x[[1]], "detHessian", "focei"), "conditional")
+  .ui <- x[[1]]
+  .conditional <- .foceiWantsConditional(.ui$control)
   # linCmt() second-order sensitivities need rxode2's second-order linCmtB()
   # reads and rxode2lincmt's kernel for them (nlmixr2/rxode2lincmt#17); without
   # them rxode2 silently drops those terms (#1103), so the inner Hessian stays
-  # the Shi21 finite difference.  The sensitivity carry (3b.3) has no second
-  # order yet, so a model with carry pairs keeps it either way (below).
-  if (.foceiLinCmtKeepsFdHessian(x[[1]], .conditional)) {
+  # the Shi21 finite difference.
+  if (.foceiLinCmtKeepsFdHessian(.ui, .conditional)) {
     return(.s)
   }
-  if (!is.null(.s$..linCmtCarryPairs)) {
-    return(.foceiMaybeAddHdEta2Carry(x[[1]], .s, .conditional))
-  }
+  .carry <- !is.null(.s$..linCmtCarryPairs)
   # no 2nd-order sensitivities through a lagged variable (#1176)
-  if (!is.null(.s$..lagEta)) {
+  if (!.carry && !is.null(.s$..lagEta)) {
     if (.conditional) {
       stop("Conditional inner Hessian does not support lag() of a variable", call. = FALSE)
     }
     return(.s)
   }
-  if (isTRUE(rxode2::rxGetControl(x[[1]], "detHessFd", FALSE))) {
-    # default Laplace: a model without the expansion keeps the finite-difference Hessian
-    return(tryCatch(.foceiAddHdEta2(.s, conditional = TRUE), error = function(e) .s))
+  .ll <- (.conditional || .foceiWantsLlHess2(.ui)) && .foceiLLGradInScope(.ui)
+  if (.conditional && .ll) {
+    stop("Conditional inner Hessian requires Gaussian endpoints", call. = FALSE)
   }
-  if (.conditional) {
-    if (.foceiLLGradInScope(x[[1]])) {
-      stop("Conditional inner Hessian requires Gaussian endpoints", call. = FALSE)
-    }
-    return(.foceiAddHdEta2(.s, conditional = TRUE))
+  if (!.conditional && !.ll) {
+    return(.s)
   }
-  if (
-    isTRUE(as.logical(rxode2::rxGetControl(x[[1]], "fast", FALSE))) &&
-      .foceiLLGradInScope(x[[1]])
-  ) {
+  # a conditional Hessian the user asked for has no fallback; default Laplace, which asks for it itself, and an ll()
+  # endpoint keep the finite-difference Hessian when the expansion is not supported
+  .fallback <- !.conditional || isTRUE(rxode2::rxGetControl(.ui, "detHessFd", FALSE))
+  if (.ll) {
     .malert("calculate d2(f)/d(eta) for the analytic log-likelihood inner Hessian")
-    # A model whose 2nd-order symengine expansion is unsupported (e.g. some linCmt() /
-    # special-function forms) leaves ..HdEta2/..sens2 unset -> no innerHess2 is built and
-    # the objective's log|H| falls back to the Shi21 finite-difference Hessian, rather than
-    # erroring the fit.
-    # a dnorm/t/cauchy endpoint: rx_pred_ here is f; take the closed-form log-density
-    .s <- tryCatch(
+  }
+  .r <- tryCatch(
+    if (!.carry) {
       .foceiAddHdEta2(
         .s,
-        pred = if (!.getRxPredLlikOption() && .foceiOuterLlik(x[[1]])) {
+        .conditional,
+        # a dnorm/t/cauchy endpoint: rx_pred_ here is f; take the closed-form log-density
+        pred = if (.ll && !.getRxPredLlikOption() && .foceiOuterLlik(.ui)) {
           get("rx_pred_", .foceiWithLlik(rxUiGet.loadPruneSens(x)))
-        }
-      ),
-      error = function(e) .s
-    )
+        },
+        fallback = .fallback
+      )
+    } else if (.foceiCarryHasHdEta2(.ui, .s$..linCmtCarryPairs)) {
+      .foceiAddHdEta2Carry(.s, .conditional, .fallback)
+    },
+    error = function(e) if (.fallback || .carry) NULL else stop(e)
+  )
+  if (!is.null(.r)) {
+    return(.r)
   }
+  if (!.fallback) {
+    stop("Conditional inner Hessian does not support this sensitivity carry", call. = FALSE)
+  }
+  .foceiLlHess2Decline(
+    .ui,
+    paste("no second derivatives", if (.carry) "through the linCmt() sensitivity carry" else "for this model")
+  )
   .s
 }
 
@@ -5482,7 +5768,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 26: an mtime() declared after its use is hoisted above it, so the switch moves with it (#2290).
   ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
-  .cacheFormat <- 28L
+  ## Version 29: a bundle without the second-order model says why, and its reason covers the dosing modifiers.
+  .cacheFormat <- 29L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -5501,10 +5788,11 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
       error = function(e) "dirs:error"
     )
   }
-  .conditional <- rxode2::rxGetControl(.ui, "innerHessian", "focei") == "conditional" ||
-    rxode2::rxGetControl(.ui, "detHessian", "focei") == "conditional"
+  .conditional <- .foceiWantsConditional(.ui$control)
   digest::digest(c(
     if (.conditional) "conditionalInner1",
+    # (the default Laplace route may leave the second-order model out, a requested conditional Hessian not)
+    if (isTRUE(rxode2::rxGetControl(.ui, "detHessFd", FALSE))) "detHessFd",
     .ui$predDfFocei$distribution,
     all(is.na(.iniDf$neta1)),
     .combSens,
@@ -5524,6 +5812,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .sensMethod,
     .rxMethod,
     .fast,
+    if (isTRUE(rxode2::rxGetControl(.ui, "llHess2", FALSE))) "llHess2",
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
     # the forward outer model text is written shared, and every model's pi as M_PI (different compiled models)
@@ -5681,11 +5970,18 @@ rxUiGet.foceiModel <- function(x, ...) {
     for (.w in attr(.ret, "carryCapWarnings")) {
       warning(.w, call. = FALSE)
     }
+    # and why it has no second-order model
+    .why <- attr(.ret, "hess2Why")
+    if (!is.null(.why)) {
+      .foceiLlHess2Decline(x[[1]], .why)
+    }
     return(.ret)
   }
   nlmixr2global$carryCapWarnings <- NULL
   on.exit(nlmixr2global$carryCapWarnings <- NULL, add = TRUE)
   .ui <- x[[1]]
+  .why <- function() rxode2::rxGetControl(.ui, "declines", list())$innerHessian
+  .why0 <- .why()
   # the pred, inner and sensitivity models compile in the background
   # (rxode2.compile.async); all are joined before the bundle is cached
   .ret <- .nlmixr2estWithCompileAsync(
@@ -5693,6 +5989,10 @@ rxUiGet.foceiModel <- function(x, ...) {
     cores = .nlmixr2estCompileCores(.ui)
   )
   attr(.ret, "carryCapWarnings") <- nlmixr2global$carryCapWarnings
+  if (is.null(.why0)) {
+    # (a reason given before the build comes from the data or an option, not from the model)
+    attr(.ret, "hess2Why") <- .why()
+  }
   .store <- .ret
   attr(.store, "nlmixr2estLazy") <- NULL
   .store[] <- lapply(.store, .foceiModelCacheDeflate)
@@ -7561,6 +7861,59 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   grid
 }
 
+#' Can a `linCmt()` model take the second-order route of a default Laplace fit?
+#'
+#' Models without `linCmt()` always can.  A `linCmt()` model needs the
+#' second-order reads (`.foceiLinCmtNoSecondOrder()`), no modeled lag, rate or
+#' duration (`.foceiLinCmtModeledDoseTiming()`), no ODE state beside the
+#' `linCmt()` ones (the mixed models stay on the log-density form), no
+#' covariate that changes within a subject (the second-order sensitivity carry
+#' does not give the Hessian of the ODE form there), and no records that the
+#' installed packages' reads cannot follow (`.foceiLinCmtReadsWhy()`).
+#' @param ui rxode2 ui
+#' @param data the fit's data
+#' @return logical
+#' @noRd
+.laplaceLinCmtInScope <- function(ui, data = NULL) {
+  if (!.foceiUsesLinCmt(ui)) {
+    return(TRUE)
+  }
+  .nLin <- tryCatch(unname(rxode2::.rxLinNcmt(ui)["numLin"]), error = function(e) NA_integer_)
+  !.foceiLinCmtNoSecondOrder(ui) &&
+    !.foceiLinCmtModeledDoseTiming(ui) &&
+    !is.na(.nLin) &&
+    length(rxode2::rxModelVars(ui)$state) <= .nLin &&
+    !.laplaceCovVaries(ui, data) &&
+    is.null(.foceiLinCmtReadsWhy(ui, data))
+}
+
+#' Does a model covariate change within a subject of the data (or can the data not tell)?
+#' @param ui rxode2 ui
+#' @param data the fit's data
+#' @return logical
+#' @noRd
+.laplaceCovVaries <- function(ui, data) {
+  any(vapply(ui$allCovs, .linCmtCarryMayVary, logical(1), data = data))
+}
+
+#' Is an option set that only the finite-difference inner Hessian reads?
+#'
+#' A fit that asks for one keeps that route: neither the second-order model of
+#' an `ll()` endpoint (`.foceiLlHess2Why()`) nor the (f, R) form of a default
+#' Laplace fit (`.laplaceGaussInScope()`) replaces it.
+#' @param control the method's control
+#' @return the reason, or `NULL`
+#' @noRd
+.foceiFdHessOptionWhy <- function(control) {
+  # not shi21hMax: it also bounds the steps of the gradient differences
+  .def <- c(list(hessianMethod = 1L, optimHessType = 1L), formals(foceiControl)[c("hessEtaStepMin", "shi21maxInner")])
+  for (.n in names(.def)) {
+    if (isTRUE(as.double(control[[.n]]) != as.double(eval(.def[[.n]])))) {
+      return(paste(.n, "was set"))
+    }
+  }
+}
+
 #' Can a default Laplace fit keep its Gaussian endpoints in (f, R) form?
 #'
 #' The fit is then FOCEi's own inner problem with the full conditional Hessian
@@ -7572,23 +7925,19 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' guard, so the forms differ at a zero prediction).
 #' @param ui rxode2 ui
 #' @param control the method's control
+#' @param data the fit's data, to look for a covariate that changes within a subject
 #' @return logical
 #' @noRd
-.laplaceGaussInScope <- function(ui, control) {
-  .doseProp <- "(^|[^A-Za-z0-9_.])(delay|matExp|indLin)\\("
+.laplaceGaussInScope <- function(ui, control, data = NULL) {
   !isTRUE(as.logical(control$fast)) &&
     all(ui$predDf$distribution == "norm") &&
     (!identical(control$propZero, "legacy") || all(grepl("add", as.character(ui$predDf$errType)))) &&
     identical(as.integer(control$nAGQ), 1L) &&
-    identical(control$innerHessian, "focei") &&
-    identical(control$detHessian, "focei") &&
-    identical(as.integer(control$hessianMethod), 1L) &&
-    length(ui$thetaMixIndex) == 0L &&
+    !.foceiWantsConditional(control) &&
+    is.null(.foceiHess2Why(ui, control)) &&
     any(!is.na(ui$iniDf$neta1)) &&
-    !.foceiUsesLinCmt(ui) &&
-    !.foceiUsesLagVar(ui) &&
-    !.foceiUsesAr(ui) &&
-    !any(grepl(.doseProp, vapply(ui$lstExpr, deparse1, character(1))))
+    .laplaceLinCmtInScope(ui, data) &&
+    !.foceiUsesAr(ui)
 }
 
 #'  Assign the control to the ui
@@ -7616,7 +7965,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # `+ dnorm()` does) for the exact Laplace Hessian, like rxUiGet.nlmModel0
   # or, when the fit is in scope, by the closed (f, R) form with the Hessian of
   # the second-order model: one solve per subject instead of two per ETA
-  if (identical(type, "laplaceControl") && .laplaceGaussInScope(.ui, .control)) {
+  if (identical(type, "laplaceControl") && .laplaceGaussInScope(.ui, .control, env$data)) {
     .control$interaction <- 1L
     .control$detHessian <- "conditional"
     .control$detHessFd <- TRUE
@@ -7670,6 +8019,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .optimHess <- FALSE
   }
   .control$needOptimHess <- .optimHess
+  # a linCmt() lag with a covariate stays analytic only when the data keeps it constant (.foceiLinCmtLag())
+  if (isTRUE(.control$fast) && .foceiUsesLinCmt(.ui)) {
+    .foceiNoteConstCovs(.ui, env$data)
+  }
   if (.control$needOptimHess) {
     .control$interaction <- 0L
     # innerOpt="auto" resolves to n1qn1 here, which cannot honor a quasi-Newton
@@ -7720,9 +8073,24 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # cannot be built -- downgrade fast once here (plain focei gradient) instead of
   # re-attempting the symengine build on every outer-gradient call.
   if (isTRUE(.control$fast) && .foceiLinCmtNoSecondOrder(.ui)) {
-    .minfo("linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+    .why <- .foceiLinCmtTimingWhy(.ui)
+    .minfo(
+      paste0(
+        "linCmt() model: the analytic 'fast' gradient does not apply",
+        if (is.null(.why)) "" else paste0(" (", .why, ")"),
+        " -- using fast = FALSE"
+      )
+    )
     .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
+  }
+  # the analytic gradient reads the same second-order linCmt() sensitivities as the exact inner Hessian
+  if (isTRUE(.control$fast)) {
+    .why <- .foceiLinCmtReadsWhy(.ui, env$data)
+    if (!is.null(.why)) {
+      .minfo(paste0("linCmt(): the analytic 'fast' gradient does not apply -- using fast = FALSE (", .why, ")"))
+      .control <- .foceiDowngradeFast(.control)
+    }
   }
   if (isTRUE(.control$fast) && .foceiUsesLagVar(.ui)) {
     .minfo("lag() of a calculated variable: the analytic 'fast' gradient does not apply -- using fast = FALSE")
@@ -8020,6 +8388,20 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   invisible()
 }
 
+#' Record the covariates that are constant within every subject
+#' @param ui rxode2 ui
+#' @param data the fit's data
+#' @return invisibly NULL; sets the internal control `foceiConstCovs`
+#' @noRd
+.foceiNoteConstCovs <- function(ui, data) {
+  .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
+  # without readable data every covariate may vary: no note of an earlier fit stays
+  .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
+  .const <- .cv[!vapply(.cv, .linCmtCarryMayVary, logical(1), data = .rd)]
+  rxode2::rxAssignControlValue(ui, "foceiConstCovs", if (length(.const) > 0L) .const)
+  invisible(NULL)
+}
+
 .foceiFamilyReturn <- function(env, ui, ..., method = NULL, est = "none", addFoceiObjf = NA, restart = FALSE) {
   .control <- ui$control
   .control$est <- est
@@ -8033,33 +8415,17 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # Computed from the raw dataset: etTrans only drops whole no-observation subjects and
   # carries covariates forward, so raw-constant => dataSav-constant (safe/conservative:
   # being wrong can only *drop* reuse, never wrongly enable it on a time-varying covariate).
-  local({
-    .rd <- tryCatch(as.data.frame(env$data), error = function(e) NULL)
-    if (!is.null(.rd)) {
-      colnames(.rd) <- .nmUpcaseNonCov(names(.rd), ui$covariates)
-      .cv <- tryCatch(ui$allCovs, error = function(e) character(0))
-      .cv <- .cv[.cv %in% names(.rd)]
-      if (length(.cv) > 0L && "ID" %in% names(.rd)) {
-        .const <- .cv[vapply(
-          .cv,
-          function(.c) {
-            all(tapply(
-              .rd[[.c]],
-              .rd$ID,
-              function(.v) length(unique(.v[!is.na(.v)])) <= 1L
-            ))
-          },
-          logical(1)
-        )]
-        rxode2::rxAssignControlValue(ui, "foceiConstCovs", .const)
-      }
-    }
-  })
+  .foceiNoteConstCovs(ui, env$data)
   # censored rows get their own arguments in the ll() outer model, built before the data is processed
   rxode2::rxAssignControlValue(ui, "foceiOuterCens", .nlmixrDataHasCens(env$data))
   # every fit says its declines once: a ui from an earlier fit (a refit) starts again; a restart of this
   # fit without adjointGrad keeps that reason and does not repeat the ones already said
   .foceiDeclinesReset(ui, restart)
+  # (nor does what an earlier fit's solve or build noted name this fit's decline)
+  if (!isTRUE(restart)) {
+    .foceiAnalyticNote(NULL)
+  }
+  .foceiHess2Prepare(ui, env$data)
   # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
   .foceiAdjointPrepare(ui, env$data)
   .foceiHessianSweepPrepare(ui, env$data)
@@ -8360,7 +8726,15 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .ret$control$detHessian <- "focei"
       .ret$control$detHessFd <- NULL
     }
-    nmObjHandleControlObject(get("control", envir = .ret), .ret)
+    # (`.ret$control` of another method, e.g. nlm, is that method's control, not the one stored here)
+    .ctl <- get("control", envir = .ret)
+    if (isTRUE(.ctl$llHess2)) {
+      # set by .foceiHess2Prepare(), with the pruning it chose
+      .ctl$llHess2 <- NULL
+      .ctl$sensPrune <- .ctl$sensPrune && !.foceiSensPruneFollows(.ctl)
+    }
+    assign("control", .ctl, envir = .ret)
+    nmObjHandleControlObject(.ctl, .ret)
     .ret
   })
   nlmixr2global$currentTimingEnvironment <- .ret # add environment for updating timing info
