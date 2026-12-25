@@ -204,12 +204,11 @@
 #' @return named character `THETA_n_ -> ETA_k_` (empty when none is proven)
 #' @noRd
 .foceiMuRefROnly <- function(ui, .s = NULL) {
-  .mr <- tryCatch(ui$muRefDataFrame, error = function(e) NULL)
+  .mr <- .muRefUse(ui)$pairs
   if (is.null(.mr) || nrow(.mr) == 0L || .uiHasIov(ui)) {
     return(character(0))
   }
-  .mr <- .mr[!duplicated(.mr$theta) & !duplicated(.mr$theta, fromLast = TRUE), , drop = FALSE]
-  .mr <- .mr[.foceiNameOccurrence(ui, .mr$theta) > 1L, , drop = FALSE]
+  .mr <- .mr[.mr$nEtaOnTheta == 1L & .mr$thetaUses > 1L, , drop = FALSE]
   if (nrow(.mr) == 0L) {
     return(character(0))
   }
