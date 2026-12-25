@@ -147,15 +147,19 @@ nmTest({
     expect_equal(.f1$objf, .f0$objf, tolerance = 5e-3)
   })
 
-  test_that("steady state, a rate infusion and a mixed record set with such an eta are declined and named", {
+  test_that("steady state and a rate infusion with such an eta: served with tanJumpSs, declined and named without", {
     .skipDisc()
     .mF <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1")
     .d <- .sim(.mF)
     .d$SS <- 0L
     .d$II <- 0
-    .d$RATE <- ifelse(.d$EVID == 1L, 50, 0) # (a steady-state infusion stays declined whatever the engine reports)
+    .d$RATE <- ifelse(.d$EVID == 1L, 50, 0)
     .d$SS[.d$EVID == 1L] <- 1L
     .d$II[.d$EVID == 1L] <- 24
+    if (.foceiAdjointDoseCaps()[["tanJumpSs"]]) {
+      .check(.mF, .d)
+      return()
+    }
     .msg <- character(0)
     .f <- withCallingHandlers(
       suppressWarnings(nlmixr2(.mF, .d, "focei", .ctl(TRUE))),
@@ -322,7 +326,11 @@ nmTest({
       expect_equal(.f$env$nAdjSeeded, 0L, info = why)
     }
     # with steady state the other compartment's infusion counts
-    .declined(.simMixed(.mF, ss = 1L), "a steady-state dose with an eta in a bioavailability or lag is not covered")
+    if (.foceiAdjointDoseCaps()[["tanJumpSs"]]) {
+      .check(.mF, .simMixed(.mF, ss = 1L), etaTol = 1e-5)
+    } else {
+      .declined(.simMixed(.mF, ss = 1L), "a steady-state dose with an eta in a bioavailability or lag is not covered")
+    }
     # an infusion into the eta's own compartment next to its bolus
     .d <- .simMixed(.mF)
     .d$CMT[.d$EVID == 1L & .d$TIME == 12] <- "depot"
@@ -360,13 +368,13 @@ nmTest({
     .check(.mF, .d)
   })
 
-  test_that("a steady-state bolus with an eta in the bioavailability is covered with rxode2's etaDoseSs, declined and named without", {
+  test_that("a steady-state bolus with an eta in the bioavailability is covered with rxode2's tanJumpSs or etaDoseSs, declined and named without", {
     .skipDisc()
     .mF <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1")
     .d <- .sim(.mF)
     .d$SS <- ifelse(.d$EVID == 1L, 1L, 0L)
     .d$II <- ifelse(.d$EVID == 1L, 24, 0)
-    if (.foceiAdjointDoseCaps()[["etaDoseSs"]]) {
+    if (any(.foceiAdjointDoseCaps()[c("etaDoseSs", "tanJumpSs")])) {
       .check(.mF, .d)
     } else {
       .msg <- character(0)

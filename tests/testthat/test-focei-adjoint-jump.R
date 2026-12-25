@@ -129,6 +129,14 @@ nmTest({
     .served(.mod(.mF, "dur(center) <- 2 * exp(tx + eta.x)"), .dat(.rec(0, 100, rate = -2)), fd = "tx")
   })
 
+  test_that("a constant f() beside an estimated alag() counts in the lag term", {
+    .skip()
+    .l <- "alag(depot) <- exp(tlag + eta.lag)"
+    .d <- .dat(.rec(0, 100, "depot"), .rec(6, 60, "depot"))
+    .served(.mod("f(depot) <- 0.5", .l), .d, fd = c("tcl", "tlag"))
+    .served(.mod("f(depot) <- 0.5", .l), .d, method = "dop853")
+  })
+
   test_that("replace, multiply, compartment-off, EVID 7 and reset records", {
     .skip()
     .m <- .mod(.mF, .mL)
@@ -236,18 +244,65 @@ nmTest({
     }
   })
 
-  test_that("a steady-state dose in classic EVID form with an eta in a modifier is declined and named", {
+  .skipSs <- function() {
+    .skip()
+    skip_if_not(
+      .foceiAdjointDoseCaps()[["tanJumpSs"]],
+      "this rxode2 has dosed copies of the tangents at a steady state"
+    )
+  }
+
+  test_that("a steady-state dose with an eta in every modifier is served", {
+    .skipSs()
+    .ss <- function(r, ss = 1L, ii = 12) {
+      r$SS <- ss
+      r$II <- ii
+      r
+    }
+    for (.s in 1:3) {
+      .served(.mod(.mF, .mL), .dat(.bolus, .ss(.rec(2, 80), .s)))
+      # shorter and longer than the interval
+      .served(.mod(.mF, .mL), .dat(.bolus, .ss(.rec(2, 80, rate = 35), .s)))
+      .served(.mod(.mF, .mL), .dat(.bolus, .ss(.rec(2, 80, dur = 15.3), .s)))
+    }
+    .served(.mod(.mF, .mL, .mR), .dat(.ss(.rec(0, 100, rate = -1)), .rec(6, 60, rate = 20)))
+    .served(.mod(.mL, .mD), .dat(.ss(.rec(0, 100, rate = -2), 2L), .rec(6, 60)))
+    # with a record that acts on the state
+    .served(.mod(.mF, .mL), .dat(.ss(.rec(0, 80, rate = 35)), .rec(6, 0.5, evid = 6L)))
+  })
+
+  test_that("a steady-state dose with an eta in every modifier is served by the one-step solvers", {
+    .skipSs()
+    for (.method in c("dop853", "ros4", "radauiia5")) {
+      .t <- if (.method == "ros4") 1e-9 else 1e-10
+      .r <- .rec(2, 80, rate = 35)
+      .r$SS <- 1L
+      .r$II <- 12
+      .served(.mod(.mF, .mL), .dat(.bolus, .r), method = .method, tol = .t)
+      .r <- .rec(0, 100, rate = -2)
+      .r$SS <- 2L
+      .r$II <- 12
+      .served(.mod(.mL, .mD), .dat(.r, .late), method = .method, tol = .t)
+    }
+  })
+
+  test_that("a steady-state dose in classic EVID form with an eta in a modifier", {
     .skip()
     .d <- .dat(.bolus)
     .w <- .d$EVID == 1L
     .d$EVID[.w] <- 210L
     .d$II[.w] <- 12
-    .r <- .fit(.mod(.mF), .sim(.mod(.mF), .d[, setdiff(names(.d), c("CMT", "RATE", "DUR", "SS"))]), TRUE)
-    expect_match(.r$msg, "a steady-state dose in classic EVID form is not covered", fixed = TRUE, all = FALSE)
-    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    .d <- .sim(.mod(.mF), .d[, setdiff(names(.d), c("CMT", "RATE", "DUR", "SS"))])
+    if (.foceiAdjointDoseCaps()[["tanJumpSs"]]) {
+      .served(.mod(.mF), .d)
+    } else {
+      .r <- .fit(.mod(.mF), .d, TRUE)
+      expect_match(.r$msg, "a steady-state dose in classic EVID form is not covered", fixed = TRUE, all = FALSE)
+      expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    }
   })
 
-  test_that("steady-state data keep the dosed copies and rate() beside dur() is served", {
+  test_that("data with a steady-state dose of one subject, and rate() beside dur()", {
     .skip()
     .d <- .dat(.bolus, .late)
     .w <- .d$ID == 2 & .d$TIME == 0

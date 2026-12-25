@@ -2,7 +2,7 @@
 
 ## New features
 
-- `adjointGrad = TRUE` serves every dosing record without steady state, with `"liblsoda"`, `"dop853"`, `"ros4"` and
+- `adjointGrad = TRUE` serves every dosing record, steady states included, with `"liblsoda"`, `"dop853"`, `"ros4"` and
   `"radauiia5"`: boluses and infusions of any kind together, an eta in `f()`, `alag()`, `rate()` or `dur()` in any
   combination, modifiers that read time, a covariate or the dose history, replace, multiply, compartment-off and EVID 7
   records, and several endpoints.  Before, such fits used the forward gradient.  It needs an rxode2 whose event jumps
