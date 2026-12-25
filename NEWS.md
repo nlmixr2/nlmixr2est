@@ -212,6 +212,9 @@
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
   covariates FOCEi and `rxSolve()` read.
+- `est = "laplace"`, and the other fits that use exact second derivatives, gave a wrong objective, without a message,
+  for a steady-state dose with a modeled `rate()` or `dur()` that follows another one when a covariate in it changed
+  in between (#2590).  Fixed in rxode2; this needs an rxode2 with that fix.
 - `augPred()` of a model with `mtime()` no longer stops with "'amt' value NA for dose event".
 - The warning that a mixed `linCmt()` + ODE model is solved as ODEs no longer says this is slower: in timed
   FOCEi and Laplace fits the ODE form was the faster one.  Estimates and objective are unchanged.
