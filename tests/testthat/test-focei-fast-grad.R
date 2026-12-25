@@ -32,6 +32,16 @@ nmTest({
     expect_equal(foceiControl(fast = TRUE, interaction = FALSE)$outerOptTxt, "trust")
     expect_equal(foceControl(fast = TRUE)$outerOptTxt, "trust")
     expect_equal(foceiControl(fast = TRUE, nAGQ = 2)$outerOptTxt, "nlminb")
+    # the mu-referenced family has no analytic outer Hessian, so keeps nlminb (#2136)
+    expect_equal(foceiControl(fast = TRUE, muModel = "lin")$outerOptTxt, "nlminb")
+    expect_equal(mfoceiControl(fast = TRUE)$outerOptTxt, "nlminb")
+    expect_equal(.foceiFastCtl(list(mfoceiControl()), mfoceiControl)$outerOptTxt, "nlminb")
+    expect_equal(mfoceiControl(fast = TRUE, outerOpt = "trust")$outerOptTxt, "trust")
+    expect_equal(.foceiFamilyControlAs(foceiControl(fast = TRUE), "mfoceiControl")$outerOptTxt, "nlminb")
+    expect_equal(
+      .foceiFamilyControlAs(foceiControl(fast = TRUE, outerOpt = "trust"), "mfoceiControl")$outerOptTxt,
+      "trust"
+    )
     expect_equal(foceiControl(fast = TRUE, adjointGrad = TRUE)$outerOptTxt, "nlminb")
     # a defaulted trust goes back to bobyqa when the fit is downgraded
     expect_equal(.foceiDowngradeFast(foceiControl(fast = TRUE))$outerOptTxt, "bobyqa")

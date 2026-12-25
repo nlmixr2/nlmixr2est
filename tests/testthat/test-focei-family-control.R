@@ -115,5 +115,20 @@ test_that("a fast control converted to another family method keeps its outer opt
   expect_s3_class(.ctl, "mfoceControl", exact = TRUE)
   expect_identical(.ctl$outerOpt, -1L)
   expect_identical(.ctl$outerOptTxt, "nlminb")
+  expect_false(.ctl$outerOptDefault)
   expect_true(is.function(.ctl$outerOptFun))
+})
+
+test_that("a defaulted outer optimizer re-defaults for the target method (#2136)", {
+  .re <- function(ctl, est) suppressMessages(getValidNlmixrControl(ctl, est))$outerOptTxt
+  # a derived control's defaulted nlminb is re-defaulted, not carried as a choice
+  .ctl <- suppressMessages(getValidNlmixrControl(foceControl(fast = TRUE), "mfocei"))
+  expect_identical(.ctl$outerOptTxt, "nlminb")
+  expect_true(.ctl$outerOptDefault)
+  # fast FOCEi's trust is not carried into the mu family, which has no outer Hessian
+  expect_identical(.re(foceiControl(fast = TRUE), "mfocei"), "nlminb")
+  expect_identical(.re(foceiControl(fast = TRUE), "stieltjes"), "nlminb")
+  # an explicit choice is kept
+  expect_identical(.re(foceiControl(fast = TRUE, outerOpt = "trust"), "mfocei"), "trust")
+  expect_identical(.re(foceiControl(fast = TRUE, outerOpt = "trust"), "stieltjes"), "trust")
 })

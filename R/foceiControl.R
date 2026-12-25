@@ -417,7 +417,8 @@
 #'     a message (linCmt() and out-of-scope log-likelihood models downgrade to
 #'     \code{fast=FALSE} up front).  When unspecified,
 #'     the outer optimizer defaults to \code{"trust"} for FOCEi and FOCE and
-#'     \code{"nlminb"} for AGQ and \code{adjointGrad} (vs \code{"bobyqa"} for
+#'     \code{"nlminb"} for AGQ, \code{adjointGrad} and the mu-referenced family
+#'     (e.g. \code{mfocei}), which have no analytic outer Hessian (vs \code{"bobyqa"} for
 #'     \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 #'     \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 #'     \code{foceif}) default this to \code{TRUE}.  With the default
@@ -737,7 +738,8 @@
 #'   curvature is unavailable.  \code{"trust"} is a trust-region Newton method
 #'   (\pkg{RcppTrust}) built on that same Hessian; see
 #'   \code{outerTrustHessian}; it is the default for fast FOCEi and FOCE (with
-#'   the BFGS curvature unless \code{outerTrustHessian} says otherwise).  A parameter
+#'   the BFGS curvature unless \code{outerTrustHessian} says otherwise; not the
+#'   mu-referenced \code{mfocei}).  A parameter
 #'   whose steps keep leaving the box is held on its bound.  Other optimizers
 #'   can be added with \code{\link[=foceiOuterOptRegister]{foceiOuterOptRegister()}}; \code{outerOpt} may also be
 #'   an optimizer function itself.
@@ -2321,6 +2323,7 @@ foceiControl <- function(
     # the C++ optimizers' index, as a built control stores it
     outerOpt <- c("L-BFGS-B", "lbfgsb3c")[as.integer(outerOpt) + 1L]
   }
+  muModel <- match.arg(muModel) # the outer optimizer default depends on it
   if (!is.null(.xtra$outerOptFun)) {
     outerOptFun <- .xtra$outerOptFun
     # a converted control can carry outerOptFun without outerOpt (both -1L)
@@ -2330,8 +2333,9 @@ foceiControl <- function(
   } else if (rxode2::rxIs(outerOpt, "character")) {
     # Default outer optimizer (when the user did not specify one): trust for
     # fast FOCEi and FOCE (with the damped-BFGS curvature; gradient-only
-    # nlminb stalls on ill-conditioned fits, #2099), nlminb for AGQ and for
-    # adjointGrad (no adjoint outer Hessian), bobyqa for the ordinary methods.
+    # nlminb stalls on ill-conditioned fits, #2099), nlminb for AGQ, for
+    # adjointGrad and for the mu-referenced family (no analytic outer Hessian,
+    # #2136), bobyqa for the ordinary methods.
     # An explicit outerOpt (a single string) skips this; outerOptDefault
     # records that the default was taken so a *f wrapper (.foceiFastCtl) can
     # re-default a round-tripped control under fast=TRUE, and a fit downgraded
@@ -2339,7 +2343,7 @@ foceiControl <- function(
     if (missing(outerOpt)) {
       outerOpt <- if (!isTRUE(fast)) {
         "bobyqa"
-      } else if (isTRUE(nAGQ == 0) && !adjointGrad) {
+      } else if (isTRUE(nAGQ == 0) && !adjointGrad && identical(muModel, "none")) {
         "trust"
       } else {
         "nlminb"
@@ -2600,7 +2604,6 @@ foceiControl <- function(
   }
   resetHessianAndEta <- as.integer(resetHessianAndEta)
 
-  muModel <- match.arg(muModel)
   checkmate::assertLogical(muRefCovAlg, any.missing = FALSE, len = 1)
   checkmate::assertNumeric(muModelTol, lower = 0, len = 1, any.missing = FALSE)
   checkmate::assertIntegerish(muModelMaxCycles, lower = 1, len = 1, any.missing = FALSE)
