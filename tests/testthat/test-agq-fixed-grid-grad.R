@@ -114,6 +114,15 @@ nmTest({
     .fixGridExpectDecline(.fixGridFit(agqCenter = "prior", mod = .mod, data = .dat))
   })
 
+  test_that("cholSEOpt with an estimated lambda: the analytic gradient matches central differences", {
+    .dat <- nlmixr2data::theo_sd
+    .dat <- .dat[.dat$EVID != 0 | .dat$DV > 0, ]
+    .mod <- suppressMessages(
+      .fixGridMod |> model(cp ~ add(add.sd) + boxCox(lam)) |> ini(lam = 0.7)
+    )
+    .fixGridExpectGrad(.fixGridFit(cholSEOpt = TRUE, mod = .mod, data = .dat), tolerance = 1e-4)
+  })
+
   test_that("the start grid of an IOV fit is reused", {
     .dat <- nlmixr2data::theo_sd
     .dat$occ <- ifelse(.dat$TIME < 6, 1, 2)

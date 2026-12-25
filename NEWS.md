@@ -75,6 +75,8 @@
 - AGQ fits with `agqCenter = "start"` or `"prior"` (also `est = "stieltjes"`) now get the analytic outer
   gradient (`fast = TRUE`) for Gaussian endpoints instead of finite differences.  `nlmixr2ObjGrad()` of an
   `agqCenter = "start"` fit evaluates on the grid the fit froze (#1842).
+- AGQ fits with `cholSEOpt = TRUE` now get the analytic outer gradient (`fast = TRUE`); only an evaluation
+  whose generalized Cholesky factor had to correct a subject's Hessian uses finite differences (#1842).
 - AGQ fits with a finite `llikLow`/`llikHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).

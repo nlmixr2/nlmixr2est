@@ -24644,6 +24644,7 @@ static int gradPooledAgqModeScale(const FoceiGradPooledSetup &G, const VaeOuterE
   arma::mat ch;
   if (!arma::chol(ch, Ht)) return 18;
   if (!R_finite(arma::rcond(Ht)) || arma::rcond(Ht) < 1e-10) return 19;
+  if (!inds_focei[i].doChol && !foceiCholSESame(Ht, ch, op_focei.cholSEtol)) return 34;
   if (!arma::inv(scale, arma::trimatu(ch))) return 20;
   return 0;
 }
@@ -33866,6 +33867,7 @@ struct FoceiHessianSubjects {
 
   bool setupQuadrature(int id, std::vector<VaeOuterE> &node, FoceiHessianQuadrature &quadrature) {
     if (_aqn <= 0 || !op_focei.aqx || !op_focei.aqw) return false;
+    if (!inds_focei[id].doChol) quadrature.cholSEtol = op_focei.cholSEtol;
     quadrature.points = arma::mat(op_focei.aqx,_aqn,g.neta,false,true);
     quadrature.weights = arma::mat(op_focei.aqw,_aqn,g.neta,false,true);
     quadrature.low = op_focei.aqLow; quadrature.hi = op_focei.aqHi;

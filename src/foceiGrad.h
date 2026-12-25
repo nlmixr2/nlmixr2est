@@ -13,8 +13,12 @@ struct FoceiHessianNode {
 // The generalized Cholesky factor of M.  Unless it had to correct M (`corrected`) it is chol(M), so
 // the analytic gradients, which differentiate chol(M), hold.
 arma::mat foceiCholSE(const arma::mat &M, double cholSEtol, int &corrected);
+// cholSEOpt places the nodes by the generalized Cholesky factor.  Unless it had to correct M that is
+// chol(M) itself, so chol(M)'s derivative serves: whether it is, for U = chol(M).
+bool foceiCholSESame(const arma::mat &M, const arma::mat &U, double cholSEtol);
 
 struct FoceiHessianQuadrature {
+  double cholSEtol = -1.0;   // >= 0: the objective factors Ht with cholSE at this tolerance
   arma::mat points, weights;
   std::function<bool(const arma::vec&, FoceiHessianNode&)> evaluate;
   // sweep route: the contractions of the mode's second-order tensors with the weights (gam on d2f, del on d2R,
