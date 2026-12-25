@@ -3865,33 +3865,143 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' A modeled bioavailability or initial amount counts too: neither `f()` nor
 #' `cmt(0)` is a `linCmtB()` argument, so their second derivatives would read a
 #' finite 0 instead of falling back.
+#' The same holds for an estimated rate or duration of a dose, and for an
+#' estimated lag outside `.foceiLinCmtLagServed()`.
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
 .foceiLinCmtNoSecondOrder <- function(ui) {
   .foceiUsesLinCmt(ui) &&
     (!.foceiLinCmtHasSecondOrder() ||
-      .foceiLinCmtDoseBlind(ui) ||
-      .foceiLinCmtIniModeled(ui))
+      .foceiLinCmtDoseModeled(ui, "f") ||
+      .foceiLinCmtIniModeled(ui) ||
+      !is.null(.foceiLinCmtTimingWhy(ui)))
 }
 
-#' Has a `linCmt()` model a dose parameter the symbolic second-order expansion reads 0 for?
+#' Does the installed rxode2 differentiate the lag of a `linCmt()` dose?
 #'
-#' A modeled `f()`, and an estimated `alag()`, `rate()` or `dur()`: they move a dose, which no derivative of the
-#' `linCmtB()` call describes.
+#' The lag is a trailing, solve-ignored argument of `linCmtB()` there
+#' (`rxS(linCmtLag=)`), and its derivative maps to rxode2lincmt's lag reads.
+#' @return logical
+#' @noRd
+.foceiLinCmtHasLagChain <- function() {
+  "linCmtLag" %in% names(formals(rxode2::rxS))
+}
+
+#' What the dose modifiers of the `linCmt()` compartments depend on
+#' @param ui rxode2 ui
+#' @return `.linCmtDoseDepends()` of those compartments; empty without `linCmt()`
+#' @noRd
+.foceiLinCmtDoseSyms <- function(ui) {
+  if (!.foceiUsesLinCmt(ui)) {
+    return(list())
+  }
+  .linCmtDoseDepends(ui, tryCatch(rxode2::.rxLinCmt(ui), error = function(e) c("depot", "central")))
+}
+
+#' Names whose value changes between the records of a subject
+#'
+#' The one list for every rule that asks whether a dose parameter or a `linCmt()` parameter is constant within a
+#' subject: the time, the functions of the time and of the dose history, and the covariates that vary.
+#' @param tv covariates that vary within a subject
+#' @return character, as [.foceiExprNames()] writes them
+#' @noRd
+.foceiVaryNames <- function(tv = character(0)) {
+  .fn <- c(
+    # the functions rxode2 itself treats as time-varying
+    get0(".rxToSEDualVarFunction", envir = asNamespace("rxode2"), inherits = FALSE),
+    c("tad", "tad0", "tafd", "tafd0", "tlast", "tlast0", "tfirst", "tfirst0", "dosenum", "podo", "podo0"),
+    c("dose", "dose0", "lag", "lag0", "lead", "diff", "first", "last", "mtime")
+  )
+  # rxS(pkTime = TRUE) loads a PK-type `t` as rx_time_pk
+  unique(c("t", "time", .rxFoceiCarryTimeSyms, "newind", "NEWIND", "rxFlag", paste0(.fn, "()"), tv))
+}
+
+#' Does an expression change between the records of a subject?
+#' @param e expression
+#' @inheritParams .foceiVaryNames
+#' @return logical
+#' @noRd
+.foceiVaries <- function(e, tv = character(0)) any(.foceiExprNames(e) %in% .foceiVaryNames(tv))
+
+#' The variables, and the functions as `"fun()"`, of an expression
+#' @param e expression
+#' @return character
+#' @noRd
+.foceiExprNames <- function(e) {
+  .all <- table(all.names(e))
+  .var <- table(all.names(e, functions = FALSE))
+  .n <- .var[match(names(.all), names(.var))]
+  .n[is.na(.n)] <- 0L
+  c(names(.var), if (any(.all > .n)) paste0(names(.all)[.all > .n], "()"))
+}
+
+#' The parameters a fit moves: every eta, and the thetas that are not fixed
+#'
+#' An eta with a fixed variance still has its individual values estimated.
+#' @param ui rxode2 ui
+#' @return character
+#' @noRd
+.foceiMovingPars <- function(ui) {
+  .ini <- ui$iniDf
+  .ini$name[!is.na(.ini$neta1) | !(.ini$fix %in% TRUE)]
+}
+
+#' Can the lag of the `linCmt()` doses be differentiated?
+#'
+#' The lag argument of `linCmtB()` stands for one lag per subject: its chain
+#' rule takes the derivative of the lag at the observation for every dose.
+#' @param ui rxode2 ui; without `foceiConstCovs` in its control every covariate
+#'   counts as one that changes within a subject
+#' @return `list(est, why)`: does an estimated parameter drive the lag, and if
+#'   so the reason it has no derivative (`NULL` when it has one)
+#' @noRd
+.foceiLinCmtLag <- function(ui) {
+  .dep <- .foceiLinCmtDoseSyms(ui)
+  if (!any(.foceiMovingPars(ui) %in% .dep$lag)) {
+    return(list(est = FALSE))
+  }
+  .const <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
+  .vary <- intersect(.dep$lag, .foceiVaryNames(setdiff(ui$allCovs, .const)))
+  .why <- if (!.foceiLinCmtHasLagChain()) {
+    "an estimated lag needs an rxode2 with rxS(linCmtLag=)"
+  } else if (length(attr(.dep, "cmt")$lag) > 1L) {
+    "both the depot and the central compartment have a lag"
+  } else if (length(.vary) > 0L) {
+    paste0("an estimated lag depends on '", paste(.vary, collapse = "', '"), "', which may change within a subject")
+  }
+  list(est = TRUE, why = .why)
+}
+
+#' Does `linCmt()` have every derivative of the estimated lag?
+#'
+#' The one place that decides between `linCmt()` and another route for an
+#' estimated lag: `TRUE` when the lag is constant within a subject, one
+#' compartment is lagged and no estimated parameter is in `rate()` or `dur()`.
+#' The constant covariates must be known (`.foceiNoteConstCovs()`).
 #' @param ui rxode2 ui
 #' @return logical
 #' @noRd
-.foceiLinCmtDoseBlind <- function(ui) {
-  if (!.foceiUsesLinCmt(ui)) {
-    return(FALSE)
+.foceiLinCmtLagServed <- function(ui) {
+  .foceiLinCmtLag(ui)$est && is.null(.foceiLinCmtTimingWhy(ui))
+}
+
+#' Why an estimated dose timing parameter of a `linCmt()` model has no analytic gradient
+#'
+#' The augmented outer model has no derivative of `linCmtB()` with respect to a
+#' dose rate or duration, so the analytic gradient column of such a parameter would
+#' be a silent 0 (and its mixed second-order terms are not emitted either).  The
+#' lag has one in the cases of `.foceiLinCmtLag()`.  Fixed thetas are constants
+#' and stay analytic.
+#' @param ui rxode2 ui
+#' @return the reason, or `NULL`
+#' @noRd
+.foceiLinCmtTimingWhy <- function(ui) {
+  .dep <- .foceiLinCmtDoseSyms(ui)
+  if (any(.foceiMovingPars(ui) %in% c(.dep$rate, .dep$dur))) {
+    return("an estimated rate or duration")
   }
-  if (.foceiLinCmtDoseModeled(ui, "f")) {
-    return(TRUE)
-  }
-  .ini <- ui$iniDf
-  .moving <- .ini$name[!is.na(.ini$neta1) | !(.ini$fix %in% TRUE)]
-  any(.moving %in% unlist(.linCmtDoseDepends(ui)[c("lag", "rate", "dur")]))
+  .foceiLinCmtLag(ui)$why
 }
 
 #' A `linCmt()` model without an analytic outer gradient
@@ -7755,7 +7865,14 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # cannot be built -- downgrade fast once here (plain focei gradient) instead of
   # re-attempting the symengine build on every outer-gradient call.
   if (isTRUE(.control$fast) && .foceiLinCmtNoOuter(.ui, .control$adjointGrad)) {
-    .minfo("linCmt() model: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+    .why <- .foceiLinCmtTimingWhy(.ui)
+    .minfo(
+      paste0(
+        "linCmt() model: the analytic 'fast' gradient does not apply",
+        if (is.null(.why)) "" else paste0(" (", .why, ")"),
+        " -- using fast = FALSE"
+      )
+    )
     .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
   }
