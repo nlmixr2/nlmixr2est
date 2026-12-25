@@ -2,6 +2,11 @@
 
 ## New features
 
+- FOCEi (and Laplace) now fits a model whose ODE reads `lag()` (or another history
+  function) of a calculated variable, such as `d/dt(eff) <- ke * (lag(cp) - eff)`, instead
+  of refusing it.  The eta sensitivity ODEs carry `lag()` of the variable's sensitivity
+  (#2309).  rxode2's lsoda solvers do not solve such an ODE exactly (nlmixr2/rxode2#2792),
+  so the fit warns unless `rxControl(method = "dop853")`.
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.

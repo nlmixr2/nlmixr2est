@@ -157,9 +157,10 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
       .s,
       .stateVars,
       paste0("THETA_", .idx$all, "_"),
-      c("rx_pred_", "rx_r_", "rx_lambda_"),
+      c("rx_pred_", "rx_r_", "rx_lambda_", if (isTRUE(.s$..lagOde)) paste0("rx__d_dt_", .stateVars, "__")),
       statePars = .thetaVars
     )
+    .foceiLagOdeSens(.s, .s$..lagEta, .stateVars, .thetaVars)
     .lagLines <- c(.foceiLagDefs(.s), .s$..lagEta$lines)
   }
   .pred <- .s$`rx_pred_`
@@ -232,7 +233,15 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
   if (is.null(.sens)) {
     .sens <- character(0)
   }
-  .s$..thetaSens <- paste(c(.ddt, .sens, .tbs, .lagLines, .prd, .rr, .dfOut, .dvOut, .dlOut, ""), collapse = "\n")
+  # an ODE reading lag(v) needs v, and its sensitivity, defined before it (#2309)
+  .lagPre <- if (isTRUE(.s$..lagOde)) .lagLines
+  if (length(.lagPre) > 0L) {
+    .lagLines <- character(0)
+  }
+  .s$..thetaSens <- paste(
+    c(.lagPre, .ddt, .sens, .tbs, .lagLines, .prd, .rr, .dfOut, .dvOut, .dlOut, ""),
+    collapse = "\n"
+  )
   .s$..thetaSensIdx <- .idx$all
   ## Return ONLY the lightweight result -- NEVER the symengine environment `.s`.
   ##

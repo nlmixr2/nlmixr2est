@@ -228,22 +228,87 @@
   if (!.foceiUsesLagVar(x[[1]])) {
     return(NULL)
   }
-  if (.foceiLagInOde(s)) {
-    stop("lag() of a variable inside an ODE is not supported", call. = FALSE)
-  }
   .eta <- paste0("ETA_", seq_len(s$..maxEta), "_")
   # the combined eta+theta build (#958) carries theta columns too
   .theta <- if (!is.null(s$..combThetaIdx)) paste0("THETA_", s$..combThetaIdx, "_")
+  .statePars <- c(.eta, if (length(s$..combThetaStruct)) paste0("THETA_", s$..combThetaStruct, "_"))
+  .ddt <- if (isTRUE(s$..lagOde)) paste0("rx__d_dt_", stateVars, "__")
   .lag <- .foceiLagSens(
     s,
     stateVars,
     c(.eta, .theta),
-    c("rx_pred_", "rx_r_", "rx_pred_f_", "rx_lambda_"),
-    statePars = c(.eta, if (length(s$..combThetaStruct)) paste0("THETA_", s$..combThetaStruct, "_"))
+    c("rx_pred_", "rx_r_", "rx_pred_f_", "rx_lambda_", .ddt),
+    statePars = .statePars
   )
+  .foceiLagOdeSens(s, .lag, stateVars, .statePars)
   s$..lagSens <- .lag$lines
   s$..lagEta <- .lag
   .lag
+}
+
+#' Refuse a history call rxode2 does not define in an ODE
+#'
+#' rxode2 takes only the previous record of a calculated variable: `lag(v)`,
+#' `lag0(v)`, `diff(v)` and `diff0(v)`, of order 1.
+#' @param e symengine ODE right-hand side
+#' @param vars lagged variable names
+#' @return nothing; an error for any other history call
+#' @noRd
+.foceiLagOdeCheck <- function(e, vars) {
+  for (.h in .foceiLagHistCalls(e, vars)) {
+    .a <- as.list(symengine::get_args(.h))
+    .fn <- sub("\\(.*$", "", as.character(.h))
+    if (
+      !(.fn %in% c("lag", "lag0", "diff", "diff0")) ||
+        (length(.a) > 1L && !identical(suppressWarnings(as.numeric(as.character(.a[[2]]))), 1))
+    ) {
+      stop("only lag(v), lag0(v), diff(v) or diff0(v) can be used in an ODE", call. = FALSE)
+    }
+  }
+  invisible()
+}
+
+#' Add the history-call terms to the state sensitivity ODEs
+#'
+#' An ODE reading `lag(v)` holds the previous record's `v`, so its
+#' sensitivity ODE gains `D(f, lag(v)) * lag(dv/dp)` (#2309); symengine sees
+#' `lag(v)` as a constant.
+#' @param s symengine environment holding the state sensitivities
+#' @param lag the `.foceiLagSens()` list, built with the ODEs in `exprs`
+#' @param stateVars the model states
+#' @param pars the parameters with state sensitivities
+#' @return `s`, invisibly, with `s$..sens` updated
+#' @noRd
+.foceiLagOdeSens <- function(s, lag, stateVars, pars) {
+  if (!isTRUE(s$..lagOde)) {
+    return(invisible(s))
+  }
+  .sens <- s$..sens
+  .nm <- sub("=.*$", "", .sens)
+  .vars <- unique(sub("=.*$", "", .foceiLagDefs(s)))
+  for (.st in stateVars) {
+    .e <- get0(paste0("rx__d_dt_", .st, "__"), envir = s, inherits = FALSE)
+    if (!inherits(.e, "Basic")) {
+      next
+    }
+    .foceiLagOdeCheck(.e, .vars)
+    for (.p in pars) {
+      .d <- lag$dfe(.e, .p, lagOnly = TRUE)
+      if (identical(as.character(.d), "0")) {
+        next
+      }
+      .w <- which(.nm == paste0("d/dt(rx__sens_", .st, "_BY_", .p, "__)"))
+      if (length(.w) != 1L) {
+        stop("cannot place the lag() sensitivity of an ODE", call. = FALSE)
+      }
+      # an initial-condition line can follow the ODE on its own line
+      .l <- strsplit(.sens[.w], "\n")[[1]]
+      .l[1] <- paste0(.l[1], "+(", lag$txt(.d, .p), ")")
+      .sens[.w] <- paste(.l, collapse = "\n")
+    }
+  }
+  s$..sens <- .sens
+  invisible(s)
 }
 
 #' rxode2 text of a derivative that may hold lagged-variable sensitivities
