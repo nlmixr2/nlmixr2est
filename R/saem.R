@@ -2351,6 +2351,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
   # a known residual weight scales the endpoint's observations (.saemResidWeightUi())
   .wSpecs <- env$saemResidWeights
   .wData <- .saemResidWeightData(.ret$dataSav, .wSpecs, nrow(.ui$predDf))
+  .ret$nobsCens <- sum(.saemObsCens(.ret$dataSav)$cens != 0)
   .ret$saem <- .saemFitModel(
     .ui,
     .wData$data,
