@@ -741,8 +741,10 @@
   censored normal density is seeded with its partials up to the third order).  An eta in a modeled bioavailability,
   lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy` or transformed
   endpoints, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
-  and say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
-  objective.
+  and say why once.  So does an observation at a zero prediction under an sd written inside `ll()`: the
+  objective takes its value from the protected arithmetic but its eta derivatives from expressions that
+  cancel the zero symbolically or meet a protected 0 / 0, so the objective has no gradient to match (#1843).  Nothing changes for a
+  fit that does not set the option: `adjointGrad = TRUE` never changes the objective.
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
   `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction: one seeded sweep per quadrature node
