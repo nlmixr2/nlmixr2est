@@ -19,6 +19,10 @@
   for `nlminb` with `outerTrustHessian = "analytic"` (#2177).  It differentiates the outer
   gradient through the regression M-step that profiles the mu thetas out.
 
+- Extended mu-referencing (already used for a theta whose sensitivities are a subject-constant
+  multiple of an eta's) now also proves the multiple when the two derivatives carry the same
+  exponent written as different sums, such as a Michaelis-Menten `km` with a covariate exponent.
+  Such a theta no longer gets its own sensitivity states.
 - A `linCmt()` fit with `fast = TRUE` now warns once per session when the installed
   rxode2lincmt has no `linCmtModelHess()` (older than nlmixr2/rxode2lincmt#47) or the
   installed rxode2 has no `.rxLinCmtBd2()`, naming the package to update: the analytic
