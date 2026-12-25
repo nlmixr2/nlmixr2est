@@ -23,7 +23,7 @@ writeLines(
     genBlock("M2g", specsL, "      "),
     "    }",
     "  } else {                                 // M4",
-    genBlock("M4", specsL, "    "),
+    "    censM4LimPartials(cens, dv, lim, f, r, out);",
     "  }",
     "  (void)dv;",
     "}"

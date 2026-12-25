@@ -3,6 +3,7 @@
 
 #include "../inst/include/nlmixr2est.h"
 #include "../inst/include/nlmixr2est_types.h"
+#include <RcppArmadillo.h>
 #include <RcppEigen.h>
 #include <Rcpp.h>
 #include <string>
@@ -15,6 +16,22 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
+// censRowPartials_
+Rcpp::List censRowPartials_(double cens, double dv, double lim, double f, double r, double nu);
+RcppExport SEXP _nlmixr2est_censRowPartials_(SEXP censSEXP, SEXP dvSEXP, SEXP limSEXP, SEXP fSEXP, SEXP rSEXP, SEXP nuSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type cens(censSEXP);
+    Rcpp::traits::input_parameter< double >::type dv(dvSEXP);
+    Rcpp::traits::input_parameter< double >::type lim(limSEXP);
+    Rcpp::traits::input_parameter< double >::type f(fSEXP);
+    Rcpp::traits::input_parameter< double >::type r(rSEXP);
+    Rcpp::traits::input_parameter< double >::type nu(nuSEXP);
+    rcpp_result_gen = Rcpp::wrap(censRowPartials_(cens, dv, lim, f, r, nu));
+    return rcpp_result_gen;
+END_RCPP
+}
 // cholSE_
 NumericMatrix cholSE_(NumericMatrix A, double tol);
 RcppExport SEXP _nlmixr2est_cholSE_(SEXP ASEXP, SEXP tolSEXP) {
