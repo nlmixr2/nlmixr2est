@@ -105,10 +105,10 @@ print(f)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup   optimize covariance preprocess configure      saem
-#> elapsed 0.09496403 3.4868e-05  0.8032954      0.185     0.506 0.8357195
+#>             setup   optimize covariance preprocess configure     saem
+#> elapsed 0.1149815 3.6599e-05  0.7080899      0.223     0.615 0.718931
 #>         postprocess table compress    other
-#> elapsed        0.67 0.057    0.053 1.693986
+#> elapsed       0.821 0.074    0.059 2.103961
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
@@ -169,14 +169,14 @@ if (!inherits(f, "try-error")) {
 #> ── nlmixr² SAEM OBJF by FOCEi approximation ──
 #> 
 #>           OBJF      AIC      BIC Log-likelihood Condition#(Cov) Condition#(Cor)
-#> FOCEi 116.8444 373.4441 393.6238      -179.7221        301.4582        1.828048
+#> FOCEi 116.8439 373.4437 393.6233      -179.7218        301.4582        1.828048
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup   optimize covariance preprocess configure      saem
-#> elapsed 0.09496403 3.4868e-05  0.8032954      0.185     0.506 0.8357195
+#>             setup   optimize covariance preprocess configure     saem
+#> elapsed 0.1149815 3.6599e-05  0.7080899      0.223     0.615 0.718931
 #>         postprocess table compress    other foceiLik
-#> elapsed        0.67 0.335    0.053 1.693986    0.235
+#> elapsed       0.821 0.402    0.059 2.103961    0.274
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
