@@ -458,7 +458,7 @@ test_that("second derivatives that are all 0 at the centre are judged: FOCE cova
         fast = FALSE,
         covMethod = "analytic",
         maxOuterIterations = 0L,
-        foceType = type
+        foce = type
       )
       expect_match(f$covMethod, "analytic")
       sqrt(diag(as.matrix(f$cov)))
