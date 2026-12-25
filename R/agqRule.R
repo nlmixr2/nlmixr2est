@@ -175,6 +175,19 @@
   .agqFromNormalRule(.z, .w / sum(.w), neta, nrow(.z))
 }
 
+#' Eta names of a model, in order
+#'
+#' `ui$eta` also lists the covariances of a correlated omega, such as
+#' `(eta.ka,eta.cl)`.
+#' @param ui rxode2 ui
+#' @return character vector, one name per eta
+#' @noRd
+.uiEtaNames <- function(ui) {
+  .ini <- ui$iniDf
+  .ini <- .ini[!is.na(.ini$neta1) & .ini$neta1 == .ini$neta2, , drop = FALSE]
+  as.character(.ini$name[order(.ini$neta1)])
+}
+
 #' Quadrature grid for the agq family from a control
 #'
 #' @param neta number of etas

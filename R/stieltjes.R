@@ -263,7 +263,7 @@ nlmixr2Est.stieltjes <- function(env, ...) {
   .ui <- env$ui
   .ret <- .foceiFamilyReturn(env, .ui, ..., est = "stieltjes")
   if (inherits(.ret, "nlmixr2FitCore")) {
-    .stieltjesSaveGrid(.ret$env, .ui$eta)
+    .stieltjesSaveGrid(.ret$env, .uiEtaNames(.ui))
     assign(
       "stieltjesStage1",
       list(
