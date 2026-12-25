@@ -1,16 +1,17 @@
 # #1903: the fast = TRUE gradient of an ll() endpoint on a time-varying linCmt() slot.  The carry
 # supplies only the first and second derivatives of the concentration, so the outer model has no
-# third-order block (dH/dX is differenced) and the gradient matches central differences.
+# third-order block (dH/dX is differenced) and the gradient matches central differences.  The
+# log-density goes through the chain rule with the concentration as one of its arguments.
 # Shared fixtures in helper-lincmt-carry.R / helper-lincmt-carry-ll.R.
 
-.carryLlGradFit <- function(mod, dv) {
+.carryLlGradFit <- function(mod, dv, est = "focei") {
   dat <- .carryFitDat()
   dat$dv <- 0
   dat$dv[dat$evid == 0] <- dv
   suppressMessages(suppressWarnings(nlmixr2est::nlmixr2(
     mod,
     dat,
-    "focei",
+    est,
     nlmixr2est::foceiControl(
       print = 0L,
       covMethod = "",
@@ -64,6 +65,11 @@ test_that("a carried ll() outer model has no third-order block", {
   expect_true(grepl("rx_lcConc_", txt, fixed = TRUE))
   expect_false(grepl("rx_f3_", txt, fixed = TRUE))
   expect_false(grepl("rx_u[0-9]+f3_", txt))
+  # the chain-rule route: the concentration is an argument u, its derivatives are the carried ones
+  expect_false(is.null(am$cols$lap))
+  expect_length(am$cols$f2, 0L)
+  expect_false(grepl("rx_f2_", txt, fixed = TRUE))
+  expect_true(grepl("rx_u1f2_ETA_1__ETA_1_=rx_ecC1_1_", txt, fixed = TRUE))
 })
 
 test_that("a carried ll() fast gradient matches central differences", {
@@ -73,4 +79,12 @@ test_that("a carried ll() fast gradient matches central differences", {
   dv <- rep(c(3, 2.5, 2, 1.5), 6) + rep(c(0.2, -0.1, 0.3, 0, -0.2, 0.1), each = 4)
   .carryLlGradCheck(.carryLlGradFit(.carryModLlNorm, dv), 1e-4)
   .carryLlGradCheck(.carryLlGradFit(.carryModLlPois, rep(c(4, 3, 2, 1), 6)), 1e-4)
+})
+
+test_that("a carried Gaussian Laplace fast gradient matches central differences", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  skip_if_not(.foceiLinCmtHasSecondOrder())
+  dv <- rep(c(3, 2.5, 2, 1.5), 6) + rep(c(0.2, -0.1, 0.3, 0, -0.2, 0.1), each = 4)
+  .carryLlGradCheck(.carryLlGradFit(.carryModCov, dv, "laplace"), 1e-4)
 })
