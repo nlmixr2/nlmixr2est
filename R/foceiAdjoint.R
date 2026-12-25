@@ -108,8 +108,7 @@
   # even where rxode2's pair rows cross them for the sweep
   if (!is.null(.rd) && "EVID" %in% names(.rd)) {
     .ev <- suppressWarnings(as.numeric(.rd[["EVID"]]))
-    .whI <- ifelse(!is.na(.ev) & .ev > 100, (.ev %/% 10000) %% 10, -1)
-    if (any(.ev %in% c(5, 6)) || any(.whI %in% c(4, 5))) .f$evBad <- TRUE
+    if (any(.ev %in% c(5, 6)) || any(.foceiClassicEvid(.ev)$kind %in% c(4, 5))) .f$evBad <- TRUE
   }
   .f
 }
@@ -146,8 +145,6 @@
     (.col("AMT") != 0 | (.rate > 0 & !is.na(.ss) & .ss == 1))
   .dur <- .col("DUR")
   .dur[is.na(.dur)] <- 0
-  # classic EVIDs (> 100) carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
-  # and a steady-state constant infusion (last two digits 40) its rate in AMT
   .classic <- .foceiClassicEvid(.evid)
   .cls <- .dose & .classic$cls
   .whI <- ifelse(.cls, .classic$kind, 0)
@@ -188,7 +185,7 @@
   .num <- suppressWarnings(as.integer(.cmt))
   # a classic EVID (> 100) carries its compartment in the hundreds (and 100000s) digits
   .evid <- if ("EVID" %in% names(.rd)) suppressWarnings(as.numeric(.rd[["EVID"]])) else rep(NA_real_, nrow(.rd))
-  .cls <- !is.na(.evid) & .evid > 100
+  .cls <- .foceiClassicEvid(.evid)$cls
   .num[.cls] <- as.integer((.evid[.cls] %/% 100) %% 100 + 100 * (.evid[.cls] %/% 100000))
   .cmt[.cls] <- NA_character_
   .byNum <- !is.na(.num) & .num >= 1L & .num <= length(states)

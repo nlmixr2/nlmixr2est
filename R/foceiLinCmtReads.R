@@ -25,16 +25,12 @@
 #' linearity both orders are afterwards 0, or half of those without the record.  Once per session.
 #' @return logical
 #' @noRd
-.foceiLinCmtEventsOk <- function() .foceiLinCmtProbeOnce("events", .foceiLinCmtEventsProbe)
-
-#' The solve of `.foceiLinCmtEventsOk()`
-#' @return logical (`NA` when a value is missing)
-#' @noRd
-.foceiLinCmtEventsProbe <- function() {
-  .call <- function(w1, w2) {
-    sprintf("linCmtB(rx__PTR__, t, 2, 1, 1, %d, %d, 1, cl, v, 0, 0, 0, 0, ka)", w1, w2)
-  }
-  .m <- rxode2::rxode2(paste(
+.foceiLinCmtEventsOk <- function() {
+  .foceiLinCmtProbeOnce("events", function() {
+    .call <- function(w1, w2) {
+      sprintf("linCmtB(rx__PTR__, t, 2, 1, 1, %d, %d, 1, cl, v, 0, 0, 0, 0, ka)", w1, w2)
+    }
+    .m <- rxode2::rxode2(paste(
     c(
       "cl <- 2",
       "v <- 20",
@@ -45,15 +41,16 @@
     ),
     collapse = "\n"
   ))
-  .one <- function(id, evid, amt) {
-    data.frame(id = id, time = c(0, 1, 6, 9), evid = c(1, 0, evid, 0), amt = c(100, 0, amt, 0), cmt = 2)
-  }
-  .ev <- rbind(.one(1, 2, 0), .one(2, 3, 0), .one(3, 6, 0.5))
-  .r <- as.data.frame(rxode2::rxSolve(.m, events = .ev, returnType = "data.frame", addDosing = FALSE, cores = 1L))
-  .r <- .r[.r$time == 9, c("d1", "d2")]
-  .ref <- unlist(.r[1L, ])
-  .off <- abs(rbind(unlist(.r[2L, ]), unlist(.r[3L, ]) - 0.5 * .ref))
-  all(.ref != 0) && all(.off < 1e-6 * rep(abs(.ref), each = 2L))
+    .one <- function(id, evid, amt) {
+      data.frame(id = id, time = c(0, 1, 6, 9), evid = c(1, 0, evid, 0), amt = c(100, 0, amt, 0), cmt = 2)
+    }
+    .ev <- rbind(.one(1, 2, 0), .one(2, 3, 0), .one(3, 6, 0.5))
+    .r <- as.data.frame(rxode2::rxSolve(.m, events = .ev, returnType = "data.frame", addDosing = FALSE, cores = 1L))
+    .r <- .r[.r$time == 9, c("d1", "d2")]
+    .ref <- unlist(.r[1L, ])
+    .off <- abs(rbind(unlist(.r[2L, ]), unlist(.r[3L, ]) - 0.5 * .ref))
+    all(.ref != 0) && all(.off < 1e-6 * rep(abs(.ref), each = 2L))
+  })
 }
 
 #' Does the installed rxode2lincmt's eta carry keep the rate of the interval that an infusion's stop ends?
@@ -64,22 +61,19 @@
 #' pass (only reported with the repair) and after it.  Once per session.
 #' @return logical
 #' @noRd
-.foceiLinCmtInfusionCarryOk <- function() .foceiLinCmtProbeOnce("infusion", .foceiLinCmtInfusionCarryProbe)
-
-#' The simulation of `.foceiLinCmtInfusionCarryOk()`
-#' @return logical
-#' @noRd
-.foceiLinCmtInfusionCarryProbe <- function() {
-  .sim <- get(".linCmtEtaCarrySim", envir = asNamespace("rxode2lincmt"))
-  # one direction, on the clearance (slot 0 of 7; 16 directions per entry)
-  .g <- c(1, numeric(7L * 16L - 1L))
-  .lay <- list(G = .g, GG = numeric(7L * 256L), F = numeric(4L * 16L), FF = numeric(4L * 256L))
-  # infusion start, observation, stop, observation
-  .theta <- cbind(c(2, 2, 2, 3), 20, 0, 0, 0, 0, 0)
-  .r <- .sim(c(0, 1, 2, 4), c(0L, -1L, 0L, -1L), numeric(4), c(25, 0, -25, 0), .theta, 1L, 0L, 1L, list(.lay))
-  .in <- .r$inSolve$C1[, 1L]
-  .after <- .r$passes[[1L]]$C1[, 1L]
-  length(.in) == 4L && all(is.finite(.in)) && .in[4L] != 0 && all(abs(.in - .after) <= 1e-8 * max(abs(.after)))
+.foceiLinCmtInfusionCarryOk <- function() {
+  .foceiLinCmtProbeOnce("infusion", function() {
+    .sim <- get(".linCmtEtaCarrySim", envir = asNamespace("rxode2lincmt"))
+    # one direction, on the clearance (slot 0 of 7; 16 directions per entry)
+    .g <- c(1, numeric(7L * 16L - 1L))
+    .lay <- list(G = .g, GG = numeric(7L * 256L), F = numeric(4L * 16L), FF = numeric(4L * 256L))
+    # infusion start, observation, stop, observation
+    .theta <- cbind(c(2, 2, 2, 3), 20, 0, 0, 0, 0, 0)
+    .r <- .sim(c(0, 1, 2, 4), c(0L, -1L, 0L, -1L), numeric(4), c(25, 0, -25, 0), .theta, 1L, 0L, 1L, list(.lay))
+    .in <- .r$inSolve$C1[, 1L]
+    .after <- .r$passes[[1L]]$C1[, 1L]
+    length(.in) == 4L && all(is.finite(.in)) && .in[4L] != 0 && all(abs(.in - .after) <= 1e-8 * max(abs(.after)))
+  })
 }
 
 #' Do the data hold a reset (EVID 3 or 4), replace (5), multiply (6) or compartment turn-off record?
@@ -101,21 +95,8 @@
 #' @return logical; `TRUE` when the data cannot be read
 #' @noRd
 .foceiLinCmtHasInfusion <- function(data) {
-  .rd <- .foceiEventFrame(data)
-  if (is.null(.rd)) {
-    return(TRUE)
-  }
-  .evid <- suppressWarnings(as.numeric(.rd[["EVID"]]))
-  # (classic EVIDs: replace (4) and multiply (5) are no infusions; a steady-state constant one (40) has its rate in AMT)
-  .classic <- .foceiClassicEvid(.evid)
-  any(
-    unlist(lapply(
-      .rd[intersect(c("RATE", "DUR"), names(.rd))],
-      function(.x) suppressWarnings(as.numeric(as.character(.x))) != 0
-    )),
-    na.rm = TRUE
-  ) ||
-    any(.classic$kind %in% c(1, 2, 6:9) | .classic$flag == 40, na.rm = TRUE)
+  .kinds <- .foceiAdjointDoseKinds(data)
+  !isFALSE(.kinds$infDur || .kinds$infRate)
 }
 
 #' Does an eta enter a modeled lag time?
