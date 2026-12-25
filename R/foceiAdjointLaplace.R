@@ -522,6 +522,12 @@ NULL
     if (any(grepl("^\\s*f\\(", .dl)) && grepl("i", .kinds, fixed = TRUE)) {
       return(.foceiAnalyticNote("a bioavailability that reads an estimated direction on infusions is not covered"))
     }
+    # (the backward sweep refuses every such subject; the FOCEi sweep serves them)
+    if (any(grepl("^\\s*f\\(", .dl)) && grepl("s", .kinds, fixed = TRUE)) {
+      return(.foceiAnalyticNote(
+        "a bioavailability that reads an estimated direction with steady-state doses is not covered"
+      ))
+    }
   }
   # what the engine's pair rows get wrong (an event time that moves with a parameter, a lag or a modeled rate or
   # duration with additional or steady-state doses) is declined here as it is for the adjoint expansion
@@ -687,7 +693,7 @@ NULL
 #' Built once with the fit's models (bundle entry `outerSweep`) when `.foceiHessianSweepPlan()` asks for it and
 #' names no reason against it; a refusal is said once.
 #' @export
-rxUiGet.foceiOuterSweep <- function(x, ...) {
+rxUiGet.foceiOuterSweep <- function(x, ..., noGradient = NULL) {
   .ui <- x[[1]]
   .caller <- .analyticGradCaller(.ui)
   if (is.na(.caller)) {
@@ -718,6 +724,10 @@ rxUiGet.foceiOuterSweep <- function(x, ...) {
     } else if (is.null(.foceiHessianSweepSetup(.am))) {
       "the sweep model's companion did not load"
     }
+  }
+  # the sweep is taken with the analytic gradient: a model it covers has no matrix without one
+  if (is.null(.why) && !is.null(noGradient)) {
+    .why <- paste("the analytic outer gradient's model did not build:", .foceiAnalyticOneLine(noGradient))
   }
   if (!is.null(.why)) {
     .foceiHessianSweepSay(.ui, .why, "the quasi-Newton approximation")

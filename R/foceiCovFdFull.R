@@ -380,10 +380,11 @@
       ))
     }
   } else if (!(is.numeric(.control$covMethod) && identical(as.integer(.control$covMethod), 0L))) {
-    .why <- get0("covSweepWhy", envir = .ret, inherits = FALSE)
+    # the reason the set-up gave, which knows more than the plan (the model did not build, ...) and than the
+    # covariance step ("the fit has no sweep model")
+    .why <- rxode2::rxGetControl(.ret$ui, "declines", list())$outerHessianSweep
     if (is.null(.why)) {
-      # the reason the set-up gave, which knows more than the plan (the model did not build, ...)
-      .why <- rxode2::rxGetControl(.ret$ui, "declines", list())$outerHessianSweep
+      .why <- get0("covSweepWhy", envir = .ret, inherits = FALSE)
     }
     if (is.null(.why)) {
       .why <- tryCatch(.foceiHessianSweepPlan(.ret$ui)$why, error = function(e) NULL)

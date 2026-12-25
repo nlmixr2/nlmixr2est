@@ -953,7 +953,7 @@
       if (any(.dist %in% c("dnorm", "t", "cauchy"))) {
         .ie <- ui$iniDf
         if (any(!.ie$fix & .ie$err %in% c("boxCox", "yeoJohnson", "t"), na.rm = TRUE)) {
-          return(FALSE)
+          return(structure(FALSE, why = "an estimated boxCox/yeoJohnson lambda or t degrees of freedom is not covered"))
         }
       }
       # linCmt() anywhere (not only as the endpoint): no 2nd-order sensitivities, and

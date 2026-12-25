@@ -5032,7 +5032,10 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   .undoOuter <- if (!is.null(plainOuter)) plainOuter()
   # SAEM's phi1 step reads no outer gradient
   .skipOuter <- "outer" %in% skip || identical(.analyticGradCaller(ui), "saem")
+  .foceiAnalyticNote(NULL)
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
+  # why the fit has no analytic outer gradient (the sweep is taken with it)
+  .noGrad <- if (is.null(.outerAm)) .foceiAnalyticWhy$detail
   # the sweep Hessian's model of an ll() / est = "laplace" fit (NULL otherwise)
   # (it sizes the solve pool when it has the most states: then its outputs must be as many as the widest model's)
   nlmixr2global$foceiPoolNlhs <- max(vapply(
@@ -5044,7 +5047,7 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     NULL
   } else {
     tryCatch(
-      rxUiGet.foceiOuterSweep(list(ui)),
+      rxUiGet.foceiOuterSweep(list(ui), noGradient = .noGrad),
       error = function(e) {
         # a build error is a visible decline, not a silent fall back to the stencil
         if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))) {
@@ -7747,12 +7750,14 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         .foceiLinCmtWarnOldLincmt(.ui)
       }
       .control <- .foceiDowngradeFast(.control)
-      if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) && .nlmixrDataHasCens(env$data)) {
-        # (the sweep lives in the analytic kernel, which this censored ll() fit does not keep)
-        .minfo(paste0(
-          "outer Hessian sweep: censored observations (CENS / LIMIT) of this endpoint are not covered; ",
-          "keeping the quasi-Newton approximation"
-        ))
+      if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))) {
+        # (the sweep lives in the analytic kernel, which this ll() fit does not keep; said by
+        # .foceiFamilyReturn(), after the fit's declines start)
+        env$sweepWhy <- if (.nlmixrDataHasCens(env$data)) {
+          "censored observations (CENS / LIMIT) of this endpoint are not covered"
+        } else {
+          attr(.foceiLLGradInScope(.ui), "why")
+        }
       }
     }
   }
@@ -8114,6 +8119,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # every fit says its declines once: a ui from an earlier fit (a refit) starts again; a restart of this
   # fit without adjointGrad keeps that reason and does not repeat the ones already said
   .foceiDeclinesReset(ui, restart)
+  if (!is.null(env$sweepWhy)) {
+    .foceiHessianSweepSay(ui, env$sweepWhy, "the quasi-Newton approximation")
+  }
   # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
   .foceiAdjointPrepare(ui, env$data)
   .foceiHessianSweepPrepare(ui, env$data)

@@ -258,6 +258,39 @@ nmTest({
     .r <- .lapSweepProbe(mk("dur(depot) <- exp(tl)", "tl <- -1;"), .ss, ref = "none")
     expect_true(is.character(.r$h))
     expect_match(.r$why, "steady-state")
+    # an estimated f() on a steady-state bolus: declined at set-up (the backward sweep refuses these subjects)
+    .ss <- transform(.d, SS = ifelse(EVID > 0, 1L, 0L), II = ifelse(EVID > 0, 24, 0))
+    .r <- .lapSweepProbe(mk("f(depot) <- exp(tf)", "tf <- 0.1;"), .ss, adj = TRUE, ref = "none")
+    expect_match(.r$why, "bioavailability .* steady-state")
+    # a theta in f() / dur() without adjointGrad: the forward gradient's model does not build, and the sweep says so
+    for (.c in list(list("f(depot) <- exp(tf)", NA_real_), list("dur(depot) <- exp(tf)", -2))) {
+      .r <- .lapSweepProbe(mk(.c[[1]], "tf <- 0.1;"), .dat(.c[[2]]), ref = "none")
+      expect_match(.r$why, "analytic outer gradient's model did not build: .*alag/F/rate/dur", info = .c[[1]])
+      expect_true(any(grepl("outer Hessian sweep: the analytic outer gradient", .r$msg)), info = .c[[1]])
+    }
+    # an estimated lambda or t degrees of freedom: the fit keeps no analytic kernel, and says why
+    for (.err in list(c("lam <- 0.4;", "add(add.sd) + boxCox(lam)"), c("nu <- 6;", "add(add.sd) + t(nu)"))) {
+      .m <- eval(parse(
+        text = sprintf(
+          "function() {
+          ini({ tcl <- 1; tv <- 3.45; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7; %s })
+          model({
+            cl <- exp(tcl + eta.cl)
+            v <- exp(tv + eta.v)
+            d/dt(depot) <- -1.5 * depot
+            d/dt(center) <- 1.5 * depot - cl / v * center
+            cp <- center / v
+            cp ~ %s
+          })
+        }",
+          .err[1L],
+          .err[2L]
+        )
+      ))
+      .r <- .lapSweepProbe(.m, nlmixr2data::theo_sd, ref = "none")
+      expect_match(.r$why, "estimated boxCox/yeoJohnson lambda or t degrees of freedom", info = .err[2L])
+      expect_true(any(grepl("outer Hessian sweep: an estimated", .r$msg)), info = .err[2L])
+    }
     # an eta in the dose modifier stays declined, never answered with a wrong matrix
     for (.adj in c(FALSE, TRUE)) {
       .r <- .lapSweepProbe(mk("f(depot) <- exp(tf + 0.2 * eta.cl)", "tf <- 0.1;"), nlmixr2data::theo_sd, adj = .adj)
