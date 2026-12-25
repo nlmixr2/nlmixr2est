@@ -8541,6 +8541,23 @@ attr(nlmixr2Est.focei, "covPresent") <- TRUE
 attr(nlmixr2Est.focei, "unbounded") <- .foUnbounded
 attr(nlmixr2Est.focei, "iov") <- TRUE
 
+#' Does a fit hold the ETAs it was given?
+#'
+#' TRUE for `maxInnerIterations = 0`: the objective is evaluated at those ETAs,
+#' which are not its conditional modes.  The refits that only report a fit's
+#' modes say so with `covMaxInnerIterations` (`.setCovRefit()`,
+#' `.foceiObjGradRefit()`) and are not held.  Neither is FO (`fo = TRUE`),
+#' which takes no inner search by design.  The C++ gradient uses the same
+#' rule (`foceiEtasHeld`).
+#' @param control a `foceiControl()`
+#' @return logical
+#' @noRd
+.foceiEtasHeld <- function(control) {
+  !isTRUE(as.logical(control$fo)) &&
+    identical(as.integer(control$maxInnerIterations), 0L) &&
+    is.null(control$covMaxInnerIterations)
+}
+
 #' Warn that a fit's finite-difference covariance held its ETAs fixed
 #'
 #' With `maxInnerIterations = 0` a fit evaluates the ETAs it is given instead of
@@ -8556,8 +8573,7 @@ attr(nlmixr2Est.focei, "iov") <- TRUE
 #' @noRd
 .foceiWarnConditionalCov <- function(env, control) {
   if (
-    !identical(as.integer(control$maxInnerIterations), 0L) ||
-      !is.null(control$covMaxInnerIterations) ||
+    !.foceiEtasHeld(control) ||
       is.null(env$etaObf) ||
       !is.matrix(env$cov) ||
       !nzchar(.covFdType(env$covMethod))
