@@ -175,3 +175,26 @@
   }
   invisible(NULL)
 }
+
+#' Give the deprecated `foceiControl(stateTrim=)` to `rxControl(stateTrim=)`
+#'
+#' @param stateTrim the deprecated argument, or `NULL`
+#' @param rxControl the fit's `rxControl()`
+#' @return the value for `rxControl`, or `NULL` when nothing was asked for (the
+#'   `Inf` of a control saved before the argument was deprecated)
+#' @noRd
+.foceiStateTrim <- function(stateTrim, rxControl) {
+  if (is.null(stateTrim)) {
+    return(NULL)
+  }
+  checkmate::assertNumeric(stateTrim, min.len = 1, max.len = 2, any.missing = FALSE)
+  if (all(is.infinite(stateTrim))) {
+    return(NULL)
+  }
+  warning("'stateTrim' is deprecated, use 'rxControl(stateTrim=)'", call. = FALSE)
+  .old <- rxControl$stateTrim
+  if (any(is.finite(.old)) && !isTRUE(all.equal(.old, stateTrim))) {
+    stop("'stateTrim' differs from 'rxControl(stateTrim=)'; give only 'rxControl(stateTrim=)'", call. = FALSE)
+  }
+  as.double(stateTrim)
+}

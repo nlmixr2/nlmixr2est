@@ -87,6 +87,8 @@
   # deprecated names of llikLow / llikHi (.llikClampArgs())
   "agqLow",
   "agqHi",
+  # moved to rxControl(stateTrim=) (.foceiStateTrim())
+  "stateTrim",
   # derived from covMethod ("analytic" vs the finite-difference
   # formulas); kept internal so a built control round-trips.
   "covType",
@@ -962,8 +964,6 @@
 #'     refuses a pinned `innerOpt`, and the fit refuses one `"auto"` resolves
 #'     to `"n1qn1"`.
 #'
-#' @param stateTrim Trim state amounts/concentrations to this value.
-#'
 #' @param resetEtaP P-value for resetting an individual ETA to 0 during
 #'     optimization, based on a z-test of \code{chol(omega^-1) \%*\% eta}
 #'     or \code{eta/sd(allEtas)}. `0` = never reset, `1` = always reset.
@@ -1383,6 +1383,8 @@
 #'   solving goes bad, this is the factor the rtol/atol is reduced
 #'
 #' @param rxControl `rxode2` ODE solving options during fitting, created with `rxControl()`.
+#'     `rxControl(stateTrim=)` bounds the ODE states; it replaces
+#'     `foceiControl(stateTrim=)`, which is deprecated.
 #'     The solver's adaptive steps set the objective's noise floor, which
 #'     grows with `rtol` and the number of observations.  For a non-stiff
 #'     model, `rxControl(method = "dop853")` gives a much smoother objective
@@ -1837,7 +1839,6 @@ foceiControl <- function(
   muModelTol = 1e-5, #
   muModelMaxCycles = 20L, #
   muModelClampRetries = 10L, #
-  stateTrim = Inf, #
   shi21maxOuter = 0L,
   shi21maxInner = 20L,
   shi21maxInnerCov = 20L,
@@ -2580,6 +2581,11 @@ foceiControl <- function(
       stop("rxControl needs to be ode solving options from rxode2::rxControl()", call. = FALSE)
     }
   }
+  .trim <- .foceiStateTrim(.dots$stateTrim, rxControl)
+  if (!is.null(.trim)) {
+    rxControl$stateTrim <- .trim
+    genRxControl <- FALSE
+  }
   # an objective solved to relative error rtol locates its minimum only to
   # about sqrt(rtol); a tighter derivative-free inner search chases solver noise
   if (is.null(newuoaRhoend)) {
@@ -2618,7 +2624,6 @@ foceiControl <- function(
   checkmate::assertIntegerish(muModelClampRetries, lower = 1, len = 1, any.missing = FALSE)
   muModelClampRetries <- as.integer(muModelClampRetries)
 
-  checkmate::assertNumeric(stateTrim, lower = 0, len = 1, any.missing = FALSE)
   checkmate::assertLogical(adjLik, any.missing = FALSE, len = 1)
   checkmate::assertNumeric(gradTrim, any.missing = FALSE, len = 1)
   checkmate::assertIntegerish(maxOdeRecalc, any.missing = FALSE, len = 1)
@@ -2861,7 +2866,6 @@ foceiControl <- function(
     muModelTol = as.double(muModelTol),
     muModelMaxCycles = muModelMaxCycles,
     muModelClampRetries = muModelClampRetries,
-    stateTrim = as.double(stateTrim),
     gillK = as.integer(gillK),
     gillKcov = as.integer(gillKcov),
     gillKcovLlik = as.integer(gillKcovLlik),
