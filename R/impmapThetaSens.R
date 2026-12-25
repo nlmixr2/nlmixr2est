@@ -118,7 +118,6 @@
 rxUiGet.impmapThetaSens <- function(x, ...) {
   .ui <- x[[1]]
   .idx <- .impmapEstTheta(.ui)
-  # (a linCmt() lag without a derivative has a column of zeros: .impmapWarnLinCmtLag())
   if (length(.idx$all) == 0L) {
     return(NULL)
   }
