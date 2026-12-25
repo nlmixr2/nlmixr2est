@@ -355,17 +355,15 @@ test_that("a subject FOCE's solves refuse counts as refused, not only as one its
   # the sweep refuses, at run time, an iterated steady state (dose <= 0) that stopped before it was one
   .dpSweepOnly()
   .d <- .dpSs3(.dpData(0L, list(c(0, -100, 1, 0))), id = 1L)
-  for (.err in c("prop(add.sd)", "add(add.sd)")) {
-    # a clearance so small that 1000 cycles do not reach the steady state
-    .m <- .dpModel(1L, 0L, c(f = "central"), err = .err)
-    .m <- eval(str2lang(paste0(
-      "function() ",
-      sub("exp(tcl + eta.cl)", "exp(tcl + eta.cl - 9)", paste(deparse(body(.m)), collapse = "\n"), fixed = TRUE)
-    )))
-    .a <- .lcAdjFit(.m, .d, TRUE, est = "foce")
-    expect_true(.a$declined, label = .err)
-    expect_equal(.a$n, 0L, label = .err)
-  }
+  # a clearance so small that 1000 cycles do not reach the steady state
+  .m <- .dpModel(1L, 0L, c(f = "central"), err = "add(add.sd) + prop(prop.sd)")
+  .m <- eval(str2lang(paste0(
+    "function() ",
+    sub("exp(tcl + eta.cl)", "exp(tcl + eta.cl - 9)", paste(deparse(body(.m)), collapse = "\n"), fixed = TRUE)
+  )))
+  .a <- .lcAdjFit(.m, .d, TRUE, est = "foce")
+  expect_true(.a$declined)
+  expect_equal(.a$n, 0L)
 })
 
 test_that("a setup whose linCmt() slots do not fit is refused when it is loaded", {
