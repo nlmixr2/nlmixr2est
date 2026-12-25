@@ -127,14 +127,6 @@
   .df <- .df[, !(names(.df) %in% .dropNames), drop = FALSE]
   cbind(.time, .df)
 }
-#' Finalized the timer and integrate into the appropriate place
-#'
-#' @param name Name of timer
-#' @param preTiming Pre-code evaluation time
-#' @param envir Environment
-#' @return Nothing called for side effects
-#' @author Matthew L. Fidler
-#' @noRd
 #' Book time measured elsewhere under its own stage
 #'
 #' Inside an active `nlmixrWithTiming()`, records `time` seconds under `name`
@@ -154,6 +146,15 @@
   .nlmixrFinalizeTiming(name, .pt, envir)
   invisible()
 }
+
+#' Finalized the timer and integrate into the appropriate place
+#'
+#' @param name Name of timer
+#' @param preTiming Pre-code evaluation time
+#' @param envir Environment
+#' @return Nothing called for side effects
+#' @author Matthew L. Fidler
+#' @noRd
 .nlmixrFinalizeTiming <- function(name, preTiming, envir = NULL) {
   if (inherits(envir, "nlmixr2FitData")) {
     envir <- envir$env

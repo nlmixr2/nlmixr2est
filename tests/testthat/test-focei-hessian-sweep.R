@@ -894,9 +894,39 @@ nmTest({
     expect_false(any(grepl("a dosing modifier that reads a direction", .m, fixed = TRUE)))
   })
 
-  test_that("a theta-dependent extended mu-reference decline names that reason, not the dosing one", {
+  test_that("a theta-dependent extended mu-reference is served; a scale it cannot carry is named as the reason", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     skip_on_cran()
+    # the scale 1 / (THETA[2] * WT) moves with a covariate too, which the curvature of the thetas alone cannot carry
+    .cm <- list(ETA_1_ = list(scaleSE = symengine::S("1/(THETA_2_*WT)")))
+    expect_identical(.foceiHessianSweepCurv(.cm, c("ETA_1_", "THETA_2_")), NA)
+    .cm <- list(ETA_1_ = list(scaleSE = symengine::S("1/THETA_2_")))
+    expect_equal(.foceiHessianSweepCurv(.cm, c("ETA_1_", "THETA_2_"))(c(0, 2)), matrix(c(0, 0, -0.25, 0), 2, 2))
+    .say <- function(model) {
+      .msg <- character(0)
+      withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+        withCallingHandlers(
+          suppressWarnings(nlmixr2(
+            model,
+            nlmixr2data::theo_sd,
+            "focei",
+            foceiControl(
+              print = 0L,
+              calcTables = FALSE,
+              covMethod = "",
+              fast = TRUE,
+              outerOpt = "trust",
+              maxOuterIterations = 2L
+            )
+          )),
+          message = function(m) {
+            .msg <<- c(.msg, conditionMessage(m))
+            invokeRestart("muffleMessage")
+          }
+        )
+      })
+      .msg
+    }
     .m <- function() {
       ini({
         tka <- 0.45
@@ -916,30 +946,35 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .msg <- character(0)
-    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
-      withCallingHandlers(
-        suppressWarnings(nlmixr2(
-          .m,
-          nlmixr2data::theo_sd,
-          "focei",
-          foceiControl(
-            print = 0L,
-            calcTables = FALSE,
-            covMethod = "",
-            fast = TRUE,
-            outerOpt = "trust",
-            maxOuterIterations = 2L
-          )
-        )),
-        message = function(m) {
-          .msg <<- c(.msg, conditionMessage(m))
-          invokeRestart("muffleMessage")
-        }
-      )
-    })
+    expect_false(any(grepl("outer Hessian sweep", .say(.m), fixed = TRUE)))
+    # its own model, so the declined build is not the one another fit reads from the model cache
+    .m2 <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 2.7
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- tcl * exp(eta.cl)
+        v <- exp(tv)
+        d/dt(gut) <- -ka * gut
+        d/dt(blood) <- ka * gut - cl / v * blood
+        cp <- blood / v
+        cp ~ add(add.sd)
+      })
+    }
+    local_mocked_bindings(.foceiHessianSweepCurv = function(...) NA)
+    .msg <- .say(.m2)
     expect_equal(
-      sum(grepl("outer Hessian sweep: a theta-dependent extended mu-referenced scale", .msg, fixed = TRUE)),
+      sum(grepl(
+        "outer Hessian sweep: an extended mu-referenced scale that reads a theta and a covariate",
+        .msg,
+        fixed = TRUE
+      )),
       1L
     )
     expect_false(any(grepl("a dosing modifier that reads a direction", .msg, fixed = TRUE)))

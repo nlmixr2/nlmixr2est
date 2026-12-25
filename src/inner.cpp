@@ -19992,6 +19992,10 @@ RObject vaeInnerUpdatePar_(NumericVector thFull, RObject omega) {
   return R_NilValue;
 }
 
+// The states per record in vaeFreezeBuild()'s frozen solves (-1: the pool's), set there
+// once.  The frozen evaluations read ind->solve at this width.
+static int gVaeFreezeNeq = -1;
+
 // Per-id inner objective (and optional gradient) at the supplied etas, parallel
 // over ids. id in [0, nSub) are the physical subjects; for mixtures the caller
 // passes nSub*nMix rows (id = component*nSub + subject) and combines.  The
@@ -20037,6 +20041,9 @@ static void vaeInnerLikCore(const arma::mat& etaMat, int cores, bool grad, bool 
   int nMix = (nsub > 0 && nid % nsub == 0) ? nid / nsub : 0;
   if (nMix == 0) { nsub = nid; nMix = 1; cores = 1; } // unexpected shape: serial
   const bool doParallel = (cores > 1) && solveMethodThreadSafe(op);
+  // The inner model's event ("jump") sensitivities, installed outside the parallel
+  // region: without them an eta on f()/alag()/rate()/dur() has no gradient from the doses.
+  OdeSwapEsBatch innerEvents(odeSlotInner);
   if (doParallel) {
     sortIds(rx, 2);
     _innerParallel.store(1, std::memory_order_release);
@@ -20046,6 +20053,10 @@ static void vaeInnerLikCore(const arma::mat& etaMat, int cores, bool grad, bool 
       int id = base + m * nsub;
       std::vector<double> eta(neta);
       for (int j = 0; j < neta; ++j) eta[j] = etaMat(id, j);
+      // likInner0() sets no width when the states are frozen
+      rx_solving_options_ind *indF = getSolvingOptionsInd(rx, getRxId(id));
+      const int neqSaved = getIndNeqOverride(indF);
+      if (op_focei.freezeOde) setIndNeqOverride(indF, gVaeFreezeNeq);
       if (grad) {
         std::vector<double> g(neta);
         lpInner(&eta[0], &g[0], id);
@@ -20080,6 +20091,7 @@ static void vaeInnerLikCore(const arma::mat& etaMat, int cores, bool grad, bool 
         // ELS residual step needs (f, r) per observation, not f alone.
         if (pr != NULL) (*pr)[id].assign(rf.colptr(1), rf.colptr(1) + rf.n_rows);
       }
+      setIndNeqOverride(indF, neqSaved);
     });
   }
   if (doParallel) {
@@ -27733,6 +27745,7 @@ static double adviElboGradCore(NumericMatrix mu, NumericMatrix omega, NumericVec
   if (nsub != N) { nsub = N; cores = 1; }        // unexpected shape: serial
   const bool doParallel = (cores > 1) && solveMethodThreadSafe(op);
   {
+  OdeSwapEsBatch innerEvents(odeSlotInner);      // dose-handling etas, see vaeInnerLikCore
   NpInnerParallelScope npScope(rx, doParallel);
   nmForEachSubject(rx, nsub, cores, doParallel, [&](int i) {
     // reparameterized draw eta_i = mu_i + exp(omega_i) .* eps_i
@@ -28258,6 +28271,7 @@ static double adviElboGradCoreFR(NumericMatrix mu, NumericMatrix Lpack, NumericV
   if (nsub != N) { nsub = N; cores = 1; }        // unexpected shape: serial
   const bool doParallel = (cores > 1) && solveMethodThreadSafe(op);
   {
+  OdeSwapEsBatch innerEvents(odeSlotInner);      // dose-handling etas, see vaeInnerLikCore
   NpInnerParallelScope npScope(rx, doParallel);
   nmForEachSubject(rx, nsub, cores, doParallel, [&](int s) {
     // eta_i = mu_i + L_i eps_i (L_i lower-tri, packed)
@@ -31805,6 +31819,13 @@ static void vaeFreezeBuild(const arma::mat& etaEval, int cores) {
   op_focei.freezeOde = false;
   arma::vec obj; arma::mat lp; std::vector<std::vector<double> > pf;
   vaeInnerLikCore(etaEval, cores, false, false, obj, lp, pf, false);
+  {
+    // the width those solves wrote at: the same scope under the same event shape
+    OdeSwapEsBatch innerEvents(odeSlotInner);
+    rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(0));
+    OdeSwapScope width(odeSlotInner, ind, op);
+    gVaeFreezeNeq = getIndNeqOverride(ind);
+  }
   gVaeFreezeCache.assign((size_t)nid, std::vector<double>());
   for (int id = 0; id < nid; ++id) {
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
