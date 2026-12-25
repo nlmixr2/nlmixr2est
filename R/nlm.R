@@ -1201,8 +1201,8 @@ rxUiGet.optimParName <- rxUiGet.nlmParName
 #' @author Matthew L. Fidler
 #' @noRd
 .nlmFitDataSetup <- function(dataSav) {
-  .dsAll <- dataSav[dataSav$EVID != 2, ] # Drop EVID=2 for estimation
-  nlmixr2global$nlmEnv$data <- rxode2::etTrans(.dsAll, nlmixr2global$nlmEnv$model)
+  # EVID=2 records (also those with a missing DV) stay: they carry covariates
+  nlmixr2global$nlmEnv$data <- rxode2::etTrans(dataSav, nlmixr2global$nlmEnv$model)
 }
 
 #' Set up an nlm-family objective for repeated hook-firing evaluation
