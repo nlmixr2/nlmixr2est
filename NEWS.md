@@ -208,6 +208,9 @@
 
 ## Bug fixes
 
+- rxode2 after 5.1.8 is required: its `etTrans()` accepts its own output (`mtime()` records, and censored data without a
+  `DV` column), so the work-arounds that changed the data first are gone.
+
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
