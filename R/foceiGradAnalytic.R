@@ -1000,19 +1000,30 @@
 }
 
 # Does the outer optimizer ask for the analytic outer Hessian (theta-theta second-order rows)?
-.foceiOuterWantsHessian <- function(ui) {
+# `auto`: whether "auto" (trust) reads the exact Hessian: only when the sweep serves the fit (else the BFGS update)
+.foceiOuterWantsHessian <- function(ui, auto = NULL) {
   .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
   .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
-  # "auto" is BFGS (for trust unless .foceiOuterAutoExact()), "bfgs" and "fd" read no exact Hessian, the
+  # "auto" is BFGS (for trust unless the sweep serves the fit), "bfgs" and "fd" read no exact Hessian, the
   # hybrid reseeds from it; a custom optimizer is handed control$hessian whatever outerTrustHessian says
   # (a NULL setting is the Hessian for .nlminb() and "auto" for .trustOuterMethod())
   if (is.null(.cur)) {
     .cur <- if (.opt == "nlminb") "analytic" else "auto"
   }
+  .auto <- .opt == "trust" &&
+    .cur == "auto" &&
+    .foceiSweepOn() &&
+    (if (is.null(auto)) .foceiHessianSweepServes(ui) else auto)
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     (.opt == "custom" ||
       (.opt == "nlminb" && .cur == "analytic") ||
-      (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || (.cur == "auto" && .foceiOuterAutoExact()))))
+      (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || .auto)))
+}
+
+# Is the fit trust with outerTrustHessian = "auto" (BFGS whenever the sweep does not serve it)?
+.foceiOuterAutoTrust <- function(ui) {
+  .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
+  identical(rxode2::rxGetControl(ui, "outerOptTxt", ""), "trust") && (is.null(.cur) || identical(.cur, "auto"))
 }
 
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
@@ -1070,7 +1081,14 @@ rxUiGet.foceiOuter <- function(x, ...) {
     (!.foceiOuterWantsHessian(.ui) || .sweepOk)
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
-  if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
+  # ("auto" keeps the minimal model without the sweep: the optimizer falls back to the BFGS update)
+  .kept <- if (.foceiOuterAutoTrust(.ui)) {
+    "keeping the BFGS update"
+  } else {
+    "keeping the exact Hessian from finite-differenced third-order sensitivities"
+  }
+  # (a decline the plan already named keeps its reason)
+  if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs) && (is.null(.plan$why) || !.foceiOuterAutoTrust(.ui))) {
     .plan$why <- if (!is.null(.am$hsWhy)) {
       .am$hsWhy
     } else {
@@ -1080,10 +1098,12 @@ rxUiGet.foceiOuter <- function(x, ...) {
         "or the model's tangent states are not closed)"
       )
     }
-    .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
+    if (!.foceiOuterAutoTrust(.ui)) {
+      .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
+    }
   }
   if (.plan$ask && !is.null(.plan$why)) {
-    .foceiHessianSweepSay(.ui, .plan$why)
+    .foceiHessianSweepSay(.ui, .plan$why, .kept)
   }
   if (!is.null(.am) && !is.null(.why)) {
     .am$adjWhy <- .why

@@ -114,6 +114,10 @@
   "foceiConstCovs",
   # what the data say the adjoint gradient needs (.foceiAdjointFacts())
   "adjointDataFacts",
+  # what the data say the sweep Hessian needs (.foceiHessianSweepFacts()), and whether its decline was said
+  "hessianSweepFacts",
+  # whether trust's outerTrustHessian = "auto" reads the sweep's exact Hessian (.foceiHessianSweepPrepare())
+  "outerAutoExact",
   # the arguments of an adjointGrad = TRUE call as passed: a decline of the route rebuilds the control without the flag
   "adjointPassed",
   # TRUE when the data is censored: the ll() outer model then carries
@@ -421,8 +425,9 @@
 #'     \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 #'     \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 #'     \code{foceif}) default this to \code{TRUE}.  With the default
-#'     \code{outerOpt="trust"} the curvature comes from the damped-BFGS update
-#'     (\code{outerTrustHessian="auto"}); the exact outer Hessian is
+#'     \code{outerOpt="trust"} the curvature (\code{outerTrustHessian="auto"}) is the damped-BFGS update;
+#'     \code{options(nlmixr2est.outerHessianSweep=TRUE)} makes it the exact outer Hessian from one backward sweep
+#'     on a fit the sweep serves.  The exact outer Hessian is
 #'     \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
 #' @param sensPrune When \code{TRUE}, the inner and outer
 #'   sensitivity models leave out structurally zero sensitivity states (zero
@@ -437,7 +442,7 @@
 #'   \code{fast=TRUE} gradient writes each repeated sub-expression once, which
 #'   shortens the set-up of large models; the gradient is the same to round-off.
 #'   It needs an rxode2 whose \code{.rxSens()} has \code{share=}, and has no
-#'   effect with \code{adjointGrad=TRUE}.
+#'   effect with \code{adjointGrad=TRUE} or for a \code{linCmt()} model.
 #' @param priorMethod Which of the shared prior kernel's three omega
 #'     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
 #'     \code{prior()} under -- \code{"general"} (textbook Bayesian),
@@ -752,7 +757,8 @@
 #'   For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
 #'   curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
 #'   For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}, which reached
-#'   the exact-Hessian optimum in less time.  \code{"hybrid"} is the
+#'   the exact-Hessian optimum in less time (with \code{options(nlmixr2est.outerHessianSweep=TRUE)}
+#'   it is the exact Hessian from one backward sweep on a fit the sweep serves).  \code{"hybrid"} is the
 #'   damped-BFGS update reseeded from the analytical outer Hessian on its first
 #'   curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 #'   uses the analytical outer Hessian at every iteration.  Both require

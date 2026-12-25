@@ -1,6 +1,6 @@
 #' Is the trust-region outer Hessian formed by one backward sweep?
 #'
-#' Internal switch `options(nlmixr2est.outerHessianSweep = TRUE)`: the third-order contractions (and
+#' Internal switch `options(nlmixr2est.outerHessianSweep)` (on unless `FALSE`): the third-order contractions (and
 #' the theta-theta second-order ones) of the exact outer Hessian come from one seeded reverse sweep
 #' of liblsoda's recorded steps with pair quadratures, over the minimal second-order model, instead of
 #' finite differences of the full second-order model along every eta.  Needs an rxode2 with the
@@ -8,9 +8,41 @@
 #' @return logical
 #' @noRd
 .foceiHessianSweep <- function() {
-  isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
-    all(.rxode2Optional()[c("adjSeedKSet", "adjPairSet", "adjJacSet", "adjJac2Set", "adjLayoutSwap")]) &&
+  .foceiSweepOn() && .foceiSweepEngine()
+}
+
+#' Does the installed rxode2 have the engine of the sweep Hessian?
+#' @return logical
+#' @noRd
+.foceiSweepEngine <- function() {
+  all(.rxode2Optional()[c("adjSeedKSet", "adjPairSet", "adjJacSet", "adjJac2Set", "adjLayoutSwap")]) &&
     "jac" %in% names(formals(rxode2::.rxAdjointExpand))
+}
+
+#' Is the sweep Hessian asked for?
+#'
+#' On unless `options(nlmixr2est.outerHessianSweep = FALSE)`, and only when the installed rxode2 has the engine.
+#' @return logical
+#' @noRd
+.foceiSweepOn <- function() {
+  .o <- getOption("nlmixr2est.outerHessianSweep", NULL)
+  if (is.null(.o)) .foceiSweepEngine() else isTRUE(.o)
+}
+
+#' Was the sweep Hessian asked for by the option itself (`TRUE`)?  Only then a decline is said.
+#' @return logical
+#' @noRd
+.foceiSweepExplicit <- function() {
+  isTRUE(getOption("nlmixr2est.outerHessianSweep", NULL))
+}
+
+#' Is a boxCox / yeoJohnson lambda estimated?
+#' @param ui model UI
+#' @return logical
+#' @noRd
+.foceiEstimatedLambda <- function(ui) {
+  .ini <- ui$iniDf
+  any(!is.na(.ini$ntheta) & !is.na(.ini$err) & .ini$err %in% c("boxCox", "yeoJohnson") & !.ini$fix)
 }
 
 #' Why a trust fit asked for the sweep Hessian keeps main's exact Hessian (finite-differenced third-order
@@ -25,6 +57,12 @@
   .n <- if (is.character(.m)) .m else names(.t)[match(.m, .t)]
   if (!identical(.n, "liblsoda")) {
     paste0("the '", .n, "' solver is not covered (liblsoda only)")
+  } else if (length(tryCatch(ui$mixProbs, error = function(e) NULL)) > 0L) {
+    "a mixture model is not covered"
+  } else if (!is.null(rxode2::rxGetControl(ui, "priorSpec", NULL))) {
+    "a model with priors is not covered"
+  } else if (.foceiEstimatedLambda(ui)) {
+    "an estimated boxCox / yeoJohnson lambda is not covered"
   } else if (.foceiUsesLinCmt(ui)) {
     # by design (#1860): solving the ODE translation for the sweep was no faster for one- and
     # two-compartment models, and the fit keeps the closed-form solution the model asks for
@@ -36,7 +74,7 @@
     "the data could not be read"
   } else if (isTRUE(.f$ss)) {
     if (isTRUE(.f$evPairs)) {
-      "lagged steady-state doses in classic EVID form are not covered"
+      "lagged steady-state doses are not covered"
     } else {
       "steady-state doses are not covered"
     }
@@ -63,8 +101,9 @@
 #' The grid decision of a trust fit that may use the sweep Hessian
 #'
 #' Made once, at model-build time, from the option, the control and the data facts (the cache digest
-#' records it).  `ask`: the sweep Hessian is on and applies to this kind of fit (FOCEI or FOCE,
-#' `outerOpt = "trust"` with the analytic outer Hessian); `why`: the reason it cannot serve it, or
+#' records it).  `ask`: the sweep Hessian is on and applies to this kind of fit (FOCEI or FOCE with
+#' `outerOpt = "trust"` and `outerTrustHessian = "auto"`; `"analytic"`, `"hybrid"` or a custom optimizer only when
+#' `options(nlmixr2est.outerHessianSweep = TRUE)` is set); `why`: the reason it cannot serve it, or
 #' `NULL` when it can (the model-dependent reason, that the sweep model does not build, is added by
 #' `rxUiGet.foceiOuter`).
 #' @param ui model UI holding the fit's control
@@ -73,9 +112,12 @@
 #' @return list(ask, why)
 #' @noRd
 .foceiHessianSweepPlan <- function(ui, caller = .analyticGradCaller(ui), dirLL = NULL) {
-  .ask <- isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
+  .ask <- .foceiSweepOn() &&
+    # by default only trust with outerTrustHessian = "auto" moves to the sweep: a curvature or optimizer
+    # asked for by name keeps its routes unless the option itself is set
+    (.foceiSweepExplicit() || .foceiOuterAutoTrust(ui)) &&
     .foceiHessianSweepOpt(ui) &&
-    .foceiOuterWantsHessian(ui) &&
+    .foceiOuterWantsHessian(ui, auto = TRUE) &&
     identical(caller, "focei") &&
     is.null(dirLL)
   .why <- if (!.ask) {
@@ -95,19 +137,39 @@
   list(ask = .ask, why = .why)
 }
 
+#' Does the sweep Hessian serve this fit (asked for, and nothing in the plan declines it)?
+#'
+#' The model carries the sweep's companion only then: a fit the sweep does not cover (another solver, ...) must not
+#' find one at the covariance step.
+#' @param ui model UI holding the fit's control
+#' @return logical(1)
+#' @noRd
+.foceiHessianSweepServes <- function(ui) {
+  # an ll() endpoint's outer model carries the third-order eta block and no companion (rxUiGet.foceiOuter)
+  .c <- .analyticGradCaller(ui)
+  .p <- .foceiHessianSweepPlan(ui, .c, if (isTRUE(.foceiLLGradInScope(ui, .c))) TRUE)
+  .p$ask && is.null(.p$why)
+}
+
 #' Say once per fit that the sweep Hessian was asked for and main's route runs
 #' @param ui model UI
 #' @param why the reason
+#' @param kept what the fit does instead
 #' @noRd
-.foceiHessianSweepSay <- function(ui, why) {
+.foceiHessianSweepSay <- function(
+  ui,
+  why,
+  kept = "keeping the exact Hessian from finite-differenced third-order sensitivities"
+) {
+  # (a model bundle served from the cache says it again: rxUiGet.foceiModel)
+  nlmixr2global$hsDecline <- list(why = why, kept = kept)
   .foceiDecline(
     ui,
     "outerHessianSweep",
     why,
-    sprintf(
-      "outer Hessian sweep: %s; keeping the exact Hessian from finite-differenced third-order sensitivities",
-      why
-    ),
+    sprintf("outer Hessian sweep: %s; %s", why, kept),
+    # (the sweep is the default: a decline is recorded, and said only when the sweep was asked for)
+    say = .foceiSweepExplicit(),
     fun = .minfo
   )
 }
@@ -371,9 +433,10 @@
 #'
 #' `evBad`: records the sweep does not transpose; `ss`: steady-state doses it does not cover.  With an
 #' rxode2 whose pair rows cross event records (`evPairs`, nlmixr2/rxode2#2180) these are compartment-off
-#' and EVID 7 records (and lagged steady-state doses in classic EVID form); EVID 2, missing-DV, MDV = 1,
-#' replace and multiply records and steady-state doses (ss = 1 and ss = 2) are covered.  With an older
-#' rxode2 all of them are refused.
+#' and EVID 7 records, and lagged steady-state doses (`.foceiLaggedSsDose()`: rxode2's pair rows ignore the
+#' lag in the steady-state period, unless it reports `sweepLagSs`); EVID 2, missing-DV, MDV = 1, replace and
+#' multiply records and the other steady-state doses (ss = 1 and ss = 2) are covered.  With an older rxode2
+#' all of them are refused.
 #' @param ui model UI
 #' @param data the fit's data
 #' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, multCmt, anySs2), or NULL when the data cannot be read
@@ -388,7 +451,7 @@
   # classic rxode2 EVIDs (> 100) carry the dose kind in their digits: the 10000s replace (4)
   # / multiply (5), the last two compartment off (30) / steady state
   .cls <- !is.na(.evid) & .evid > 100
-  .wh0 <- .evid[.cls] %% 100
+  .wh0 <- .foceiClassicDoseFlag(.evid[.cls])
   .whI <- (.evid[.cls] %/% 10000) %% 10
   .ss <- any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40))
   .cmt <- if ("CMT" %in% names(.rd)) .rd[["CMT"]] else NULL
@@ -403,8 +466,7 @@
   .rm <- any(.evid %in% c(5, 6)) || any(.whI %in% c(4, 5))
   .evPairs <- .foceiHessianSweepEvents()
   if (.evPairs && .ss) {
-    # (the classic EVIDs of a lagged steady-state dose: not looked at)
-    .ss <- any(.wh0 %in% c(9, 19))
+    .ss <- !.foceiAdjointDoseCaps()[["sweepLagSs"]] && .foceiLaggedSsDose(.rd, ui)
   }
   list(
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
@@ -422,7 +484,7 @@
   )
 }
 
-#' The states the multiply records hit
+#' The states the records hit
 #' @param ui model UI
 #' @param cmt the records' `CMT` values (numbers or names)
 #' @return sorted state names, comma separated, or `NA` when one is not known
@@ -524,9 +586,13 @@
 #' @return invisibly NULL
 #' @noRd
 .foceiHessianSweepPrepare <- function(ui, data) {
+  .serves <- FALSE
   if (.foceiHessianSweep() && .foceiHessianSweepOpt(ui)) {
     rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, data))
+    .serves <- .foceiHessianSweepServes(ui)
   }
+  # trust's "auto" reads the exact Hessian only on request, on a fit the sweep serves (.trustOuterMethod())
+  rxode2::rxAssignControlValue(ui, "outerAutoExact", .serves && .foceiSweepExplicit())
   invisible(NULL)
 }
 

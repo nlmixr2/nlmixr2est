@@ -13966,6 +13966,7 @@ void foceiLbfgsb(Environment e){
   foceiStopMessage(e);
 }
 
+static bool foceiOuterAutoExactOk();
 void foceiCustomFun(Environment e, RObject optFun = R_NilValue){
   NumericVector x(op_focei.npars);
   NumericVector lower(op_focei.npars);
@@ -13979,6 +13980,8 @@ void foceiCustomFun(Environment e, RObject optFun = R_NilValue){
   Function g = as<Function>(nlmixr2["foceiOuterG"]);
   List ctl = clone(as<List>(e["control"]));
   ctl["hessian"] = nlmixr2["foceiOuterH"];
+  // trust's "auto" reads the exact Hessian only when the loaded outer model carries the sweep
+  if (ctl.containsElementNamed("outerAutoExact") && !foceiOuterAutoExactOk()) ctl["outerAutoExact"] = false;
   ctl["outerRecord"] = nlmixr2[".foceiOuterRecord"];
   ctl["outerHold"] = nlmixr2[".foceiOuterHold"];
   Function opt = as<Function>(optFun.isNULL() ? RObject(ctl["outerOptFun"]) : optFun);
@@ -15064,9 +15067,11 @@ struct EsShapeKeep {
     if (buf.empty() || !rxode2EventSensShapeRestore(buf.data(), (int)buf.size())) rxode2EventSensDeactivate();
   }
 };
-// options(nlmixr2est.outerHessianSweep = TRUE) and a fit with the sweep model: the full stage takes R from
+// the sweep Hessian is on (the default) and a fit with the sweep model: the full stage takes R from
 // the one sweep (finite-difference "r,s" sandwich shape), so the augmented solves are not run
 static bool covSweepTakesR(Environment e, std::string &rung) {
+  // "analytic" (observed information) is another estimator: only the option set explicitly replaces it
+  if (Rf_GetOption1(Rf_install("nlmixr2est.outerHessianSweep")) == R_NilValue) return false;
   if (!op_focei.covFull || !foceiCovSweepAsked() || !foceiHessianSweepOn(_gradPooled)) return false;
   int slot = covAnalyticFallbackSlot(e, rung);
   if (slot == 0) return false;
@@ -16577,9 +16582,11 @@ static bool foceiFdFullGradDiff(const FdFullCtx &c, const std::vector<int> &row,
 }
 static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
                               bool needS, arma::mat &R, arma::mat &S, std::string &why);
-// options(nlmixr2est.outerHessianSweep = TRUE): the covariance's R from the sweep when the fit has its model
+// the covariance's R from the sweep when the fit has its model: on unless options(nlmixr2est.outerHessianSweep = FALSE)
+// or covGrad = FALSE, which asks for the stencil (an explicit TRUE goes past it)
 static bool foceiCovSweepAsked() {
   SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.outerHessianSweep"));
+  if (o == R_NilValue) return op_focei.covGrad != 0;
   return TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 1;
 }
 static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
@@ -34438,6 +34445,12 @@ static bool foceiHessianObservationSupport() {
   if (g.nAGQ > 1 && g.interaction == 0) return false;
   for (int k : g.gMap) if (k < 0 || k >= g.nth+g.nsg+g.nom) return false;
   return true;
+}
+
+// trust's "auto": the loaded outer model carries the sweep and the Hessian entry would not refuse the fit
+static bool foceiOuterAutoExactOk() {
+  return foceiHessianSweepOn(_gradPooled) && foceiHessianSensitivitySupport((int)op_focei.npars) &&
+    foceiHessianObjectiveSupport() && foceiHessianObservationSupport();
 }
 
 static bool foceiHessianInputValid(const double *theta, int n, double relStep, double *out) {

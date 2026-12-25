@@ -71,7 +71,8 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.covSweepOk())
     .sw <- .covSweepFit(TRUE, covMethod = "r,s", rxControl = .tight)
-    .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, rxControl = .tight)
+    # the same optimum: the forward exact Hessian ends where the sweep does (BFGS stops about 3e-5 away, which moves R)
+    .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, rxControl = .tight, outerTrustHessian = "analytic")
     expect_true(isTRUE(.sw$env$covRSweep))
     expect_identical(.sw$env$covRSource, "sweep")
     expect_identical(.gr$env$covRSource, NULL)
@@ -91,20 +92,17 @@ nmTest({
     expect_equal(.a$env$.fdFullR, .b$env$.fdFullR, tolerance = 1e-10)
   })
 
-  test_that("option off leaves the covariance as it was", {
+  test_that("option off takes no R from the sweep", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .a <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE)
-    .b <- withr::with_options(list(nlmixr2est.outerHessianSweep = NULL), {
-      suppressWarnings(nlmixr(
-        .covSweepModel,
-        nlmixr2data::theo_sd,
-        "focei",
-        foceiControl(print = 0, fast = TRUE, outerOpt = "trust", covMethod = "r,s", covGrad = TRUE)
-      ))
-    })
-    expect_identical(.a$cov, .b$cov)
+    # an independent baseline: the finite-difference stencil on the objective
+    .b <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = FALSE)
     expect_false(isTRUE(.a$env$covRSweep))
+    expect_false(isTRUE(.b$env$covRSweep))
+    expect_true(isTRUE(.a$env$covRGrad))
+    expect_false(isTRUE(.b$env$covRGrad))
+    expect_equal(sqrt(diag(.a$cov)), sqrt(diag(.b$cov)), tolerance = 0.05)
   })
 
   test_that("FOCE (both variants) takes R from the same sweep as its trust Hessian", {
@@ -119,6 +117,7 @@ nmTest({
         covGrad = TRUE,
         interaction = FALSE,
         foce = .foce,
+        outerTrustHessian = "analytic",
         rxControl = .tight
       )
       expect_true(isTRUE(.sw$env$covRSweep), info = .foce)
@@ -181,7 +180,7 @@ nmTest({
       })
     }
     .sw <- .agq(TRUE)
-    .gr <- .agq(FALSE, covGrad = TRUE)
+    .gr <- .agq(FALSE, covGrad = TRUE, outerTrustHessian = "analytic")
     expect_true(isTRUE(.sw$env$covRSweep))
     expect_identical(.sw$env$covRSource, "sweep")
     # at one point; covGrad re-converges the modes at its differencing step 1e-3, which costs about 2e-6 here
