@@ -706,11 +706,19 @@ nmTest({
       })
     }
     .ts <- c(0.25, 0.5, 1, 2, 4, 6, 8, 12.5, 14, 16, 20, 24)
+    # (the even subjects are at rest until their first dose at 0.2: these need the check, however liblsoda restarts at a dose)
     .d <- do.call(
       rbind,
       lapply(seq_len(8L), function(i) {
         rbind(
-          data.frame(ID = i, TIME = c(0, 12), AMT = 320 * (1 + 0.02 * i), EVID = 1L, CMT = "depot", DV = 0),
+          data.frame(
+            ID = i,
+            TIME = (if (i %% 2 == 0) 0.2 else 0) + c(0, 12),
+            AMT = 320 * (1 + 0.02 * i),
+            EVID = 1L,
+            CMT = "depot",
+            DV = 0
+          ),
           data.frame(ID = i, TIME = .ts, AMT = 0, EVID = 0L, CMT = "depot", DV = 4 * exp(-0.1 * .ts) * (1 + 0.05 * i))
         )
       })
