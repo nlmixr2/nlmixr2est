@@ -208,6 +208,8 @@
 
 ## Bug fixes
 
+- `rxSolve(fit, nStud = , sigma = NA)` with `nStud` above 1 put the model's residual error back, so `sim` did not equal
+  `ipredSim` (#2583).
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
