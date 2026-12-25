@@ -208,6 +208,13 @@
 
 ## Bug fixes
 
+- A bounded optimizer step with exactly one parameter searched its whole range without looking at the start, and
+  could end far away at a worse value.  `est = "vae"` with one theta without an eta and the default
+  `nonMuTheta = "regress"` could give a wrong estimate of that theta.  The search now also starts from the current value and
+  keeps the lowest of the current value, the local search and the whole-range search.  In `vae` the whole-range search
+  runs in the first regression step and every tenth one, and always when the current value is infeasible.  `saem`'s coordinate search
+  (`nonMuThetaOpt = "optimize"`) uses the same search.
+
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
