@@ -590,7 +590,7 @@ nmTest({
     expect_identical(.saemFimToCovReason(.sing, f$env), "the information matrix is singular")
     expect_null(.saemFimToCov(-.H, f$env))
     # the reason reaches the fallback message
-    local_mocked_bindings(.saemFimToCovReason = function(.H, env) "the covariance is not positive definite")
+    local_mocked_bindings(.saemFimToCovReason = function(...) "the covariance is not positive definite")
     .acc <- new.env(parent = emptyenv())
     .acc$m <- character(0)
     f2 <- withCallingHandlers(

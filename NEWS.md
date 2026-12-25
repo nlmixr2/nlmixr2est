@@ -452,6 +452,11 @@
   Monte Carlo noise: the information lost to the random effects is now summed subject by subject
   instead of taken from the summed score.  With an `omega` near 0 that noise left the standard
   errors too small (#2360).
+- SAEM `covMethod = "sa"` and `"fim"` now estimate the Monte Carlo error of each standard error
+  and no longer report one that the draws do not resolve (relative error above 10%), as happens
+  with an `omega` near 0.  Such an `omega` or residual standard error is taken from `"linFim"`,
+  with a warning; if a population parameter is not resolved, the whole covariance falls back.
+  The `"Ha"` covariance (`covMethod = "r,s"`, `"r"`, `"s"`) warns (#2360).
 - A `npag`/`npb` residual-error candidate whose ODE solves fail no longer loosens the solve
   tolerances for the rest of the fit; its retries loosen only the subject's tolerance, which is
   put back afterwards (#1940).

@@ -1374,6 +1374,114 @@
   .fix <- .etaN %in% .om$name[.om$fix]
   .nth + .col[.fix]
 }
+# largest relative Monte Carlo error of a standard error that still counts as
+# resolved by the draws, and the fewest batches that can judge it
+.saemFimMaxRelMcse <- 0.1
+.saemFimMinBatch <- 4L
+
+#' Relative Monte Carlo error of the standard errors from a SAEM information
+#'
+#' With little information left after the missing part is taken out (an `omega`
+#' near 0, say), the draws' noise is as large as what is left, and a standard
+#' error can be far too small although its matrix is positive definite.  The
+#' spread of the batches' information gives each variance's error by the delta
+#' method, `d(C) = -C d(I) C` (#2360).
+#' @param .C the inverse of the kept rows of the information
+#' @param .batch the kernel's `HaBatch`/`HaSaBatch`: one information per batch
+#' @param .keep the kept rows
+#' @param .tie group of each kept row; rows of one group estimate one parameter
+#'   (`.saemIovCollapseCov()`), so they are judged by its tied standard error
+#' @return relative error of each kept row's standard error; `Inf` with too few
+#'   batches to judge, `NULL` for a fit saved without them
+#' @noRd
+.saemFimRelMcse <- function(.C, .batch, .keep, .tie = seq_along(.keep)) {
+  if (is.null(.batch)) {
+    return(NULL)
+  }
+  .nB <- dim(.batch)[3]
+  if (.nB < .saemFimMinBatch) {
+    return(rep(Inf, length(.keep)))
+  }
+  .grp <- unique(.tie)
+  .a <- outer(.tie, .grp, "==") + 0
+  if (length(.grp) < length(.tie)) {
+    .C <- solve(crossprod(.a, solve(.C, .a)))
+  }
+  .d <- vapply(
+    seq_len(.nB),
+    function(.b) {
+      .j <- crossprod(.a, matrix(.batch[.keep, .keep, .b], length(.keep)) %*% .a)
+      diag(.C %*% .j %*% .C)
+    },
+    double(length(.grp))
+  )
+  .d <- matrix(.d, length(.grp))
+  .rse <- apply(.d, 1L, stats::sd) / sqrt(.nB) / (2 * abs(diag(.C)))
+  .rse[match(.tie, .grp)]
+}
+#' Group the information rows of a two-level IOV's pooled occasion variances
+#' @param .n number of kept rows
+#' @param .idx kept row of each parameter
+#' @param .nm parameter names
+#' @param .groups named list, IOV parameter -> its per-occasion eta names
+#' @return group of each kept row
+#' @noRd
+.saemFimTie <- function(.n, .idx, .nm, .groups) {
+  .tie <- seq_len(.n)
+  for (.g in .groups) {
+    .w <- .idx[.nm %in% paste0("om.", .g)]
+    .tie[.w] <- .w[1]
+  }
+  .tie
+}
+#' Keep only what the draws resolve in a SAEM covariance
+#'
+#' @param .cov reported-scale covariance
+#' @param .rse relative Monte Carlo error of each row's standard error, or `NULL`
+#' @param .th names of the population parameters in `.cov`
+#' @return `.cov` without its unresolved variance rows, which are named in the
+#'   `unresolved` attribute, or a string when a population parameter is not
+#'   resolved
+#' @noRd
+.saemFimResolved <- function(.cov, .rse, .th) {
+  .bad <- rownames(.cov)[which(is.na(.rse) | .rse > .saemFimMaxRelMcse)]
+  if (length(.bad) == 0L) {
+    return(.cov)
+  }
+  .badTh <- .bad[.bad %in% .th]
+  if (length(.badTh) > 0L) {
+    return(paste("the draws do not resolve the SE of", paste(.badTh, collapse = ", ")))
+  }
+  .ok <- setdiff(rownames(.cov), .bad)
+  .cov <- .cov[.ok, .ok, drop = FALSE]
+  attr(.cov, "unresolved") <- .bad
+  .cov
+}
+#' Say where the variance SEs the draws did not resolve came from
+#' @param .bad unresolved variance parameters
+#' @param .cov covariance after the linearized-FIM splice, whose `noisy`
+#'   attribute names the rows the splice took over because of them
+#' @param m the covariance method
+#' @param .groups named list, IOV parameter -> its per-occasion eta names
+#' @return nothing, called for the warnings
+#' @noRd
+.saemFimUnresolvedWarn <- function(.bad, .cov, m, .groups = NULL) {
+  .show <- function(.nm) {
+    for (.v in names(.groups)) {
+      .nm[.nm %in% paste0("om.", .groups[[.v]])] <- paste0("om.", .v)
+    }
+    paste(unique(.nm), collapse = ", ")
+  }
+  .lin <- attr(.cov, "noisy")
+  if (length(.lin) > 0L) {
+    .covWarn(sprintf("\"%s\" draws too noisy; \"linFim\" SE for %s", m, .show(.lin)))
+  }
+  .none <- setdiff(.bad, rownames(.cov))
+  if (length(.none) > 0L) {
+    .covWarn(sprintf("\"%s\" draws too noisy; no SE for %s", m, .show(.none)))
+  }
+  invisible()
+}
 #' Invert a SAEM Fisher Information Matrix into a reported-scale covariance
 #'
 #' Shared by `covMethod="sa"` (converged FIM `saem$HaSa`) and `covMethod="fim"`
@@ -1393,17 +1501,19 @@
 #' SE in from the linearized FIM (`.saemSplicePhi0Theta`).
 #' @param .H Fisher information matrix (nb_param x nb_param)
 #' @param env saem fit environment
+#' @param .batch the information of each batch of draws (`HaBatch`/`HaSaBatch`);
+#'   `NULL` skips the check that the draws resolve the standard errors
 #' @return named full covariance matrix `c(theta, om.<eta>, residual)`, or `NULL`
 #' @noRd
-.saemFimToCov <- function(.H, env) {
-  .r <- .saemFimToCovReason(.H, env)
+.saemFimToCov <- function(.H, env, .batch = NULL) {
+  .r <- .saemFimToCovReason(.H, env, .batch)
   if (is.character(.r)) NULL else .r
 }
 #' `.saemFimToCov()`, saying why when there is no covariance
 #' @inheritParams .saemFimToCov
 #' @return the covariance, or a string saying why there is none
 #' @noRd
-.saemFimToCovReason <- function(.H, env) {
+.saemFimToCovReason <- function(.H, env, .batch = NULL) {
   .ui <- env$ui
   .saem <- env$saem
   if (is.null(.H) || !is.matrix(.H) || nrow(.H) == 0L || !all(is.finite(.H)) || all(.H == 0)) {
@@ -1544,7 +1654,8 @@
   if (!.g$ok) {
     return(paste("the covariance", .g$reason))
   }
-  .cov
+  .tie <- .saemFimTie(length(.keep), .idx, .nm, .uiIovEnv$iovTwoLevel)
+  .saemFimResolved(.cov, .saemFimRelMcse(.C, .batch, .keep, .tie)[.idx], c(.ini, .mixP$names))
 }
 #' Splice linFim structural-theta SEs for phi0 (non-mu-referenced) parameters
 #'
@@ -1696,9 +1807,12 @@
 #' Models the analytic FIM already covers in full are returned unchanged.
 #' @param .cov analytic fim/sa covariance (theta + whatever variance params it covers)
 #' @param env saem fit environment
-#' @return covariance with the linFim variance block spliced in, or `.cov` unchanged
+#' @param .unres variance rows left out of `.cov` because the draws do not resolve
+#'   them (`.saemFimResolved()`)
+#' @return covariance with the linFim variance block spliced in, or `.cov`
+#'   unchanged; its `noisy` attribute names the rows taken only because of `.unres`
 #' @noRd
-.saemSpliceLinFimVar <- function(.cov, env) {
+.saemSpliceLinFimVar <- function(.cov, env, .unres = NULL) {
   .vc <- .saemLinFimVarBlock(env)
   if (is.null(.vc)) {
     return(.cov)
@@ -1712,7 +1826,9 @@
   if (.saemOmegaIsDiagonal(env)) {
     # diagonal Omega: keep the analytic block (and its theta cross-terms) and splice
     # only the missing residual parameters
-    return(.saemSpliceBlock(.cov, .vc, .miss))
+    .full <- .saemSpliceBlock(.cov, .vc, .miss)
+    attr(.full, "noisy") <- .miss[.miss %in% .unres]
+    return(.full)
   }
   # keep the simulation structural-theta block; take the whole variance block from
   # linFim.  Which rows are thetas comes from iniDf, not from an "om./cov." name
@@ -1727,6 +1843,9 @@
     .full[.th, .th] <- .cov[.th, .th, drop = FALSE]
   }
   .full[.vn, .vn] <- .vc
+  if (all(.miss %in% .unres)) {
+    attr(.full, "noisy") <- .vn
+  }
   .full
 }
 
@@ -1810,11 +1929,13 @@
     }
     # Both invert a SAEM observed-information matrix (.saemFimToCov): "sa" uses the
     # converged fixed-theta FIM (saem$HaSa), "fim" the estimation-phase FIM (saem$Ha).
-    .H <- if (identical(m, "sa")) env$saem$HaSa else env$saem$Ha
-    .cov <- NULL
+    .src <- if (identical(m, "sa")) c("HaSa", "HaSaBatch") else c("Ha", "HaBatch")
+    .H <- env$saem[[.src[1]]]
+    .cov <- .unres <- NULL
     .why <- "could not be computed"
     nlmixrWithTiming("covariance", {
-      .cov <- .saemFimToCovReason(.H, env)
+      .cov <- .saemFimToCovReason(.H, env, env$saem[[.src[2]]])
+      .unres <- attr(.cov, "unresolved")
       if (is.character(.cov)) {
         .why <- sprintf("could not be computed (%s)", .cov)
         .cov <- NULL
@@ -1827,16 +1948,18 @@
       # off-diagonal Omega / proportional-combined residuals are not reliably in the
       # analytic FIM; splice those from linFim's variance block (blocB).
       if (!is.null(.cov)) {
-        .cov <- .saemSpliceLinFimVar(.cov, env)
+        .cov <- .saemSpliceLinFimVar(.cov, env, .unres)
       }
       # the splices add blocks .saemFimToCov never checked
       if (!is.null(.cov)) {
+        .noisy <- attr(.cov, "noisy")
         .g <- .saemCovGuard(.cov)
         .why <- sprintf("could not be computed (the covariance with its spliced rows %s)", .g$reason)
-        .cov <- if (.g$ok) .g$cov else NULL
+        .cov <- if (.g$ok) structure(.g$cov, noisy = .noisy) else NULL
       }
     })
     if (!is.null(.cov)) {
+      .saemFimUnresolvedWarn(.unres, .cov, m, .uiIovEnv$iovTwoLevel)
       # the kernel's Fisher information (and so .saemFimToCov's row order) is
       # [phi1 mu][phi0 mu], not iniDf/model order -- reorder the reported theta
       # block back to iniDf order so it does not depend on which parameters
@@ -2010,6 +2133,10 @@
     return(.g$reason)
   }
   .tn <- .lay$tn[.keep]
+  # a repaired block already warns through its label
+  if (!.rep$sqrtm && any(.saemFimRelMcse(.g$cov, env$saem$HaBatch, .keep) > .saemFimMaxRelMcse)) {
+    .covWarn(sprintf("\"%s\" draws too noisy; SEs may be too small", .saemHaThetaName))
+  }
   .cov <- .g$cov
   dimnames(.cov) <- list(.tn, .tn)
   list(
