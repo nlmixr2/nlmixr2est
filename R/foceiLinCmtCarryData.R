@@ -199,7 +199,7 @@
     .how <- .id$kind[.cl]
     .flag <- .id$flag[.cl]
     .cmt <- if ("CMT" %in% names(.d)) as.character(.d$CMT) else rep("1", nrow(.d))
-    .cmt[.cl] <- as.character((.e[.cl] %/% 100) %% 100 + 100 * (.e[.cl] %/% 100000))
+    .cmt[.cl] <- as.character(.id$cmt[.cl])
     .d$CMT <- utils::type.convert(.cmt, as.is = TRUE)
     # 9 and 7 start and stop a modeled rate, 8 and 6 a modeled duration; 40 is a constant infusion
     .rate[.cl] <- ifelse(.how == 1 | (.how == 0 & .flag == 40), 1, -(.how %in% c(7, 9)) - 2 * (.how %in% c(6, 8)))
