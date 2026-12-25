@@ -547,6 +547,16 @@
   if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fo", FALSE)))) {
     return(NULL)
   }
+  # one node away from the EBE is neither the Laplace objective nor served by the node model
+  if (
+    as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) == 1L &&
+      !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")
+  ) {
+    return(NULL)
+  }
+  if (.llikClampLaplace(ui)) {
+    return(NULL)
+  } # only the AGQ kernel applies llikLow/llikHi
   # ll()/generalized likelihood (needOptimHess -> interaction=0, EXACT inner
   # Hessian): rx_pred_ is the log-density, so skip the Gaussian ErrFull and set up
   # the direct-log-density core (gradPooledCoreLL in C++).
@@ -588,10 +598,6 @@
   # agqControl() forces interaction=TRUE, so only the FOCEI (f,R) kernel has a quadrature
   # form -- a FOCE-AGQ combination cannot arise.
   if (nAGQ > 1L && interaction != 1L) {
-    return(NULL)
-  }
-  # the node terms are differentiated around the EBE; a fixed grid is not placed there
-  if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
     return(NULL)
   }
   # The grid is placed by Ht's Cholesky FACTOR (etaCur = etahat + chol(Ht)^-1 x), so we

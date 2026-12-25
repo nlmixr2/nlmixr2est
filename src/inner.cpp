@@ -17696,7 +17696,8 @@ static void aqStartGridSave(Environment e) {
   NumericVector sc(_aqStartScale.begin(), _aqStartScale.end());
   sc.attr("dim") = IntegerVector::create(ne, ne, n);
   NumericVector ld(_aqStartLogDet.begin(), _aqStartLogDet.end());
-  e["aqStartGrid"] = List::create(_["center"] = c, _["scale"] = sc, _["logDet"] = ld);
+  e["aqStartGrid"] = List::create(_["center"] = c, _["scale"] = sc, _["logDet"] = ld,
+                                  _["eta"] = e["qeta"]);   // the estimated model's, which an IOV fit restores from
 }
 
 static std::string agqRuleDetail(Environment e) {
@@ -24588,6 +24589,62 @@ static bool gradPooledStack(const FoceiGradPooledSetup &G,
   return true;
 }
 
+// The quadrature grid of each subject when it does not follow the mode (agqCenter "prior", or
+// "start" frozen at the first evaluation), placed as LikInner2 places it.
+static bool gradPooledAgqFixedGrid(const arma::mat &Oi, int nsub, int neta,
+                                   std::vector<FoceiAgqFixedGrid> &grid) {
+  grid.clear();
+  if (op_focei.aqCenter == 0) return true;
+  FoceiAgqFixedGrid g;
+  g.center.zeros(neta);
+  g.omegaScale = op_focei.aqCenter == 2;
+  if (g.omegaScale) {
+    arma::mat U;
+    if (!arma::chol(U, Oi) || !arma::inv(g.scale, arma::trimatu(U))) return declineHere(20);
+  } else if (_aqStartSet.size() < (size_t)nsub) {
+    return declineHere(33);
+  }
+  grid.assign((size_t)nsub, g);
+  if (g.omegaScale) return true;
+  for (size_t i = 0; i < (size_t)nsub; ++i) {
+    if (!_aqStartSet[i]) return declineHere(33);
+    grid[i].center = arma::vec(&_aqStartCenter[i * neta], neta);
+    grid[i].scale = arma::mat(&_aqStartScale[i * neta * neta], neta, neta);
+  }
+  return true;
+}
+
+// The adaptive grid's scale chol(Ht)^-1 of one subject; 0, or the site to decline at.
+static int gradPooledAgqModeScale(const FoceiGradPooledSetup &G, const VaeOuterE &E, int i,
+                                  const GradPooledBlocks &observations, const arma::mat &Oi,
+                                  int neta, arma::mat &scale) {
+  arma::mat Ht = Oi;
+  arma::vec eff = 1.0 / E.R, eRR = 0.5 / arma::square(E.R);
+  arma::vec efr(E.nobs,arma::fill::zeros);
+  if (G.censOpt == 1 && observations.hasCens) for (int o = 0; o < E.nobs; ++o) {
+    int row = observations.off[i]+o;
+    if (observations.cens[row] != 0 || R_FINITE(observations.lim[row])) {
+      double cp[9] = {};
+      censNormalPartials(observations.cens[row],observations.y[row],observations.lim[row],E.f[o],E.R[o],2,cp);
+      eff[o] = cp[2]; efr[o] = cp[3]; eRR[o] = cp[4];
+    }
+  }
+  for (int l = 0; l < neta; ++l)
+    for (int m = 0; m < neta; ++m)
+      Ht(l, m) += arma::accu(eff % E.a.col(l) % E.a.col(m) +
+                             efr % E.a.col(l) % E.aR.col(m) + efr % E.aR.col(l) % E.a.col(m) +
+                             eRR % E.aR.col(l) % E.aR.col(m));
+  // A non-PD Ht means the OBJECTIVE took its nmNearPD/cholSE branch -- a different,
+  // non-smooth function -- so differentiating a Cholesky here would be answering the
+  // wrong question.  arma's is_sympd() and a plain chol() disagree near the boundary,
+  // hence the explicit rcond margin rather than trusting chol() alone.
+  arma::mat ch;
+  if (!arma::chol(ch, Ht)) return 18;
+  if (!R_finite(arma::rcond(Ht)) || arma::rcond(Ht) < 1e-10) return 19;
+  if (!arma::inv(scale, arma::trimatu(ch))) return 20;
+  return 0;
+}
+
 // AGQ quadrature nodes: Ht per subject, its Cholesky factor, then one order-1 solve
 // per node.  The grid is already in C++ (op_focei.aqx/aqw, filled by setupAq1_ for the
 // objective itself), so nothing here comes from R.  Fills qx/qw and Ek[node][subject].
@@ -24599,42 +24656,20 @@ static bool gradPooledAgqNodes(const FoceiGradPooledSetup &G,
                                int nn, int nsub, int neta, int cores,
                                rx_solving_options *op,
                                arma::mat &qx, arma::mat &qw,
-                               std::vector< std::vector<VaeOuterE> > &Ek) {
+                               std::vector< std::vector<VaeOuterE> > &Ek,
+                               std::vector<FoceiAgqFixedGrid> &fixedGrid) {
   if (nn <= 0 || op_focei.aqx == NULL || op_focei.aqw == NULL) return declineHere(16);
   // the AGQ kernel does not move a LIMIT with lambda (#2043)
   if (arma::any(arma::vectorise(observations.limSens) != 0.0)) return declineHere(32);
   qx = arma::mat(op_focei.aqx, nn, neta, false, true);
   qw = arma::mat(op_focei.aqw, nn, neta, false, true);
+  if (!gradPooledAgqFixedGrid(Oi, nsub, neta, fixedGrid)) return false;
   std::vector<arma::mat> GinvL((size_t)nsub);
   for (int i = 0; i < nsub; ++i) {
-    const VaeOuterE &E = Es[(size_t)i];
-    if (!E.ok) return declineHere(17);                       // a flagged subject has no Ht
-    arma::mat Ht = Oi;
-    arma::vec eff = 1.0 / E.R, eRR = 0.5 / arma::square(E.R);
-    arma::vec efr(E.nobs,arma::fill::zeros);
-    if (G.censOpt == 1 && observations.hasCens) for (int o = 0; o < E.nobs; ++o) {
-      int row = observations.off[i]+o;
-      if (observations.cens[row] != 0 || R_FINITE(observations.lim[row])) {
-        double cp[9] = {};
-        censNormalPartials(observations.cens[row],observations.y[row],observations.lim[row],E.f[o],E.R[o],2,cp);
-        eff[o] = cp[2]; efr[o] = cp[3]; eRR[o] = cp[4];
-      }
-    }
-    for (int l = 0; l < neta; ++l)
-      for (int m = 0; m < neta; ++m)
-        Ht(l, m) += arma::accu(eff % E.a.col(l) % E.a.col(m) +
-                               efr % E.a.col(l) % E.aR.col(m) + efr % E.aR.col(l) % E.a.col(m) +
-                               eRR % E.aR.col(l) % E.aR.col(m));
-    // A non-PD Ht means the OBJECTIVE took its nmNearPD/cholSE branch -- a different,
-    // non-smooth function -- so differentiating a Cholesky here would be answering the
-    // wrong question.  arma's is_sympd() and a plain chol() disagree near the boundary,
-    // hence the explicit rcond margin rather than trusting chol() alone.
-    arma::mat ch;
-    if (!arma::chol(ch, Ht)) return declineHere(18);
-    if (!R_finite(arma::rcond(Ht)) || arma::rcond(Ht) < 1e-10) return declineHere(19);
-    arma::mat gi;
-    if (!arma::inv(gi, arma::trimatu(ch))) return declineHere(20);
-    GinvL[(size_t)i] = gi;
+    if (!Es[(size_t)i].ok) return declineHere(17);           // a flagged subject has no Ht
+    if (!fixedGrid.empty()) continue;                        // Ht does not place this grid
+    const int site = gradPooledAgqModeScale(G, Es[(size_t)i], i, observations, Oi, neta, GinvL[(size_t)i]);
+    if (site != 0) return declineHere(site);
   }
   // One batched solve per node.  The R route replicated the event data into
   // nsub*nn pseudo-subjects to get this from a single rxSolve; the pool solves one
@@ -24659,6 +24694,11 @@ static bool gradPooledAgqNodes(const FoceiGradPooledSetup &G,
       // sqrt(2) is load bearing: the node SOLVE position must match the kernel's
       // etaCur = etahat + sqrt(2) * Ginv * x, or the node sensitivities sit at the
       // wrong eta and the quadrature silently integrates the wrong function.
+      if (!fixedGrid.empty()) {
+        const FoceiAgqFixedGrid &g = fixedGrid[(size_t)i];
+        etaK.row(i) = (g.center + std::sqrt(2.0) * (g.scale * xk)).t();
+        continue;
+      }
       etaK.row(i) = ebesUse.row(i) + (std::sqrt(2.0) * (GinvL[(size_t)i] * xk)).t();
     }
     Ek[(size_t)k].resize((size_t)nsub);
@@ -25482,8 +25522,9 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   const int nn = isAgq ? (int)_aqn : 0;
   std::vector< std::vector<VaeOuterE> > Ek;          // [node][subject]
   arma::mat qx, qw;
+  std::vector<FoceiAgqFixedGrid> fixedGrid;          // empty: the grid follows the mode
   if (isAgq && !gradPooledAgqNodes(G, thVals, Es, ebesUse, Oi, nobsAll, B, nn, nsub, neta,
-                                   cores, op, qx, qw, Ek)) return false;
+                                   cores, op, qx, qw, Ek, fixedGrid)) return false;
 
   // ---- full-determinant 3rd-order probes ----------------------------------------------
   std::vector<arma::cube> Ath, AthR;
@@ -25555,7 +25596,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
                                aN, aRN, RsigN, fN, RN, qx, qw,
                                ebesUse.row(i).t(), Oi, dOiEst, tr28,
                                neta, nth, nsg, nom, dirThV, sigColV, gi, etaPi, okI, censi, limi, G.censOpt,
-                               op_focei.aqLow, op_focei.aqHi, dvi);
+                               op_focei.aqLow, op_focei.aqHi, dvi,
+                               fixedGrid.empty() ? nullptr : &fixedGrid[(size_t)i]);
         // The AGQ kernel reports failure rather than throwing (non-PD H0 at a node, a
         // non-finite log-weight).  A subject the quadrature could not assemble makes the
         // whole gradient wrong, not just that column, so poison it and let the finite
@@ -34435,7 +34477,7 @@ static bool foceiHessianObjectiveSupport(bool covStep = false) {
 static bool foceiHessianObservationSupport() {
   const auto &g = _gradPooled;
   if ((hasRxCens(rx) || hasRxLimit(rx)) && g.censOpt != 0) return false;
-  if (g.nAGQ > 1 && g.interaction == 0) return false;
+  if (g.nAGQ > 1 && (g.interaction == 0 || op_focei.aqCenter != 0)) return false;
   for (int k : g.gMap) if (k < 0 || k >= g.nth+g.nsg+g.nom) return false;
   return true;
 }

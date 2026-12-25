@@ -139,6 +139,14 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
                              arma::vec& g_out, arma::mat& etaP_out, int censOpt = 0,
                              arma::vec* lamOut = nullptr);
 
+// A quadrature grid that does not follow the mode: nodes at center + sqrt(2) * scale * x.
+// omegaScale: scale = chol(Omega^-1)^-1 (agqCenter = "prior"), so it moves with Omega.
+struct FoceiAgqFixedGrid {
+  arma::vec center;
+  arma::mat scale;
+  bool omegaScale = false;
+};
+
 // Per-subject AGQ kernel.  The node arrays are node-major: node k occupies rows
 // k*nobs .. k*nobs+nobs-1, and y is node-invariant.  Reports failure through ok_out
 // (non-throwing chol/inv) rather than throwing, unlike the two kernels above.
@@ -157,6 +165,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             const arma::ivec& censv = arma::ivec(),
                             const arma::vec& limv = arma::vec(), int censOpt = 0,
                             double aqLow = R_NegInf, double aqHi = R_PosInf,
-                            const arma::mat& dvSens = arma::mat());
+                            const arma::mat& dvSens = arma::mat(),
+                            const FoceiAgqFixedGrid *fixedGrid = nullptr);
 #endif
 #endif

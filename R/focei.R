@@ -8180,12 +8180,14 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .env$qx <- .ag$x
     .env$qw <- .ag$w
     .env$qcenter <- match(.control$agqCenter, c("mode", "start", "prior"), 1L) - 1L
+    .env$qeta <- .etaNames
     .env$qstart <- .agqStartGridFor(.control$agqStartGrid, .env$qcenter, .env$idLvl, .etaNames)
     # the cached first node is the current mode, which only a "mode" grid holds
     .env$qfirst <- .ag$first && .env$qcenter == 0L
     .env$nAGQ <- .control$nAGQ
-    .env$aqLow <- .control$agqLow
-    .env$aqHi <- .control$agqHi
+    .clamp <- .llikClamp(.control)
+    .env$aqLow <- .clamp[1]
+    .env$aqHi <- .clamp[2]
   } else {
     .env$aqn <- 0L
     .env$agqLabel <- ""

@@ -760,6 +760,7 @@ impmapControl <- function(
     .foceiCovMethod <- covMethod
   }
   .control <- do.call(foceiControl, c(list(sigdig = sigdig), .dots, list(covMethod = .foceiCovMethod, muModel = "lin")))
+  .llikClampRefuse(.control, "the importance-sampling and nonparametric methods")
   .control$impCov <- .impCov
   if (.impFrozen) {
     .control$impFrozen <- TRUE
