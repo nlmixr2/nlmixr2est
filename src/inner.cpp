@@ -24947,6 +24947,9 @@ struct FoceiHessianDiff {
     }
     return true;
   }
+  bool pair(int l, double d, arma::mat DiffPoints::*up, arma::mat DiffPoints::*down) {
+    return point(l,d,up) && point(l,-d,down);
+  }
   void set(size_t id, const VaeOuterE &e, arma::mat DiffPoints::*to) {
     auto flat = [](const arma::cube &x) { return arma::mat(x.memptr(),x.n_rows,x.n_cols*x.n_slices); };
     pts[id].*to = foce ? flat(e.A) : arma::mat(arma::join_rows(flat(e.A),flat(e.AR)));
@@ -24964,12 +24967,12 @@ struct FoceiHessianDiff {
   bool step(int l, double h, int points, std::vector<arma::mat> &d, int &both) {
     auto any = [&](auto test) { return std::any_of(pts.begin(),pts.end(),test); };
     both = -1;
-    if (!point(l,h,&DiffPoints::p) || !point(l,-h,&DiffPoints::m)) return false;
+    if (!pair(l,h,&DiffPoints::p,&DiffPoints::m)) return false;
     if (points == 2 && !any([&](const DiffPoints &one) { return one.jump(50*h,loose); })) {
       for (size_t id = 0; id < pts.size(); ++id) d[id] = (pts[id].p-pts[id].m)/(2*h);
       return true;
     }
-    if (!point(l,h/2,&DiffPoints::p2) || !point(l,-h/2,&DiffPoints::m2)) return false;
+    if (!pair(l,h/2,&DiffPoints::p2,&DiffPoints::m2)) return false;
     const bool jumps = tight || any([&](const DiffPoints &one) { return one.ask(noise,loose); });
     if (jumps && !tight) {
       if (!point(l,0,&DiffPoints::at)) return false;
