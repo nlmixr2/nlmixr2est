@@ -65,7 +65,8 @@
             .acc$seed <- c(.acc$seed, cond, all.vars(e))
           } else {
             .acc$lhs <- c(.acc$lhs, .t)
-            .acc$rhs[[length(.acc$lhs)]] <- unique(c(cond, all.vars(.r)))
+            # the doses of the linCmt() states (f(), alag(), ...) reach what reads linCmt()
+            .acc$rhs[[length(.acc$lhs)]] <- unique(c(cond, all.vars(.r), .linStates[length(.lin) > 0L]))
           }
         }
         invisible()
