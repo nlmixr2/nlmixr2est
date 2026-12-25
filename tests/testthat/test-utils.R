@@ -1,6 +1,6 @@
-# a probe that fails, for .nmEtTransReadings()'s fallback
-.utEtTransProbeError <- function() {
-  stop("no etTrans()")
+# an rxode2 without etTransEvid(), for .nmEtTransEvid()'s fallback
+.utNoRxFun <- function(name) {
+  NULL
 }
 
 nmTest({
@@ -115,11 +115,11 @@ nmTest({
     # with no DV, a nonzero AMT, negative too, keeps a missing-EVID record, and
     # an EVID 0 record unless the installed rxode2 reads it as a dose
     .d <- data.frame(TIME = 1:6, EVID = c(NA, NA, NA, 0, 0, 0), DV = NA, AMT = c(50, -50, 0, 50, -50, 0))
-    .ev0 <- !.nmEtTransReadings()$obsAmtDose
-    expect_identical(.nmObsRows(.d), c(TRUE, TRUE, FALSE, .ev0, .ev0, FALSE))
-    # that dose reading takes a NaN DV as missing, but not a NaN AMT as a dose
+    .old <- is.null(.nmRxFun("etTransEvid"))
+    expect_identical(.nmObsRows(.d), c(TRUE, TRUE, FALSE, .old, .old, FALSE))
+    # a NaN DV is a value; a NaN AMT is missing (5.1.8 keeps that observation)
     .d <- data.frame(TIME = 1:3, EVID = 0, DV = c(NaN, NaN, NA), AMT = c(50, 0, NaN))
-    expect_identical(.nmObsRows(.d), c(.ev0, TRUE, TRUE))
+    expect_identical(.nmObsRows(.d), c(TRUE, TRUE, .old))
     # DV and TIME are read as FOCEi reads them, so "." is a missing DV
     .d <- data.frame(TIME = c("0", "1", "2"), EVID = 0, DV = c(".", "3", NA))
     expect_identical(.nmObsRows(.d), c(FALSE, TRUE, FALSE))
@@ -489,10 +489,10 @@ nmTest({
     # a nonzero AMT (NaN too, as etTrans() reads it) is a dose
     expect_identical(.nmWithEvid(data.frame(AMT = c(0, NA, 100, -1, NaN)))$EVID, c(0L, 0L, 1L, 1L, 1L))
     # with AMT, an MDV column is the EVID and is dropped: a missing MDV is a dose
-    # (with a zero AMT, EVID 2 when the installed rxode2 reads it so), MDV 1 with
+    # (with a zero AMT, EVID 2 after rxode2 5.1.8), MDV 1 with
     # a zero AMT is EVID 2, and other values are truncated
     .m <- .nmWithEvid(data.frame(AMT = c(100, 0, 50, 0, 0, 0), MDV = c(1, 1, 0, NA, 2, 0.5)))
-    .mdvNa <- if (.nmEtTransReadings()$mdvNaNoDose) 2L else 1L
+    .mdvNa <- if (is.null(.nmRxFun("etTransEvid"))) 1L else 2L
     expect_identical(.m$EVID, c(1L, 2L, 0L, .mdvNa, 2L, 0L))
     expect_null(.m$MDV)
     # data with an EVID column is unchanged
@@ -500,46 +500,26 @@ nmTest({
     expect_identical(.nmWithEvid(.k), .k)
   })
 
-  test_that(".nmObsRows() and .nmWithEvid() follow either etTrans() reading", {
-    .old <- .nmEtTransEnv$readings
-    withr::defer(.nmEtTransEnv$readings <- .old)
+  test_that(".nmEtTransEvid() asks rxode2, and reads as 5.1.8 without etTransEvid()", {
     .d <- data.frame(TIME = 1:4, EVID = c(0, 0, NA, 0), DV = c(NA, NA, NA, 2), AMT = c(50, 0, 50, 50))
-    .m <- data.frame(AMT = c(0, 0, 0, 5), MDV = c(NA, NA, NA, NA), RATE = c(0, 10, 0, 0), DUR = c(0, 0, -2, 0))
-    # rxode2 5.1.8: an EVID 0 record with no DV and an amount is an observation,
-    # and a missing MDV is a dose
-    .nmEtTransEnv$readings <- list(obsAmtDose = FALSE, mdvNaNoDose = FALSE)
+    .m <- data.frame(AMT = c(0, 0, 0, 5), MDV = NA, RATE = c(0, 10, 0, 0), DUR = c(0, 0, -2, 0))
+    .n <- data.frame(TIME = c(1, NA, 3), EVID = c(0, 0, 0), DV = 4, MDV = c(1, 0, 0), CMT = c(2, 2, -2))
+    if (!is.null(.nmRxFun("etTransEvid"))) {
+      expect_identical(.nmObsRows(.d), c(FALSE, FALSE, TRUE, TRUE))
+      expect_identical(.nmWithEvid(.m)$EVID, c(2L, 1L, 1L, 1L))
+      expect_identical(.nmEtTransEvid(.n), c(2L, NA, 2L))
+    }
+    testthat::local_mocked_bindings(.nmRxFun = .utNoRxFun)
+    # an EVID 0 record with no DV and an amount is an observation, and a missing
+    # MDV is a dose
     expect_identical(.nmObsRows(.d), c(TRUE, FALSE, TRUE, TRUE))
     expect_identical(.nmWithEvid(.m)$EVID, c(1L, 1L, 1L, 1L))
-    # later rxode2: the first is a dose; a missing MDV with a zero AMT and no
-    # rate or duration is EVID 2
-    .nmEtTransEnv$readings <- list(obsAmtDose = TRUE, mdvNaNoDose = TRUE)
-    expect_identical(.nmObsRows(.d), c(FALSE, FALSE, TRUE, TRUE))
-    expect_identical(.nmWithEvid(.m)$EVID, c(2L, 1L, 1L, 1L))
-  })
-
-  test_that(".nmEtTransReadings() falls back to the 5.1.8 reading when its probe errors", {
-    .old <- .nmEtTransEnv$readings
-    withr::defer(.nmEtTransEnv$readings <- .old)
-    .nmEtTransEnv$readings <- NULL
-    testthat::local_mocked_bindings(.nmEtTransProbe = .utEtTransProbeError)
-    expect_identical(.nmEtTransReadings(), list(obsAmtDose = FALSE, mdvNaNoDose = FALSE))
-  })
-
-  test_that(".nmEtTransReadings() is the installed etTrans()'s, asked once", {
-    .old <- .nmEtTransEnv$readings
-    withr::defer(.nmEtTransEnv$readings <- .old)
-    .nmEtTransEnv$readings <- NULL
-    .r <- .nmEtTransReadings()
-    expect_identical(names(.r), c("obsAmtDose", "mdvNaNoDose"))
-    expect_true(checkmate::testFlag(.r$obsAmtDose) && checkmate::testFlag(.r$mdvNaNoDose))
-    expect_identical(.nmEtTransEnv$readings, .r)
+    expect_identical(.nmEtTransEvid(.n), c(2L, NA, 2L))
+    expect_identical(.nmWithEvid(data.frame(AMT = c(0, NA, 5)))$EVID, c(0L, 0L, 1L))
   })
 
   test_that("the later etTrans() readings are pinned when the installed rxode2 has them", {
-    skip_if_not(
-      .nmEtTransReadings()$obsAmtDose && .nmEtTransReadings()$mdvNaNoDose,
-      "the installed rxode2 reads an EVID 0 record with no DV and an amount, and a missing MDV with no amount, as 5.1.8 does"
-    )
+    skip_if(is.null(.nmRxFun("etTransEvid")), "the installed rxode2 has no etTransEvid()")
     .mv <- rxode2::rxModelVars("d/dt(y) <- 0")
     .d <- data.frame(ID = 1, TIME = 0:2, EVID = c(0, 0, 0), AMT = c(5, 0, 0), DV = c(NA, 1, 2))
     .w <- testthat::capture_warnings(.e <- rxode2::etTrans(.d, .mv))

@@ -208,6 +208,10 @@
 
 ## Bug fixes
 
+- The records that the VAE and VI data preparation, `augPred()`, `predict()` and the adjoint checks count as observations
+  or doses, in data not yet through `etTrans()`, come from rxode2's new `etTransEvid()` instead of a copy of its rules,
+  so a `NaN` `DV` or `AMT` is read as the solve reads it.  rxode2 5.1.8, which has no such function, keeps its reading.
+
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
