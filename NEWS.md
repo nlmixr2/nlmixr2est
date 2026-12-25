@@ -1496,9 +1496,9 @@
   that smoothed derivative silently.  Models built
   without sensitivities (saem, nlme) keep the comparison as written.
 
-- `saem` fits a model with `mtime()` again: the modeled-time records
-  (EVID 10-99) are no longer handed to the SAEM kernel, whose own event
-  translation refused them ("'amt' value NA for dose event").
+- `saem` fits a model with `mtime()` again: rxode2's event translation
+  accepts the modeled-time records (EVID 10-99) it added itself, which it
+  refused with "'amt' value NA for dose event".
 
 - `focei` and related methods stop with an error when the ODE solve fails
   for every subject at the initial estimates (for example a fixed-step

@@ -1,9 +1,10 @@
 nmTest({
   # mtime() in a model used to break every fit: etTrans() materializes the
   # modeled times as EVID 10-99 records (TIME=0, AMT=NA) and $dataSav kept them,
-  # so the estimation solves saw them as input doses with a missing amt.  On top
-  # of that rxode2::rxS() drops the mtime() assignment, so the generated models
-  # lost the modeled times and left the mtime variable undefined (#919).
+  # so the estimation solves saw them as input doses with a missing amt (rxode2
+  # now accepts them).  On top of that rxode2::rxS() drops the mtime()
+  # assignment, so the generated models lost the modeled times and left the
+  # mtime variable undefined (#919).
   # The fits that exercise the other estimation routines live in
   # test-mtime-fit.R (a weekly batch).
   .mkMtime <- function(useMtime, mtName = "t5") {
@@ -227,9 +228,8 @@ nmTest({
     expect_equal(rxode2::rxModelVars(.ui2$nlmeRxModel)$nMtime, 1L)
   })
 
-  test_that("$dataSav keeps no mtime (EVID 10-99) records", {
+  test_that("$dataSav with its mtime (EVID 10-99) records translates again", {
     .ui <- rxode2::rxode2(.mkMtime(TRUE))
-    # the mtime records DO come out of etTrans(), which is what used to be saved
     .et <- as.data.frame(rxode2::etTrans(
       .theo,
       .ui,
@@ -243,9 +243,19 @@ nmTest({
     .env <- new.env(parent = emptyenv())
     .env$table <- tableControl()
     .foceiPreProcessData(.theo, .env, .ui, rxode2::rxControl())
-    expect_false(any(.env$dataSav$EVID >= 10 & .env$dataSav$EVID <= 99))
-    # EVID 9 (system init) is below the mtime range and must survive
     expect_equal(sum(.env$dataSav$EVID == 0), sum(.theo$EVID == 0))
+    # every solve translates it again, which has to give the same records
+    .mt <- function(d) sum(d$EVID >= 10 & d$EVID <= 99)
+    expect_equal(.mt(.env$dataSav), .mt(.et))
+    .again <- as.data.frame(rxode2::etTrans(
+      .env$dataSav,
+      .ui,
+      addCmt = TRUE,
+      dropUnits = TRUE,
+      allTimeVar = TRUE,
+      keepDosingOnly = FALSE
+    ))
+    expect_equal(.again[, c("TIME", "EVID", "AMT")], .et[, c("TIME", "EVID", "AMT")])
   })
 
   test_that("every generated model keeps the mtime() declaration", {
