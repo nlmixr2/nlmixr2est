@@ -208,6 +208,10 @@
 
 ## Bug fixes
 
+- `est = "nls"` counted observations whose zero residual variance was replaced by 1 (for example a
+  zero prediction with a `prop()` error) in its residual SD, covariance, logLik, AIC, BIC and
+  `nobs`.  They are now left out, as if the rows were not in the data (#1793).
+
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
