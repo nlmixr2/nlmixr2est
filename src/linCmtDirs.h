@@ -62,16 +62,75 @@ static inline const char *lcThirdWhy(int why) {
   }
 }
 
+// The columns of a model read from its tape (.foceiLinCmtSlotLines()): the value of every used slot; its derivatives
+// that are not 0 (at: the slot, then up to three directions, 1-based, 0 none); and those of R = R(f, sigma): R', R'',
+// (order 3: R''',) then per residual theta d2R/df dsigma (order 3: d3R/df2 dsigma, d3R/df dsigma dsigma_j).
+// `used`: a slot's number in the order of linCmtB()'s arguments (1 .. 2 ncmt, 7 = ka), or 8 + 4 * compartment + dose
+// parameter; the first nLane are the lanes the kernel differentiates.
+struct LcCols {
+  std::vector<int> slot, d, r, at, used;
+  int nLane = 0, nDir = 0, ncmt = 0, oral = 0, order = 0, nSig = 0;
+  template <class F> void read(Rcpp::List l, F ix) {   // ix: a list entry of columns to their positions
+    slot = ix(l["slot"]); d = ix(l["d"]); r = ix(l["r"]);
+    at = Rcpp::as<std::vector<int> >(l["at"]); used = Rcpp::as<std::vector<int> >(l["used"]);
+    nLane = l["nLane"]; nDir = l["nDir"]; ncmt = l["ncmt"]; oral = l["oral"]; order = l["order"];
+    nSig = l["nSig"];
+  }
+  int sig(int k) const { return order < 3 ? 2 + k : 3 + k * (2 + nSig); }   // r's place of d2R/df dsigma_k
+  bool dose() const { return std::any_of(used.begin(), used.end(), [](int k) { return k > 7; }); }
+  // do they fit the kernel, the directions and each other?  The readers index their buffers by them
+  bool ok(int order_, int nDir_) const {
+    if (order != order_ || nDir != nDir_ || nDir < 1 || ncmt < 1 || ncmt > 3 || oral < 0 || oral > 1) return false;
+    if (slot.size() != used.size() || at.size() != 4 * d.size() || nLane > (int)used.size() ||
+        (int)r.size() != sig(nSig)) return false;
+    for (size_t p = 0; p < at.size(); ++p) if (at[p] < (p % 4 < 2) || at[p] > (p % 4 ? nDir : nLane)) return false;
+    return usedOk();
+  }
+  bool usedOk() const {   // each once, v1 (2) among the lanes
+    for (size_t s = 0; s < used.size(); ++s) {
+      const int k = used[s];
+      const bool par = k >= 1 && (k <= 2 * ncmt || (k == 7 && oral == 1));
+      if (!par && !(k >= 8 && k < 8 + 4 * (ncmt + oral))) return false;
+      if (std::count(used.begin(), used.end(), k) != 1) return false;
+    }
+    return std::find(used.begin(), used.begin() + nLane, 2) != used.begin() + nLane;
+  }
+};
+struct LcVals {   // the values of one subject
+  struct Item { int slot, a, b, c; double v; };
+  std::vector<double> slot, D;   // D: slot-major, then the direction
+  std::vector<Item> d2, d3;
+  arma::mat r;                   // [obs][LcCols::r]
+  int rows = 0, why = 0;         // the rows read; rxode2lincmt's reason for a refusal
+  void reset(const LcCols &C, int nobs) {
+    slot.assign(C.slot.size(), 0.0); D.assign(C.slot.size() * C.nDir, 0.0);
+    d2.clear(); d3.clear();
+    r.zeros(nobs, C.r.size());
+    rows = why = 0;
+  }
+  // observation o from the model's outputs l: the slots are constant in a subject, a floored R is constant (`flat`)
+  void row(const LcCols &C, int o, const double *l, bool flat) {
+    if (o == 0) first(C, l);
+    ++rows;
+    if (o < (int)r.n_rows && !flat) for (size_t p = 0; p < C.r.size(); ++p) r(o, p) = l[C.r[p]];
+  }
+  void first(const LcCols &C, const double *l) {
+    for (size_t p = 0; p < slot.size(); ++p) slot[p] = l[C.slot[p]];
+    for (size_t p = 0; p < C.d.size(); ++p) {
+      const int *at = &C.at[4 * p];
+      const double v = l[C.d[p]];
+      if (at[2] == 0) D[(size_t)(at[0] - 1) * C.nDir + at[1] - 1] = v;
+      else (at[3] == 0 ? d2 : d3).push_back({at[0] - 1, at[1] - 1, at[2] - 1, at[3] - 1, v});
+    }
+  }
+};
+
 struct LcDirs {
-  int nobs, q, m, vp;          // observations, etas, slots, the central volume's place among them
+  int nobs, q, m, vp;          // observations, etas, lanes, the central volume's place among them
   double v;                    // its value
   const double *f;             // C of every observation
-  const double *lcD, *lcD2;    // slot-major, then the eta or the pair (i <= j)
-  double D(int s, int l) const { return lcD[(size_t)s * q + l]; }
-  double D2(int s, int l, int k) const {
-    const int i = std::min(l, k), j = std::max(l, k);
-    return lcD2[(size_t)s * (q * (q + 1) / 2) + (size_t)j * (j + 1) / 2 + i];
-  }
+  const LcVals &V;
+  double D(int s, int l) const { return V.D[(size_t)s * q + l]; }
   // dC/deta_l of every observation
   void first(const double *g, int l, double *a) const {
     const double dv = D(vp, l) / v;
@@ -102,12 +161,15 @@ struct LcDirs {
     for (int l = 0; l < q; ++l)
       for (int j = 0; j <= l; ++j) {
         const double *al = a + (size_t)l * nobs, *aj = a + (size_t)j * nobs;
-        double r = -(D(vp, l) * aw[(size_t)j] + aw[(size_t)l] * D(vp, j));
-        for (int s = 0; s < m; ++s) r += gw[(size_t)s] * D2(s, l, j);
-        r /= v;
+        double r = -(D(vp, l) * aw[(size_t)j] + aw[(size_t)l] * D(vp, j)) / v;
         for (int o = 0; o < nobs; ++o) r += kap[o] * al[o] * aj[o];
         Q(l, j) = Q(j, l) = r;
       }
+    for (const auto &x : V.d2) {
+      const double r = gw[(size_t)x.slot] * x.v / v;
+      Q(x.a, x.b) += r;
+      if (x.a != x.b) Q(x.b, x.a) += r;
+    }
   }
   // the sweep's part, sum_sr H_sr D_sl D_rj / v
   template <class Mat>
@@ -121,17 +183,16 @@ struct LcDirs {
       }
   }
 };
-// The lanes, the kernel's slot vector and the central volume's place of the slots `used` (their numbers in the order of
-// linCmtB()'s arguments, > 7 a dose parameter: the kernel's lane code + 1) with the values val; -1 without a volume
-static inline int lcLanes(const std::vector<int> &used, const double *val, int ncmt, int oral, std::vector<int> &lane,
+// The lanes, the kernel's slot vector and the central volume's place among the lanes, from the slots' values
+static inline int lcLanes(const LcCols &C, const std::vector<double> &val, std::vector<int> &lane,
                           std::vector<double> &th) {
-  lane.clear(); th.assign((size_t)(2 * ncmt + oral), 0.0);
+  lane.clear(); th.assign((size_t)(2 * C.ncmt + C.oral), 0.0);
   int vp = -1;
-  for (size_t s = 0; s < used.size(); ++s) {
-    const int k = used[s];
-    lane.push_back(k > 7 || k <= 2 * ncmt ? k - 1 : 2 * ncmt);
-    if (k <= 7) th[(size_t)lane.back()] = val[s];
-    if (k == 2) vp = (int)s;
+  for (int s = 0; s < (int)C.used.size(); ++s) {
+    const int k = C.used[(size_t)s], at = k > 7 || k <= 2 * C.ncmt ? k - 1 : 2 * C.ncmt;
+    if (s < C.nLane) lane.push_back(at);
+    if (k <= 7) th[(size_t)at] = val[(size_t)s];
+    if (k == 2) vp = s;
   }
   return vp;
 }

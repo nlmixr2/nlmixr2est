@@ -285,6 +285,7 @@ test_that("the kind of a dose is read from the translated records: DUR = -1 / -2
   .ui <- rxode2::rxode2(.dpModel(1L, 0L, c(f = "central")))
   .facts <- .foceiAdjointFacts(.ui, .dpSs3(.dpData(0L, list(c(0, 100, 1, 0)))))
   expect_true(.facts$anySs)
+  local_mocked_bindings(.linCmtCan = function(what) FALSE)
   expect_match(.foceiLinCmtSsDoseWhy(.ui, .facts), "steady-state doses", fixed = TRUE)
 })
 
@@ -309,6 +310,7 @@ test_that("a subject FOCE's solves refuse counts as refused, not only as one its
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
   skip_if_not(.foceiAdjointRxOk(), "rxode2 without the discrete adjoint")
+  skip_if(.linCmtCan("adjSteadyStateDose"), "this rxode2lincmt serves the case")
   # the sweep refuses a steady-state dose next to an estimated f() at run time: the early decline is lifted
   local_mocked_bindings(
     .foceiLinCmtInnerDoses = function() TRUE,
@@ -343,9 +345,11 @@ test_that("a setup whose linCmt() slots do not fit is refused when it is loaded"
     usedBig = function(l) replace(l, "used", list(replace(l$used, 1L, 99L))),
     usedTwice = function(l) replace(l, "used", list(rep(2L, length(l$used)))),
     d = function(l) replace(l, "d", list(l$d[-1L])),
-    d2 = function(l) replace(l, "d2", list(l$d2[-1L])),
+    at = function(l) replace(l, "at", list(replace(l$at, 2L, 99L))),
+    r = function(l) replace(l, "r", list(l$r[-1L])),
+    lane = function(l) replace(l, "nLane", list(0L)),
     slot = function(l) replace(l, "slot", list(l$slot[-1L])),
-    nEta = function(l) replace(l, "nEta", list(l$nEta + 1L)),
+    nDir = function(l) replace(l, "nDir", list(l$nDir + 1L)),
     ncmt = function(l) replace(l, "ncmt", list(7L))
   )
   for (.n in names(.bad)) {

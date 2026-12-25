@@ -14,8 +14,7 @@ struct LhCtx {
   std::vector<int> &why;   // rxode2lincmt's reason for a refused subject
 };
 static bool linCmtHessOn(const FoceiGradPooledSetup &g) {
-  return op_focei.lcEventWhy.empty() && !g.lhSlot.empty() && nmLinCmtAdjSet != NULL && g.nAGQ <= 1 &&
-    g.lhAt.size() == 4 * g.lhD.size() && (int)g.lhR.size() == 3 + g.nsig * (2 + g.nsig);
+  return nmLinCmtAdjSet != NULL && g.nAGQ <= 1 && g.lc.ok(3, g.nd) && g.lc.nSig == g.nsig;
 }
 // the derivatives of one weighted sum: g, H and T' D_l
 struct LhSum {
@@ -44,16 +43,16 @@ struct LhSum {
   }
 };
 // d3 sum_o w_l C along (eta l, s, t), added over l
-static void lhConc(const LhSlots &P, const double *out, int len, int ne, arma::mat &T) {
-  const int nd = (int)P.D.n_cols, m = (int)P.D.n_rows;
+static void lhConc(const arma::mat &D, const LcVals &P, const double *out, int len, int ne, arma::mat &T) {
+  const int nd = (int)D.n_cols, m = (int)D.n_rows;
   arma::mat Q(m, m, arma::fill::zeros), U(m, nd, arma::fill::zeros);   // U(j, s) = sum_l H_ij d2 slot_i(l, s)
   arma::vec h(m, arma::fill::zeros);
   arma::mat add(nd, nd, arma::fill::zeros);
   std::vector<LhSum> sum;
   for (int l = 0; l < ne; ++l) {
-    sum.emplace_back(out + (size_t)l * len, arma::vec(P.D.col(l)));
+    sum.emplace_back(out + (size_t)l * len, arma::vec(D.col(l)));
     Q += sum.back().TD;
-    h += sum.back().H * P.D.col(l);
+    h += sum.back().H * D.col(l);
   }
   for (const auto &x : P.d2) {
     if (x.a < ne) U.col(x.b) += x.v * sum[(size_t)x.a].H.col(x.slot);
@@ -66,8 +65,8 @@ static void lhConc(const LhSlots &P, const double *out, int len, int ne, arma::m
     std::sort(p, p + 3);
     do if (p[0] < ne) add(p[1], p[2]) += sum[(size_t)p[0]].g[x.slot] * x.v; while (std::next_permutation(p, p + 3));
   }
-  const arma::mat UD = U.t() * P.D;
-  T.submat(0, 0, nd - 1, nd - 1) += P.D.t() * Q * P.D + UD + UD.t() + add;
+  const arma::mat UD = U.t() * D;
+  T.submat(0, 0, nd - 1, nd - 1) += D.t() * Q * D + UD + UD.t() + add;
 }
 // the products of lower orders in d3R: b = beta, r = dR/df.. of lhReadRow
 static void lhVar(const FoceiGradPooledSetup &G, const VaeOuterE &E, const arma::mat &b, const arma::mat &r,
@@ -85,7 +84,7 @@ static void lhVar(const FoceiGradPooledSetup &G, const VaeOuterE &E, const arma:
       T(s, t) += r(o, 1) * (ba * E.A(o, s, t) + E.a(o, s) * bA[t] + E.a(o, t) * bA[s]) +
         r(o, 2) * ba * E.a(o, s) * E.a(o, t);
     for (int k = 0; k < ns; ++k) {
-      const int at = 3 + (G.sigCol[(size_t)k] - 1) * (2 + G.nsig);   // the model's own order of the residual thetas
+      const int at = G.lc.sig(G.sigCol[(size_t)k] - 1);   // the model's own order of the residual thetas
       for (int s = 0; s < nd; ++s) {
         const double v = r(o, at) * bA[s] + r(o, at + 1) * ba * E.a(o, s);
         T(s, nd + k) += v; T(nd + k, s) += v;
@@ -94,14 +93,6 @@ static void lhVar(const FoceiGradPooledSetup &G, const VaeOuterE &E, const arma:
     }
   }
 }
-// the solve's outputs of one subject into E (expanded) and S
-static bool lhRead(rx_solving_options_ind *ind, int cSub, const HsCtx &H, std::vector<int> &obsRow, LhSub &S) {
-  const FoceiGradPooledSetup &G = *H.G;
-  VaeOuterE &E = (*H.Es)[(size_t)cSub];
-  if (!lhReadBack(ind, cSub, H.op, G, G.neta, obsRow, E, S)) return false;
-  E.ok = true;
-  return foceiHessianExpand(E, G, H.pop == nullptr);
-}
 static int lhCbRun(rx_solving_options_ind *ind, int cSub, const LhCtx &X) {
   const HsCtx &H = X.H;
   const FoceiGradPooledSetup &G = *H.G;
@@ -109,23 +100,25 @@ static int lhCbRun(rx_solving_options_ind *ind, int cSub, const LhCtx &X) {
   int &ok = (*H.ok)[(size_t)cSub];
   ok = 0;
   std::vector<int> obsRow;
-  LhSub S;
+  LcVals S;
   GradPooledBlocks obs;
-  if (!lhRead(ind, cSub, H, obsRow, S)) { X.why[(size_t)cSub] = S.why; return 0; }
+  if (!lhReadBack(ind, cSub, H.op, G, G.neta, obsRow, E, S)) { X.why[(size_t)cSub] = S.why; return 0; }
+  E.ok = true;
+  if (!foceiHessianExpand(E, G, H.pop == nullptr)) return 0;
   (*H.pre)[(size_t)cSub] = 1;
   if (!foceiHessianStackObs(G, E, cSub, E.nobs, obs)) return 0;
   arma::mat al, be;
   hsSeedEtaKernel(cSub, E.nobs, H, E, obs, al, be);
-  const int ne = G.neta, m = (int)G.lhUsed.size();
+  const int ne = G.neta, m = G.lc.nLane;
   arma::mat w = al.cols(0, ne - 1);
   w += be.cols(0, ne - 1).each_col() % S.r.col(0);
   const int len = lhLen(m, 3);
   std::vector<double> out((size_t)len * ne);
-  const int why = lhThird(ind, G, S, obsRow, ne, w.memptr(), 3, out.data());
+  const int why = lhThird(ind, G.lc, S, obsRow, ne, w.memptr(), 3, out.data());
   if (why != 0) { X.why[(size_t)cSub] = why; return 0; }
   arma::mat &T = X.corr[(size_t)cSub];
   T.zeros(G.nd + G.nsg, G.nd + G.nsg);
-  lhConc(LhSlots(G, S), out.data(), len, ne, T);
+  lhConc(lhD(G, S), S, out.data(), len, ne, T);
   lhVar(G, E, be, S.r, T);
   ok = T.is_finite();
   return 0;
@@ -142,8 +135,8 @@ static void linCmtHessRefused(const std::vector<char> &refused, const std::vecto
   op_focei.lcHessWhy = "subject no. " + std::to_string(id + 1) + " was refused (" + lcThirdWhy(why[id]) + ")";
   if (n > 1) op_focei.lcHessWhy += ", and " + std::to_string(n - 1) + " more";
 }
-// The solve and T of every subject; refused [subject]: 1 for one that needs the differences (T = 0)
-static void linCmtHessSolve(const FoceiGradPooledSetup &g, const std::vector<double> &theta, const arma::mat &eta,
+// The solve and T of every subject; refused [subject]: 1 for one that needs the differences (T = 0).  Their number
+static size_t linCmtHessSolve(const FoceiGradPooledSetup &g, const std::vector<double> &theta, const arma::mat &eta,
                             int cores, std::vector<VaeOuterE> &base, std::vector<arma::mat> &corr,
                             const std::vector<VaeOuterE> *pop, std::vector<char> &refused) {
   const size_t ns = base.size();
@@ -166,4 +159,7 @@ static void linCmtHessSolve(const FoceiGradPooledSetup &g, const std::vector<dou
     corr[id].zeros(g.nd + g.nsg, g.nd + g.nsg);
   }
   linCmtHessRefused(refused, why);
+  const size_t n = std::count(refused.begin(), refused.end(), 1);
+  op_focei.nHessLinCmt += n < ns;
+  return n;
 }

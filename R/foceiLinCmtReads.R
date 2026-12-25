@@ -96,14 +96,6 @@
   !isFALSE(.kinds$infDur || .kinds$infRate)
 }
 
-#' Does an eta enter a modeled lag time?
-#' @param ui rxode2 ui
-#' @return logical
-#' @noRd
-.foceiLinCmtEtaLag <- function(ui) {
-  any(ui$iniDf$name[!is.na(ui$iniDf$neta1)] %in% .linCmtDoseDepends(ui)$lag)
-}
-
 #' Why the second-order `linCmt()` reads of the installed packages cannot serve this fit
 #' @param ui rxode2 ui
 #' @param data the fit's data
@@ -112,8 +104,6 @@
 .foceiLinCmtReadsWhy <- function(ui, data) {
   if (!.foceiUsesLinCmt(ui)) {
     NULL
-  } else if (.foceiLinCmtEtaLag(ui)) {
-    "a lag time of a linCmt() model that depends on an eta"
   } else if (.foceiLinCmtHasEvents(data) && !.foceiLinCmtEventsOk()) {
     paste0(
       "the data hold a reset, replace, multiply or compartment-off record, which the linCmt() sensitivities ",

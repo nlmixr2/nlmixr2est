@@ -157,7 +157,9 @@ nmTest({
       rxode2::model(rxode2::rxode2(f), alag(central) <- exp(-3 + eta.v), append = TRUE)
     }
     .l <- .fit(.withLag(.lin), .data(), FALSE)
-    expect_match(.l$env$declines$innerHessian, "lag time")
+    if (.foceiLinCmtHasLagChain()) {
+      expect_null(.l$env$declines$innerHessian)
+    }
     expect_equal(.l$objf, .fit(.withLag(.ode), .data(), FALSE)$objf, tolerance = 1e-5)
   })
 
@@ -255,21 +257,5 @@ nmTest({
       .ctl <- do.call(laplaceControl, c(list(fast = TRUE, print = 0L, covMethod = "", calcTables = FALSE), .h))
       expect_error(.nlmixr(.lin, .d, "laplace", .ctl), "conditional Hessian cannot be used")
     }
-  })
-
-  test_that("which lag times an eta enters", {
-    .m <- function(line) {
-      .f <- eval(parse(
-        text = paste0(
-          "function() {ini({tka <- 0; eta.a ~ 0.1; add.sd <- 0.1});model({",
-          line,
-          ";cp <- 1;cp ~ add(add.sd)})}"
-        )
-      ))
-      list(iniDf = data.frame(name = "eta.a", neta1 = 1), lstExpr = as.list(body(.f)[[3]][[2]])[-1])
-    }
-    expect_true(.foceiLinCmtEtaLag(.m("l <- exp(eta.a); alag(depot) <- l")))
-    expect_true(.foceiLinCmtEtaLag(.m("if (eta.a > 0) {alag(depot) <- 1}")))
-    expect_false(.foceiLinCmtEtaLag(.m("l <- exp(tka); alag(depot) <- l; f(depot) <- exp(eta.a)")))
   })
 })

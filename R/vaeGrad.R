@@ -116,29 +116,13 @@
     .o$sigA <- if (is.null(.cm$sigP2)) integer(0) else as.integer(.cm$sigP2$a - 1L)
     .o$sigB <- if (is.null(.cm$sigP2)) integer(0) else as.integer(.cm$sigP2$b - 1L)
   }
-  # the linCmt() costate sweep's slot columns (lcSlots = TRUE builds)
+  # the linCmt() slots' columns (.foceiLinCmtSlotLines())
   if (!is.null(.cm$lc)) {
-    .lc <- lapply(.cm$lc[c("slot", "d", "d2", "rf", "rff", "rfs")], .ix)
+    .lc <- lapply(.cm$lc[c("slot", "d", "r")], .ix)
     if (any(vapply(.lc, is.null, logical(1)))) {
       return(NULL)
     }
-    .o$lc <- c(
-      .lc,
-      list(
-        used = as.integer(.cm$lc$used),
-        nEta = as.integer(.cm$lc$nEta),
-        ncmt = as.integer(.cm$lc$ncmt),
-        oral = as.integer(.cm$lc$oral)
-      )
-    )
-  }
-  # the linCmt() outer Hessian's columns
-  if (!is.null(.cm$thirdLc)) {
-    .lch <- lapply(.cm$thirdLc[c("slot", "d", "r")], .ix)
-    if (any(vapply(.lch, is.null, logical(1)))) {
-      return(NULL)
-    }
-    .o$thirdLc <- c(.lch, .cm$thirdLc[c("at", "used", "ncmt", "oral")])
+    .o$lc <- utils::modifyList(.cm$lc, .lc)
   }
   .o$cs <- .ix(.cm$cs)
   if (length(.cm$cs) && is.null(.o$cs)) {

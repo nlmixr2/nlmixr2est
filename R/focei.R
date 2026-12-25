@@ -5864,7 +5864,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
   ## Version 29: a bundle without the second-order model says why, and its reason covers the dosing modifiers.
   ## Version 35: the outer model and the exact ll() inner Hessian of a linCmt() model carry the estimated lag.
-  .cacheFormat <- 35L
+  ## Version 36: one layout of the linCmt() slot columns (.foceiLinCmtSlotLines()).
+  .cacheFormat <- 36L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -8555,7 +8556,6 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
   .foceiAdjointPrepare(ui, env$data)
   .foceiHessianSweepPrepare(ui, env$data)
-  .foceiLinCmtEventPrepare(ui, env$data)
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE))) {
     .foceiSensPruneDeclines(ui, env$data)

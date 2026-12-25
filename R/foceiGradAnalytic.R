@@ -1099,7 +1099,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
   }
   # (a linCmt() model with its own one-solve Hessian misses nothing)
-  if (.plan$ask && !is.null(.plan$why) && is.null(.am$thirdLc)) {
+  if (.plan$ask && !is.null(.plan$why) && is.null(.am$cols$lc)) {
     .foceiHessianSweepSay(.ui, .plan$why)
   }
   if (!is.null(.am) && !is.null(.why)) {

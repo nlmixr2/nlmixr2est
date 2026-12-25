@@ -3257,38 +3257,29 @@
       if (is.null(.pastLines)) {
         .pastLines <- character(0)
       }
-      # the linCmt() costate sweep's slot derivatives, as extra lhs columns
-      .lcs <- NULL
-      if (isTRUE(lcSlots)) {
-        .lcs <- if (is.null(.lcc)) {
+      # the linCmt() slots and their derivatives, for the adjoint gradient's sweep (lcSlots) or the outer Hessian; a
+      # model with its own first and second order (not .fromTape) that they do not serve keeps the differenced third
+      .fromTape <- isTRUE(lcSlots) || .tape
+      .lc <- NULL
+      if (isTRUE(lcSlots) || (.lcHess && order >= 2L && !minimal)) {
+        .lc <- if (!is.null(.lcc)) {
+          "a time-varying linCmt() parameter"
+        } else if (isTRUE(lcSlots)) {
           .foceiLinCmtSlotLines(ui, .s, dirs[startsWith(dirs, "ETA_")], .sigTh)
         } else {
-          "a time-varying linCmt() parameter"
+          .foceiLinCmtSlotLines(ui, .s, dirs, .sigTh, order = 3L, muRef = FALSE)
         }
-        if (is.character(.lcs)) {
-          return(.foceiAnalyticNote(.lcs))
+        if (is.list(.lc) && !.fromTape && any(.lc$cols$used > 7L)) {
+          .lc <- "an estimated f(), alag(), rate() or dur()"
         }
-        .fL1 <- .foceiLinCmtZeroFirst(.fL1)
-        .rvarL <- .foceiLinCmtZeroFirst(.rvarL)
-        .sigL <- .foceiLinCmtZeroFirst(.sigL)
-      }
-      # the lines of the linCmt() outer Hessian; a model they do not serve keeps the differenced third order
-      .lch <- NULL
-      if (.lcHess && order >= 2L && !minimal) {
-        .lch <- if (is.null(.lcc)) {
-          .foceiLinCmtHessLines(ui, .s, dirs, .sigTh)
-        } else {
-          "a time-varying linCmt() parameter"
-        }
-        if (is.character(.lch)) {
-          if (.tape) {
-            return(.foceiAnalyticNote(.lch))
+        if (is.character(.lc)) {
+          if (.fromTape) {
+            return(.foceiAnalyticNote(.lc))
           }
-          .foceiLinCmtHessSay(ui, .lch)
-          .lch <- NULL
+          .foceiLinCmtHessSay(ui, .lc)
+          .lc <- NULL
         }
-        if (.tape) {
-          # every derivative of the prediction and of R in it comes from the tape
+        if (.fromTape) {
           .fL1 <- .foceiLinCmtZeroFirst(.fL1)
           .fL2 <- .foceiLinCmtZeroFirst(.fL2)
           .rvarL <- .foceiLinCmtZeroFirst(.rvarL)
@@ -3327,8 +3318,7 @@
           .pastLines,
           .lcc$lines,
           .foceiLinCmtCarryPad(ui, .s),
-          .lcs$lines,
-          .lch$lines,
+          .lc$lines,
           .fDefs,
           .predfL,
           .fL1,
@@ -3450,18 +3440,13 @@
             )
           },
           if (!is.null(.lapCols)) list(lap = .lapCols),
-          if (!is.null(.lch)) {
-            list(thirdLc = .lch$cols)
-          },
-          if (!is.null(.lcs)) {
-            list(lc = c(.lcs$cols, list(used = .lcs$used, nEta = .lcs$nEta, ncmt = .lcs$ncmt, oral = .lcs$oral)))
-          }
+          if (!is.null(.lc)) list(lc = .lc$cols)
         ),
         cores = .cores,
         key = .key,
         minimal = minimal,
         # the sensitivity columns are 0 here ([.foceiLinCmtZeroFirst()])
-        fromTape = .tape || !is.null(.lcs),
+        fromTape = .fromTape,
         adj = .adj,
         hs = .hs,
         hsWhy = .hsWhy

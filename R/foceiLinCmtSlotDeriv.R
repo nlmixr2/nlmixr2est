@@ -1,23 +1,17 @@
-#' The `linCmt()` slot derivatives the costate driver needs, as lines of the forward outer model
+#' What a `linCmt()` model has to be for its derivatives to come from the tape of a solve
 #'
-#' rxode2lincmt's costate sweep (`linCmtAdjObs`) works in the space of the kernel's slots; what turns its result into
-#' the etas' derivatives are the slots' values and their first and second eta derivatives, and `R`'s derivatives in
-#' the prediction.  They are extra lhs columns of the forward outer model, whose own first-order columns are 0
-#' ([.foceiLinCmtZeroFirst()]).  Only a model whose swept thetas are all mu-referenced (`cs = etas`) is served: the
-#' slot's theta derivative then is its eta derivative.
+#' rxode2lincmt's costate sweep (`linCmtAdjObs`) and third order (`linCmtThird`) work in the space of the kernel's
+#' slots; the slots' values and derivatives in the directions, and those of `R` in the prediction, turn their results
+#' into the model's ([.foceiLinCmtSlotLines()]).
 #'
 #' Slot k is the kernel's order (p1, v1, p2, p3, p4, p5, ka); a slot that is the constant 0 is left out.
 #' An `f()`, `alag()`, `rate()` or `dur()` is a slot like these, with k = 8 + 4 * compartment (depot first) + 0, 1, 2
 #' or 3 ([.foceiLinCmtDoseSlots()]).
-#' Columns: `rx_lcSl<k>_` (value), `rx_lcD<k>_<i>_` (d/deta_i), `rx_lcDD<k>_<i>_<j>_` (i <= j), `rx_lcRf_`, `rx_lcRff_`
-#' (dR/df, d2R/df2) and `rx_lcRfs<n>_` (d2R/df dsigma_n).
 #' @param ui rxode2 ui
 #' @param s pruned symengine env of the build
-#' @param eta eta symbol names (`ETA_<i>_`) of the directions
-#' @param sigTh theta numbers of the residual parameters
-#' @return a reason (character) when the model is out of scope, else list(lines, cols) with `cols` the column
-#'   names (`slot`, `d`, `d2`: for the used slots k in `used`; `rf`, `rff`, `rfs`; `d` is slot-major then eta,
-#'   `d2` slot-major then the pair (i <= j) in column order), `used`, `nEta`
+#' @param eta direction symbols (`ETA_<i>_`, `THETA_<j>_`)
+#' @return a reason (character) when the model is out of scope, else list(txt = the call's arguments, used = the
+#'   slots k, sl = their expressions, F, rF = `R` in the prediction `F`)
 #' @noRd
 .foceiLinCmtSlotScope <- function(ui, s, eta) {
   if (!.foceiUsesLinCmt(ui) || !.foceiLinCmtHasSecondOrder()) {
@@ -64,7 +58,6 @@
   }
   # the slots' expressions, then the dose parameters'
   .sl <- c(lapply(.used, function(k) .a[[8L + k]]), .dose$expr)
-  .slTxt <- c(.txt[8L + .used], vapply(.dose$expr, .foceiEcSe, character(1)))
   .used <- c(.used, .dose$used)
   # R = R(f) only: its eta dependence runs through the concentration (dR/df, d2R/df2 are written out; an explicit eta
   # term of R is not part of the sweep)
@@ -81,63 +74,108 @@
   if (any(vapply(eta, function(.v) !.rxFoceiCarryIsZero(symengine::D(.rF, symengine::S(.v))), logical(1)))) {
     return("an eta in the residual variance besides the prediction")
   }
-  list(a = .a, txt = .txt, used = .used, sl = .sl, slTxt = .slTxt, F = .F, rF = .rF)
+  list(txt = .txt, used = .used, sl = .sl, F = .F, rF = .rF)
 }
 
-#' The slot lines of the costate sweep
-#' @inheritParams .foceiLinCmtSlotScope
-#' @param sigTh the residual thetas' numbers
-#' @param muRef the thetas of the slots must be mu-referenced (the gradient; the inner Hessian reads the etas only)
-#' @return list(lines, cols, used, nEta, ncmt, oral), or the reason (character)
+#' The nonzero derivatives of one expression in the directions
+#' @param e symengine expression
+#' @param dirs direction symbols
+#' @param order highest order; the third has an eta among its directions
+#' @return list of list(at = the directions in ascending order, e = the derivative)
 #' @noRd
-.foceiLinCmtSlotLines <- function(ui, s, eta, sigTh = integer(0), muRef = TRUE) {
-  .sc <- .foceiLinCmtSlotScope(ui, s, eta)
+.foceiLinCmtSlotDerivs <- function(e, dirs, order) {
+  .l <- list(list(at = integer(0), e = e))
+  .all <- list()
+  for (.o in seq_len(order)) {
+    .l <- unlist(
+      lapply(.l, function(.x) {
+        lapply(seq.int(max(1L, .x$at), length(dirs)), function(.i) {
+          list(at = c(.x$at, .i), e = symengine::D(.x$e, symengine::S(dirs[.i])))
+        })
+      }),
+      recursive = FALSE
+    )
+    .l <- Filter(function(.x) !.rxFoceiCarryIsZero(.x$e), .l)
+    .all <- c(.all, if (.o < 3L) .l else Filter(function(.x) any(startsWith(dirs[.x$at], "ETA_")), .l))
+  }
+  .all
+}
+
+#' The model lines that turn what rxode2lincmt reads from a solve's tape into the derivatives of the model
+#'
+#' Extra lhs columns: `rx_lcS<k>_` (the slot's value), `rx_lcD<k>_<i>..._` (its derivatives in the directions i <= j
+#' <= l that are not 0) and those of `R` in the prediction and the residual thetas.  The columns the tape replaces are
+#' written as 0 ([.foceiLinCmtZeroFirst()]).
+#' @inheritParams .foceiLinCmtSlotScope
+#' @param dirs direction symbols (`ETA_<i>_`, `THETA_<j>_`)
+#' @param sigTh the residual thetas' numbers
+#' @param order 2 for the costate sweep (gradient, inner Hessian), 3 for the outer Hessian
+#' @param muRef the thetas of the slots must be mu-referenced (the adjoint gradient: a slot's theta derivative then is
+#'   its eta derivative)
+#' @return list(lines, cols), or the reason (character).  `cols`: the names `slot`, `d` and `r` (`LcCols` in
+#'   src/linCmtDirs.h has their order), `at` (per `d` its slot and up to three directions, 0 none), `used` (the slots k,
+#'   the `nLane` ones the kernel differentiates first), `nDir`, `ncmt`, `oral`, `order`,
+#'   `nSig`
+#' @noRd
+.foceiLinCmtSlotLines <- function(ui, s, dirs, sigTh = integer(0), order = 2L, muRef = TRUE) {
+  .sc <- .foceiLinCmtSlotScope(ui, s, dirs)
   if (is.character(.sc)) {
     return(.sc)
   }
-  .txt <- .sc$txt
-  .used <- .sc$used
-  .sl <- .sc$sl
-  .slTxt <- .sc$slTxt
-  .why <- if (muRef) .foceiLinCmtSlotMuRef(ui, .sl, seq_along(.sl), eta)
+  .why <- if (muRef) .foceiLinCmtSlotMuRef(ui, .sc$sl, dirs)
   if (!is.null(.why)) {
     return(.why)
   }
-  .rf <- symengine::D(.sc$rF, .sc$F)
-  .rff <- symengine::D(.rf, .sc$F)
-  .ncmt <- as.integer(.txt[4])
+  .d <- lapply(.sc$sl, .foceiLinCmtSlotDerivs, dirs = dirs, order = order)
+  # the volume (C = A / v) and the dose parameters are lanes also when nothing moves them
+  .lane <- lengths(.d) > 0L | .sc$used == 2L | .sc$used > 7L
+  .o <- c(which(.lane), which(!.lane))
+  .used <- .sc$used[.o]
+  .conc <- .foceiEcCall(.sc$txt, "-1", -1L)
   .lines <- character(0)
-  .cols <- list(slot = character(0), d = character(0), d2 = character(0))
-  .pairs <- do.call(rbind, lapply(seq_along(eta), function(j) cbind(i = seq_len(j), j = j)))
-  for (.n in seq_along(.used)) {
-    .k <- .used[.n]
-    .d <- lapply(eta, function(.v) symengine::D(.sl[[.n]], symengine::S(.v)))
-    .d2 <- lapply(seq_len(nrow(.pairs)), function(.p) {
-      symengine::D(.d[[.pairs[.p, 1L]]], symengine::S(eta[.pairs[.p, 2L]]))
-    })
-    .new <- list(
-      slot = paste0("rx_lcSl", .k, "_"),
-      d = paste0("rx_lcD", .k, "_", seq_along(eta), "_"),
-      d2 = paste0("rx_lcDD", .k, "_", .pairs[, 1L], "_", .pairs[, 2L], "_")
-    )
-    .cols <- Map(c, .cols, .new)
-    .lines <- c(.lines, paste0(unlist(.new), "=", c(.slTxt[.n], vapply(c(.d, .d2), .foceiEcSe, character(1)))))
+  .add <- function(.nm, .e) {
+    .lines <<- c(.lines, paste0(.nm, "=", gsub("rx_lcF_", .conc, .foceiEcSe(.e), fixed = TRUE)))
+    .nm
   }
-  .conc <- .foceiEcCall(.txt, "-1", -1L)
-  .sub <- function(.x) gsub("rx_lcF_", .conc, .foceiEcSe(.x), fixed = TRUE)
-  .rfs <- vapply(sigTh, function(.t) .sub(symengine::D(.rf, symengine::S(paste0("THETA_", .t, "_")))), character(1))
-  .cols$rfs <- paste0("rx_lcRfs", seq_along(sigTh), "_", recycle0 = TRUE)
-  .lines <- c(
-    .lines,
-    paste0("rx_lcRf_=", .sub(.rf)),
-    paste0("rx_lcRff_=", .sub(.rff)),
-    paste0(.cols$rfs, "=", .rfs, recycle0 = TRUE)
-  )
-  .cols$rf <- "rx_lcRf_"
-  .cols$rff <- "rx_lcRff_"
-  c(
-    list(lines = .lines, cols = .cols),
-    list(used = .used, nEta = length(eta), ncmt = .ncmt, oral = as.integer(.txt[5]))
+  .slot <- .nm <- .r <- character(0)
+  .at <- integer(0)
+  for (.p in seq_along(.o)) {
+    .slot <- c(.slot, .add(paste0("rx_lcS", .used[.p], "_"), .sc$sl[[.o[.p]]]))
+    for (.x in .d[[.o[.p]]]) {
+      .nm <- c(.nm, .add(paste0("rx_lcD", .used[.p], "_", paste(.x$at, collapse = "_"), "_"), .x$e))
+      .at <- c(.at, c(.p, .x$at, 0L, 0L)[1:4])
+    }
+  }
+  .R <- Reduce(function(.e, .i) symengine::D(.e, .sc$F), seq_len(order), .sc$rF, accumulate = TRUE)
+  .sg <- lapply(sigTh, function(.t) symengine::S(paste0("THETA_", .t, "_")))
+  for (.k in seq_len(order)) {
+    .r <- c(.r, .add(paste0("rx_lcR", .k, "_"), .R[[.k + 1L]]))
+  }
+  for (.i in seq_along(.sg)) {
+    .r1 <- symengine::D(.R[[2L]], .sg[[.i]])
+    .r <- c(.r, .add(paste0("rx_lcRs", .i, "_"), .r1))
+    if (order > 2L) {
+      .r <- c(.r, .add(paste0("rx_lcRfs", .i, "_"), symengine::D(.R[[3L]], .sg[[.i]])))
+      for (.j in seq_along(.sg)) {
+        .r <- c(.r, .add(paste0("rx_lcRss", .i, "_", .j, "_"), symengine::D(.r1, .sg[[.j]])))
+      }
+    }
+  }
+  list(
+    lines = .lines,
+    cols = list(
+      slot = .slot,
+      d = .nm,
+      r = .r,
+      at = as.integer(.at),
+      used = as.integer(.used),
+      nLane = sum(.lane),
+      nDir = length(dirs),
+      ncmt = as.integer(.sc$txt[4L]),
+      oral = as.integer(.sc$txt[5L]),
+      order = as.integer(order),
+      nSig = length(sigTh)
+    )
   )
 }
 
@@ -205,14 +243,19 @@
 
 #' Why steady-state doses keep a `linCmt()` model with dose parameters from the costate sweep
 #'
-#' The sweep refuses a steady-state record with a lag, or next to an estimated dose parameter, subject by subject.
-#' Declined from the data instead, so that FOCE, whose eta = 0 solve would fail first, says why too.
+#' A kernel without `"adjSteadyStateDose"` refuses a steady-state record with a lag, or next to an estimated dose
+#' parameter, subject by subject.  Declined from the data instead, so that FOCE, whose eta = 0 solve would fail first,
+#' says why too.
 #' @param ui rxode2 ui
 #' @param facts `.foceiAdjointFacts()`
 #' @return `NULL` or a reason (character)
 #' @noRd
 .foceiLinCmtSsDoseWhy <- function(ui, facts) {
-  if (!isTRUE(facts$anySs) || !.foceiLinCmtDoseModeled(ui, c("f", "alag", "lag", "rate", "dur"))) {
+  if (
+    !isTRUE(facts$anySs) ||
+      .linCmtCan("adjSteadyStateDose") ||
+      !.foceiLinCmtDoseModeled(ui, c("f", "alag", "lag", "rate", "dur"))
+  ) {
     return(NULL)
   }
   .v <- .foceiLinCmtDoseReads(ui$loadPruneSens)
@@ -224,10 +267,34 @@
 
 #' Does the inner problem differentiate every dose parameter of a `linCmt()` model?
 #'
-#' With the forward sensitivities of [.rxFoceiLinCmtDoseLanes()]; see [.foceiLinCmtInnerDoseWhy()].
+#' With the forward sensitivities of [.rxFoceiLinCmtDoseDirs()]; see [.foceiLinCmtInnerDoseWhy()].
 #' @return logical
 #' @noRd
-.foceiLinCmtInnerDoses <- function() .rxFoceiLinCmtDoseLanes()
+.foceiLinCmtInnerDoses <- function() .rxFoceiLinCmtDoseDirs()
+
+#' Why these data keep a `linCmt()` model with dose parameters from the costate sweep
+#' @inheritParams .foceiLinCmtSsDoseWhy
+#' @return `NULL` or a reason (character)
+#' @noRd
+.foceiLinCmtDoseDataWhy <- function(ui, facts) {
+  .why <- .foceiLinCmtSsDoseWhy(ui, facts)
+  if (is.null(.why)) .foceiLinCmtInnerDoseWhy(ui, facts) else .why
+}
+
+#' Why the installed packages or the event sensitivities keep a fit from the tape of a solve inside a subject loop
+#' @param control the fit's control
+#' @return `NULL` or a reason (character)
+#' @noRd
+.foceiLinCmtTapeSolveWhy <- function(control) {
+  .ok <- .foceiLinCmtAdjOk()
+  if (!isTRUE(.ok)) {
+    attr(.ok, "reason")
+  } else if (!isTRUE(unname(.rxode2Optional()["linCmtAdjSetThread"]))) {
+    "the installed rxode2 cannot sweep one solve of a subject loop"
+  } else if (identical(control$eventSens, "fd")) {
+    "eventSens = \"fd\""
+  }
+}
 
 #' The inner Hessian of a `linCmt()` model from the costate sweep: its model lines, or why not
 #'
@@ -239,22 +306,15 @@
 #' @return [.foceiLinCmtSlotLines()]'s list, or a reason (character)
 #' @noRd
 .foceiLinCmtInnerHessLines <- function(ui, s = ui$loadPruneSens) {
-  .ok <- .foceiLinCmtAdjOk()
-  if (!isTRUE(.ok)) {
-    return(attr(.ok, "reason"))
+  .why <- .foceiLinCmtTapeSolveWhy(ui$control)
+  if (!is.null(.why)) {
+    return(.why)
   }
-  if (!isTRUE(unname(.rxode2Optional()["linCmtAdjSetThread"]))) {
-    return("the installed rxode2 cannot sweep one solve of a subject loop")
-  }
-  if (identical(rxode2::rxGetControl(ui, "eventSens", "jump"), "fd")) {
-    return("eventSens = \"fd\"")
-  }
-  .eta <- paste0("ETA_", seq_len(max(0L, as.integer(ui$iniDf$neta1), na.rm = TRUE)), "_", recycle0 = TRUE)
-  .r <- tryCatch(.foceiLinCmtSlotLines(ui, s, .eta, muRef = FALSE), error = function(e) conditionMessage(e))
-  if (is.character(.r)) {
-    return(.r)
-  }
-  if (.foceiHasFixedStep(.r$lines)) {
+  .r <- tryCatch(
+    .foceiLinCmtSlotLines(ui, s, .foceiLinCmtEtaSyms(ui), muRef = FALSE),
+    error = function(e) conditionMessage(e)
+  )
+  if (is.list(.r) && .foceiHasFixedStep(.r$lines)) {
     return("a second derivative is a finite difference with a fixed step")
   }
   .r
@@ -267,12 +327,15 @@
 #' @noRd
 .foceiLinCmtInnerHessWhy <- function(ui, data) {
   .r <- .foceiLinCmtInnerHessLines(ui)
-  if (is.character(.r)) {
-    return(.r)
-  }
-  .f <- .foceiAdjointFacts(ui, data)
-  .why <- .foceiLinCmtSsDoseWhy(ui, .f)
-  if (is.null(.why)) .foceiLinCmtInnerDoseWhy(ui, .f) else .why
+  if (is.character(.r)) .r else .foceiLinCmtDoseDataWhy(ui, .foceiAdjointFacts(ui, data))
+}
+
+#' The names of the etas in the pruned model, `ETA_<i>_`
+#' @param ui rxode2 ui
+#' @return character
+#' @noRd
+.foceiLinCmtEtaSyms <- function(ui) {
+  paste0("ETA_", seq_len(max(0L, as.integer(ui$iniDf$neta1), na.rm = TRUE)), "_", recycle0 = TRUE)
 }
 
 #' The second-order inner model of the costate sweep: the slots' lines instead of the forward second derivatives
@@ -286,7 +349,7 @@
     return(.r)
   }
   .s$..HdEta2 <- .r$lines
-  .s$..hess2Lc <- c(.r$cols, .r[c("used", "nEta", "ncmt", "oral")])
+  .s$..hess2Lc <- .r$cols
   .s
 }
 

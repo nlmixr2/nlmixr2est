@@ -40,9 +40,7 @@
       {
         loadNamespace("rxode2lincmt")
         # every dosing record is left to the sweep, so an older kernel without event rows is not enough
-        .caps <- get0(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
-        is.function(.caps) &&
-          all(c("adjEvents", "adjApplied") %in% .caps()) &&
+        .linCmtCan(c("adjEvents", "adjApplied")) &&
           all(vapply(
             c("linCmtAdjTape", "linCmtAdjObs", "linCmtAdjObsLayout", "linCmtAdjValueOnly"),
             function(.n) isTRUE(.Call(`_nlmixr2est_lincmtEntry`, .n, PACKAGE = "nlmixr2est")),
@@ -108,8 +106,10 @@
     return(TRUE)
   }
   # the model: pure linCmt(), constant slots, every swept theta mu-referenced (cs = etas)
-  .eta <- paste0("ETA_", seq_len(max(0L, as.integer(ui$iniDf$neta1), na.rm = TRUE)), "_", recycle0 = TRUE)
-  .r <- tryCatch(.foceiLinCmtSlotLines(ui, ui$loadPruneSens, .eta), error = function(e) conditionMessage(e))
+  .r <- tryCatch(
+    .foceiLinCmtSlotLines(ui, ui$loadPruneSens, .foceiLinCmtEtaSyms(ui)),
+    error = function(e) conditionMessage(e)
+  )
   if (is.character(.r)) {
     return(structure(FALSE, reason = .r))
   }
@@ -572,8 +572,7 @@
         } else if (length(x$dir$lamNames)) {
           "a linCmt() model with an estimated boxCox/yeoJohnson lambda is not covered"
         } else {
-          .ss <- .foceiLinCmtSsDoseWhy(x$ui, x$facts)
-          if (is.null(.ss)) .foceiLinCmtInnerDoseWhy(x$ui, x$facts) else .ss
+          .foceiLinCmtDoseDataWhy(x$ui, x$facts)
         }
       }
     },

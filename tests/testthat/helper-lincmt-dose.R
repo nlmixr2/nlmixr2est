@@ -36,7 +36,7 @@
 }
 # data of the ODE model with etas and an error that are fixed numbers; no observation next to a start or a stop of a
 # dose, where the likelihood has a kink in alag(), rate() and dur()
-.lcDoseData <- function(oral, dose = character(0), rate = 0) {
+.lcDoseData <- function(oral, dose = character(0), rate = 0, ss = 0) {
   .c <- if (oral) "depot" else "central"
   .obs <- c(0.15, 1.1, 4.6, 6, 8, 12, 13.6, 17, 19, 24)
   .d <- do.call(
@@ -46,6 +46,8 @@
         data.frame(ID = i, TIME = c(0, 12.5), DV = NA, AMT = c(100, 80), RATE = rate, EVID = 1, CMT = .c),
         data.frame(ID = i, TIME = .obs, DV = 0, AMT = 0, RATE = 0, EVID = 0, CMT = "central")
       )
+      .d$SS <- c(ss, rep(0, nrow(.d) - 1L))
+      .d$II <- 12 * .d$SS
       .d[order(.d$TIME, -.d$EVID), ]
     })
   )

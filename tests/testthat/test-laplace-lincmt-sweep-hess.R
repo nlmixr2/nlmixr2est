@@ -22,7 +22,7 @@ nmTest({
 
   test_that("linCmt() with estimated dose parameters has the inner Hessian of the ODE model", {
     skip_on_cran()
-    skip_if_not(.sweepOk() && .rxFoceiLinCmtDoseLanes(), "rxode2 or rxode2lincmt without the sweep of one solve")
+    skip_if_not(.sweepOk() && .rxFoceiLinCmtDoseDirs(), "rxode2 or rxode2lincmt without the sweep of one solve")
     .case <- list(
       list(TRUE, character(0), 0),
       list(TRUE, "alag", 0),
@@ -32,8 +32,11 @@ nmTest({
       list(FALSE, "dur", -2),
       list(FALSE, c("dur", "alag"), -2)
     )
+    if (.linCmtCan("adjSteadyStateDose")) {
+      .case <- c(.case, list(list(TRUE, "alag", 0, 1), list(TRUE, "f", 0, 1), list(FALSE, "dur", -2, 1)))
+    }
     for (.x in .case) {
-      .d <- .lcDoseData(.x[[1]], .x[[2]], .x[[3]])
+      .d <- do.call(.lcDoseData, .x)
       .lab <- paste(c(if (.x[[1]]) "oral" else "iv", .x[[2]]), collapse = " ")
       expect_warning(.a <- .fit(.lcDoseModel(TRUE, .x[[1]], .x[[2]]), .d), NA)
       .b <- .fit(.lcDoseModel(FALSE, .x[[1]], .x[[2]]), .d)
@@ -46,7 +49,7 @@ nmTest({
 
   test_that("a dose parameter without an eta, `fast = TRUE` and threads", {
     skip_on_cran()
-    skip_if_not(.sweepOk() && .rxFoceiLinCmtDoseLanes(), "rxode2 or rxode2lincmt without the sweep of one solve")
+    skip_if_not(.sweepOk() && .rxFoceiLinCmtDoseDirs(), "rxode2 or rxode2lincmt without the sweep of one solve")
     .d <- .lcDoseData(TRUE, "alag")
     .a <- .fit(.lcDoseModel(TRUE, TRUE, "alag", eta = FALSE), .d)
     expect_equal(.a$objDf$OBJF, .fit(.lcDoseModel(FALSE, TRUE, "alag", eta = FALSE), .d)$objDf$OBJF, tolerance = 1e-7)
@@ -64,8 +67,12 @@ nmTest({
     .ui <- function(...) rxode2::rxUiDecompress(rxode2::rxode2(.lcDoseModel(...)))
     .d <- .lcDoseData(FALSE, "dur", -2)
     expect_null(.foceiLinCmtInnerHessWhy(.ui(TRUE, FALSE, "dur"), .d))
-    .d$SS <- ifelse(.d$EVID == 1 & .d$TIME == 0, 1, 0)
-    .d$II <- 12 * .d$SS
+    .d <- .lcDoseData(FALSE, "dur", -2, 1)
+    if (.linCmtCan("adjSteadyStateDose")) {
+      expect_null(.foceiLinCmtInnerHessWhy(.ui(TRUE, FALSE, "dur"), .d))
+    }
+    .can <- .linCmtCan
+    local_mocked_bindings(.linCmtCan = function(what) !"adjSteadyStateDose" %in% what && .can(what))
     expect_match(.foceiLinCmtInnerHessWhy(.ui(TRUE, FALSE, "dur"), .d), "steady-state doses")
     expect_match(.foceiLinCmtInnerHessWhy(.ui(FALSE, FALSE, "dur"), .d), "linCmt()", fixed = TRUE)
   })

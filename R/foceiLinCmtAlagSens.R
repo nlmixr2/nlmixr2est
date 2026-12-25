@@ -96,9 +96,15 @@
 #' so a covariate or an occasion in `alag()`, or an additive term, may differ between the doses.
 #' @return logical
 #' @noRd
-.rxFoceiLinCmtDoseDirs <- function() {
+.rxFoceiLinCmtDoseDirs <- function() .linCmtCan("doseDirs")
+
+#' Does the installed rxode2lincmt name these capabilities?
+#' @param what names in `rxode2lincmt::.linCmtCapabilities()`
+#' @return logical
+#' @noRd
+.linCmtCan <- function(what) {
   .f <- get0(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
-  is.function(.f) && "doseDirs" %in% .f()
+  is.function(.f) && all(what %in% .f())
 }
 
 #' Add the dose-parameter terms of `d(rx_pred_)/d(eta)` by direction
