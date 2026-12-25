@@ -206,6 +206,7 @@ SEXP _nlmixr2est_nlmCensInfo(void);
 SEXP _nlmixr2est_nlmScalePar(SEXP);
 SEXP _nlmixr2est_nlmUnscalePar(SEXP);
 
+SEXP _nlmixr2est_nlsTbsScale(SEXP);
 SEXP _nlmixr2est_solveGradNls(SEXP, SEXP);
 SEXP _nlmixr2est_nlmGetScaleC(SEXP, SEXP);
 
@@ -377,6 +378,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_nlmGetScaleC", (DL_FUNC) &_nlmixr2est_nlmGetScaleC, 2},
   {"_nlmixr2est_nlmScalePar", (DL_FUNC) &_nlmixr2est_nlmScalePar, 1},
   {"_nlmixr2est_nlmUnscalePar", (DL_FUNC) &_nlmixr2est_nlmUnscalePar, 1},
+  {"_nlmixr2est_nlsTbsScale", (DL_FUNC) &_nlmixr2est_nlsTbsScale, 1},
   {"_nlmixr2est_solveGradNls", (DL_FUNC) &_nlmixr2est_solveGradNls, 2},
   {"_nlmixr2est_nlminbFunC", (DL_FUNC) &_nlmixr2est_nlminbFunC, 2},
   {"_nlmixr2est_nlmWarnings", (DL_FUNC) &_nlmixr2est_nlmWarnings, 0},
