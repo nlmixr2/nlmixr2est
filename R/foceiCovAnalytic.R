@@ -1617,8 +1617,14 @@
       dimnames(.covNat) <- list(fullNm, fullNm)
       # the op_focei cov-param block (structural + residual thetas, by name) decides
       # success; the native covR = Rinv path (issue #666 fix) reports these SEs directly.
-      .ct <- .covNat[covParams, covParams, drop = FALSE]
-      .R0 <- .foceiAnalyticSolve(.ct)
+      # An indefinite full information has no inverse to take a theta block from (the full
+      # matrix is then rejected at install): what is reported is covMethod "r" of the thetas
+      # alone, the inverse of the theta-only R
+      .R0 <- if (.covGuard(.covNat)$ok) {
+        .foceiAnalyticSolve(.covNat[covParams, covParams, drop = FALSE])
+      } else {
+        Rfull[covParams, covParams, drop = FALSE]
+      }
       if (is.null(.R0)) {
         # inversion failed -> FD, and do NOT leave a stale .analyticCov
         return(.foceiAnalyticFallback("a theta block of the covariance that would not invert", scope = FALSE))
@@ -1738,8 +1744,8 @@
   # still carries an add()/prop() location scale would slip past the err-based checks below and
   # be assembled as Gaussian (silently wrong).  The gradient is already shielded upstream by the
   # needOptimHess -> fast=FALSE downgrade (focei.R), but covType="analytic" has no such
-  # downgrade, so gate it here.  "norm" and its explicit-Gaussian spelling "dnorm" (used for the
-  # Gaussian endpoints of a mixed model) stay in scope; everything else falls back to FD.
+  # downgrade, so gate it here.  "norm" and "dnorm" pass here (the gradient takes "dnorm" by its
+  # ll() route); the covariance declines "dnorm" in .foceiAnalyticDataDecline().
   .dist <- tryCatch(as.character(ui$predDfFocei$distribution), error = function(e) NULL)
   if (!length(.dist)) {
     .dist <- tryCatch(as.character(ui$predDf$distribution), error = function(e) character(0))
@@ -2601,7 +2607,7 @@
       # refusal used to be swallowed by `.toRx()` below and emitted as the
       # literal symbol `.l` into the model text (#1115).  `S()` is idempotent on
       # a Basic, so this is a no-op for every expression that already worked.
-      .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::S(.v))
+      .Dn <- function(.e, .v) symengine::D(symengine::S(.e), .foceiSEsym(.v))
       # Name of a sensitivity state.  A direction that moves no state has none (zero).  In the symmetric
       # layout (.symL) each unordered set of directions is one state: a direction that is not an eta first,
       # then the etas in order (a theta-theta pair has no state and is never asked for).
@@ -5021,7 +5027,8 @@
 #' Why the data or the objective's control keeps the analytic covariance on FD
 #'
 #' Only the laplace censored determinant stays on FD (gauss is analytic), and the
-#' analytic R differentiates the Gauss-Newton determinant, not detHessian='conditional'.
+#' analytic R differentiates the Gauss-Newton determinant, not detHessian='conditional'
+#' nor the exact Hessian of a Laplace or dnorm() objective.
 #' @param ui the fit's ui
 #' @param data the fit's data
 #' @param hasCens `.foceiAnalyticHasCens(data)`
@@ -5036,6 +5043,14 @@
   }
   if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
     return("detHessian='conditional'")
+  }
+  # a Laplace objective has the exact ETA Hessian in its log-determinant; so has a dnorm()
+  # endpoint.  The est test covers setCov(), whose ui keeps the Gaussian endpoint.
+  if (
+    isTRUE(rxode2::rxGetControl(ui, "est", "") %in% c("laplace", "mlaplace", "ilaplace")) ||
+      any(ui$predDfFocei$distribution == "dnorm")
+  ) {
+    return("the exact Laplace Hessian (est = \"laplace\" or a dnorm() endpoint)")
   }
   NULL
 }
@@ -5097,16 +5112,18 @@
   if (length(.sm0) > 0L && any(.sm0 != 0L)) {
     return(.foceiAnalyticFallback("a repeated (SAME) omega block"))
   }
+  # read the residual models before the data declines, as the fit does: a Laplace or dnorm()
+  # reason must not stand in for a non-normal endpoint
+  ef <- .foceiAnalyticErrFull(ui)
+  if (is.null(ef)) {
+    return(.foceiAnalyticFallback("a residual error model the analytic covariance cannot read", keep = TRUE))
+  }
   # censored (M2/M3/M4): FOCEI and FOCE with censOption="gauss" are in scope (censored score
   # partials + Gauss-Newton determinant); only the laplace censored determinant uses FD.
   .hasCens <- .foceiAnalyticHasCens(fit$dataSav)
   .why <- .foceiAnalyticDataDecline(ui, fit$dataSav, .hasCens)
   if (!is.null(.why)) {
     return(.foceiAnalyticFallback(.why))
-  }
-  ef <- .foceiAnalyticErrFull(ui)
-  if (is.null(ef)) {
-    return(.foceiAnalyticFallback("a residual error model the analytic covariance cannot read", keep = TRUE))
   }
 
   # AGQ scope -- see .foceiCalcRanalytic for why this must gate above the routing (IOV is

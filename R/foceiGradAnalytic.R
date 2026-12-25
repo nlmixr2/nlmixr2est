@@ -428,6 +428,10 @@
     .trLamD <- lapply(am$lamD, function(n) .sol[[n]])
   }
   .idcol <- if ("id" %in% names(.sol)) .sol$id else .sol$ID
+  # rxSolve() returns no id column when it solved one subject
+  if (is.null(.idcol)) {
+    .idcol <- rep(1L, nrow(.sol))
+  }
   .byIdSol <- split(seq_len(nrow(.sol)), as.character(.idcol))
   Es <- vector("list", length(ids))
   for (i in seq_along(ids)) {

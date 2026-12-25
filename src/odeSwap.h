@@ -210,6 +210,7 @@ private:
   std::vector<std::pair<int,int> > _saved;         // (row, pool-basis CMT) shift() wrote
 };
 SEXP odeSwapModelSEXP(int slot); // R_NilValue when unloaded
+SEXP odeSwapModelVarsSEXP(int slot); // its model variables; R_NilValue when unloaded
 
 // Private trailing parameters of a pooled model.
 //

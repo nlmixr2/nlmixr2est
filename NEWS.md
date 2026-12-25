@@ -2,6 +2,8 @@
 
 ## New features
 
+- `covMethod = "analytic"` on a Laplace fit (and on a `dnorm()` endpoint) is declined with a message and the finite-difference covariance is used; with `fast = TRUE` it reported standard errors about ten times too small.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
@@ -207,6 +209,18 @@
   from before at the inner solver's tolerance.  Quadrature (`nAGQ > 1`) is unchanged.
 
 ## Bug fixes
+
+- `fast = TRUE` with a dot in a state name (`d/dt(cen.tral)`): the analytic outer gradient and `covMethod = "analytic"`
+  are used, as with an underscore.  The fit fell back to a derivative-free outer search and to `covMethod = "r,s"`.
+
+- A state, variable or covariate called `e`, `E`, `I`, `Catalan`, `GoldenRatio` or `EulerGamma` (names rxode2 writes
+  otherwise for symengine) now gets the same gradient, Hessian and covariance as any other name.  The derivative by
+  such a name was taken as zero: a Laplace `fast = TRUE` fit and an `adjointGrad` fit were wrong or declined, and
+  `covMethod = "analytic"` could report other standard errors.
+
+- With an indefinite full information matrix (an omega on its bound), the standard errors of the thetas with
+  `covMethod = "analytic"` are those of `covMethod = "r"`, the inverse of the theta-only Hessian, not a block of the
+  indefinite matrix's inverse.
 
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and

@@ -198,7 +198,7 @@ NULL
     force(.l)
     rxode2::rxFromSE(.l)
   }
-  .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::S(.v))
+  .Dn <- function(.e, .v) symengine::D(symengine::S(.e), .foceiSEsym(.v))
   # the tangent states by their sensitivity names (`.foceiAdjointBody()` renames them to base states)
   .ren1 <- function(.x, .p) paste0("rx__sens_", .x, "_BY_", .p, "__")
   .sym1 <- function(.x, .p) {

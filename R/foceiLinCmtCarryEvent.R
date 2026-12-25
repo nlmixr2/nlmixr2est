@@ -164,7 +164,7 @@
       # every input is proportional to F, so d(pred)/d(eta) = pred * dlnF
       # is exact -- across a covariate change too -- unless dlnF itself
       # changes with the covariate (the non-multiplicative shapes)
-      .fCov <- length(intersect(.rxFoceiCarryFreeSyms(.dln), allCovs)) > 0L
+      .fCov <- length(.foceiNamesIn(.rxFoceiCarryFreeSyms(.dln), allCovs)) > 0L
     }
   }
   if (!is.null(mods$lag) && eta %in% mods$lag$drivers) {
@@ -173,7 +173,7 @@
       # a covariate-driven lag gives every dose its own d(lag)/d(eta); the
       # boundary terms need the entering dose's value, which a later row
       # cannot recover
-      if (length(intersect(.rxFoceiCarryFreeSyms(mods$lag$sym), allCovs)) > 0L) {
+      if (length(.foceiNamesIn(.rxFoceiCarryFreeSyms(mods$lag$sym), allCovs)) > 0L) {
         return(list(ok = FALSE))
       }
       .lagD <- paste(.d)
@@ -187,5 +187,5 @@
 #' no covariate of its own)?
 #' @noRd
 .rxFoceiCarryKernelHasCov <- function(slotFree, allCovs) {
-  any(vapply(slotFree, function(f) length(intersect(f, allCovs)) > 0L, logical(1)))
+  any(vapply(slotFree, function(f) length(.foceiNamesIn(f, allCovs)) > 0L, logical(1)))
 }

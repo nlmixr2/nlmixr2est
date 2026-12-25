@@ -34,6 +34,7 @@
   if (is.null(.E)) {
     return(list())
   }
+  # (`S()` for numbers, thetas and etas; `.foceiSEsym()` for a state or a covariate)
   .S <- symengine::S
   .isZero <- .rxFoceiCarryIsZero
   .allEta <- unique(unlist(lapply(.E, function(.x) grep("^ETA_[0-9]+_$", .rxFoceiCarryFreeSyms(.x), value = TRUE))))
@@ -43,7 +44,7 @@
       .x <- symengine::subs(.x, .S(.e), .S(0))
     }
     for (.k in .st) {
-      .x <- symengine::subs(.x, .S(.k), .S(1))
+      .x <- symengine::subs(.x, .foceiSEsym(.k), .S(1))
     }
     .x
   }
@@ -56,13 +57,14 @@
   # an estimated IOV magnitude can sit on its lower bound 0, a pole of any scale it divides
   .iovMag <- paste0("THETA_", .ini$ntheta[!is.na(.ini$ntheta) & grepl("^nlmixr2iov", .ini$backTransform)], "_")
   .okSyms <- setdiff(c(.thAll, .fixedTh, constCovs), setdiff(.iovMag, .fixedTh))
+  .okSyms <- .foceiSEname(.okSyms)
   # symengine keeps symbols that cancel inside a function argument; drop one only when dc/dsym == 0
   .dropInert <- function(.x) {
     for (.v in setdiff(.rxFoceiCarryFreeSyms(.x), .okSyms)) {
-      if (!.isZero(symengine::expand(symengine::D(.x, .S(.v))))) {
+      if (!.isZero(symengine::expand(symengine::D(.x, symengine::Symbol(.v))))) {
         return(.x)
       }
-      .x <- symengine::subs(.x, .S(.v), .S(0))
+      .x <- symengine::subs(.x, symengine::Symbol(.v), .S(0))
     }
     .x
   }
@@ -78,8 +80,8 @@
         .sy <- union(.rxFoceiCarryFreeSyms(.d), .rxFoceiCarryFreeSyms(.ref))
         for (.k in seq_along(.sy)) {
           .val <- .S(0.31 + (.k * 0.6180339887) %% 1)
-          .d <- symengine::subs(.d, .S(.sy[.k]), .val)
-          .ref <- symengine::subs(.ref, .S(.sy[.k]), .val)
+          .d <- symengine::subs(.d, symengine::Symbol(.sy[.k]), .val)
+          .ref <- symengine::subs(.ref, symengine::Symbol(.sy[.k]), .val)
         }
         .vd <- as.double(symengine::evalf(.d))
         .vr <- as.double(symengine::evalf(.ref))
@@ -114,7 +116,7 @@
           next
         }
         # a pole of the scale inside the parameter domain turns the reused column into Inf * 0
-        if (!.foceiMuRefExtPoleFree(.cw, constCovs, .thBounds)) {
+        if (!.foceiMuRefExtPoleFree(.cw, .foceiSEname(constCovs), .thBounds)) {
           next
         }
         # the same candidate from another expression would repeat the same proof

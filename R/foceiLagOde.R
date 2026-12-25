@@ -40,15 +40,15 @@
     }
     # rxToSE() is NSE: hand it a plain variable
     .txt <- .rhs[k]
-    .new <- symengine::S(rxode2::rxToSE(.txt))
+    .new <- .foceiSEparse(rxode2::rxToSE(.txt))
     for (v in names(.def)) {
-      .new <- symengine::subs(.new, symengine::S(v), .def[[v]])
+      .new <- symengine::subs(.new, .foceiSEsym(v), .def[[v]])
     }
     .def[[.var[k]]] <- .new
   }
   for (v in names(.def)) {
     for (d in .ddt) {
-      assign(d, symengine::subs(get(d, envir = s), symengine::S(v), .def[[v]]), envir = s)
+      assign(d, symengine::subs(get(d, envir = s), .foceiSEsym(v), .def[[v]]), envir = s)
     }
   }
   # the ODE text too: the lagged variable is defined after the ODEs
