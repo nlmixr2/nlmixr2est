@@ -208,6 +208,9 @@
 
 ## Bug fixes
 
+- `est = "saem"` with an estimated `boxCox()`/`yeoJohnson()` lambda on one endpoint compared the untransformed
+  observations with the transformed predictions when it updated the residual SD of every other transformed `add()`
+  or `prop()` endpoint, such as `lnorm()`, and any `ar()` correlation.  The SD could be far too large (#2410).
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
