@@ -2,12 +2,12 @@
 
 ## New features
 
-- A repeated `nlmixr2ObjGrad()` call (and other refits of the same model) reuses the gradient
-  models built on request instead of building them again, which about halves the time per call of
-  a Laplace fit with `adjointGrad = TRUE`.
+- Fitting the same model with a `dnorm()`, `t()` or `cauchy()` endpoint again in a session reuses the models
+  its tables need instead of building them again.
 
 - A Laplace, `t()`, `cauchy()` or `dnorm()` fit with `adjointGrad = TRUE` no longer generates its inner
-  models a second time at the start of the fit.
+  models a second time at the start of the fit, which also about halves the time of an `nlmixr2ObjGrad()`
+  call on such a fit.
 
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the

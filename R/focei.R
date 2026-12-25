@@ -5206,8 +5206,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
 
 #' The lazy sets built last, kept across fits of the same model
 #'
-#' A refit at another theta (`nlmixr2ObjGrad()`) rebuilds the ui and so the lazy
-#' set, and the set is the same for the same model: it is keyed on the bundle's
+#' A repeated fit (its tables ask for the plain set) rebuilds the ui and so the
+#' lazy set, and the set is the same for the same model: it is keyed on the bundle's
 #' digest (`rxUiGet.foceiModelDigest()`, which carries the model text, the
 #' codegen controls and the data facts), the kind and which set it is.  One
 #' entry per set; a different key replaces it.
