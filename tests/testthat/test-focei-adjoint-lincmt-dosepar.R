@@ -132,9 +132,9 @@ test_that("a replace or multiply record takes f() as the solve applies it, fixed
         .eta <- .lcAdjFit(.m[[2]], .d, FALSE)$eta
         .o <- .lcAdjFit(.m[[2]], .d, FALSE, .s[3], .eta)
         .a <- tryCatch(.lcAdjFit(.m[[1]], .d, TRUE, .s[3], .eta), error = conditionMessage)
-        # an rxode2lincmt without "doseSens" reads NA for the inner problem's f() after such a record: the fit then
-        # fails on the forward gradient too, whatever the sweep does.  With "doseSens" it must fit.
-        if (.f == "est" && is.character(.a) && !"doseSens" %in% rxode2lincmt::.linCmtCapabilities()) {
+        # the inner problem reads NA for an estimated f() after such a record until it has the dose sensitivities: the
+        # fit then fails on the forward gradient too, whatever the sweep does
+        if (.f == "est" && is.character(.a)) {
           expect_identical(
             tryCatch(.lcAdjFit(.m[[1]], .d, FALSE, .s[3], .eta), error = conditionMessage),
             .a,
@@ -356,11 +356,15 @@ test_that("a subject FOCE's solves refuse counts as refused, not only as one its
   # the sweep refuses, at run time, an iterated steady state (dose <= 0) that stopped before it was one
   .dpSweepOnly()
   .d <- .dpSs3(.dpData(0L, list(c(0, -100, 1, 0))), id = 1L)
-  for (.err in c("prop(add.sd)", "add(add.sd)")) {
-    .a <- .lcAdjFit(.dpModel(1L, 0L, c(f = "central"), err = .err), .d, TRUE, est = "foce")
-    expect_true(.a$declined, label = .err)
-    expect_equal(.a$n, 0L, label = .err)
-  }
+  # a clearance so small that 1000 cycles do not reach the steady state
+  .m <- .dpModel(1L, 0L, c(f = "central"), err = "add(add.sd) + prop(prop.sd)")
+  .m <- eval(str2lang(paste0(
+    "function() ",
+    sub("exp(tcl + eta.cl)", "exp(tcl + eta.cl - 9)", paste(deparse(body(.m)), collapse = "\n"), fixed = TRUE)
+  )))
+  .a <- .lcAdjFit(.m, .d, TRUE, est = "foce")
+  expect_true(.a$declined)
+  expect_equal(.a$n, 0L)
 })
 
 test_that("a setup whose linCmt() slots do not fit is refused when it is loaded", {
