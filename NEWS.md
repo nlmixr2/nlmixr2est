@@ -1834,6 +1834,9 @@
 - An omega-dependent population penalty now moves an IOV occasion variance under
   `est = "focei"` and the other methods sharing its IOV handling.  The penalty used to read
   the occasion etas' fixed unit variances, so it only shifted the objective (#1809).
+- `fit$objf` of `est = "imp"`, `"emvi"` and `"vae"` had a likelihood penalty left out of
+  the objective (`inObjf = FALSE`) subtracted twice, once by the nested FOCEi fit that
+  computes it (#1809).
 - `est = "saem"`'s Gaussian-quadrature objective was `Inf`, and the residual
   error's linearized standard error missing, for a proportional-only error when
   an observation's prediction was 0 (for example a concentration at the dose

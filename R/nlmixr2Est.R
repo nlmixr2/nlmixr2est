@@ -327,6 +327,11 @@ nlmixr2Est0 <- function(env, ...) {
     .omMap <- .likPenaltyOmegaMapNest(env)
     on.exit(.likPenaltyOmegaMapSet(.omMap), add = TRUE)
   }
+  # a fit a method runs for its objective is nested; one run after the
+  # estimation (.agqRefine(), .odeSettleCheck()) stands on its own
+  .penNested <- isTRUE(nlmixr2global$likPenaltyInMethod)
+  nlmixr2global$likPenaltyInMethod <- TRUE
+  on.exit(nlmixr2global$likPenaltyInMethod <- .penNested, add = TRUE)
   if (!exists("missingTable", envir = env)) {
     assign("missingTable", FALSE, envir = env)
   }
@@ -452,7 +457,10 @@ nlmixr2Est0 <- function(env, ...) {
   }
   .nlmixrEstUpdatesOrigModel(.ret, env)
   .likPenaltyStoreSpecs(.ret, env)
-  .penWarn <- .collectWarn(.likPenaltyFinalize(.ret), lst = TRUE)[[2]]
+  # a nested fit's objective keeps every penalty; the fit it serves reports them
+  .penWarn <- if (!.penNested) .collectWarn(.likPenaltyFinalize(.ret), lst = TRUE)[[2]]
+  # after the finalizer, which can compute a lazy (saem) objective with a nested fit
+  nlmixr2global$likPenaltyInMethod <- .penNested
   if (length(.penWarn) > 0L && inherits(.ret, "nlmixr2FitCore")) {
     .warnings <- c(.warnings, .penWarn)
     .nlmixr2EstSetRunInfo(.ret, .warnings)
