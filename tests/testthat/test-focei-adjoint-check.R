@@ -161,10 +161,12 @@ nmTest({
     # the reversal check on these data depends on how liblsoda restarts at a dose, so that is not asked here
     .d0 <- .d
     .d0$TIME[.d0$EVID == 1L] <- rep(c(0, 12), .nsub)
-    # tight ODE tolerances: the adjoint and the forward gradient differ by their solver errors, which with the ETAs
-    # held reach the mu-referenced scores undamped (no H^-1): 2.7e-3 at rtol 1e-5 on the upstream runners
-    .g <- function(adj) {
-      .f <- .fitMsg(.ctl(adj, etaMat = .eta, inner = 0L, tol = 1e-9), mod = .ui, data = .d0)$fit
+    # At tight tolerances the two gradients must agree (no term is missing).  The fault f7ebcdf14 had at this point
+    # (gap 0.14) shows at rtol 1e-5 only, not at 7e-6 or tighter, so the point is compared there too; there the gap
+    # is the two solvers' errors, which with the ETAs held reach the mu-referenced scores undamped (no H^-1):
+    # 2.7e-3 on the upstream runners
+    .g <- function(adj, tol = 1e-9) {
+      .f <- .fitMsg(.ctl(adj, etaMat = .eta, inner = 0L, tol = tol), mod = .ui, data = .d0)$fit
       list(fit = .f, g = .foceiGradDirect(.f))
     }
     .a <- .g(TRUE)
@@ -176,6 +178,8 @@ nmTest({
     # the post-fit re-entry is the counted adjoint evaluation, not a forward fallback
     expect_equal(unname(.a$g), as.numeric(.a$fit$env$.gradDirectFirst), tolerance = 1e-8)
     expect_lt(max(abs(.a$g - .f$g)) / max(abs(.f$g)), 1e-5)
+    .f5 <- .g(FALSE, 1e-5)$g
+    expect_lt(max(abs(.g(TRUE, 1e-5)$g - .f5)) / max(abs(.f5)), 1e-2)
   })
 
   test_that("a subject forced to fail the check is solved again at a tighter tolerance, one that never verifies takes the finite difference", {
