@@ -3336,6 +3336,33 @@ static inline bool focei_tCensLhsReady(bool lhsOk, bool isT, bool isDnorm) {
   return !isT || op_focei.predNuOffset >= 0;
 }
 
+// True when focei_tCensLl() scores a CENS/LIMIT row by its censored likelihood.
+// A zero/non-finite rx_r_ means the R side left rxode2's hardcoded `rx_r_ ~ 0` for
+// this row (a multi-endpoint model can do that per endpoint), so there is no scale to
+// correct against: the row is scored uncensored rather than on a floored variance.
+static inline bool focei_tCensApplies(bool lhsOk, int dist, int cens, double limit,
+                                      const double *lhs) {
+  const bool isT = (dist == rxDistributionT || dist == rxDistributionCauchy);
+  if (!focei_tCensLhsReady(lhsOk, isT, dist == rxDistributionDnorm)) return false;
+  if (cens == 0 && !R_FINITE(limit)) return false;
+  const double r = lhs[op_focei.predROffset];
+  return R_FINITE(r) && r > 0.0;
+}
+
+// CENS of a row whose likelihood is censored outright (M3/M4)
+static inline bool censIsM3orM4(int cens) {
+  return cens == 1 || cens == -1;
+}
+
+// True when the row's likelihood is a probability (M3/M4) and not a density of DV, so
+// it takes no transform Jacobian (#2577).  An M2 row, or a censored row scored
+// uncensored, is still a density.
+static inline bool foceiRowIsProb(bool lhsOk, int dist, int cens, double limit,
+                                  const double *lhs) {
+  if (!censIsM3orM4(cens)) return false;
+  return dist == rxDistributionNorm || focei_tCensApplies(lhsOk, dist, cens, limit, lhs);
+}
+
 // M2/M3/M4 censored log-likelihood VALUE for a llik-forced endpoint (#979,
 // #992).  `llVal` is the already-computed llikT()/llikCauchy()/llikNorm()
 // log-density (what every `dist != rxDistributionNorm` branch uses verbatim
@@ -3352,19 +3379,10 @@ static inline bool focei_tCensLhsReady(bool lhsOk, bool isT, bool isDnorm) {
 static inline double focei_tCensLl(bool lhsOk, int dist, int cens, double dv,
                                    double limit, double llVal, double fT,
                                    double *lhs, int *nCensLl) {
-  if (cens == 1 || cens == -1) (*nCensLl)++;
-  bool isT = (dist == rxDistributionT || dist == rxDistributionCauchy);
-  bool isDnorm = (dist == rxDistributionDnorm);
-  if (!focei_tCensLhsReady(lhsOk, isT, isDnorm)) return llVal;
-  bool isCensObs = (cens != 0) || (R_FINITE(limit) && !ISNA(limit));
-  if (!isCensObs) return llVal;
+  if (censIsM3orM4(cens)) (*nCensLl)++;
+  if (!focei_tCensApplies(lhsOk, dist, cens, limit, lhs)) return llVal;
   double r = lhs[op_focei.predROffset];
-  // A zero/non-finite rx_r_ means the R side left rxode2's hardcoded
-  // `rx_r_ ~ 0` for this row (a multi-endpoint model can do that per endpoint),
-  // so there is no scale to correct against -- score the row uncensored rather
-  // than hand doCensT1()/doCensNormal1() a floored variance.
-  if (!R_FINITE(r) || r <= 0.0) return llVal;
-  if (isT) {
+  if (dist == rxDistributionT || dist == rxDistributionCauchy) {
     double nu = lhs[op_focei.predNuOffset];
     return doCensT1((double)cens, dv, limit, llVal, fT, r, nu);
   }
@@ -3972,7 +3990,7 @@ double likInner0(double *eta, int id) {
             fCensT = tbs(_fRaw);
             fCensJac = tbsD(_fRaw);   // chain d(rx_pred_f_)/d(eta) onto fCensT
           }
-          tbsJac = tbsL(dv0);
+          tbsJac = foceiRowIsProb(censLhsOk, dist, cens, limit, lhs) ? 0.0 : tbsL(dv0);
           fInd->tbsLik+=tbsJac;
           // fInd->err(k, 0) = lhs[0] - getIndDv(ind, k); // pred-dv
           if (ISNA(rowR)){
@@ -24468,12 +24486,13 @@ static void gradPooledStackCens(const FoceiGradPooledSetup &G, GradPooledBlocks 
 // An estimated lambda's share of one observation: dy/dlambda on the lambda directions (and, for the adjoint
 // route, in dyLam) and the DV-transform Jacobian into jacLam.  Each lambda q takes the row by its weight
 // d lambda_row / d lambda_q (trans column 4 + q): 1 on that lambda's endpoint, 0 on any other.
+// An M3/M4 row (`cens`) is a probability and has no Jacobian (#2577).
 static void gradPooledObsLam(const FoceiGradPooledSetup &G, GradPooledBlocks &B, const VaeOuterE &E, int ko,
-                             int row, double dv, double yj, double lam, double lo, double hi, arma::vec &jacLam,
-                             arma::mat *dyLam) {
+                             int row, double dv, int cens, double yj, double lam, double lo, double hi,
+                             arma::vec &jacLam, arma::mat *dyLam) {
   if (dyLam == nullptr && !B.hasLam) return;
   const double dvs = _powerDLambda(dv, lam, (int)yj, lo, hi);
-  const double jac = B.hasLam ? _powerDL(dv, lam, (int)yj, lo, hi) : 0.0;
+  const double jac = B.hasLam && !censIsM3orM4(cens) ? _powerDL(dv, lam, (int)yj, lo, hi) : 0.0;
   if (B.hasLam) gradPooledLamFill(B.dvSens, row, G, E, ko, dvs);
   for (size_t q = 0; q < G.lamDir.size(); ++q) {
     const double w = E.trans(ko, 4 + q);
@@ -24501,7 +24520,7 @@ static bool gradPooledStackDv(const FoceiGradPooledSetup &G, GradPooledBlocks &B
     double yj, lam, lo, hi;
     gradPooledObsTrans(E, ko, G.hasT, yj, lam, lo, hi);
     B.y[o0 + ko] = G.hasT ? _powerD(dv, lam, (int)yj, lo, hi) : dv;
-    gradPooledObsLam(G, B, E, ko, o0 + ko, dv, yj, lam, lo, hi, jacLam, dyLam);
+    gradPooledObsLam(G, B, E, ko, o0 + ko, dv, hasRxCens(rx) ? getIndCens(ind, kk) : 0, yj, lam, lo, hi, jacLam, dyLam);
     if (B.hasCens) gradPooledStackCens(G, B, E, ko, ind, kk, o0 + ko, yj, lam, lo, hi);
     ko++;
   }
