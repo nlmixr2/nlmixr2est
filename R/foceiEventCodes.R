@@ -12,6 +12,49 @@
   ifelse(is.na(.ss3), .wh0, c(10, 9, 40)[.ss3])
 }
 
+#' Does the data give a steady-state infusion at least as long as its interval?
+#'
+#' A modeled `rate()` / `dur()` (`RATE` < 0) has no duration in the data and counts, as does a classic `EVID`
+#' infusion at steady state.
+#' @param rd event records (`.foceiEventFrame()`)
+#' @return logical(1)
+#' @noRd
+.foceiSsOverlapInfusion <- function(rd) {
+  .col <- function(.n) if (.n %in% names(rd)) suppressWarnings(as.numeric(rd[[.n]])) else numeric(nrow(rd))
+  .evid <- .col("EVID")
+  .cls <- !is.na(.evid) & .evid > 100
+  .ss <- .col("SS") > 0
+  .ss[.cls] <- .foceiClassicDoseFlag(.evid[.cls]) %in% c(9, 10, 19, 20)
+  .rate <- .col("RATE")
+  .dur <- .col("DUR")
+  # (a classic record carries its kind of infusion in the 10000s digit; 4 and 5 replace and multiply)
+  .clsInf <- .cls & !((.evid %/% 10000) %% 10) %in% c(0, 4, 5)
+  .long <- .rate < 0 | (.rate > 0 & .col("AMT") / .rate >= .col("II")) | (.dur > 0 & .dur >= .col("II")) | .clsInf
+  any(.ss & .col("II") > 0 & .long, na.rm = TRUE)
+}
+
+#' Why the exact derivatives of this model cannot be used on this data, or `NULL` when they can
+#'
+#' The second-order reads of `linCmt()` are wrong for steady-state infusions that overlap until
+#' nlmixr2/rxode2lincmt#58, the first rxode2lincmt with `.linCmtCapabilities()`.
+#' @param ui model UI
+#' @param data the fit's data
+#' @return `character(1)` or `NULL`
+#' @noRd
+.foceiExactScoresWhy <- function(ui, data) {
+  if (!.foceiUsesLinCmt(ui) || exists(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE)) {
+    return(NULL)
+  }
+  .rd <- .foceiEventFrame(data)
+  if (is.null(.rd) || !.foceiSsOverlapInfusion(.rd)) {
+    return(NULL)
+  }
+  paste0(
+    "linCmt() with a steady-state infusion at least as long as its interval needs a newer rxode2lincmt ",
+    "(nlmixr2/rxode2lincmt#58)"
+  )
+}
+
 #' Does the data give a lagged steady-state dose?
 #'
 #' The one rule for both ways of writing one: a classic `EVID` with the lagged flag (9, `SS = 1` or `SS = 3`; 19,

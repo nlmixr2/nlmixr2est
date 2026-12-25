@@ -20,7 +20,10 @@
   model it does not cover (`covFull = FALSE`, an explicit `covGrad = FALSE`, an `invWishart()` omega prior,
   `fo = TRUE`, a model the gradient model declines such as a mixture or, in some cases, fixed parameters,
   Laplace until its sweep Hessian serves it) gets the stencil afterwards and says why in one message
-  (`fit$env$covExactNote`).  AGQ fits (`est = "agq"`) take the same route; an `agqCenter = "start"` or
+  (`fit$env$covExactNote`).  `setCov()` takes the same route with the same message, also on a fit made with
+  `covMethod = ""` or `covFull = FALSE`.  A `linCmt()` model with a steady-state infusion at least as long as `II`
+  keeps the stencil, also with `fast = TRUE`, unless rxode2lincmt has nlmixr2/rxode2lincmt#58.  The label of a full
+  covariance says `|r|` or `r+` only when the full R was repaired.  AGQ fits (`est = "agq"`) take the same route; an `agqCenter = "start"` or
   `"prior"` grid (also with `nAGQ = 1`) keeps the fit's own step, and the analytic gradient no longer serves such a
   grid with `nAGQ = 1`: it differentiated a grid that moves with the ETA modes (standard error 0.61 instead of
   0.35 on a random-intercept model).  The priors' curvature is added in closed form (a narrow prior's was

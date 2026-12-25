@@ -1155,6 +1155,26 @@
   NULL
 }
 
+#' The one decision whether a fit's covariance can take the exact route
+#'
+#' Asked by the post-fit install and by `setCov()`; a `fast = TRUE` fit takes the route inside its
+#' covariance step, which asks `.foceiExactScoresWhy()` when the fit is set up.
+#' @param est estimation method string
+#' @param control the `foceiControl()` of the request
+#' @param fit nlmixr2 fit (its model and data)
+#' @return as `.foceiExactCovControlSkip()`
+#' @noRd
+.foceiExactCovSkip <- function(est, control, fit) {
+  .skip <- .foceiExactCovControlSkip(est, control)
+  if (!is.null(.skip)) {
+    return(.skip)
+  }
+  if (.foceiInvWishartPrior(fit$ui)) {
+    return("an invWishart() omega prior takes its scale from the initial values, which a recompute moves")
+  }
+  .foceiExactScoresWhy(fit$ui, getData(fit))
+}
+
 #' Whether an omega block has an `invWishart()` prior
 #'
 #' Its scale matrix is the block's own initial values, so a covariance recomputed with the
@@ -1247,10 +1267,7 @@
     # a theta at its bound: the in-fit step refused a covariance, neither route computes one
     return(invisible(FALSE))
   }
-  .skip <- if (isTRUE(fit$env$covRGrad)) "" else .foceiExactCovControlSkip(est, .control)
-  if (is.null(.skip) && .foceiInvWishartPrior(fit$ui)) {
-    .skip <- "an invWishart() omega prior takes its scale from the initial values, which a recompute moves"
-  }
+  .skip <- if (isTRUE(fit$env$covRGrad)) "" else .foceiExactCovSkip(est, .control, fit)
   if (!is.null(.skip)) {
     if (nzchar(.skip)) {
       .foceiExactCovSay(.env, .skip)
@@ -1262,6 +1279,11 @@
     .tried <- unique(.r$covTried$outcome[.r$covTried$outcome != "used"])
     .tried <- if (length(.tried) > 0L) paste(.tried, collapse = "; ")
     .why <- c(.r$error, .r$why, .tried, "the analytic gradient model does not cover this fit")[[1L]]
+    # linCmt()'s exact derivatives do not cover every modeled dose parameter: name the model's
+    .dose <- .foceiLinCmtDoseLines(fit$ui)
+    if (is.null(.r$error) && length(.dose) > 0L) {
+      .why <- paste0("linCmt() with a modeled ", paste(.dose, collapse = ", "), " is not covered (", .why, ")")
+    }
     if (!is.null(.tried)) {
       .covTriedNote(.env, .r$what, paste0("exact route: ", .tried))
     }
@@ -1320,10 +1342,16 @@
 #' @noRd
 .foceiExactCovRecord <- function(env, r) {
   .w <- r$covWarn
+  # the full covariance installed is the one asked for: the theta-only stage's rejection of
+  # that method does not describe it
+  .asked <- .covIsName(r$covMethod) && identical(r$covMethod, .covFullName(r$what))
+  if (.asked) {
+    .w <- .w[!startsWith(.w, sprintf("\"%s\" not usable", r$what))]
+  }
   if (is.data.frame(r$covTried)) {
     env$covTried <- if (is.data.frame(env$covTried)) rbind(env$covTried, r$covTried) else r$covTried
     .sum <- .covTriedSummary(r$what, r$covTried, if (!is.null(r$cov)) r$covMethod)
-    if (!is.null(.sum)) {
+    if (!is.null(.sum) && !.asked) {
       .w <- c(.w, .covClip(.sum))
     }
   }
@@ -1555,7 +1583,15 @@ setCov <- function(fit, method, ...) {
   }
   .cached <- !is.null(.covCacheGet(.env)[[method]]) &&
     .covOptionsMatch(.env, method, .req, .explicit)
-  if (!.cached || !.setCovFromCache(.env, method)) {
+  # covRGrad / covRSource describe the installed covariance: keep each one's own
+  .covRouteKeep(.env)
+  .was <- .covRouteOf(.env)
+  .covRoutePut(.env, list())
+  .done <- FALSE
+  on.exit(if (!.done) .covRoutePut(.env, .was), add = TRUE)
+  if (.cached && .setCovFromCache(.env, method)) {
+    .covRoutePut(.env, .env$.covRoute[[method]])
+  } else {
     .m <- structure(method, class = c(.covBaseName(method), "nlmixr2SetCov"))
     .setCovInstall(.env, method, setCov(fit, .m, ...))
     # a method that installed itself may have left an older copy in the cache
@@ -1566,7 +1602,10 @@ setCov <- function(fit, method, ...) {
     for (.n in unique(c(method, .env$covMethod))) {
       .covOptionsSet(.env, .n, .req)
     }
+    .env$.covRoute[[.env$covMethod]] <- .covRouteOf(.env)
+    .covRouteKeep(.env)
   }
+  .done <- TRUE
   .env$time$covariance <- (proc.time() - .pt)["elapsed"]
   invisible(fit)
 }
@@ -1914,7 +1953,10 @@ setCov.imp <- function(fit, method, control = impCovControl(), ...) {
   .fb <- .args$covFallback
   .args$covFallback <- if (is.list(.fb)) .fb else list()
   # default rsControl(): no finite-difference setting is asked for
-  .fit2 <- if (is.null(control) || identical(control, rsControl())) .setCovExact(fit, env, base, .covIsFull(method))
+  .fit2 <- if (is.null(control) || identical(control, rsControl())) .setCovExact(fit, env, method, base)
+  if (isTRUE(.fit2)) {
+    return(invisible(TRUE))
+  }
   if (is.null(.fit2)) {
     .fit2 <- do.call(.setCovRefit, c(list(fit, covMethod = base, covFull = .covIsFull(method)), .args))
   }
@@ -1940,29 +1982,100 @@ setCov.imp <- function(fit, method, control = impCovControl(), ...) {
   if (!.ok) {
     .setCovFail(method, attr(.ok, "reason"))
   }
+  .covRoutePut(env, .covRouteOf(.fit2$env), note = FALSE)
   .covCacheDrop(env, method)
   invisible(TRUE)
 }
 
-#' `setCov()` on a fit whose covariance came from the exact route: the same route again
+#' `setCov()` of a FOCEi covariance by the exact route, whatever the fit's own covariance is
 #' @inheritParams .setCovFd
-#' @param full the full theta + sigma + Omega shape
-#' @return the refit as `.setCovRefit()` gives it, or `NULL` when the exact route does not serve
+#' @return `TRUE` when a theta-only shape was installed, the refit as `.setCovRefit()` gives it for
+#'   a full shape, or `NULL` when the exact route does not serve (said once)
 #' @noRd
-.setCovExact <- function(fit, env, base, full) {
-  if (!full || !isTRUE(env$covExactDeferred) || !isTRUE(env$covRGrad)) {
+.setCovExact <- function(fit, env, method, base) {
+  .ctl <- env$foceiControl
+  if (!is.list(.ctl)) {
     return(NULL)
   }
-  .ctl <- env$foceiControl
+  .full <- .covIsFull(method)
   .ctl$covMethod <- .covMethodSlot[[base]]
   .ctl$covMethodExplicit <- TRUE
   .ctl$covType <- "fd"
   .ctl$covFallback <- list()
-  .r <- .foceiExactCovRecompute(fit, as.character(env$est), .ctl)
-  if (is.null(.r$cov) || !isTRUE(.r$extras$covRGrad)) {
+  # the theta-only shapes come out of the full exact covariance
+  .ctl$covFull <- TRUE
+  .skip <- .foceiExactCovSkip(as.character(env$est), .ctl, fit)
+  if (!is.null(.skip)) {
+    if (nzchar(.skip)) {
+      .foceiExactCovSay(env, .skip)
+    }
     return(NULL)
   }
-  list(cov = .r$cov, covMethod = .r$covMethod, parFixedDf = .r$extras$parFixedDf, parFixed = .r$extras$parFixed)
+  .r <- .foceiExactCovRecompute(fit, as.character(env$est), .ctl)
+  .theta <- if (!.full) .r$extras$covList[[method]]
+  if (is.null(.r$cov) || !isTRUE(.r$extras$covRGrad) || (!.full && is.null(.theta))) {
+    .foceiExactCovSay(env, c(.r$error, .r$why, "the exact route declined")[[1L]])
+    return(NULL)
+  }
+  if (!.full) {
+    .covCacheAdd(env, method, .theta)
+    .setCovFromCache(env, method)
+    .covRoutePut(env, .r$extras, note = FALSE)
+    return(TRUE)
+  }
+  list(
+    cov = .r$cov,
+    covMethod = .r$covMethod,
+    parFixedDf = .r$extras$parFixedDf,
+    parFixed = .r$extras$parFixed,
+    env = list2env(.r$extras, parent = emptyenv())
+  )
+}
+
+#' The record of the route a fit's covariance took
+#' @noRd
+.covRouteFields <- c("covRGrad", "covRSweep", "covRSource", "covSweepWhy", "covExactNote")
+
+#' The route record as an environment holds it
+#' @param env fit environment
+#' @return named list, `NULL` entries for what it does not hold
+#' @noRd
+.covRouteOf <- function(env) {
+  if (!is.environment(env)) {
+    return(list())
+  }
+  mget(.covRouteFields, envir = env, ifnotfound = list(NULL))
+}
+
+#' Put a route record on the fit
+#' @param env fit environment
+#' @param route `.covRouteOf()`'s list
+#' @param note also the message of a decline (`covExactNote`), which `setCov()` says itself
+#' @return invisibly `NULL`
+#' @noRd
+.covRoutePut <- function(env, route, note = TRUE) {
+  for (.n in if (note) .covRouteFields else setdiff(.covRouteFields, "covExactNote")) {
+    if (!is.null(route[[.n]])) {
+      assign(.n, route[[.n]], envir = env)
+    } else if (exists(.n, envir = env, inherits = FALSE)) {
+      rm(list = .n, envir = env)
+    }
+  }
+  invisible()
+}
+
+#' Record the fit's present route for the covariances that have no record yet
+#' @param env fit environment
+#' @return invisibly `NULL`
+#' @noRd
+.covRouteKeep <- function(env) {
+  .l <- as.list(get0(".covRoute", envir = env, inherits = FALSE))
+  .names <- c(names(.covCacheGet(env)), if (.covIsName(env$covMethod)) env$covMethod)
+  for (.n in setdiff(.names, names(.l))) {
+    .l[[.n]] <- .covRouteOf(env)
+  }
+  assign(".covRoute", .l, envir = env)
+  invisible()
 }
 
 #' Recompute a decoupled covariance ("sa"/"imp") at the converged estimates

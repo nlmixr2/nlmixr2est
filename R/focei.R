@@ -3912,6 +3912,19 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .foceiLinCmtDoseModeled(ui, c("alag", "lag", "rate", "dur"))
 }
 
+#' The dosing modifiers a `linCmt()` model assigns, as `alag(depot)`
+#' @param ui rxode2 ui
+#' @return character, empty without `linCmt()`
+#' @noRd
+.foceiLinCmtDoseLines <- function(ui) {
+  if (!.foceiUsesLinCmt(ui)) {
+    return(character(0))
+  }
+  .txt <- tryCatch(rxode2::rxModelVars(ui)$model[["normModel"]], error = function(e) "")
+  .l <- strsplit(.txt, "\n", fixed = TRUE)[[1]]
+  unique(regmatches(.l, regexpr("^(f|alag|lag|rate|dur)[(][^)]*[)]", .l)))
+}
+
 #' Does a `linCmt()` model assign one of these dosing modifiers?
 #' @param ui rxode2 ui
 #' @param fns modifier names as the normalized model writes them (`F()` is `f()`)
@@ -8063,6 +8076,12 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
   .foceiAdjointPrepare(ui, env$data)
   .foceiHessianSweepPrepare(ui, env$data)
+  if (isTRUE(rxode2::rxGetControl(ui, "covGrad", FALSE))) {
+    env$covGradWhy <- .foceiExactScoresWhy(ui, env$data)
+    if (!is.null(env$covGradWhy)) {
+      rxode2::rxAssignControlValue(ui, "covGrad", FALSE)
+    }
+  }
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE))) {
     .foceiSensPruneDeclines(ui, env$data)

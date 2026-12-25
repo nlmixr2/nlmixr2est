@@ -263,7 +263,8 @@
     # requested control can install a sandwich where the env still says "s".  Only
     # rewrite the TYPE when it differs, so the env's "r+"/"|r|" decorations survive when
     # they agree; either way the name carries the " (full)" scope suffix.
-    .nm <- if (identical(.type, .envType)) .env else .type
+    # the theta-only stage's "r+" / "|r|" / "|s|" say nothing about the full matrices
+    .nm <- .type
     if (!is.null(.rep)) {
       # an R-based shape built from the repaired R carries the repair in its name
       .nm <- sub("^r(?=,|$)", .rep$type, .nm, perl = TRUE)
@@ -331,7 +332,9 @@
     .why <- "covMethod = \"analytic\" has its own covariance"
     return(invisible(.foceiDecline(.ret, "covGrad", .why, paste0("covGrad: not used, ", .why), say = .say)))
   }
-  .why <- if (!isTRUE(.control$fast)) {
+  .why <- if (!is.null(get0("covGradWhy", envir = .ret, inherits = FALSE))) {
+    get("covGradWhy", envir = .ret)
+  } else if (!isTRUE(.control$fast)) {
     "this fit has no analytic gradient (fast = FALSE, or dropped for this model)"
   } else if (!isTRUE(.control$covFull)) {
     "it needs the full covariance (covFull = TRUE)"

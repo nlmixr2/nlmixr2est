@@ -462,7 +462,7 @@ test_that("setCov() on an AGQ or Laplace exact-default fit takes that fit's cova
     .seen$control <- control
     NULL
   })
-  .setCovExact(.f, .f$env, "r,s", TRUE)
+  suppressMessages(.setCovExact(.f, .f$env, "r,s (full)", "r,s"))
   expect_equal(.seen$control$nAGQ, 3)
   expect_identical(.seen$control$rxControl$cores, 1L)
 })
@@ -1109,4 +1109,126 @@ test_that("covExact: a deferred fit keeps the sweep's decline and the recompute'
   })
   .r <- .foceiRecomputeCov(.f, "focei", foceiControl(covMethod = "r"))
   expect_identical(.r$covWarn, "covariance step: atol/rtol increased for some difficult ODE solves")
+})
+
+test_that("setCov() takes the exact route on a fit made without a covariance", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  one.cmt <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  .fit <- function(...) {
+    suppressWarnings(suppressMessages(nlmixr2(
+      one.cmt,
+      nlmixr2data::theo_sd,
+      "focei",
+      foceiControl(print = 0L, rxControl = rxode2::rxControl(cores = 1L), ...)
+    )))
+  }
+  d <- .fit()
+  full <- d$cov
+  suppressMessages(setCov(d, "r,s"))
+  theta <- d$cov
+  for (f in list(.fit(covMethod = ""), .fit(covFull = FALSE))) {
+    suppressWarnings(suppressMessages(setCov(f, "r,s (full)")))
+    expect_equal(f$cov, full, tolerance = 1e-6)
+    expect_true(isTRUE(f$env$covRGrad))
+  }
+  f <- .fit(covMethod = "")
+  suppressWarnings(suppressMessages(setCov(f, "r,s")))
+  expect_equal(f$cov, theta, tolerance = 1e-6)
+  expect_true(isTRUE(f$env$covRGrad))
+  # covRGrad / covRSource follow the installed covariance
+  .source <- f$env$covRSource
+  suppressWarnings(suppressMessages(setCov(f, "r (full)", control = rsControl(gillKcov = 11L))))
+  expect_false(isTRUE(f$env$covRGrad))
+  expect_false(identical(f$env$covRSource, "gradient"))
+  suppressWarnings(suppressMessages(setCov(f, "r,s")))
+  expect_true(isTRUE(f$env$covRGrad))
+  expect_identical(f$env$covRSource, .source)
+})
+
+test_that("the data facts find a steady-state infusion at least as long as its interval", {
+  .d <- function(...) {
+    .foceiSsOverlapInfusion(.foceiEventFrame(data.frame(ID = 1, TIME = 0, EVID = 1, DV = NA, ...)))
+  }
+  expect_true(.d(AMT = 100, RATE = 5, II = 12, SS = 1))
+  expect_true(.d(AMT = 100, DUR = 20, II = 12, SS = 1))
+  expect_true(.d(AMT = 100, RATE = -2, II = 12, SS = 1))
+  expect_false(.d(AMT = 100, RATE = 50, II = 12, SS = 1))
+  expect_false(.d(AMT = 100, RATE = 5, II = 12, SS = 0))
+  expect_false(.d(AMT = 100, II = 12, SS = 1))
+  expect_false(.d(AMT = 0, RATE = 5, II = 0, SS = 1))
+})
+
+test_that("linCmt() with an overlapping steady-state infusion is exact only where rxode2lincmt is", {
+  skip_on_cran()
+  one.cmt <- function() {
+    ini({
+      tcl <- 1.1
+      tv <- 3.4
+      eta.cl ~ 0.09
+      eta.v ~ 0.05
+      prop.sd <- 0.15
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      linCmt() ~ prop(prop.sd)
+    })
+  }
+  set.seed(1)
+  d <- do.call(
+    rbind,
+    lapply(1:10, function(i) {
+      t <- c(1, 4, 8, 11)
+      cl <- exp(1.1 + rnorm(1, 0, 0.3))
+      cp <- 100 / 20 / cl * (1 + rnorm(4, 0, 0.15)) * c(0.9, 1, 1.1, 1)
+      data.frame(
+        ID = i,
+        TIME = c(0, t),
+        EVID = c(1, 0, 0, 0, 0),
+        AMT = c(100, 0, 0, 0, 0),
+        RATE = c(5, 0, 0, 0, 0),
+        II = c(12, 0, 0, 0, 0),
+        SS = c(1, 0, 0, 0, 0),
+        DV = c(0, cp)
+      )
+    })
+  )
+  has <- exists(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
+  for (fast in c(FALSE, TRUE)) {
+    said <- character()
+    f <- withCallingHandlers(
+      suppressWarnings(nlmixr2(
+        one.cmt,
+        d,
+        "focei",
+        foceiControl(print = 0L, rxControl = rxode2::rxControl(cores = 1L), maxOuterIterations = 0L, fast = fast)
+      )),
+      message = function(m) {
+        said <<- c(said, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
+    expect_identical(isTRUE(f$env$covRGrad), has)
+    expect_identical(any(grepl("rxode2lincmt#58", said)), !has)
+  }
 })
