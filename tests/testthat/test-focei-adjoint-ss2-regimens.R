@@ -7,7 +7,6 @@ nmTest({
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
     skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
-    skip_if_not(!is.null(.nmRxFun(".rxAdjointDoseTangents")), "this rxode2 does not jump the tangents at a dose")
     .h <- system.file("include", "rxode2ptr.h", package = "rxode2")
     skip_if_not(
       nzchar(.h) && any(grepl("ind_solve_peer", readLines(.h, warn = FALSE), fixed = TRUE)),

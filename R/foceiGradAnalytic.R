@@ -171,7 +171,7 @@
       })
       # adjointGrad: the engine's columns and companion
       .adjList <- if (!is.null(am$adj)) {
-        .a <- .foceiAdjointSetup(am, ui)
+        .a <- .foceiAdjointSetup(am)
         if (!is.null(.a) && !is.null(am$adj$lap)) {
           c(.a, list(lapKap = am$adj$lap$kap, lapCens = am$adj$lap$cens))
         } else {

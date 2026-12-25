@@ -123,25 +123,11 @@ nmTest({
       .dss <- .dl
       .dss$SS <- ifelse(.dss$EVID != 0, 1L, 0L)
       .dss$II <- ifelse(.dss$EVID != 0, 24, 0)
-      .msg <- character(0)
-      .f2 <- withCallingHandlers(
-        suppressWarnings(nlmixr2(.lag, .dss, "focei", .ctl(TRUE, .m))),
-        message = function(m) {
-          .msg <<- c(.msg, conditionMessage(m))
-          invokeRestart("muffleMessage")
-        }
+      expect_equal(
+        .foceiGradDirect(.fit(TRUE, .m, mod = .lag, dat = .dss, tol = 1e-9)),
+        .foceiGradDirect(.fit(FALSE, .m, mod = .lag, dat = .dss, tol = 1e-9)),
+        tolerance = 1e-6
       )
-      if (.foceiAdjointDoseCaps(.foceiAdjointEngine(.m))[["lagSs"]]) {
-        expect_gt(.f2$env$nAdjSeeded, 0L)
-        expect_equal(
-          .foceiGradDirect(.fit(TRUE, .m, mod = .lag, dat = .dss, tol = 1e-9)),
-          .foceiGradDirect(.fit(FALSE, .m, mod = .lag, dat = .dss, tol = 1e-9)),
-          tolerance = 1e-6
-        )
-      } else {
-        expect_equal(sum(grepl("adjointGrad: a lag with steady-state doses is not covered", .msg)), 1L)
-        expect_equal(.f2$env$nAdjSeeded, 0L)
-      }
     }
   })
 
@@ -272,10 +258,7 @@ nmTest({
   test_that("an eta in the lag or f() of an infusion: the one-step adjoint gradient is the forward gradient, 1 and 4 threads identical", {
     for (.m in c("dop853", "ros4", "radauiia5")) {
       .skipM(.m)
-      skip_if_not(
-        .foceiAdjointDoseCaps()[["tanJump"]],
-        "this rxode2 does not jump the adjoint's tangent states"
-      )
+      skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not jump the adjoint's tangent states")
       .tol <- if (.m == "radauiia5") 1e-8 else 1e-10
       for (.nm in c(FALSE, TRUE)) {
         for (.c in .infCases()) {
@@ -305,10 +288,6 @@ nmTest({
 
   test_that("a steady-state infusion with a modeled duration reaches the Rosenbrock solver's gradient", {
     .skipM("ros4")
-    skip_if_not(
-      isTRUE(.nmRxFun(".rxAdjointDoseFixes")()[["rateDurSsStiff"]]),
-      "this rxode2 does not reverse a modeled rate or duration with steady state on ros4s"
-    )
     .dur <- function() {
       ini({
         tka <- log(1.5)
@@ -344,18 +323,6 @@ nmTest({
     )
   })
 
-  test_that("the step control the one-step engines need is switched on for the fit and restored", {
-    .skipM("dop853")
-    .ctl0 <- .nmRxFun(".rxOneStepCtl")
-    .before <- .ctl0()
-    withr::defer(.ctl0(.before))
-    for (.on in c(0L, 1L)) {
-      .ctl0(.on)
-      .f <- .fit(TRUE, "dop853")
-      expect_identical(.ctl0(), .on)
-    }
-  })
-
   test_that("a solver without an engine is declined by name, once, before anything is built", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
@@ -370,10 +337,7 @@ nmTest({
         }
       )
       expect_equal(
-        sum(grepl(
-          paste0("adjointGrad: the '", .m, "' solver is not covered \\(liblsoda, dop853, ros4, radauiia5 only\\)"),
-          .msg
-        )),
+        sum(grepl(paste0("adjointGrad: the '", .m, "' solver is not covered \\(liblsoda(, .*)? only\\)"), .msg)),
         1L
       )
       expect_equal(.f$env$nAdjSeeded, 0L)

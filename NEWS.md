@@ -3,10 +3,9 @@
 ## New features
 
 - `adjointGrad = TRUE` serves every dosing record, steady states included, with `"liblsoda"`, `"dop853"`, `"ros4"` and
-  `"radauiia5"`: boluses and infusions of any kind together, an eta in `f()`, `alag()`, `rate()` or `dur()` in any
-  combination, modifiers that read time, a covariate or the dose history, replace, multiply, compartment-off and EVID 7
-  records, and several endpoints.  Before, such fits used the forward gradient.  It needs an rxode2 whose event jumps
-  move the tangent states of the adjoint model; with an older one an eta in a dosing modifier uses the forward gradient.
+  `"radauiia5"`: any mix of boluses and infusions, an eta in `f()`, `alag()`, `rate()` or `dur()`, replace, multiply,
+  compartment-off and EVID 7 records, and several endpoints.  It needs an rxode2 whose event jumps move the tangent
+  states of the adjoint model (nlmixr2/rxode2#2928); with an older one these fits use the forward gradient and say so.
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
@@ -701,22 +700,14 @@
   have no random effect; mu-referenced parameters and covariate coefficients
   follow from the adjoint vector alone.  The gradient equals the forward one up
   to the solver tolerance; it pays off from about five states with several
-  non-mu-referenced parameters, and is not faster on small models.  Modeled
-  bioavailability, lag, rate and duration (an eta in a bioavailability or lag
-  for bolus and data-duration infusion records without steady state; no eta in
-  the rate or duration of an infusion), steady-state doses (`SS = 1`), several
+  non-mu-referenced parameters, and is not faster on small models.  Several
   endpoints, an eta in an initial condition, a fixed `mtime()` (constants or
   subject-constant covariates), FOCE+ and a transformed DV (`lnorm()`, or
   `boxCox()`/`yeoJohnson()` with a fixed or an estimated lambda, #1667) are
-  covered.  A fit the
-  route does not cover (another solver, `SS = 2`, a lag time with steady-state
-  or additional (`ADDL`) doses, a modeled rate or duration with steady-state
-  doses, replace/multiply records, `linCmt()`, `delay()`, an `mtime()` or time
-  switch that moves with a parameter (#1877), AGQ, `ll()`
-  endpoints, an estimated lambda with `LIMIT` (M2/M4) data, ...) says why once and runs on the forward gradient; an rxode2 that
-  reports the dose cases fixed (`rxode2:::.rxAdjointDoseFixes()`) covers `SS = 2`, a
-  lag time with steady-state or `ADDL` doses and a modeled rate or duration with
-  steady-state doses (without an eta) too.  A subject
+  covered.  A fit the route does not cover (another solver, `linCmt()`,
+  `delay()`, an `mtime()` or time switch that moves with a parameter (#1877),
+  AGQ, `ll()` endpoints, an estimated lambda with `LIMIT` (M2/M4) data, ...)
+  says why once and runs on the forward gradient.  A subject
   rxode2 declines
   at run time is said once and takes the per-subject finite difference of a
   failed subject (as on the forward route) while the other subjects keep the

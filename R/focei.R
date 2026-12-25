@@ -5548,8 +5548,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     },
     # the adjoint route builds another outer model, from the data facts
     if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
-      # (with what rxode2 or the option says the adjoint gets right at doses: the text declines read it)
-      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)), .foceiAdjointDoseCaps())
+      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)))
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
@@ -6991,7 +6990,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## That is why no generated model re-emits splitBolus() -- a generated model
   ## that declares it splits the already-split doses a second time.
   .norm <- if (.foceiDataUsesMvL(ui)) ui$mvL$model["normModel"] else ui$mv0$model["normModel"]
-  .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(.norm, .foceiToCmtLinesAndDvid(ui), env))
+  .mod <- rxode2::rxModelVars(paste0(.norm, "\n", .foceiToCmtLinesAndDvid(ui)))
   .strCmpP <- .mod$strCmpParams
   .strCmpPNames <- tolower(names(.strCmpP))
   .lvls <- NULL
@@ -7245,12 +7244,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   ## place, so this cannot break a fit.
   if (isTRUE(tryCatch(.ret$control$fast, error = function(e) FALSE))) {
     .gpSetup <- tryCatch(.foceiGradPooledSetup(.ret$ui, .ret), error = function(e) NULL)
-    if (!is.null(.gpSetup)) {
-      assign(".foceiGradPooledSetup", .gpSetup, envir = .ret)
-      # adjointGrad on a one-step engine: the plain solver's steps, restored when the fit ends
-      .adjCtl <- .foceiAdjointStepControl(.gpSetup)
-      if (!is.null(.adjCtl)) on.exit(.adjCtl(), add = TRUE)
-    }
+    if (!is.null(.gpSetup)) assign(".foceiGradPooledSetup", .gpSetup, envir = .ret)
   }
   # only the fit that opened the scope closes it; a nested fit leaves it open
   if (isTRUE(.ret$compileAsyncOwn)) {

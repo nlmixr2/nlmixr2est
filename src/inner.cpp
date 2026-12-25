@@ -9668,7 +9668,6 @@ struct FoceiGradPooledSetup : OuterCols {
   std::vector<int> adjType, adjSrc, adjScale, adjJacRow, adjJacCol, adjJacVal, adjH2, adjH2Dim;
   std::vector<int> adjChkTan, adjChkPar;   // rxode2's reversal check: the tangent map (empty: not given)
   int adjNbase = 0, adjNout = 0, adjNp = 0, adjMethod = 0, adjJacN = 0;
-  bool adjRefuseAll = false;   // a refused subject sends the fit to the forward gradient (no finite difference)
   t_dydt adjJacFn = nullptr;   // the Jacobian companion
   // the Laplace adjoint (an ll() fit with adjointGrad = TRUE): the adjoint model is the contracted model (x, S, sigma)
   // with the outputs (L, a_1 .. a_q, kappa); the weights W_kl (k <= l, l outer) are its last parameters (private to
@@ -10039,7 +10038,6 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   G.adjType = _ivFrom(st["adjType"]); G.adjSrc = _ivFrom(st["adjSrc"]); G.adjScale = _ivFrom(st["adjScale"]);
   G.adjNbase = as<int>(st["adjNbase"]); G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
   G.adjMethod = as<int>(st["adjMethod"]);
-  G.adjRefuseAll = st.containsElementNamed("adjRefuseAll") && as<int>(st["adjRefuseAll"]) != 0;
   G.adjJacFn = companionDydt(as<CharacterVector>(st["adjTrans"]));
   G.adjJacN = as<int>(st["adjN"]);
   G.adjJacRow = _ivFrom(st["adjJacRow"]); G.adjJacCol = _ivFrom(st["adjJacCol"]);
@@ -10167,9 +10165,8 @@ static void adjRefusedStop() {
   if (op_focei.adjRefusedSite == 38)
     stop("adjointGrad: the second-order sensitivities of the adjoint solve are inconsistent (an observation at a zero "
          "prediction under an error variance that depends on the prediction, for one)");
-  stop("adjointGrad: rxode2 declined %d subject(s) at run time (site #%d%s)", op_focei.adjRefusedSubjects,
-       op_focei.adjRefusedSite,
-       _gradPooled.adjRefuseAll ? ": modeled rate or duration at a steady state, not differenced" : "");
+  stop("adjointGrad: rxode2 declined %d subject(s) at run time (site #%d)", op_focei.adjRefusedSubjects,
+       op_focei.adjRefusedSite);
 }
 
 // The gradient is asked at the point the outer search holds, which is the lowest evaluation so far whenever
@@ -22024,12 +22021,6 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
                               const arma::mat &ebes, const OuterCols &C, rx_solving_options *op,
                               int neta, int id, VaeOuterE &E, const std::vector<char> *pre,
                               const std::vector<int> &failIds, const arma::mat *privPar);
-static inline int outerSolveFillId(int subject, int i, int nsub) {
-  return subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
-}
-static inline bool outerSolveFillWanted(const std::vector<char> *only, int subject, int id) {
-  return only == nullptr || subject >= 0 || (*only)[(size_t)id];
-}
 // Unpack the augmented model's lhs column map and solve every subject in the shared
 // pool, filling Es.  Split out of vaeOuterSolve_ so the gradient assembly can consume
 // these structures in C++ without a round trip through R (Phase 8E) -- the ndir^2
@@ -22069,14 +22060,13 @@ static void outerSolveFill(int slot, rxSolveF *fns,
   // the pair of them (this and NLMIXR2EST_OUTER_FD_SKIP).  Both can go once the path has been
   // exercised another way -- the test file goes with them.
   const std::vector<int> _failIds = outerFailIds();
-  const int nLoop = subject < 0 ? nsub : 1;
   if (doParallel) { sortIds(rx, 2); _innerParallel.store(1, std::memory_order_release); }
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(cores) schedule(dynamic) if(doParallel)
 #endif
-  for (int i = 0; i < nLoop; ++i) {
-    const int id = outerSolveFillId(subject, i, nsub);
-    if (!outerSolveFillWanted(only, subject, id)) continue;   // the subjects of a re-solve only
+  for (int i = 0; i < (subject < 0 ? nsub : 1); ++i) {
+    int id = subject >= 0 ? subject : (nmOrdId(rx, i, nsub) - 1);
+    if (only != nullptr && subject < 0 && !(*only)[(size_t)id]) continue;   // the subjects of a re-solve only
     OuterSolveThreadId _tid(doParallel);
     outerSolveFillOne(slot, fns, thVals, ebes, C, op, neta, id, Es[(subject >= 0 && Es.size() == 1) ? 0 : (size_t)id],
                       pre, _failIds, privPar);
@@ -25315,8 +25305,7 @@ static int adjRefusedFlag(const FoceiGradPooledSetup &G, bool needE0, int nsub, 
   // (a subject FOCE's Newton skipped takes the per-subject finite difference on either route: not rxode2's refusal)
   for (int i = 0; i < nsub; ++i) if (!foceSkip[(size_t)i] && !Es[(size_t)i].ok) n++;
   // most subjects refused: the model is not for this route, the fit goes forward (as at any other decline)
-  // (a modeled rate or duration at a steady state: the finite difference of its subject is not exact either)
-  if (n * 4 > nsub || (n > 0 && G.adjRefuseAll)) { op_focei.adjRefusedSubjects = n; site = 33; }
+  if (n * 4 > nsub) { op_focei.adjRefusedSubjects = n; site = 33; }
   else if (n > 0 && !op_focei.warnedAdjRefused) {
     op_focei.warnedAdjRefused = 1;
     Rcpp::message(Rcpp::CharacterVector::create(

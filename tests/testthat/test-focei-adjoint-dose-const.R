@@ -5,8 +5,7 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
-    skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
-    skip_if_not(!is.null(.nmRxFun(".rxAdjointDoseTangents")), "this rxode2 does not jump the tangents at a dose")
+    skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not jump the adjoint's tangent states")
   }
   .mk <- function(dose) {
     eval(parse(
@@ -88,10 +87,6 @@ nmTest({
 
   test_that("an eta in f() of a modeled-duration infusion with a constant duration or lag", {
     .skipDisc()
-    skip_if_not(
-      .foceiAdjointDoseCaps()[["tanJump"]],
-      "this rxode2 does not jump the adjoint's tangent states"
-    )
     .same(.mk("f(depot) <- fe; dur(depot) <- 2"), .theo(-2))
     .same(.mk("f(depot) <- fe; dur(depot) <- 2; alag(depot) <- 0.5"), .theo(-2))
     .same(.mk("f(depot) <- fe; dur(depot) <- exp(tka); alag(depot) <- 0.5"), .theo(-2))
@@ -99,7 +94,6 @@ nmTest({
 
   test_that("an eta in f() of a fixed-rate infusion with a constant lag", {
     .skipDisc()
-    skip_if_not(.foceiAdjointDoseCaps()[["tanJump"]], "this rxode2 does not jump the adjoint's tangent states")
     .same(.mk("f(depot) <- fe; alag(depot) <- 0.5"), .theo(150))
   })
 })

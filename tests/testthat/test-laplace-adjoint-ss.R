@@ -3,11 +3,10 @@ nmTest({
   # ADDL, mixed with subjects without SS), SS = 2 after earlier doses, a lag and a modeled rate / duration (theta only),
   # a two-compartment and a nonlinear-elimination model.  The contracted second-order state sigma has its own steady
   # state and the gradient is the forward Laplace gradient (1e-7) and the Richardson difference of the objective.
-  .skipSs <- function(cap = NULL) {
+  .skipSs <- function() {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
     skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
-    if (!is.null(cap)) skip_if_not(.foceiAdjointDoseCaps()[[cap]], paste("this rxode2 does not report", cap))
   }
   # pk: "1cmt", "2cmt" or "mm"; lik: "gauss" (add + prop) or "ll" (Poisson); dose: a dose line, theta only
   .ssMod <- function(pk = "1cmt", lik = "gauss", dose = NULL, th = NULL) {
@@ -148,7 +147,7 @@ nmTest({
   })
 
   test_that("Laplace adjoint, SS = 2 after earlier doses and SS with ADDL", {
-    .skipSs("ss2")
+    .skipSs()
     .ssCheck(.ssMod(), .ssData(.ss2(), tobs = .t2))
     .ssCheck(.ssMod(lik = "ll"), .ssData(.ss2(), "ll", tobs = .t2), tight = TRUE, fd = "tcl")
     .ssCheck(
@@ -165,12 +164,12 @@ nmTest({
 
   # (a modeled lag together with a modeled rate and an SS infusion overflows rxode2's C stack, forward fit included)
   test_that("Laplace adjoint, a modeled lag (theta only) with steady state", {
-    .skipSs("lagSs")
+    .skipSs()
     .ssCheck(.ssMod(dose = "alag(depot) <- exp(tlag)", th = "tlag <- -1"), .ssData(.dose(II = 12, SS = 1)))
   })
 
   test_that("Laplace adjoint, a modeled rate (theta only) with steady state, bolus and infusion", {
-    .skipSs("rateDurSs")
+    .skipSs()
     skip("a theta-only modeled rate with steady state gets no analytic gradient, on main too")
     .d <- rbind(within(.dose(II = 12, SS = 1, RATE = 0), g <- 1L), within(.dose(II = 12, SS = 1, RATE = -1), g <- 2L))
     .ssCheck(.ssMod("1cmt", "ll", "rate(depot) <- exp(trate)", "trate <- 3.9"), .ssData(.d, "ll"))

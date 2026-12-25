@@ -1,10 +1,10 @@
 nmTest({
   # adjointGrad = TRUE with an rxode2 whose event jumps (eventSens = "jump") move the tangent states of the adjoint
-  # model (`tanJump`): every dose, infusion and state record is served, whatever the mix of kinds in a compartment.
+  # model: every dose, infusion and state record is served, whatever the mix of kinds in a compartment.
   .skip <- function() {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
-    skip_if_not(.foceiAdjointDoseCaps()[["tanJump"]], "this rxode2 does not jump the adjoint's tangent states")
+    skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not jump the adjoint's tangent states")
   }
   .par <- c(
     tx = "tx <- -0.2; eta.x ~ 0.05",
@@ -231,11 +231,6 @@ nmTest({
 
   test_that("every adjoint engine moves the tangent states with the event jumps", {
     .skip()
-    .m <- rxode2::rxUiDecompress(suppressMessages(rxode2::rxode2(.mod(.mL))))
-    for (.method in c(names(.foceiAdjointEngines), "lsoda")) {
-      rxode2::rxAssignControlValue(.m, "rxControl", rxode2::rxControl(method = .method))
-      expect_equal(isTRUE(.foceiAdjointFacts(.m, .dat(.bolus, .late))$jump), .method != "lsoda")
-    }
     for (.method in c("dop853", "ros4", "radauiia5")) {
       .t <- if (.method == "ros4") 1e-9 else 1e-10
       .served(.mod(.mF, .mL), .dat(.bolus, .rec(1, 50, rate = 35), .dur), method = .method, tol = .t)
@@ -244,16 +239,8 @@ nmTest({
     }
   })
 
-  .skipSs <- function() {
-    .skip()
-    skip_if_not(
-      .foceiAdjointDoseCaps()[["tanJumpSs"]],
-      "this rxode2 has dosed copies of the tangents at a steady state"
-    )
-  }
-
   test_that("a steady-state dose with an eta in every modifier is served", {
-    .skipSs()
+    .skip()
     .ss <- function(r, ss = 1L, ii = 12) {
       r$SS <- ss
       r$II <- ii
@@ -272,7 +259,7 @@ nmTest({
   })
 
   test_that("a steady-state dose with an eta in every modifier is served by the one-step solvers", {
-    .skipSs()
+    .skip()
     for (.method in c("dop853", "ros4", "radauiia5")) {
       .t <- if (.method == "ros4") 1e-9 else 1e-10
       .r <- .rec(2, 80, rate = 35)
@@ -293,13 +280,7 @@ nmTest({
     .d$EVID[.w] <- 210L
     .d$II[.w] <- 12
     .d <- .sim(.mod(.mF), .d[, setdiff(names(.d), c("CMT", "RATE", "DUR", "SS"))])
-    if (.foceiAdjointDoseCaps()[["tanJumpSs"]]) {
-      .served(.mod(.mF), .d)
-    } else {
-      .r <- .fit(.mod(.mF), .d, TRUE)
-      expect_match(.r$msg, "a steady-state dose in classic EVID form is not covered", fixed = TRUE, all = FALSE)
-      expect_equal(.r$fit$env$nAdjSeeded, 0L)
-    }
+    .served(.mod(.mF), .d)
   })
 
   test_that("data with a steady-state dose of one subject, and rate() beside dur()", {

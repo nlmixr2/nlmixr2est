@@ -2462,7 +2462,7 @@
             adj$scale,
             paste0(names(.fa), "=", .fa),
             adj$focei,
-            .foceiAdjointDoseCaps()
+            adj$engine
           ),
           collapse = ","
         )
@@ -2549,7 +2549,7 @@
       # differences.
       # (the event jumps address the tangent states of an adjoint model by position: no state is left out)
       .doseTxt <- vapply(.foceiAnalyticDoseVars(.s), function(.v) as.character(get(.v, envir = .s)), character(1))
-      .full <- .foceiAdjointJumpUsed(adj$facts, .doseTxt)
+      .full <- isTRUE(adj$facts$jump) && (isTRUE(adj$facts$evBad) || .foceiAdjointEtaDose(.doseTxt))
       .s1 <- .nmRxSens(
         .s,
         .tDirs,
@@ -3288,7 +3288,7 @@
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
       .hsWhy <- NULL
-      .hs <- if (!isTRUE(third) && (minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
+      .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
         if (identical(.foceiHessianSweepCurv(.covMap, .fDirs), NA)) {
           .hsWhy <- "an extended mu-referenced scale that reads a theta and a covariate is not covered by the sweep"
         }
@@ -3362,8 +3362,7 @@
       # count so the batched solves run parallel; `key` seeds the per-fit event-table reuse cache.
       .augMod <- local({
         # joined here so a failed background build takes this tryCatch's fallback
-        .es <- .foceiAdjointEventSens(adj$facts)
-        .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = .es, ui = ui))
+        .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
       })
       if (.full && is.null(.augMod$eventSensInfo)) {
         return(.foceiAnalyticNote("the event jumps do not fit the tangent states of this model"))

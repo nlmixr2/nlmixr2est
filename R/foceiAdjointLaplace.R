@@ -45,18 +45,10 @@ NULL
     lambda = function(x) if (length(x$dir$lamNames)) "an estimated boxCox/yeoJohnson lambda is not covered",
     events = function(x) {
       if (isTRUE(x$facts$evBad)) {
-        paste0(
-          "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered",
-          if (.foceiAdjointDoseCaps()[["tanJump"]]) ", nor EVID = 7 records, by the Laplace adjoint"
-        )
+        "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
       }
     },
     steady = function(x) if (isTRUE(x$facts$ss)) "steady-state doses are not covered",
-    # (with an rxode2 that crosses steady-state records `ss` is FALSE, and SS = 1 is covered; SS = 2 is wrong in
-    # the engine)
-    ss2 = function(x) {
-      if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
-    },
     censoring = function(x) {
       # censored observations of a Gaussian endpoint are scored by the censored normal density of (f, r)
       if (isTRUE(x$facts$cens)) {
@@ -377,12 +369,7 @@ NULL
   # the shared parameters in the solve pool's order, the weights LAST: they are set per subject in a private copy
   # of the subject's parameter vector (OdeSwapParScope)
   .modTxt <- .foceiPoolParamLine(.modTxt, .wNames)
-  .augMod <- .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(
-    .modTxt,
-    "rxOuter",
-    eventSens = .foceiAdjointEventSens(split$facts),
-    ui = ui
-  ))
+  .augMod <- .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
   if (!identical(utils::tail(rxode2::rxModelVars(.augMod)$params, length(.wNames)), .wNames)) {
     return(.foceiAnalyticNote("the weight parameters of the contracted model are not its last parameters"))
   }

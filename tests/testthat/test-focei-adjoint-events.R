@@ -1,12 +1,12 @@
 nmTest({
   # adjointGrad = TRUE with replace (EVID 5), multiply (EVID 6), compartment-off and EVID 7 records: with an rxode2 that
-  # jumps the tangent states at them (`tanJump`) FOCEi serves them, and the adjoint gradient is the forward one.  The
+  # jumps the tangent states at them FOCEi serves them, and the adjoint gradient is the forward one.  The
   # Laplace adjoint model has no such jumps and declines them.
   .skip <- function() {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
-    skip_if_not(.foceiAdjointDoseCaps()[["tanJump"]], "this rxode2 does not jump the adjoint's tangent states")
+    skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not jump the adjoint's tangent states")
   }
   .mk <- function(lag, mod = NULL) {
     eval(parse(
