@@ -150,8 +150,8 @@
   combinations) run on FOCEi's inner problem and take the objective's Hessian from one solve of the second-order model,
   instead of two solves per eta of the log-density model.  The objective is the same.  At a zero prediction under
   `prop()`/`pow()` both forms take FOCEi's zero residual-variance rule, and that subject's Hessian comes from finite
-  differences.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures, and
-  `prop()`/`pow()`-only endpoints under `propZero = "legacy"`, keep the log-density form.
+  differences.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures keep the
+  log-density form.
 
 - Fewer solves per objective evaluation when the inner optimizer is `n1qn1` (the default Laplace route and FOCEi
   alike).  The inner optimization starts from the Hessian at the subject's last mode instead of one computed at the
@@ -340,6 +340,9 @@
 - `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
   message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
+- `est = "laplace"` with `propZero = "legacy"` fits a `prop()` or `pow()` model with a nonzero observation at a zero
+  prediction again: the row takes FOCEi's zero-variance rule, as in 7.2.1.  Its variance was left at almost 0, which
+  gave an objective of about 1e31 and a fit that did not move (#2589).
 - `est = "saem"` on a model that combines a 2-compartment `linCmt()` with ODEs
   (or a `tte()` endpoint) now runs: the event data are translated against the
   model with every `linCmt()` compartment when rxode2 numbers the endpoints

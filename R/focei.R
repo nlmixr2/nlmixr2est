@@ -1944,14 +1944,19 @@ rxGetDistributionFoceiLines <- function(line) {
 #' A residual variance `<= 0` is taken as 1 and a tiny one floored at
 #' `.foceiRFloor`, as FOCEi does with `rx_r_` (#1625).  Inserted after each
 #' `rx_rll_ ~ <sd>` line (and, for `var = "rx_r_"`, after `rx_r_ ~ <variance>`),
-#' unless the control asks for `propZero = "legacy"`.
+#' unless the control asks for `propZero = "legacy"`.  The Gaussian endpoints a
+#' Laplace fit itself rewrites to their log-density keep it even then: before
+#' that rewrite they took FOCEi's rule in C (#2589).
 #' @param lines one endpoint's quoted lines
 #' @param env the model's UI (for its control)
 #' @param var the variable to guard, `"rx_rll_"` (an SD) or `"rx_r_"` (a variance)
 #' @return the lines with the guard added
 #' @noRd
 .foceiZeroGuard <- function(lines, env, var = "rx_rll_") {
-  if (!is.list(lines) || identical(rxode2::rxGetControl(env, "propZero", "focei"), "legacy")) {
+  if (!is.list(lines)) {
+    return(lines)
+  }
+  if (identical(rxode2::rxGetControl(env, "propZero", "focei"), "legacy") && !.laplaceGaussLlik(env)) {
     return(lines)
   }
   .v <- as.name(var)
@@ -1978,6 +1983,17 @@ rxGetDistributionFoceiLines <- function(line) {
     }
   }
   .out
+}
+
+#' Did a Laplace fit rewrite this model's Gaussian endpoints to their log-density?
+#'
+#' Marked by `.foceiFamilyControl()`; not so for an endpoint with `dnorm()` in the
+#' model, or one next to a non-Gaussian endpoint (`rxUiGet.predDfFocei()`).
+#' @param ui model UI
+#' @return logical
+#' @noRd
+.laplaceGaussLlik <- function(ui) {
+  isTRUE(attr(get0(".predDfFocei", envir = ui, inherits = FALSE), "laplaceGauss"))
 }
 
 #' Closed-form log-density for an llik*() endpoint (#1496)
@@ -2674,6 +2690,7 @@ rxUiGet.loadPruneSens <- function(x, ...) {
         rxode2::rxGetControl(.ui, "propZero", "focei"),
         # norm or dnorm() error lines in foceiModel0 (Laplace and nlm reassign it)
         .ui$predDfFocei$distribution,
+        .laplaceGaussLlik(.ui),
         nlmixr2global$rxPredLlik,
         nlmixr2global$rxLlikExplicit,
         nlmixr2global$rxArNorm,
@@ -5482,7 +5499,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 26: an mtime() declared after its use is hoisted above it, so the switch moves with it (#2290).
   ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
-  .cacheFormat <- 28L
+  ## Version 29: a Laplace fit's Gaussian endpoints keep the zero-variance guard under propZero = "legacy".
+  .cacheFormat <- 29L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -5554,7 +5572,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
     # the zero-variance guard (.foceiZeroGuard) is added to the model text unless "legacy"
+    # (kept then for the Gaussian endpoints a Laplace fit rewrites)
     paste0("propZero:", rxode2::rxGetControl(.ui, "propZero", "focei")),
+    paste0("laplaceGauss:", .laplaceGaussLlik(.ui)),
     # the mu-model family switches the matExp()/indLin() forcing path off
     paste0("muModel:", .foceiIsMuModel(.ui)),
     .dirMap,
@@ -7567,9 +7587,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 #' in the log-determinant (`detHessian = "conditional"`), which is the same
 #' objective as the log-density (`dnorm()`) form.  The log-density form stays
 #' for the analytic gradient (`fast`), quadrature, and the models whose
-#' second-order ETA sensitivities are not available, and for an endpoint
-#' without an additive part under `propZero = "legacy"` (no zero-variance
-#' guard, so the forms differ at a zero prediction).
+#' second-order ETA sensitivities are not available.
 #' @param ui rxode2 ui
 #' @param control the method's control
 #' @return logical
@@ -7578,7 +7596,6 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .doseProp <- "(^|[^A-Za-z0-9_.])(delay|matExp|indLin)\\("
   !isTRUE(as.logical(control$fast)) &&
     all(ui$predDf$distribution == "norm") &&
-    (!identical(control$propZero, "legacy") || all(grepl("add", as.character(ui$predDf$errType)))) &&
     identical(as.integer(control$nAGQ), 1L) &&
     identical(control$innerHessian, "focei") &&
     identical(control$detHessian, "focei") &&
@@ -7626,6 +7643,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       .control$detHessian != "conditional"
   ) {
     .predDf <- .ui$predDf
+    # these took FOCEi's zero-variance rule before the rewrite, and keep it (.foceiZeroGuard)
+    attr(.predDf, "laplaceGauss") <- all(.predDf$distribution == "norm")
     .predDf$distribution[.predDf$distribution == "norm"] <- "dnorm"
     assign(".predDfFocei", .predDf, envir = .ui)
   }

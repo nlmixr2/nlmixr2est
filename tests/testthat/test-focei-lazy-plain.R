@@ -20,8 +20,7 @@ nmTest({
     })
   }
   # an additive Gaussian Laplace fit with fast = FALSE takes the second-order route (.laplaceGaussInScope()), which solves
-  # the plain models; a proportional error with propZero = "legacy" leaves that scope (the default propZero = "focei"
-  # keeps it in scope), so it solves the closed-form log-density set
+  # the plain models; dnorm() in the model leaves that scope, so it solves the closed-form log-density set
   .modProp <- function() {
     ini({
       tka <- 0.45
@@ -38,7 +37,7 @@ nmTest({
       d/dt(depot) <- -ka * depot
       d/dt(center) <- ka * depot - cl / v * center
       cp <- center / v
-      cp ~ prop(prop.sd)
+      cp ~ prop(prop.sd) + dnorm()
     })
   }
   .nDll <- function(.l) {
@@ -51,7 +50,6 @@ nmTest({
       "laplace",
       laplaceControl(
         fast = fast,
-        propZero = if (fast) "focei" else "legacy",
         maxOuterIterations = 0L,
         print = 0L,
         covMethod = "",
