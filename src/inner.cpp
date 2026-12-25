@@ -25271,6 +25271,20 @@ static void adjReadBackLcRow(const FoceiGradPooledSetup &G, int ko, int nobs, co
   S.lcRf[(size_t)ko] = flat ? 0.0 : l[G.lcRf[0]];
   S.lcRff[(size_t)ko] = flat ? 0.0 : l[G.lcRff[0]];
 }
+// the DV, CENS and LIMIT of a subject's read-back (and the dyLam columns when lambda is on)
+static bool adjReadBackDv(int cSub, int nobs, const AdjCtx &X, VaeOuterE &E, AdjSub &S) {
+  const FoceiGradPooledSetup &G = *X.G;
+  GradPooledBlocks B;
+  B.a.zeros(nobs, G.nd); B.y.zeros(nobs); B.hasLam = false;
+  B.hasCens = hasRxCens(rx) || hasRxLimit(rx);
+  B.cens.zeros(B.hasCens ? nobs : 0); B.lim.set_size(B.hasCens ? nobs : 0);
+  arma::vec jac;
+  const bool lamOn = G.nLam > 0 && G.hasT;
+  if (lamOn) S.dyLam.zeros(nobs, G.lamDir.size()); else S.dyLam.reset();
+  if (!gradPooledStackDv(G, B, E, cSub, 0, nobs, jac, lamOn ? &S.dyLam : nullptr)) return false;
+  S.y = B.y; S.cens = B.cens; S.lim = B.lim;
+  return true;
+}
 // A subject the engine refuses or fails keeps ok = 0.
 // The subject's read-back: E as outerSolveFill reads it, the covariate-scale columns, the raw R and the
 // DV / CENS / LIMIT in observation order.
@@ -25297,15 +25311,7 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   if (nSl && S.lcRows != nobs) return false;   // the read-back and the record walk disagree on the observations
   S.floored = arma::find(S.rawR < foceiRFloor);
   if (X.mode.kind == adjPop) { (*X.pre)[(size_t)cSub] = 1; return true; }
-  GradPooledBlocks B;
-  B.a.zeros(nobs, G.nd); B.y.zeros(nobs); B.hasLam = false;
-  B.hasCens = hasRxCens(rx) || hasRxLimit(rx);
-  B.cens.zeros(B.hasCens ? nobs : 0); B.lim.set_size(B.hasCens ? nobs : 0);
-  arma::vec jac;
-  const bool lamOn = G.nLam > 0 && G.hasT;
-  if (lamOn) S.dyLam.zeros(nobs, G.lamDir.size()); else S.dyLam.reset();
-  if (!gradPooledStackDv(G, B, E, cSub, 0, nobs, jac, lamOn ? &S.dyLam : nullptr)) return false;
-  S.y = B.y; S.cens = B.cens; S.lim = B.lim;
+  if (!adjReadBackDv(cSub, nobs, X, E, S)) return false;
   (*X.pre)[(size_t)cSub] = 1;
   return true;
 }
@@ -35052,6 +35058,19 @@ static size_t linCmtHessTape(const FoceiGradPooledSetup &g, const std::vector<do
   op_focei.nHessLinCmt += n < refused.size();
   return n;
 }
+// the linCmt() tape at eta-hat: 1 when it covers every subject, 0 when the solve must cover the refused
+// ones, -1 on failure (a frozen FOCE population that cannot be built)
+static int foceiHessianLinRoute(FoceiHessianCall &d, const FoceiGradPooledSetup &g, FoceiHessianModel &model,
+                                const std::vector<double> &theta, std::vector<VaeOuterE> &base,
+                                std::vector<arma::mat> &corr, std::vector<VaeOuterE> &population,
+                                std::vector<char> &only, std::vector<arma::cube> &third,
+                                std::vector<arma::cube> &thirdR) {
+  if (model.frozen && !model.population(population)) return -1;
+  d.probes->reset();
+  if (linCmtHessTape(g,theta,d.eta,model.cores,base,corr,model.frozen ? &population : nullptr,only) != 0) return 0;
+  foceiHessianZeroThird(g,base,third,thirdR);
+  return 1;
+}
 // the solves at eta-hat (and eta = 0 for frozen FOCE): a sweep, or the solve and its third derivatives
 static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup &g, FoceiHessianModel &model,
                                  const std::vector<double> &theta, bool foce, bool sweepOn, bool sweepAgq,
@@ -35071,12 +35090,9 @@ static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup
     d.probes->reset();
     if (!foceiHessianSweepSolve(g,theta,d.eta,model.cores,base,corr,frozen ? &population : nullptr,corr0)) return false;
   } else if (lin) {   // the third order from the solve's own tape; a refused subject: the differences below
-    if (frozen && !model.population(population)) return false;
-    d.probes->reset();
-    if (linCmtHessTape(g,theta,d.eta,model.cores,base,corr,frozen ? &population : nullptr,only) == 0) {
-      foceiHessianZeroThird(g,base,third,thirdR);
-      return true;
-    }
+    const int route = foceiHessianLinRoute(d,g,model,theta,base,corr,population,only,third,thirdR);
+    if (route < 0) return false;
+    if (route > 0) return true;
     if (!solve(d.eta,base)) return false;
   } else if (!solve(d.eta,base)) return false;
   if (sweepOn) foceiHessianZeroThird(g,base,third,thirdR);
