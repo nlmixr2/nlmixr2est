@@ -535,6 +535,17 @@ nmTest({
     .na[1, 1] <- NA
     expect_false(is.null(foceiDiffRows_(.one[[1]], .na, .one[[3]], .h, 1e-7)))
     expect_true(anyNA(foceiDiffRows_(.one[[1]], .na, .one[[3]], .h, 1e-7, .one[[4]], .one[[5]])))
+    # values that are all 0 at the centre: a jump on one side, and a smooth curve
+    .zero <- function(x) cbind(0.2 * (x > 1e-4), 0)
+    .v <- lapply(c(0, .h, -.h, .h / 2, -.h / 2), .zero)
+    expect_null(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], .h, 1e-7))
+    expect_equal(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], .h, 1e-7, .v[[4]], .v[[5]]), matrix(0, 1, 2))
+    .v <- lapply(c(0, .h, -.h, .h / 2, -.h / 2), function(x) cbind(sin(x), 0))
+    expect_equal(
+      foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], .h, 1e-7, .v[[4]], .v[[5]]),
+      cbind(1, 0),
+      tolerance = 1e-8
+    )
     # an event on each side leaves no side to use
     .two <- function(x) matrix(exp(x) + 0.2 * (x > 1e-3) - 0.1 * (x < -1e-3), 1)
     .v <- lapply(c(0, .h, -.h, .h / 2, -.h / 2), .two)

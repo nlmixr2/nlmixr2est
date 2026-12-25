@@ -16393,14 +16393,18 @@ struct DiffPoints {
   bool twoPoint = false;        // a row without a jump takes the central rule of +-h, not Richardson's
 
   // Not below 1e-4 of the largest column, or the rounding of a column that cancels to zero would look
-  // like a jump; a block that is all zero is not judged.
+  // like a jump.  A block that is all zero at the centre (an effect that is linear in the eta) takes its
+  // size from the points +-h, so that a jump there is seen too; one that is zero there as well has none.
   void setScale() {
     scale = arma::rowvec(at.n_cols, arma::fill::value(R_PosInf));
     if (at.is_empty()) return;
     for (arma::uword b = 0, n = at.n_cols/blocks; b < blocks; ++b) {
-      const arma::rowvec size = arma::max(arma::abs(at.cols(b*n,(b+1)*n-1)),0);
+      const arma::uword first = b*n, last = first+n-1;
+      arma::rowvec size = arma::max(arma::abs(at.cols(first,last)),0);
+      if (size.max() == 0 && arma::size(m) == arma::size(at))
+        size = arma::max(arma::max(arma::abs(p.cols(first,last)),arma::abs(m.cols(first,last))),0);
       const double least = 1e-4*size.max();
-      if (least > 0) scale.cols(b*n,(b+1)*n-1) = arma::clamp(size,least,R_PosInf);
+      if (least > 0) scale.cols(first,last) = arma::clamp(size,least,R_PosInf);
     }
   }
 
@@ -24953,7 +24957,7 @@ struct FoceiHessianDiff {
   void set(size_t id, const VaeOuterE &e, arma::mat DiffPoints::*to) {
     auto flat = [](const arma::cube &x) { return arma::mat(x.memptr(),x.n_rows,x.n_cols*x.n_slices); };
     pts[id].*to = foce ? flat(e.A) : arma::mat(arma::join_rows(flat(e.A),flat(e.AR)));
-    if (to == &DiffPoints::at) pts[id].setScale();
+    if (to == &DiffPoints::at || to == &DiffPoints::m) pts[id].setScale();
   }
   void start() {
     pts.resize(base.size());

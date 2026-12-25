@@ -399,3 +399,85 @@ test_that("the covariance by differences of the exact gradient uses one side of 
     )
   }
 })
+
+# rate() is linear in its eta, so a subject observed only before its stop (2 h) has second derivatives that are
+# exactly 0 at the centre and jump just past it
+movingStopLinearModel <- function() {
+  ini({
+    tr <- 50
+    add.sd <- 0.5
+    eta.r ~ 25
+  })
+  model({
+    d/dt(central) <- -0.2 * central
+    rate(central) <- tr + eta.r
+    cp <- central / 10
+    cp ~ add(add.sd)
+  })
+}
+
+movingStopLinearFit <- function(near, est, ...) {
+  data <- do.call(
+    rbind,
+    lapply(1:3, function(i) {
+      t <- if (i == 1) c(0.5, 1, 1.5, near) else c(0.5, 1, 1.7, 3, 6, 10)
+      cp <- 25 * (1 - exp(-0.2 * pmin(t, 2))) * exp(-0.2 * pmax(t - 2, 0))
+      data.frame(
+        ID = i,
+        TIME = c(0, t),
+        DV = c(NA, cp + 0.3 * rep_len(c(1, -1), length(t)) * c(1, 0.6, -0.8)[i]),
+        AMT = c(100, 0 * t),
+        RATE = c(-1, 0 * t),
+        EVID = c(1L, rep(0L, length(t)))
+      )
+    })
+  )
+  .nlmixr(
+    movingStopLinearModel,
+    data,
+    est,
+    control = foceiControl(
+      print = 0,
+      calcTables = FALSE,
+      maxInnerIterations = 0L,
+      etaMat = matrix(0, 3, 1),
+      etaPolish = "none",
+      rxControl = rxode2::rxControl(atol = 1e-12, rtol = 1e-12),
+      ...
+    )
+  )
+}
+
+test_that("second derivatives that are all 0 at the centre are judged: FOCE covariance", {
+  skip_on_cran()
+  for (type in c("nonmem", "foce+")) {
+    se <- function(near) {
+      f <- movingStopLinearFit(
+        near,
+        "foce",
+        fast = FALSE,
+        covMethod = "analytic",
+        maxOuterIterations = 0L,
+        foceType = type
+      )
+      expect_match(f$covMethod, "analytic")
+      sqrt(diag(as.matrix(f$cov)))
+    }
+    expect_equal(se(1.99999), se(1.9999), tolerance = 1e-3, info = type)
+  }
+})
+
+test_that("second derivatives that are all 0 at the centre are judged: outer Hessian", {
+  skip_on_cran()
+  out <- NULL
+  probe <- function(par, fn, gr, lower, upper, control) {
+    fn(par)
+    out <<- lapply(c(1e-3, 1e-5), function(h) control$hessian(par, relStep = h))
+    list(x = par, convergence = 0L, message = "probe")
+  }
+  withr::with_options(
+    list(nlmixr2est.outerHessianSweep = FALSE),
+    movingStopLinearFit(1.99999, "focei", fast = TRUE, outerOpt = probe, covMethod = "")
+  )
+  expect_equal(out[[1]], out[[2]], tolerance = 1e-4)
+})
