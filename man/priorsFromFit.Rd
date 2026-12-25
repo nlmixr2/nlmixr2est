@@ -14,6 +14,7 @@ priorsFromFit(
   sd = NULL,
   value = NULL,
   replace = FALSE,
+  est = NULL,
   verbose = TRUE
 )
 }
@@ -44,6 +45,10 @@ earlier \code{priorsFromFit()} call) is replaced wherever \code{fit} supplies a 
 one, and may be overridden; a parameter that gets no new prior, and an
 \code{invWishart()} on the Omegas, keep theirs.  When \code{FALSE} all are kept}
 
+\item{est}{optional estimation method (e.g. \code{"focei"}); when given, the
+priors are checked against what that method accepts, so a model it would
+refuse fails here rather than at the refit}
+
 \item{verbose}{when \code{TRUE}, print the table of applied priors}
 }
 \value{
@@ -71,8 +76,8 @@ and so do \code{inflate}, \code{rse}, \code{sd} and \code{value}.  \code{rse} is
 center on that coordinate, the way \code{fit$parFixedDf} reports \verb{\%RSE}.  A model
 with degrees of freedom on its Omegas (\code{invWishart()}) takes no imported
 Omega prior.  Only the methods
-that accept priors can use the result (see \code{nlmixr2AllEst()}); a normal prior
-on an Omega element also needs a method that takes Omega priors.
+that accept priors can use the result; a normal prior on an Omega element
+also needs a method that takes Omega priors.  Give \code{est} to check that here.
 }
 \examples{
 \donttest{
@@ -93,7 +98,8 @@ one.cmt <- function() {
 fit <- nlmixr2(one.cmt, nlmixr2data::theo_sd, "focei",
                control = foceiControl(print = 0))
 ui2 <- priorsFromFit(one.cmt, fit, inflate = 2, exclude = "tv",
-                     rse = c(tcl = 0.5), value = c(eta.cl = 0.1))
+                     rse = c(tcl = 0.5), value = c(eta.cl = 0.1),
+                     est = "focei")
 attr(ui2, "priorsFromFit")
 }
 }

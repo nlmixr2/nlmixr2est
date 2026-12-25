@@ -58,7 +58,8 @@
 - `priorsFromFit()` puts a `dnorm(estimate, SE)` prior from an earlier fit on
   each matching theta, residual-error parameter and Omega variance of a model,
   with `inflate=`, `exclude=`, `rse=`, `sd=` and `value=` to discount or replace parts
-  of it; the applied priors are listed with their source (#2078).
+  of it; the applied priors are listed with their source, and `est=` checks
+  them against the estimation method before the refit (#2078).
 
 - Laplace/AGQ fits that use the exact inner Hessian now warn, once at the final
   estimates, naming the subjects whose `-H_i` is indefinite or has
