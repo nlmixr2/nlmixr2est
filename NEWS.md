@@ -2,6 +2,12 @@
 
 ## New features
 
+- With an rxode2 that has the one-pass adjoint sweep (`rxode2AdjXComb`), the FOCEi adjoint gradient
+  (`adjointGrad = TRUE`, the Laplace one included) and the one-sweep outer Hessian declare which states of their models repeat the layout
+  of the model's own states, so rxode2 sweeps adjoints of the model states only instead of inverting the
+  iteration matrix of the whole augmented model.  The values do not change.  An older rxode2 works as before;
+  `options(nlmixr2est.adjointBlocks = FALSE)` switches both declarations off.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.

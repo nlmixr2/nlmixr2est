@@ -746,9 +746,20 @@
 #' @param split `.foceiAdjointSplit()`
 #' @param mtime the model's generated `mtime()` lines
 #' @param outs names of the seeded outputs (`NULL`: the kernel's f, R and their eta derivatives)
+#' @param contracted the contracted second-order state of every model state, in the order of `st` (the Laplace model)
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0), outs = NULL) {
+.foceiAdjointBody <- function(
+  modTxt,
+  st,
+  mfDirs,
+  dose,
+  pastLines,
+  split,
+  mtime = character(0),
+  outs = NULL,
+  contracted = NULL
+) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
@@ -777,6 +788,10 @@
   .isOde <- grepl("^\\s*d/dt\\(", .lines)
   # the base: the model states and their eta sensitivities (a pruned tangent has no state)
   .base <- sub("^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$", "\\1", .lines[.isOde])
+  # (a model state named like a surviving tangent: checked here, the expansion merges the two)
+  if (anyDuplicated(.base)) {
+    return("a model state is named like an eta-sensitivity state")
+  }
   .isDose <- grepl("^\\s*(f|alag|lag|rate|dur)\\(", .lines)
   .isIc <- grepl("^\\s*[A-Za-z0-9_.]+\\(0\\)\\s*=", .lines)
   .isOut <- !(.isOde | .isDose | .isIc)
@@ -845,12 +860,36 @@
   # parameters
   .nE <- length(mfDirs)
   .chkTan <- rep(-1L, .nE * length(.x$st))
+  # only the generated tangent states can be a tangent's copy: a physical state whose name looks like one is not
+  .tanSt <- ifelse(.x$st %in% st, NA_character_, .x$st)
   for (.c in which(.x$st %in% st)) {
-    .t <- match(paste0("rx_as_", .x$st[.c], "_", mfDirs), .x$st) - 1L
+    .t <- match(paste0("rx_as_", .x$st[.c], "_", mfDirs), .tanSt) - 1L
     .chkTan[seq_len(.nE) + .nE * (.c - 1L)] <- ifelse(is.na(.t), -1L, .t)
   }
+  # the blocks of the base states that repeat the model states' layout, for the engine's sweep on adjoints of
+  # the states alone: one row per eta direction (its tangent states); entry = the base state (0-based) that is
+  # the block's copy of base state c, else -1
+  # (an eta direction whose tangents are all pruned gets no block: each block costs a seed buffer)
+  .blk <- lapply(mfDirs, function(.p) match(paste0("rx_as_", .x$st, "_", .p), .tanSt) - 1L)
+  # (the contracted states of the Laplace model obey the model states' linearized equations too: one more block)
+  if (length(contracted)) {
+    .blk <- c(.blk, list(match(contracted[match(.x$st, st)], .x$st) - 1L))
+  }
+  .blk <- unlist(.blk[vapply(.blk, function(.b) !all(is.na(.b)), logical(1))])
+  .blk[is.na(.blk)] <- -1L
+  # (rxode2 takes a base state outside every block for a model state and refuses every subject when that is wrong: then
+  # no declaration, the sweep on all base states gives the same gradient)
+  if (!all(.x$st %in% st | seq_along(.x$st) %in% (.blk + 1L))) {
+    .blk <- integer(0)
+  }
   .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
+  # (the first-order layout's fingerprint line is not the adjoint model's: rxode2() would refuse the adjoint states as
+  # "other d/dt()" and the fit would fall back to the forward route)
   .txt <- .foceiUnbracket(paste(c(.x$text, .lines[.isIc & !.isIcBase], .lines[.isOut], .csL), collapse = "\n"))
+  .txt <- paste(
+    grep("^rx__sensEvFp__", strsplit(.txt, "\n", fixed = TRUE)[[1]], value = TRUE, invert = TRUE),
+    collapse = "\n"
+  )
   # the tangent states' dose records: the event table is translated once for every model of the fit, with
   # the model's own states, so the translation adds the split of the dose directive (.foceiAdjointDoseSplit())
   .dsp <- if (length(.jump$lines)) {
@@ -886,6 +925,7 @@
       h2dim = as.integer(c(.h$nb, .h$nh, .h$nOut))
     ),
     chkTan = as.integer(.chkTan),
+    blk = as.integer(.blk),
     chkPar = length(split$adjTheta) + seq_len(.nE) - 1L,
     type = split$type,
     src = split$src,
@@ -924,6 +964,7 @@
     adjNp = as.integer(.a$nPar),
     adjChkTan = if (isTRUE(getOption("nlmixr2est.adjointCheck", TRUE))) as.integer(.a$chkTan) else integer(0),
     adjChkPar = as.integer(.a$chkPar),
+    adjBlk = if (isTRUE(getOption("nlmixr2est.adjointBlocks", TRUE))) as.integer(.a$blk) else integer(0),
     adjTrans = .comp$trans,
     adjN = .comp$n,
     adjJacRow = as.integer(.a$jacComp$row),

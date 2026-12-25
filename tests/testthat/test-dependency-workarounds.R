@@ -272,8 +272,8 @@ test_that("the carry-cap probe gives 8 when rxode2's count fails or is no count"
   "and this block; if no entry is left, also the rest of the rxode2Optional machinery:",
   "src/rxode2Optional.h (and its entry in src/Makevars.in HEADERS), iniRxode2Optional() and rxode2Optional() in src/inner.cpp,",
   "their registration in src/init.c, .rxode2Optional() in R/zzz.R (and its uses in",
-  "R/tablePool.R, R/foceiHessianSweep.R, R/foceiAdjoint.R and test-table-pool.R, test-focei-adjoint-check.R, test-laplace-adjoint.R,",
-  "test-focei-adjoint-refusal.R, test-odeswap-peer-solvable.R) and its tests in test-lhs-walk-newind.R"
+  "R/tablePool.R, R/foceiHessianSweep.R, R/foceiAdjoint.R and test-table-pool.R, test-focei-adjoint-check.R, test-focei-adjoint-blocks.R,",
+  "test-laplace-adjoint.R, test-focei-adjoint-refusal.R, test-odeswap-peer-solvable.R) and its tests in test-lhs-walk-newind.R"
 )
 
 # The slot-104 block's warning for the installed rxode2
@@ -403,6 +403,40 @@ test_that("slot-123 work-around: warns only for a release with the adjoint entri
   expect_match(.depSlot123Warning(present = TRUE), "rxode2 5.1.9 is a release after 5.1.8.9000", fixed = TRUE)
   local_mocked_bindings(.rxode2Version = .depVersionDev)
   expect_null(.depSlot123Warning(present = TRUE))
+})
+
+.depSlot143Remove <- paste(
+  "rxode2's rxode2AdjXComb() (slot 143): remove nmAdjXComb and nmSlotAdjXComb from src/rxode2Optional.h,",
+  "its row of rxode2OptionalSlots and the NULL checks (the block seeds of the adjoint and of the one-sweep Hessian)",
+  "in src/inner.cpp, the blk / adjBlk fields of the adjoint set-up (R/foceiAdjoint.R), test-focei-adjoint-blocks.R, and this block"
+)
+
+# The slot-143 block's warning for the installed rxode2
+.depSlot143Warning <- function(present = .rxode2Optional()[["adjXComb"]]) {
+  .depWorkaroundWarning(.rxode2Version(), "5.1.8.9000", .depSlot143Remove, present = present)
+}
+
+.depBlocks$slot143 <- list(
+  remove = .depSlot143Remove,
+  anchor = "rxode2Optional.h",
+  symbols = c("nmAdjXComb", "nmSlotAdjXComb")
+)
+
+test_that("slot-143 work-around: warns only for a release with rxode2AdjXComb()", {
+  local_mocked_bindings(.rxode2Version = .depVersion519)
+  expect_null(.depSlot143Warning(present = FALSE))
+  expect_match(.depSlot143Warning(present = TRUE), "rxode2 5.1.9 is a release after 5.1.8.9000", fixed = TRUE)
+  local_mocked_bindings(.rxode2Version = .depVersionDev)
+  expect_null(.depSlot143Warning(present = TRUE))
+})
+
+test_that("slot-143 work-around: rxode2's rxode2AdjXComb()", {
+  skip_on_cran()
+  .w <- .depSlot143Warning()
+  if (!is.null(.w)) {
+    warning(.w, call. = FALSE)
+  }
+  succeed()
 })
 
 .depSlot146Remove <- paste(
