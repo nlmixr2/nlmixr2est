@@ -24959,29 +24959,35 @@ struct FoceiHessianDiff {
       set(id,base[id],&DiffPoints::at);
     }
   }
-  // The derivatives of every subject along eta l at step h, smaller when both sides hold a jump
-  bool column(int l, double h, int points, std::vector<arma::mat> &d) {
-    d.resize(pts.size());
+  // The derivatives of every subject along eta l at step h; false when a solve fails.  `both`: the first
+  // subject with a jump on both sides of an observation, or -1.
+  bool step(int l, double h, int points, std::vector<arma::mat> &d, int &both) {
     auto any = [&](auto test) { return std::any_of(pts.begin(),pts.end(),test); };
-    size_t id = 0;
-    for (int attempt = 0; attempt < 2; ++attempt, h /= 16) {
-      if (!point(l,h,&DiffPoints::p) || !point(l,-h,&DiffPoints::m)) return false;
-      if (points == 2 && !any([&](const DiffPoints &one) { return one.jump(50*h,loose); })) {
-        for (id = 0; id < pts.size(); ++id) d[id] = (pts[id].p-pts[id].m)/(2*h);
-        return true;
-      }
-      if (!point(l,h/2,&DiffPoints::p2) || !point(l,-h/2,&DiffPoints::m2)) return false;
-      const bool jumps = tight || any([&](const DiffPoints &one) { return one.ask(noise,loose); });
-      if (jumps && !tight) {
-        if (!point(l,0,&DiffPoints::at)) return false;
-        tight = true;
-      }
-      // (without a jump the sides found with the looser centre mean nothing)
-      for (id = 0; id < pts.size() && pts[id].derivative(h,jumps ? noise : R_PosInf,d[id]); ++id) {}
-      if (id == pts.size()) return true;
+    both = -1;
+    if (!point(l,h,&DiffPoints::p) || !point(l,-h,&DiffPoints::m)) return false;
+    if (points == 2 && !any([&](const DiffPoints &one) { return one.jump(50*h,loose); })) {
+      for (size_t id = 0; id < pts.size(); ++id) d[id] = (pts[id].p-pts[id].m)/(2*h);
+      return true;
     }
-    diffBetweenEvents((int)id);
-    return false;
+    if (!point(l,h/2,&DiffPoints::p2) || !point(l,-h/2,&DiffPoints::m2)) return false;
+    const bool jumps = tight || any([&](const DiffPoints &one) { return one.ask(noise,loose); });
+    if (jumps && !tight) {
+      if (!point(l,0,&DiffPoints::at)) return false;
+      tight = true;
+    }
+    // (without a jump the sides found with the looser centre mean nothing)
+    for (size_t id = 0; id < pts.size() && both < 0; ++id)
+      if (!pts[id].derivative(h,jumps ? noise : R_PosInf,d[id])) both = (int)id;
+    return true;
+  }
+  // The same at a smaller step when both sides hold a jump
+  bool column(int l, double h, int points, std::vector<arma::mat> &d) {
+    int both = -1;
+    d.resize(pts.size());
+    if (!step(l,h,points,d,both)) return false;
+    if (both >= 0 && !step(l,h/16,points,d,both)) return false;
+    if (both >= 0) diffBetweenEvents(both);
+    return both < 0;
   }
 };
 
