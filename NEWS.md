@@ -2,6 +2,16 @@
 
 ## New features
 
+- A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
+  `fit$env$declines`.
+
+- Fitting the last fitted model with a `dnorm()`, `t()` or `cauchy()` endpoint again reuses the models its
+  tables need instead of building them again.
+
+- A Laplace, `t()`, `cauchy()` or `dnorm()` fit with `adjointGrad = TRUE` no longer generates its inner
+  models a second time at the start of the fit, which also about halves the time of an `nlmixr2ObjGrad()`
+  call on such a fit.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
@@ -10,7 +20,8 @@
   The gradient is unchanged to round-off, but a fit can take a slightly different optimizer
   path.  `foceiControl(outerShare = FALSE)` restores the previous text.  It needs an rxode2
   with `.rxSens(share = )` (nlmixr2/rxode2#2221); a fit using `adjointGrad = TRUE` or the
-  outer Hessian sweep keeps the unshared text.
+  outer Hessian sweep, and a `linCmt()` model (whose repeated `linCmtB()` calls only the unshared text
+  shares), keeps the unshared text.
 
 - `est = "afoceif"` is `est = "focei"` with `foceiControl(adjointGrad = TRUE)` forced, as `est = "foceif"` forces
   `fast = TRUE`.
@@ -87,6 +98,12 @@
 - A `logitNorm()`/`probitNorm()` + `boxCox()` endpoint (lambda not fixed at 1)
   also warns on uncensored DV at or below the midpoint of its bounds, where the
   logit/probit value Box-Cox is applied to is not positive (#2038).
+
+- `est = "laplace"` (and `ll()` models) with `options(nlmixr2est.outerHessianSweep = TRUE)` now get the exact outer
+  Hessian (the observed information of the full Laplace objective, omega block included) from one seeded reverse
+  sweep over the solves, as `est = "focei"` already did: `outerOpt = "trust"` with `outerTrustHessian = "analytic"`
+  uses it, and so does the covariance step (R and S).  A model the sweep does not cover says why at set-up; a
+  trust fit then keeps the quasi-Newton approximation.  The objective and the gradient are unchanged.
 
 ## Performance
 
@@ -208,6 +225,10 @@
 
 ## Bug fixes
 
+- R no longer crashes (segfault) when a fit uses a compiled model kept in the session whose library was
+  unloaded, e.g. the same `fast = TRUE` fit again after `rxode2::rxClean()`: every model is loaded before the
+  C++ set-up binds it.
+
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
@@ -295,6 +316,10 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- An M2 or M3 observation (`CENS` / `LIMIT`) whose prediction lies far on the unlikely side of the limit now has
+  its exact derivatives.  More than about 8 SD away the score of the inner problem was infinite (M3) or 0 (M2), and
+  from about 20 SD the second and third derivatives were wrong by orders of magnitude, without a message: the etas
+  could stay at 0 and the `fast = TRUE` gradient was wrong.
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)

@@ -15,6 +15,22 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
+// censRowPartials_
+Rcpp::List censRowPartials_(double cens, double dv, double lim, double f, double r, double nu);
+RcppExport SEXP _nlmixr2est_censRowPartials_(SEXP censSEXP, SEXP dvSEXP, SEXP limSEXP, SEXP fSEXP, SEXP rSEXP, SEXP nuSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type cens(censSEXP);
+    Rcpp::traits::input_parameter< double >::type dv(dvSEXP);
+    Rcpp::traits::input_parameter< double >::type lim(limSEXP);
+    Rcpp::traits::input_parameter< double >::type f(fSEXP);
+    Rcpp::traits::input_parameter< double >::type r(rSEXP);
+    Rcpp::traits::input_parameter< double >::type nu(nuSEXP);
+    rcpp_result_gen = Rcpp::wrap(censRowPartials_(cens, dv, lim, f, r, nu));
+    return rcpp_result_gen;
+END_RCPP
+}
 // cholSE_
 NumericMatrix cholSE_(NumericMatrix A, double tol);
 RcppExport SEXP _nlmixr2est_cholSE_(SEXP ASEXP, SEXP tolSEXP) {
@@ -175,6 +191,21 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const arma::ivec& >::type dirP(dirPSEXP);
     Rcpp::traits::input_parameter< int >::type ncores(ncoresSEXP);
     rcpp_result_gen = Rcpp::wrap(foceiRAllFR_(a, A, Ath, aR, AR, AthR, dvSens, dvSens2, censv, limv, fv, yv, Rv, ehat, obsOffset, Oi, dOi, d2Oi, d2LD, neta, ndir, ndirP, nom, dirP, ncores));
+    return rcpp_result_gen;
+END_RCPP
+}
+// censTailPartials_
+Rcpp::NumericVector censTailPartials_(double cens, double dv, double lim, double f, double r);
+RcppExport SEXP _nlmixr2est_censTailPartials_(SEXP censSEXP, SEXP dvSEXP, SEXP limSEXP, SEXP fSEXP, SEXP rSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type cens(censSEXP);
+    Rcpp::traits::input_parameter< double >::type dv(dvSEXP);
+    Rcpp::traits::input_parameter< double >::type lim(limSEXP);
+    Rcpp::traits::input_parameter< double >::type f(fSEXP);
+    Rcpp::traits::input_parameter< double >::type r(rSEXP);
+    rcpp_result_gen = Rcpp::wrap(censTailPartials_(cens, dv, lim, f, r));
     return rcpp_result_gen;
 END_RCPP
 }

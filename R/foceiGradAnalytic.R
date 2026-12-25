@@ -69,7 +69,7 @@
             .fm <- ui$foceiModel
           }
           if (inherits(.fm$outer, "rxode2") && !is.null(.fm$outerMeta)) {
-            c(list(augMod = .fm$outer), .fm$outerMeta)
+            c(list(augMod = .fm$outer, comp = .fm$outerComp), .fm$outerMeta)
           } else {
             NULL
           }
@@ -178,6 +178,11 @@
           .a
         }
       }
+      # the sweep Hessian: a model of its own (an ll() fit, or an adjointGrad fit), or the gradient's
+      .sw <- tryCatch(
+        if (.isLL || !is.null(am[["adj"]])) .foceiSweepOwnSetup(.fm, ui, .sgK) else .foceiHessianSweepSetup(am),
+        error = function(e) NULL
+      )
       c(
         list(
           cols = .cols,
@@ -218,8 +223,8 @@
           parNames = .kernelNames[.gMap + 1L]
         ),
         .adjList,
-        list(hsMinimal = isTRUE(am$minimal)),
-        tryCatch(.foceiHessianSweepSetup(am), error = function(e) NULL)
+        list(hsMinimal = isTRUE(am$minimal) || !is.null(.sw$hsCols)),
+        .sw
       )
     },
     error = function(e) NULL
@@ -948,7 +953,7 @@
       if (any(.dist %in% c("dnorm", "t", "cauchy"))) {
         .ie <- ui$iniDf
         if (any(!.ie$fix & .ie$err %in% c("boxCox", "yeoJohnson", "t"), na.rm = TRUE)) {
-          return(FALSE)
+          return(structure(FALSE, why = "an estimated boxCox/yeoJohnson lambda or t degrees of freedom is not covered"))
         }
       }
       # linCmt() anywhere (not only as the endpoint): no 2nd-order sensitivities, and
@@ -1070,7 +1075,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
     (!.foceiOuterWantsHessian(.ui) || .sweepOk)
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
-  if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
+  if (.min && is.null(.dirLL) && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
     .plan$why <- if (!is.null(.am$hsWhy)) {
       .am$hsWhy
     } else {
@@ -1082,7 +1087,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
     }
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
   }
-  if (.plan$ask && !is.null(.plan$why)) {
+  if (.plan$ask && !is.null(.plan$why) && is.null(.dirLL)) {
     .foceiHessianSweepSay(.ui, .plan$why)
   }
   if (!is.null(.am) && !is.null(.why)) {

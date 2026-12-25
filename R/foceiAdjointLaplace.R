@@ -83,10 +83,13 @@ NULL
 #' First reason of one stage of the Laplace decline table
 #' @param stage `"control"` or `"text"`
 #' @param x the stage's input
+#' @param skip names of checks left out (the sweep Hessian's plan: `"trustHessian"`, and `"etaPolish"`: the matrix
+#'   is evaluated at the objective's modes, polished or not)
 #' @return character(1) or `NULL`
 #' @noRd
-.foceiLapAdjDeclines <- function(stage, x) {
-  for (.chk in .foceiLapAdjTable[[stage]]) {
+.foceiLapAdjDeclines <- function(stage, x, skip = character(0)) {
+  .tab <- .foceiLapAdjTable[[stage]]
+  for (.chk in .tab[setdiff(names(.tab), skip)]) {
     .why <- .chk(x)
     if (!is.null(.why)) {
       return(.why)
@@ -107,7 +110,7 @@ NULL
 #' @param x list(ui, dir, facts)
 #' @return character(1) or `NULL`
 #' @noRd
-.foceiLapAdjDecline <- function(x) .foceiLapAdjDeclines("control", x)
+.foceiLapAdjDecline <- function(x, skip = character(0)) .foceiLapAdjDeclines("control", x, skip)
 
 
 #' The second-order eta model of the log-density and its adjoint expansion
@@ -115,13 +118,15 @@ NULL
 #' @param ui model UI
 #' @param dir direction set of the ll() route (`.foceiOuterDirsLL()`)
 #' @param split `.foceiAdjointSplit()` of that direction set
+#' @param sweep `TRUE`: the sweep Hessian's model (`.foceiLapSweepModel()`): the same E with its tangent states
+#'   along every direction and the second-derivative companion, in place of the gradient's adjoint expansion
 #' @return the outer-model list `rxUiGet.foceiOuter()` returns, or `NULL` with the reason in
 #'   `.foceiAnalyticWhy$detail`
 #' @noRd
-.foceiLapAugModel <- function(ui, dir, split) {
+.foceiLapAugModel <- function(ui, dir, split, sweep = FALSE) {
   .key <- tryCatch(
     paste0(
-      "lap|",
+      if (sweep) "lapSweep|" else "lap|",
       rxUiGet.foceiModelDigest(list(ui)),
       "|",
       paste(c(split$dirs, split$adjTheta, split$type, split$scale), collapse = ","),
@@ -137,7 +142,7 @@ NULL
     }
   }
   .foceiAnalyticNote(NULL)
-  .res <- tryCatch(.foceiLapAugBuild(ui, dir, split, .key), error = function(e) {
+  .res <- tryCatch(.foceiLapAugBuild(ui, dir, split, .key, sweep), error = function(e) {
     .foceiAnalyticNote(conditionMessage(e))
   })
   if (!is.null(.key) && !is.null(.res)) {
@@ -153,8 +158,19 @@ NULL
   unlist(lapply(seq_len(q), function(.l) paste0("rx_lw_", seq_len(.l), "_", .l, "_")))
 }
 
+#' The model text without its first-order layout's fingerprint lines
+#'
+#' They are not the augmented model's: rxode2() would refuse the adjoint states and contracted states as
+#' "other d/dt()" and the fit would fall back to the forward route.
+#' @param txt model text
+#' @return its other lines
+#' @noRd
+.foceiDropSensFp <- function(txt) {
+  grep("^rx__sensEvFp__", unlist(strsplit(as.character(txt), "\n")), value = TRUE, invert = TRUE)
+}
+
 # one build of the model; see .foceiLapAugModel
-.foceiLapAugBuild <- function(ui, dir, split, .key) {
+.foceiLapAugBuild <- function(ui, dir, split, .key, sweep = FALSE) {
   # (rxUiGet.loadPruneSens() directly, not `ui$loadPruneSens`: the closed-form llik() build must not be left in the
   # ui's cache, where the objective's own model would pick it up and drop the densities' constants)
   # (a censored fit: with the real variance in rx_r_, as the inner model of such a fit has it)
@@ -188,12 +204,21 @@ NULL
   if (!is.null(.why)) {
     return(.foceiAnalyticNote(.why))
   }
-  rxode2::.rxJacobian(.s, c(.st, .eta))
+  # a modeled f()/alag()/rate()/dur() of the sweep needs every state and tangent present (rxode2's event jumps
+  # address a dense layout): this one build is unpruned
+  .doseDir <- sweep &&
+    any(vapply(c(.eta, split$adjTheta), function(.d) any(.foceiReads(.foceiUnbracket(.dose), .d)), NA))
+  if (.doseDir) {
+    .oPrune <- .s$..nmSensPrune
+    .s$..nmSensPrune <- FALSE
+    on.exit(.s$..nmSensPrune <- .oPrune, add = TRUE)
+  }
+  rxode2::.rxJacobian(.s, c(.st, .eta, if (sweep) split$adjTheta))
   # the states, in the order of the inner Hessian model (its pool peers read this model's states by position)
-  .s1 <- as.character(.nmRxSens(.s, .eta))
-  # (the first-order layout's fingerprint line is not the augmented model's: rxode2() would refuse the adjoint states
-  # and contracted states as "other d/dt()" and the fit would fall back to the forward route)
-  .s1 <- paste(grep("^rx__sensEvFp__", unlist(strsplit(.s1, "\n")), value = TRUE, invert = TRUE), collapse = "\n")
+  .s1 <- paste(.foceiDropSensFp(.nmRxSens(.s, .eta)), collapse = "\n")
+  if (.doseDir && length(.s$..sensZero)) {
+    return(.foceiAnalyticNote("the sweep of a modeled dose quantity needs unpruned sensitivities"))
+  }
   .toRx <- function(.l) {
     force(.l)
     rxode2::rxFromSE(.l)
@@ -285,6 +310,7 @@ NULL
     if (identical(.toRx(.expr), "0") || .cmt %in% .icDone) character(0) else paste0(.cmt, "(0)=", .toRx(.expr))
   }
   .icL <- character(0)
+  .icSe <- list()
   for (.x in .st) {
     .ic <- tryCatch(get(paste0("rx_", .x, "_ini_0__"), .s), error = function(e) NULL)
     if (is.null(.ic)) {
@@ -296,19 +322,17 @@ NULL
     for (.p in .eta) {
       .icL <- c(.icL, .emitIc(.ren1(.x, .p), .Dn(.ic, .p)))
     }
-    .e <- .toRx(.con(symengine::S(0), function(.p, .r) .Dn(.Dn(.ic, .p), .r)))
+    .icSe[[.x]] <- .con(symengine::S(0), function(.p, .r) .Dn(.Dn(.ic, .p), .r))
+    .e <- .toRx(.icSe[[.x]])
     if (!identical(.e, "0")) {
       .icL <- c(.icL, paste0(.sg(.x), "(0)=", .e))
     }
   }
-  .sgOde <- vapply(
-    .st,
-    function(.x) {
-      .f <- symengine::S(get(paste0("rx__d_dt_", .x, "__"), .s))
-      paste0("d/dt(", .sg(.x), ")=", .toRx(.conG(.f)))
-    },
-    ""
-  )
+  .sgSe <- lapply(stats::setNames(.st, .st), function(.x) {
+    .f <- symengine::S(get(paste0("rx__d_dt_", .x, "__"), .s))
+    .conG(.f)
+  })
+  .sgOde <- paste0("d/dt(", .sg(.st), ")=", vapply(.sgSe, .toRx, ""))
   .baseOde <- vapply(
     .st,
     function(.x) paste0("d/dt(", .x, ")=", .toRx(get(paste0("rx__d_dt_", .x, "__"), .s))),
@@ -321,6 +345,7 @@ NULL
     setNames(vapply(.eta, function(.p) .toRx(.g1(.pred, .p)), ""), paste0("rx_f1_", .eta)),
     rx_lkap_ = .toRx(.conG(.pred))
   )
+  .cSe <- NULL
   if (isTRUE(split$facts$cens)) {
     # censored observations: the prediction, the variance, their eta derivatives and their W-contractions (the
     # censored density's arguments) are outputs too
@@ -331,18 +356,36 @@ NULL
     }
     .pf <- symengine::S(.pf)
     .rr <- symengine::S(.rr)
-    .outs <- c(
-      .outs,
-      rx_cf_ = .toRx(.pf),
-      rx_cr_ = .toRx(.rr),
-      setNames(vapply(.eta, function(.p) .toRx(.g1(.pf, .p)), ""), paste0("rx_cf1_", .eta)),
-      setNames(vapply(.eta, function(.p) .toRx(.g1(.rr, .p)), ""), paste0("rx_cr1_", .eta)),
-      rx_ckf_ = .toRx(.conG(.pf)),
-      rx_ckr_ = .toRx(.conG(.rr))
+    .cSe <- c(
+      list(rx_cf_ = .pf, rx_cr_ = .rr),
+      setNames(lapply(.eta, function(.p) .g1(.pf, .p)), paste0("rx_cf1_", .eta)),
+      setNames(lapply(.eta, function(.p) .g1(.rr, .p)), paste0("rx_cr1_", .eta)),
+      list(
+        rx_ckf_ = .conG(.pf),
+        rx_ckr_ = .conG(.rr)
+      )
     )
+    .outs <- c(.outs, vapply(.cSe, .toRx, ""))
+  }
+  if (sweep) {
+    return(.foceiLapSweepModel(
+      ui,
+      .s,
+      split,
+      .key,
+      c(.baseOde, .dose, .s1, .sgOde),
+      .icL,
+      .outs,
+      .wNames,
+      .sgSe,
+      .icSe,
+      .cSe,
+      doseDir = .doseDir
+    ))
   }
   .adj <- .foceiAdjointBody(
     paste(c(.baseOde, .dose, .s1, .sgOde, .icL, paste0(names(.outs), "=", .outs)), collapse = "\n"),
+    mtime = as.character(.s$..mtime),
     .st,
     .eta,
     .dose,
@@ -407,4 +450,310 @@ NULL
     hs = NULL,
     text = .modTxt
   )
+}
+
+#' The lines of the sweep model of a modeled dose quantity in the order of its solve's states
+#' @param lines text blocks: base equations, dosing modifiers, first-order tangent equations, initial values
+#' @param t2 the second-order tangent blocks (their states come last)
+#' @param target the first-order states in the wanted order
+#' @return the lines (the d/dt() lines in target order, the dosing modifiers, the second-order blocks, the initial
+#'   values), or `NULL` when a line is not one of these or a state is missing
+#' @noRd
+.foceiLapSweepOrder <- function(lines, t2, target) {
+  .l <- trimws(unlist(strsplit(lines, "\n", fixed = TRUE)))
+  .l <- .l[nzchar(.l)]
+  .re <- "^d/dt\\(\\s*([^) ]+)\\s*\\).*$"
+  .isOde <- grepl(.re, .l)
+  .isIc <- grepl("^[A-Za-z0-9_.]+\\(0\\)\\s*=", .l)
+  .isDose <- grepl("^(f|alag|lag|rate|dur)\\(", .l)
+  .nm <- ifelse(.isOde, sub(.re, "\\1", .l), "")
+  .i <- match(target, .nm)
+  if (anyNA(.i) || anyDuplicated(.nm[.isOde]) || any(!(.isOde | .isIc | .isDose)) || any(!(.nm[.isOde] %in% target))) {
+    return(NULL)
+  }
+  c(.l[.i], .l[.isDose], t2, .l[.isIc])
+}
+
+#' The sweep Hessian's model of an ll() / est = "laplace" fit (`options(nlmixr2est.outerHessianSweep = TRUE)`)
+#'
+#' The contracted model E = (x, S, sigma) of the Laplace adjoint gradient with, as further states of the same
+#' solve, the tangents of E along every direction (the etas and the thetas without a random effect): those of x
+#' and S are the first- and second-order sensitivity states of the minimal FOCEI grid, those of sigma are
+#' `rx__sens_rx_sg_<x>_BY_<dir>__`.  The companion is the FOCEI sweep's (`.foceiHessianSweepBody()`) over E with
+#' the outputs (L, a_k, kappa).  It is a model of its own (bundle entry `outerSweep`), whatever computes the gradient.
+#' @param ui model UI
+#' @param s the symengine model environment of `.foceiLapAugBuild()`
+#' @param split `.foceiAdjointSplit(ui, dir, sweep = TRUE)`
+#' @param key cache key
+#' @param eLines the lines of E (base equations, dosing modifiers, eta sensitivities, sigma)
+#' @param icL initial-condition lines of E
+#' @param outs named outputs (L, a_k, kappa)
+#' @param wNames the weight parameters
+#' @param sgSe,icSe sigma's equations and initial values by state (symengine)
+#' @return the model list, or `NULL` with the reason in `.foceiAnalyticWhy$detail`
+#' @noRd
+.foceiLapSweepModel <- function(
+  ui,
+  s,
+  split,
+  key,
+  eLines,
+  icL,
+  outs,
+  wNames,
+  sgSe,
+  icSe,
+  cSe = NULL,
+  doseDir = FALSE
+) {
+  .st <- rxode2::rxStateOde(s)
+  .eta <- split$dirs
+  .dirs <- c(.eta, split$adjTheta)
+  .dose <- grep("^\\s*(f|alag|lag|rate|dur)\\(", eLines, value = TRUE)
+  # (the dose kinds alone: the multiplied states' names follow the ";")
+  .kinds <- sub(";.*$", "", .foceiHessianSweepDoses(ui))
+  if (doseDir) {
+    # (the backward sweep refuses a lagged bolus and an infusion of an estimated fraction, in the FOCEi sweep as
+    # well: declined here, with the reason)
+    .dl <- .dose[Reduce(`|`, lapply(.dirs, function(.d) .foceiReads(.foceiUnbracket(.dose), .d)))]
+    if (any(grepl("^\\s*(alag|lag)\\(", .dl))) {
+      return(.foceiAnalyticNote("a lag time that reads an estimated direction is not covered"))
+    }
+    if (any(grepl("^\\s*f\\(", .dl)) && grepl("i", .kinds, fixed = TRUE)) {
+      return(.foceiAnalyticNote("a bioavailability that reads an estimated direction on infusions is not covered"))
+    }
+    # (the backward sweep refuses every such subject; the FOCEi sweep serves them)
+    if (any(grepl("^\\s*f\\(", .dl)) && grepl("s", .kinds, fixed = TRUE)) {
+      return(.foceiAnalyticNote(
+        "a bioavailability that reads an estimated direction with steady-state doses is not covered"
+      ))
+    }
+  }
+  # what the engine's pair rows get wrong (an event time that moves with a parameter, a lag or a modeled rate or
+  # duration with additional or steady-state doses) is declined here as it is for the adjoint expansion
+  for (.row in c("mtime", "lagSs", "lagAddl", "rateDur")) {
+    .why <- .foceiAdjointTable$text[[.row]](
+      list(dose = .foceiUnbracket(.dose), facts = split$facts, mtime = as.character(s$..mtime))
+    )
+    if (!is.null(.why)) {
+      return(.foceiAnalyticNote(.why))
+    }
+  }
+  .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
+  .sg <- paste0("rx_sg_", .st)
+  # tangents of x and S: the thetas' first-order states and the eta x direction second-order states
+  .t1 <- if (length(split$adjTheta)) .foceiDropSensFp(.nmRxSens(s, split$adjTheta)) else character(0)
+  .t2 <- .foceiDropSensFp(.nmRxSens(s, .dirs, .eta, symmetric = !doseDir))
+  .has <- sub(
+    "^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$",
+    "\\1",
+    grep("^\\s*d/dt\\(", c(.t1, .t2), value = TRUE)
+  )
+  .has <- c(.has, as.vector(outer(.st, .eta, function(.a, .b) paste0("rx__sens_", .a, "_BY_", .b, "__"))))
+  .sym <- function(.n) {
+    .n <- .n[.n %in% .has][1L]
+    if (is.na(.n) || .n %in% s$..sensZero) symengine::S(0) else symengine::Symbol(.n)
+  }
+  .Dn <- function(.e, .v) symengine::D(.e, symengine::S(.v))
+  .toRx <- function(.l) {
+    force(.l)
+    rxode2::rxFromSE(.l)
+  }
+  # the tangent of sigma along d: its equation differentiated along the tangents of (x, S, sigma) and d itself
+  .tan <- function(.ex, .d) {
+    .e <- .Dn(.ex, .d)
+    for (.j in .st) {
+      .e <- .e +
+        .Dn(.ex, .j) * .sym(.sens(.j, .d)) +
+        .Dn(.ex, paste0("rx_sg_", .j)) * symengine::Symbol(.sens(paste0("rx_sg_", .j), .d))
+      for (.k in .eta) {
+        if (!(.sens(.j, .k) %in% s$..sensZero)) {
+          .e <- .e + .Dn(.ex, .sens(.j, .k)) * .sym(c(.sens(.j, .d, .k), .sens(.j, .k, .d)))
+        }
+      }
+    }
+    .toRx(.e)
+  }
+  .t3 <- unlist(lapply(.dirs, function(.d) {
+    .ic <- vapply(icSe, function(.x) .toRx(.Dn(.x, .d)), "")
+    c(
+      sprintf("d/dt(%s)=%s", .sens(.sg, .d), vapply(sgSe, .tan, "", .d)),
+      sprintf("%s(0)=%s", .sens(paste0("rx_sg_", names(icSe)), .d), .ic)[.ic != "0"]
+    )
+  }))
+  .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
+  # a censored fit: the tangents of the censored density's arguments (their second derivatives in those arguments
+  # are numbers of the observation, not of the model)
+  .ctN <- as.vector(t(outer(seq_along(cSe), seq_along(.dirs), function(.j, .d) sprintf("rx_ct_%d_%d_", .j, .d))))
+  .csL <- c(
+    .csL,
+    sprintf("%s=%s", .ctN, unlist(lapply(cSe, function(.g) vapply(.dirs, function(.d) .tan(.g, .d), ""))))[
+      seq_along(.ctN)
+    ]
+  )
+  # this model sizes the solve pool when it has the most states: the pool's output row must hold the widest model's
+  .pad <- max(0L, nlmixr2global$foceiPoolNlhs - length(outs) - length(.csL))
+  .csL <- c(.csL, sprintf("rx_pad_%d_=0", seq_len(.pad)))
+  .tail <- c(icL, paste0(names(outs), "=", outs), .csL)
+  .lines <- c(eLines, .t1, .t2, .t3)
+  if (doseDir) {
+    # the solve's states: x, sigma, then per direction the tangent of x followed by that of sigma, then the second
+    # order; rxode2's event jumps and the engine's z (the leading states) rest on this order
+    .lines <- .foceiLapSweepOrder(
+      c(eLines, .t1, .t3),
+      .t2,
+      c(.st, .sg, unlist(lapply(.dirs, function(.d) c(.sens(.st, .d), .sens(.sg, .d)))))
+    )
+    if (is.null(.lines)) {
+      return(.foceiAnalyticNote("the sweep model's states of a modeled dose quantity are not in order"))
+    }
+  }
+  .body <- .foceiUnbracket(paste(c(.lines, .tail), collapse = "\n"))
+  .hs <- tryCatch(
+    .foceiHessianSweepBody(
+      .body,
+      .st,
+      .dirs,
+      .dirs,
+      list(),
+      integer(0),
+      .foceiHessianSweepDoses(ui),
+      extra = .sg,
+      outs = names(outs),
+      extraTan = doseDir
+    ),
+    error = function(e) NULL
+  )
+  if (is.null(.hs)) {
+    return(.foceiAnalyticNote(
+      if (doseDir && grepl("2|si", .kinds)) {
+        "a dosing modifier that reads an estimated direction with steady-state infusions or ss = 2 doses is not covered"
+      } else {
+        "the sweep model's companion did not build"
+      }
+    ))
+  }
+  .modTxt <- .body
+  if (isTRUE(rxode2::rxGetControl(ui, "optExpression", TRUE))) {
+    .modTxt <- tryCatch(
+      rxode2::rxOptExpr(.modTxt, "Laplace sweep model", parallel = .optExprCores(ui)),
+      error = function(e) .modTxt
+    )
+  }
+  .param <- .foceiUnbracket(.uiGetThetaEtaParams(ui, TRUE))
+  .cmtPre <- .addPreModelLines(ui$foceiCmtPreModel, ui$interpLinesStr, .foceiUnbracket(.mtimeLinesStr(s)))
+  .modTxt <- .foceiPoolParamLine(
+    paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n"),
+    wNames
+  )
+  .augMod <- .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuterSweep", eventSens = "jump", ui = ui))
+  .mv <- rxode2::rxModelVars(.augMod)
+  if (!identical(utils::tail(.mv$params, length(wNames)), wNames)) {
+    return(.foceiAnalyticNote("the weight parameters of the contracted model are not its last parameters"))
+  }
+  .at <- function(.n) .mv$lhs[match(.n[1L], .mv$lhs) - 1L + seq_along(.n)]
+  if (length(cSe) && !(identical(.at(names(cSe)), names(cSe)) && identical(.at(.ctN), .ctN))) {
+    return(.foceiAnalyticNote("the censoring outputs of the sweep model are not in order"))
+  }
+  # rxode2's event jumps address x and sigma as the base states (their order is checked with the companion)
+  if (doseDir && !identical(as.integer(.augMod$eventSensInfo$map$nState), 2L * length(.st))) {
+    return(.foceiAnalyticNote("the sweep model of a modeled dose quantity has an unexpected event layout"))
+  }
+  .P0 <- expand.grid(i = .eta, j = .eta, stringsAsFactors = FALSE)[0L, , drop = FALSE]
+  list(
+    augMod = .augMod,
+    dirs = .eta,
+    ndir = length(.eta),
+    fDirs = .eta,
+    st = .st,
+    P2 = .P0,
+    P2r = .P0,
+    hasRvar = FALSE,
+    sigTh = integer(0),
+    hasTrans = FALSE,
+    cols = .foceiAnalyticCols(.eta, .eta, .P0, .P0, integer(0)),
+    key = key,
+    hs = .hs,
+    lap = list(
+      lsKap = match("rx_lkap_", .mv$lhs) - 1L,
+      lsCens = if (length(cSe)) match("rx_cf_", .mv$lhs) - 1L else -1L,
+      lsCt = if (length(cSe)) match(.ctN[1L], .mv$lhs) - 1L else -1L,
+      lsType = split$type,
+      lsSrc = split$src,
+      lsScale = ifelse(split$type == 2L, match(sprintf("rx_cs_%d_", seq_along(split$type)), .mv$lhs), 0L) - 1L
+    ),
+    text = .modTxt
+  )
+}
+
+#' The sweep Hessian's own model, or `NULL` (the sweep runs on the gradient's model, or not at all)
+#'
+#' An ll() / est = "laplace" fit sweeps the contracted model of its own.  The adjoint gradient's model of a FOCE /
+#' FOCEI fit carries the eta directions only, so its sweep runs on the forward model of the minimal second-order grid.
+#' Built once with the fit's models (bundle entry `outerSweep`) when `.foceiHessianSweepPlan()` asks for it and
+#' names no reason against it; a refusal is said once.
+#' @export
+rxUiGet.foceiOuterSweep <- function(x, ..., noGradient = NULL) {
+  .ui <- x[[1]]
+  .caller <- .analyticGradCaller(.ui)
+  if (is.na(.caller)) {
+    return(NULL)
+  }
+  .ll <- .foceiLLGradInScope(.ui, .caller)
+  .dir <- if (.ll) .foceiOuterDirsLL(.ui) else .foceiOuterDirSet(.ui, .caller)
+  .plan <- .foceiHessianSweepPlan(.ui, .caller, if (.ll) .dir)
+  if (!.plan$ask || (!.ll && (is.null(.dir) || is.null(.foceiAdjointSplit(.ui, .dir))))) {
+    return(NULL)
+  }
+  .why <- .plan$why
+  .am <- .split <- NULL
+  if (is.null(.why) && .ll) {
+    .split <- .foceiAdjointSplit(.ui, .dir, sweep = TRUE)
+    .why <- if (is.null(.split)) .foceiAdjointWhy$split
+  } else if (is.null(.why) && (length(.dir$covScaled) > 0L || as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) > 1L)) {
+    .why <- "a covariate coefficient in closed form or adaptive quadrature is not covered with adjointGrad"
+  }
+  if (is.null(.why) && (!.ll || !is.null(.split))) {
+    .am <- if (.ll) {
+      .foceiLapAugModel(.ui, .dir, .split, sweep = TRUE)
+    } else {
+      .foceiAnalyticAugModelDirs(.ui, .dir$dirs, minimal = TRUE)
+    }
+    .why <- if (is.null(.am$hs)) {
+      if (.ll) .foceiAnalyticWhy$detail else "the sweep model did not build"
+    } else if (is.null(.foceiHessianSweepSetup(.am))) {
+      "the sweep model's companion did not load"
+    }
+  }
+  # the sweep is taken with the analytic gradient: a model it covers has no matrix without one
+  if (is.null(.why) && !is.null(noGradient)) {
+    .why <- paste("the analytic outer gradient's model did not build:", .foceiAnalyticOneLine(noGradient))
+  }
+  if (!is.null(.why)) {
+    .foceiHessianSweepSay(.ui, .why, "the quasi-Newton approximation")
+    return(NULL)
+  }
+  .am
+}
+attr(rxUiGet.foceiOuterSweep, "rstudio") <- emptyenv()
+
+#' The part of the pooled gradient setup of a sweep model of its own (`rxUiGet.foceiOuterSweep()`)
+#' @param fm the fit's model bundle, as loaded (reading `ui$foceiModel` here would load every model of the bundle
+#'   again, and the last one loaded owns rxode2's event-sensitivity shape: with steady-state doses the inner
+#'   solves then run under the sweep model's)
+#' @param ui model UI
+#' @param sgK the kernel's sigma names
+#' @return list for the C++ loader (the sweep tables, `hsCols`, and `hsSigCol` or the ll() fit's columns), or NULL
+#' @noRd
+.foceiSweepOwnSetup <- function(fm, ui, sgK) {
+  if (!inherits(fm$outerSweep, "rxode2") || is.null(fm$outerSweepMeta)) {
+    return(NULL)
+  }
+  .am <- c(list(augMod = fm$outerSweep, comp = fm$outerSweepComp), fm$outerSweepMeta)
+  .hs <- .foceiHessianSweepSetup(.am)
+  .sig <- match(ui$iniDf$ntheta[match(sgK, ui$iniDf$name)], .am$sigTh)
+  if (is.null(.hs) || (is.null(.am$lap) && anyNA(.sig))) {
+    return(NULL)
+  }
+  c(.hs, list(hsCols = .vaeOuterCols(.am)), if (is.null(.am$lap)) list(hsSigCol = as.integer(.sig)) else .am$lap)
 }
