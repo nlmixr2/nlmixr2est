@@ -5,7 +5,8 @@
   line = "",
   cl = "cl <- exp(tcl + eta.cl)",
   v = "v <- exp(tv + eta.v)",
-  ini = ""
+  ini = "",
+  ka = "ka <- exp(tka + eta.ka)"
 ) {
   .txt <- sprintf(
     "function() {
@@ -14,7 +15,7 @@
         eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7
       })
       model({
-        ka <- exp(tka + eta.ka); %s; %s
+        %s; %s; %s
         d/dt(depot) <- -ka * depot
         d/dt(center) <- ka * depot - cl / v * center
         %s
@@ -23,6 +24,7 @@
       })
     }",
     ini,
+    ka,
     cl,
     v,
     line
@@ -102,6 +104,40 @@ test_that("covariate coefficients follow the same rule", {
   expect_equal(.murefSharedLines(.ui)[1:2], c("cl <- exp(tcl + b * WT + eta.cl)", "v <- exp(tv)"))
   expect_equal(.ui$saemInParsAndMuRefCovariates, list(inPars = "WT", covars = "WT"))
   expect_equal(.ui$saemMuRefCovariateDataFrame$covariateParameter, "b2")
+})
+
+test_that("a theta or coefficient multiplying another covariate is a use of its own", {
+  .ui <- .murefSharedUi(v = "v <- exp(tv + eta.v + WT * tcl)")
+  expect_equal(.murefSharedLines(.ui), c("cl <- exp(tcl + eta.cl)", "v <- exp(tv + WT * tcl)"))
+  .ui <- .murefSharedUi(
+    cl = "cl <- exp(tcl + eta.cl + WT * b)",
+    v = "v <- exp(tv + eta.v + AGE * b)",
+    ini = "b <- 0.001;"
+  )
+  expect_equal(.murefSharedLines(.ui), c("cl <- exp(tcl + WT * b)", "v <- exp(tv + AGE * b)"))
+  expect_equal(.ui$saemParamsToEstimate, c("tka", "tcl", "tv", "b"))
+})
+
+test_that("an eta is only dropped next to its own theta", {
+  .mu <- data.frame(theta = c("tcl", "tv"), eta = c("eta.cl", "eta.v"))
+  .cov <- data.frame(theta = "tcl", covariate = "WT", covariateParameter = "b")
+  .drop <- function(e) deparse1(.saemDropParameters(e, .mu, .cov))
+  expect_equal(.drop(quote(exp(tcl + eta.cl + b * WT - 1))), "exp(tcl - 1)")
+  expect_equal(.drop(quote(exp(tcl + (eta.cl + b * WT)))), "exp(tcl)")
+  expect_equal(.drop(quote(exp(eta.cl + eta.v - 1))), "exp(eta.cl + eta.v - 1)")
+  expect_equal(.drop(quote(exp(tv + eta.v + b * WT))), "exp(tv + b * WT)")
+})
+
+test_that("bounds of a theta without an eta skip the covariate coefficients", {
+  .ui <- .murefSharedUi(
+    "f(depot) <- exp(tcl - 1)",
+    ka = "ka <- exp(tka + b * WT + eta.ka)",
+    ini = "b <- c(0, 0.001, 0.1);"
+  )
+  .ui <- suppressMessages(rxode2::ini(.ui, tcl = c(-2, 1, 3)))
+  expect_equal(.ui$saemParamsToEstimate, c("tka", "b", "tcl", "tv", "eta.cl"))
+  # kernel columns: tka, tcl, tv, eta.cl
+  expect_equal(.saemPhi0Bounds(.ui, 1L), list(lower = -2, upper = 3))
 })
 
 test_that("another estimator's ui keeps rxode2's mu-references", {

@@ -98,13 +98,21 @@
     .a <- .count(a)
     all(.a == .count(b)) && all(.a <= 1L)
   }
+  .terms <- unlist(.sums)
+  # coefficient of each covariate * coefficient term
+  .coefs <- sub("^.*[*]", "", .terms[grepl("*", .terms, fixed = TRUE)])
   list(
-    mu = vapply(seq_along(mu$theta), function(i) .together(mu$theta[i], mu$eta[i]), logical(1)),
+    mu = vapply(
+      seq_along(mu$theta),
+      function(i) .together(mu$theta[i], mu$eta[i]) && !(mu$theta[i] %in% .coefs),
+      logical(1)
+    ),
     cov = vapply(
       seq_along(cov$theta),
       function(i) {
         .coef <- cov$covariateParameter[i]
-        .together(cov$theta[i], paste0(cov$covariate[i], "*", .coef)) && !any(.count(.coef) > 0L)
+        .term <- paste0(cov$covariate[i], "*", .coef)
+        .together(cov$theta[i], .term) && !(.coef %in% .terms) && sum(.coefs == .coef) == sum(.terms == .term)
       },
       logical(1)
     )
