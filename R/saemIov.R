@@ -621,9 +621,9 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   if (is.data.frame(.cov) && any(.cov$theta %in% info$pars$theta)) {
     return("collapsed IOV cannot do a covariate on that theta")
   }
-  # the rewrite replaces one line per parameter
-  if (anyNA(vapply(c(info$pars$eta, info$pars$iov), .saemIovLineFor, integer(1), ui = ui))) {
-    return("collapsed IOV needs each random effect on one line")
+  # the rewrite replaces the one sum that has them
+  if (any(.foceiNameOccurrence(ui, c(info$pars$eta, info$pars$iov)) != 1L)) {
+    return("collapsed IOV needs each random effect used once")
   }
   NULL
 }

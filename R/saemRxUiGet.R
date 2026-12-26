@@ -83,9 +83,10 @@ rxUiGet.saemInParsAndMuRefCovariates <- function(x, ...) {
   .cov <- .ui$covariates
   .muCov <- unique(.muRefFinal$covariate)
   # a covariate whose coefficient stayed in the model is still a solve input
-  .all <- .ui$muRefCovariateDataFrame
-  .inModel <- .all$covariate[!(.all$covariateParameter %in% .muRefFinal$covariateParameter)]
-  .cov <- .cov[!(.cov %in% .muCov) | .cov %in% .inModel]
+  if (length(.muCov) > 0L) {
+    .inModel <- unlist(lapply(.saemDropMuRefFromModel(.ui), all.vars))
+    .cov <- .cov[!(.cov %in% .muCov) | .cov %in% .inModel]
+  }
   if (length(.ui$predDf$cond) > 1) {
     .cov <- unique(c("CMT", .cov))
   }
