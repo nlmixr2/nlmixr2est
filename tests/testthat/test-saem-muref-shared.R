@@ -147,7 +147,7 @@ test_that("bounds of a theta without an eta skip the covariate coefficients", {
   expect_equal(.saemPhi0Bounds(.ui, 1L), list(lower = -2, upper = 3))
 })
 
-test_that("collapsed IOV declines a random effect used in more than one line", {
+test_that("collapsed IOV declines a random effect used more than once", {
   .reason <- function(line) {
     .ui <- .murefSharedUi(line, cl = "cl <- exp(tcl + eta.cl + iov.cl)", ini = "iov.cl ~ 0.05 | OCC;")
     .info <- .saemIovInfo(.ui, data.frame(OCC = 1:2))
@@ -158,6 +158,7 @@ test_that("collapsed IOV declines a random effect used in more than one line", {
     "f(depot) <- exp(iov.cl)",
     "f(depot) <- exp(tcl + eta.cl)",
     "dev <- eta.cl",
+    "if (OCC == 1) x <- iov.cl",
     "f(depot) <- exp(tcl - 1)"
   )) {
     expect_type(.reason(.l), "character")
