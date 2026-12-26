@@ -362,11 +362,13 @@ nmTest({
       )
       list(x = par, convergence = 0L, message = "probe")
     }
-    .r <- .fitMsg(.gaussMod, .d, .ctl(TRUE, outerOpt = .hook))
+    # (innerOpt = "trust": the forward fit differences its inner Hessian, and the step it picks turns n1qn1's 3e-9
+    # stopping distance from the mode into 3e-6 of the objective)
+    .r <- .fitMsg(.gaussMod, .d, .ctl(TRUE, outerOpt = .hook, innerOpt = "trust"))
     expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
     expect_equal(.st$g, .st$fd, tolerance = 1e-3)
-    .f0 <- .fit(.gaussMod, .d, FALSE)
+    .f0 <- .fit(.gaussMod, .d, FALSE, innerOpt = "trust")
     expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-8)
   })
 

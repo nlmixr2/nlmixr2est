@@ -295,6 +295,10 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- An M2 or M3 observation (`CENS` / `LIMIT`) whose prediction lies far on the unlikely side of the limit now has
+  its exact derivatives.  More than about 8 SD away the score of the inner problem was infinite (M3) or 0 (M2), and
+  from about 20 SD the second and third derivatives were wrong by orders of magnitude, without a message: the etas
+  could stay at 0 and the `fast = TRUE` gradient was wrong.
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
