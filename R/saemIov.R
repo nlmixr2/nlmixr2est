@@ -88,7 +88,7 @@
     .e <- .nm[.w]
     .hit <- unique(rbind(.hit, .muRef[.muRef$eta == .e, c("theta", "eta")]))
   }
-  if (is.null(.hit) || nrow(.hit) != 1L || !(.hit$eta %in% .saemMuRef(ui)$mu$eta)) {
+  if (is.null(.hit) || nrow(.hit) != 1L || !(.hit$eta %in% .saemMuRef(ui, all = TRUE)$mu$eta)) {
     return(NULL)
   }
   .hit
