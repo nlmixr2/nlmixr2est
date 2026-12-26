@@ -208,6 +208,13 @@
 
 ## Bug fixes
 
+- The nlm-family methods (`nlm`, `nlminb`, `trust`, ...) now differentiate the previous residual of an
+  `ar()` endpoint, so the gradient of the structural thetas is correct.  The derivative-free ones
+  (`bobyqa`, `newuoa`, ...) no longer stop on these models with "parameter(s) are required for
+  solving" (#2450).
+- The nlm-family methods now finite-difference the thetas of a `linCmt()` model that uses a covariate
+  with `lag()` of a calculated variable; the analytic gradient was wrong when the covariate changed
+  over time (#2450).
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
