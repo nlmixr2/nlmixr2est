@@ -73,9 +73,11 @@
 #' A lagged variable whose own definition can hit the protection gets its hit sum `rx_llhitv_<i>_` and
 #' steps by `rx_llstepv_<i>_<dir>_`, its sensitivity, zeroed where its value did not move; any other
 #' steps by its sensitivity `rx_lsens_<i>_<dir>`.  A history call steps by the same call of the step.
+#' A variable defined more than once (rxode2 chains its definitions through `rx_lagv<n>_` snapshots)
+#' gets these lines per definition, in model order, each tested against that definition's own value.
 #' @param lag `.foceiLagSens()` list, or `NULL`
 #' @inheritParams .foceiLlFlatLines
-#' @return `NULL` (no guards: a protected variable defined more than once), else a list with `lag`,
+#' @return `NULL` (no guards: a definition reads its own variable's current value), else a list with `lag`,
 #'   `moving` (the operands that can hit), `text(e, d)`, `refs(e)` (the hits of the lagged values `e`
 #'   reads), `probe(e, d, states, sens)` and `lines(dirs, states, sens)` (the variables' own guards)
 #' @noRd
@@ -108,7 +110,7 @@
       .e[[1]] <- as.name(sub("diff", "lag", .f, fixed = TRUE))
     }
     .r <- paste0(deparse1(.e), "^2")
-    if (is.null(k) || match(.j, lag$defVar) < k) {
+    if (is.null(k) || (match(.j, lag$defVar) < k && lag$defVar[k] != .j)) {
       .r <- paste0(.hitName(.j), "+", .r)
     }
     .r
@@ -145,7 +147,14 @@
     }
     if (identical(.old, .env$hit)) break
   }
-  if (any(.env$hit & tabulate(lag$defVar, .n) > 1L)) {
+  .multi <- tabulate(lag$defVar, .n) > 1L
+  # a later definition reads a snapshot, never its own variable; anything else has no guards
+  .selfRead <- vapply(
+    seq_along(lag$defVar),
+    function(k) .multi[lag$defVar[k]] && lag$vars[lag$defVar[k]] %in% .sy(lag$rhs[[k]]),
+    logical(1)
+  )
+  if (any(.selfRead & .env$hit[lag$defVar])) {
     return(NULL)
   }
   .probe <- function(e, d, states, sens) {
@@ -165,29 +174,45 @@
     }
     .p
   }
-  .lines <- function(dirs, states, sens) {
-    .k <- which(.env$hit[lag$defVar])
-    .hl <- vapply(.k, function(k) paste0(.hitName(lag$defVar[k]), "=", paste(.terms(k), collapse = "+")), "")
-    .sl <- unlist(lapply(dirs, function(d) {
+  # the lines of definition k: its hit, then its step along each direction
+  .defLines <- function(k, dirs, states, sens) {
+    .i <- lag$defVar[k]
+    .hit <- .hitName(.i)
+    .rhs <- lag$rhs[[k]]
+    .src <- match(symengine::get_str(.rhs), lag$vars)
+    if (!is.na(.src)) {
+      # a snapshot copies the hit and step of the variable it reads
+      return(c(
+        paste0(.hit, "=", if (.env$hit[.src]) .hitName(.src) else "0"),
+        vapply(dirs, function(d) paste0(.step(.i, d), "=", .step(.src, d)), "", USE.NAMES = FALSE)
+      ))
+    }
+    .t <- .terms(k)
+    # the last definition holds the variable's value and sensitivity; an earlier one its own
+    .last <- k == max(which(lag$defVar == .i))
+    .value <- if (.last) lag$vars[.i] else paste0("(", .text(.rhs, ""), ")")
+    c(
+      paste0(.hit, "=", if (length(.t)) paste(.t, collapse = "+") else "0"),
       vapply(
-        .k,
-        function(k) {
-          .i <- lag$defVar[k]
+        dirs,
+        function(d) {
+          .sens <- if (.last) paste0("rx_lsens_", .i, "_", d) else paste0("(", lag$txt(lag$dfe(.rhs, d), d), ")")
           paste0(
             .step(.i, d),
-            "=rx_lsens_",
-            .i,
-            "_",
-            d,
+            "=",
+            .sens,
             "*(1-",
-            .foceiLlFlatTest(.hitName(.i), .text(.probe(lag$rhs[[k]], d, states, sens), d), lag$vars[.i]),
+            .foceiLlFlatTest(.hit, .text(.probe(.rhs, d, states, sens), d), .value),
             ")"
           )
         },
-        ""
+        "",
+        USE.NAMES = FALSE
       )
-    }))
-    c(.hl, .sl)
+    )
+  }
+  .lines <- function(dirs, states, sens) {
+    unlist(lapply(which(.env$hit[lag$defVar]), .defLines, dirs = dirs, states = states, sens = sens))
   }
   list(lag = lag, moving = .moving, text = .text, refs = .refs, probe = .probe, lines = .lines)
 }
