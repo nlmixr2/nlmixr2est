@@ -100,7 +100,7 @@
 #' @export
 #'
 .downgradeEtas <- function(ui, zeroEtas = character(0)) {
-  .lst <- .saemDropMuRefFromModel(ui, noCovs = TRUE)
+  .lst <- .saemDropMuRefFromModel(ui, noCovs = TRUE, muRefDataFrame = ui$muRefDataFrame)
   .model <- str2lang(
     paste0(
       "model({",

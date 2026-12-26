@@ -217,6 +217,6 @@
 #' @noRd
 .saemPseudoPhi1Ix <- function(ui, etas = .saemPseudoEtaRecord(ui$boundedTransforms)) {
   .pars <- rxUiGet.saemParamsToEstimateCov(list(ui))
-  .phi1 <- .pars[.pars %in% ui$muRefDataFrame$theta]
+  .phi1 <- .pars[.pars %in% .saemMuRef(ui)$mu$theta]
   which(.phi1 %in% .saemPseudoEtaThetaNames(ui, etas)) - 1L
 }

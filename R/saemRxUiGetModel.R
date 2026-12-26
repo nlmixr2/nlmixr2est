@@ -42,45 +42,76 @@
 #' @author Matthew L. Fidler
 #' @noRd
 .saemDropParameters <- function(line, muRefDataFrame, muRefCovariateDataFrame, noCovs = FALSE, keepEtas = FALSE) {
-  f <- function(x) {
-    if (is.name(x) || is.atomic(x)) {
-      return(x)
-    } else if (is.call(x)) {
-      if (
-        identical(x[[1]], quote(`+`)) &&
-          length(x) == 2
-      ) {
-        return(f(x[[2]]))
-      }
-      if (identical(x[[1]], quote(`+`))) {
-        if (.saemDropParametersIsMuRefCovariate(x[[2]], muRefCovariateDataFrame, noCovs = noCovs)) {
-          return(f(x[[3]]))
-        }
-        if (.saemDropParametersIsMuRefCovariate(x[[3]], muRefCovariateDataFrame, noCovs = noCovs)) {
-          return(f(x[[2]]))
-        }
-        # keepEtas=TRUE (f-SAEM inner): absorb the non-time-varying covariates
-        # into phi like saem but KEEP the mu-referenced etas so the FOCEi inner
-        # can optimize them (saem drops them, collapsing theta+eta -> phi).
-        if (!keepEtas) {
-          if (length(x[[2]]) == 1) {
-            .char <- as.character(x[[2]])
-            if (.char %in% muRefDataFrame$eta) {
-              return(f(x[[3]]))
-            }
-          }
-          if (length(x[[3]]) == 1) {
-            .char <- as.character(x[[3]])
-            if (.char %in% muRefDataFrame$eta) {
-              return(f(x[[2]]))
-            }
-          }
-        }
-      }
-      as.call(lapply(x, f))
-    } else {
-      return(x)
+  # keepEtas=TRUE (f-SAEM inner): absorb the non-time-varying covariates
+  # into phi like saem but KEEP the mu-referenced etas so the FOCEi inner
+  # can optimize them (saem drops them, collapsing theta+eta -> phi).
+  # a term is dropped only next to the theta it is mu-referenced to (`NA`: always)
+  .paired <- function(theta, terms) {
+    any(is.na(theta) | theta %in% terms)
+  }
+  .dropped <- function(x, terms) {
+    if (is.name(x)) {
+      return(
+        !keepEtas && .paired(muRefDataFrame$theta[muRefDataFrame$eta == as.character(x)], terms)
+      )
     }
+    .saemDropParametersIsMuRefCovariate(x, muRefCovariateDataFrame, noCovs = noCovs) &&
+      .paired(
+        muRefCovariateDataFrame$theta[
+          muRefCovariateDataFrame$covariateParameter %in% vapply(as.list(x)[-1L], as.character, character(1))
+        ],
+        terms
+      )
+  }
+  .isSum <- function(x) {
+    is.call(x) && as.character(x[[1]])[1] %in% c("+", "-", "(")
+  }
+  # a term of a sum; NULL when nothing is left of it
+  .term <- function(x, terms) {
+    if (.dropped(x, terms)) {
+      NULL
+    } else if (.isSum(x)) {
+      .sum(x, terms)
+    } else {
+      f(x)
+    }
+  }
+  .sum <- function(x, terms) {
+    .minus <- identical(x[[1]], quote(`-`))
+    if (length(x) == 2L) {
+      if (.minus) {
+        return(as.call(list(x[[1]], f(x[[2]]))))
+      }
+      .r <- .term(x[[2]], terms)
+      if (is.null(.r) || identical(x[[1]], quote(`+`))) {
+        return(.r)
+      }
+      return(as.call(list(x[[1]], .r)))
+    }
+    .l <- .term(x[[2]], terms)
+    if (.minus) {
+      return(as.call(c(list(x[[1]]), .l, f(x[[3]]))))
+    }
+    .r <- .term(x[[3]], terms)
+    if (is.null(.l)) {
+      return(.r)
+    }
+    if (is.null(.r)) {
+      return(.l)
+    }
+    as.call(list(x[[1]], .l, .r))
+  }
+  f <- function(x) {
+    if (.isSum(x)) {
+      .names <- Filter(is.name, .muRefSumTerms(x)$terms)
+      .r <- .sum(x, vapply(.names, as.character, character(1)))
+      # nothing is left to stand for the sum: leave it as written
+      return(if (is.null(.r)) x else .r)
+    }
+    if (is.call(x)) {
+      return(as.call(lapply(x, f)))
+    }
+    x
   }
   f(line)
 }
@@ -89,14 +120,27 @@
 #' @param ui rxode2 ui
 #' @param noCovs Do not look for covariates
 #' @param keepEtas Keep the mu-referenced etas
+#' @param all Keep the lines that only report a value, and count their uses of
+#'   a parameter when deciding whether it is mu-referenced
+#' @param muRefDataFrame Mu-referenced data frame to use as is; `NULL` uses the
+#'   mu-references that hold everywhere in the model
 #' @return model line expression with mu referenced information dropped.
 #' @author Matthew L. Fidler
 #' @keywords internal
 #' @export
-.saemDropMuRefFromModel <- function(ui, noCovs = FALSE, keepEtas = FALSE) {
-  .muRefFinal <- ui$saemMuRefCovariateDataFrame
-  .muRefDataFrame <- ui$muRefDataFrame
-  lapply(ui$lstExpr, function(line) {
+.saemDropMuRefFromModel <- function(ui, noCovs = FALSE, keepEtas = FALSE, all = FALSE, muRefDataFrame = NULL) {
+  .muRefFinal <- rxUiGet.saemMuRefCovariateDataFrame(list(ui), all = all)
+  .muRefDataFrame <- muRefDataFrame
+  .lines <- ui$lstExpr
+  if (is.null(.muRefDataFrame)) {
+    .muRef <- .saemMuRef(ui, all = all)
+    .muRefDataFrame <- .muRef$mu
+    # their uses were not counted, so they may name a parameter saem has no value for
+    for (.i in which(.muRef$report)) {
+      .lines[[.i]][[3]] <- 0
+    }
+  }
+  lapply(.lines, function(line) {
     .saemDropParameters(line, .muRefDataFrame, .muRefFinal, noCovs = noCovs, keepEtas = keepEtas)
   })
 }
@@ -373,7 +417,7 @@ rxUiGet.saemModelPred0 <- function(x, ...) {
     modelVars = TRUE,
     cmtLines = FALSE,
     dvidLine = FALSE,
-    lstExpr = .saemDropMuRefFromModel(.f)
+    lstExpr = .saemDropMuRefFromModel(.f, all = TRUE)
   )
 }
 # attr(rxUiGet.saemModel0, "desc") <- "saem predOnly for use in calculating residuals with focei engine"
@@ -446,18 +490,18 @@ attr(rxUiGet.loadPruneSaemPred, "rstudio") <- emptyenv()
 
 
 #' @export
-rxUiGet.saemParamsToEstimate <- function(x, ...) {
+rxUiGet.saemParamsToEstimate <- function(x, ..., all = FALSE) {
   .ui <- x[[1]]
   .iniDf <- .ui$iniDf
   .ret <- c(.iniDf$name[.saemIsEstimableThetaRow(.ui, .iniDf)])
   if (length(.ui$mixProbs) > 0) {
     .ret <- .ret[!(.ret %in% .ui$mixProbs)]
   }
-  .cov <- rxUiGet.saemMuRefCovariateDataFrame(x, ...)
+  .cov <- rxUiGet.saemMuRefCovariateDataFrame(x, ..., all = all)
   if (length(.cov$theta) > 0) {
     .theta <- .ret
     .theta <- .theta[!(.theta %in% .cov$covariateParameter)]
-    .allCovs <- rxUiGet.saemCovars(x, ...)
+    .allCovs <- unique(.cov$covariate)
     .lc <- length(.allCovs)
     .m <- matrix(rep(NA_character_, .lc * length(.theta)), ncol = .lc)
     dimnames(.m) <- list(.theta, .allCovs)
@@ -471,7 +515,7 @@ rxUiGet.saemParamsToEstimate <- function(x, ...) {
     .m <- as.vector(t(.m))
     .ret <- .m[!is.na(.m)]
   }
-  c(.ret, .ui$nonMuEtas)
+  c(.ret, .saemMuRef(.ui, all = all)$nonMuEtas)
 }
 #attr(rxUiGet.saemParamsToEstimate, "desc") <- "Get the parameters to estimate"
 attr(rxUiGet.saemParamsToEstimate, "rstudio") <- "tcl"
@@ -742,6 +786,7 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
 rxUiGet.saemModelPredReplaceLst <- function(x, ...) {
   .ui <- x[[1]]
   .iniDf <- .ui$iniDf
+  .nonMuEtas <- .saemMuRef(.ui, all = TRUE)$nonMuEtas
   .thetaNames <- .iniDf[!is.na(.iniDf$ntheta) & is.na(.iniDf$err), ]
   .etas <- .iniDf[which(.iniDf$neta1 == .iniDf$neta2), "name"]
   if (length(.thetaNames$name) == 0L) {
@@ -749,8 +794,8 @@ rxUiGet.saemModelPredReplaceLst <- function(x, ...) {
   } else {
     .thetaValue <- setNames(paste0("THETA[", .thetaNames$ntheta, "]"), .thetaNames$name)
   }
-  if (length(.ui$nonMuEtas) > 0) {
-    .nonMuThetas <- setNames(rep("", length(.ui$nonMuEtas)), .ui$nonMuEtas)
+  if (length(.nonMuEtas) > 0) {
+    .nonMuThetas <- setNames(rep("", length(.nonMuEtas)), .nonMuEtas)
     .thetaValue <- c(.thetaValue, .nonMuThetas)
   }
   .thetaErrNames <- .iniDf[!is.na(.iniDf$ntheta) & !is.na(.iniDf$err), ]
@@ -770,15 +815,14 @@ rxUiGet.saemModelPredReplaceLst <- function(x, ...) {
   # is used here.  Indexing .thetaValue by the raw position pairs each eta with
   # whatever theta happens to sit at that spot, shifting every eta declared
   # after one of those onto the wrong parameter (nlmixr2/nlmixr2est#1041).
-  .etaTransNames <- rxUiGet.saemParamsToEstimateCov(x, ...)
-  .etaTransNames <- .etaTransNames[!(.etaTransNames %in% .ui$nonMuEtas)]
+  .etaTransNames <- rxUiGet.saemParamsToEstimateCov(x, ..., all = TRUE)
+  .etaTransNames <- .etaTransNames[!(.etaTransNames %in% .nonMuEtas)]
   for (.e in seq_along(.etaTrans)) {
     .eta <- paste0("ETA[", .e, "]")
     .tn <- .etaTrans[.e]
     if (is.na(.tn)) {
       .mergedEtaName <- .etas[.e]
       .thetaValue[.mergedEtaName] <- .eta
-      .nonMuEtas <- .ui$nonMuEtas
       if (length(.nonMuEtas) > 0) {
         .roots <- gsub("[0-9]+$", "", .nonMuEtas)
         .matches <- .nonMuEtas[.roots == .mergedEtaName]
@@ -809,7 +853,7 @@ rxUiGet.saemModelPredReplaceLst <- function(x, ...) {
       }
     }
   }
-  .muRefFinal <- rxUiGet.saemMuRefCovariateDataFrame(x, ...)
+  .muRefFinal <- rxUiGet.saemMuRefCovariateDataFrame(x, ..., all = TRUE)
   for (.c in seq_along(.muRefFinal$theta)) {
     .tv <- .muRefFinal$theta[.c]
     .w <- which(.thetaNames$name == .muRefFinal$covariateParameter[.c])
@@ -821,7 +865,6 @@ rxUiGet.saemModelPredReplaceLst <- function(x, ...) {
       .thetaValue[.tv] <- paste(.cur, collapse = " + ")
     }
   }
-  .nonMuEtas <- .ui$nonMuEtas
   if (length(.nonMuEtas) > 0) {
     .roots <- unique(gsub("[0-9]+$", "", .nonMuEtas))
     .rootsInNames <- .roots[.roots %in% names(.thetaValue)]
