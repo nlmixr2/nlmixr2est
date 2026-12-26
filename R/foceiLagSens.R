@@ -112,7 +112,7 @@
 #' @param exprs names of the symengine expressions that will be differentiated
 #' @param statePars the parameters with state sensitivities
 #' @return list with `lines` (the
-#'   sensitivity lhs, in model order), `dfe(e, p, lagOnly)`, the symengine
+#'   sensitivity lhs, in model order), `byDef` (`lines` by definition), `dfe(e, p, lagOnly)`, the symengine
 #'   total derivative of `e` by `p` (only its terms through the lagged
 #'   variables when `lagOnly`), `txt(d, p)`, its rxode2 text, `vars`, the
 #'   lagged variables, `hist(e)`, `e` with its `nHist` history calls as
@@ -205,7 +205,7 @@
   }
   .rhsSE <- lapply(.rhsSE, .subsHist)
   .rhsMask <- .rhsSE
-  .lines <- unlist(lapply(seq_along(.defRhs), function(d) {
+  .byDef <- lapply(seq_along(.defRhs), function(d) {
     .rhs <- .rhsSE[[d]]
     .ml <- character(0)
     if (isTRUE(s$..llMaskOn)) {
@@ -227,9 +227,10 @@
         USE.NAMES = FALSE
       )
     )
-  }))
+  })
   list(
-    lines = .lines,
+    lines = unlist(.byDef),
+    byDef = .byDef,
     dfe = function(e, p, lagOnly = FALSE) .chain(.subsHist(.sym(e)), p, lagOnly),
     txt = .unsub,
     vars = .vars,
