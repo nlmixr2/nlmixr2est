@@ -2485,7 +2485,10 @@
       # dnorm/t/cauchy on the ll() route: rx_pred_ is the closed-form log-density
       .s <- if (isTRUE(llik)) .foceiWithLlik(ui$loadPruneSens) else ui$loadPruneSens
       .st <- rxode2::rxStateOde(.s)
-      .dl <- .foceiDelayLagParams(.s)
+      .dl <- .foceiFdParams(.s, ui)
+      if (.dl$dose) {
+        return(.foceiAnalyticNote("a dose the model gives whose amount or time depends on a parameter"))
+      }
       if (any(c(paste0("THETA_", .dl$theta, "_"), paste0("ETA_", .dl$eta, "_")) %in% dirs)) {
         return(.foceiAnalyticNote("a delay() duration parameter"))
       }
@@ -3370,6 +3373,9 @@
       })
       if (.full && is.null(.augMod$eventSensInfo)) {
         return(.foceiAnalyticNote("the event jumps do not fit the tangent states of this model"))
+      }
+      if (.foceiStateLag(.augMod) && .foceiRxSortsAgain()) {
+        return(.foceiAnalyticNote("an alag() reads a state"))
       }
       # a layout rxode2's dose jumps refuse: use the full grid instead
       if (minimal && .dosed && !.foceiSymGuardOk(.augMod)) {

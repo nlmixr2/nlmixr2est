@@ -229,6 +229,38 @@ static void odeSwapReadPars(OdeModelReg &m, const List &mv) {
   }
 }
 
+// 1: the model carries event ("jump") sensitivities; 2: an eventSens = "fd" model, whose sensitivities rxode2 still
+// resets at replace / multiply / turn-off records; 0: neither
+static int odeSwapEsActive(SEXP obj) {
+  int active = 0;
+  try {
+    RObject _o(obj);
+    SEXP _v = R_NilValue;
+    if (_o.hasAttribute("eventSensInfo")) {
+      _v = _o.attr("eventSensInfo");
+    } else if (TYPEOF(obj) == ENVSXP &&
+               R_existsVarInFrame(obj, Rf_install("eventSensInfo"))) {
+      // check the binding first: Rf_eval on a missing symbol raises an R error,
+      // i.e. a longjmp past C++ destructors that try/catch cannot catch
+      _v = Rf_eval(Rf_install("eventSensInfo"), obj);
+    }
+    if (!Rf_isNull(_v) && TYPEOF(_v) == VECSXP) {
+      List _e(_v);
+      bool _fd = _e.containsElementNamed("mode") &&
+        as<std::string>(_e["mode"]) == "fd";
+      if (!_fd && _e.containsElementNamed("map")) active = 1;
+    }
+    // an eventSens = "fd" model: rxode2 still resets its sensitivities at replace / multiply / turn-off records
+    if (active == 0 && TYPEOF(obj) == ENVSXP && R_existsVarInFrame(obj, Rf_install("eventSensReset")) &&
+        !Rf_isNull(Rf_eval(Rf_install("eventSensReset"), obj))) {
+      active = 2;
+    }
+  } catch (...) {
+    active = 0;
+  }
+  return active;
+}
+
 bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   if (!odeSlotOk(slot)) return false;
   odeSwapClear(slot);
@@ -295,27 +327,7 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   // dims from the model, so the registry does not need to duplicate them --
   // and must not try: eventSensInfo$map's fields are not all integer
   // (map2$q is character), so parsing them here throws.
-  m.esActive = 0;
-  try {
-    RObject _o(obj);
-    SEXP _v = R_NilValue;
-    if (_o.hasAttribute("eventSensInfo")) {
-      _v = _o.attr("eventSensInfo");
-    } else if (TYPEOF(obj) == ENVSXP &&
-               R_existsVarInFrame(obj, Rf_install("eventSensInfo"))) {
-      // check the binding first: Rf_eval on a missing symbol raises an R error,
-      // i.e. a longjmp past C++ destructors that try/catch cannot catch
-      _v = Rf_eval(Rf_install("eventSensInfo"), obj);
-    }
-    if (!Rf_isNull(_v) && TYPEOF(_v) == VECSXP) {
-      List _e(_v);
-      bool _fd = _e.containsElementNamed("mode") &&
-        as<std::string>(_e["mode"]) == "fd";
-      if (!_fd && _e.containsElementNamed("map")) m.esActive = 1;
-    }
-  } catch (...) {
-    m.esActive = 0;
-  }
+  m.esActive = odeSwapEsActive(obj);
   m.esDims = false;
   m.loaded = true;
   odeSwapModelsInit();
@@ -513,6 +525,11 @@ void odeSwapEsRebindInner() {
 }
 void odeSwapEsNoteInstalled(int esModel) { _odeEsSlot = esModel; _odeEsSlotIdx = -1; }
 
+// a reset-only layout (active 2) has no sensitivity parameters
+static bool odeSwapEsHasDims(const OdeModelReg &m, int active) {
+  return active != 0 && m.esNState > 0 && (m.esNParam > 0 || active == 2);
+}
+
 // Install a slot's ES shape.
 //
 // A slot's FIRST install goes through R (rxEventSensLoadModel(), which owns the
@@ -539,7 +556,7 @@ static bool odeSwapEsInstall(int slot) {
   OdeModelReg &m = _odeReg[slot];
   SEXP _t = _odeTrans == R_NilValue ? R_NilValue : VECTOR_ELT(_odeTrans, slot);
   if (m.esDims && _t != R_NilValue && rxode2EventSensLoadFull != NULL) {
-    rxode2EventSensLoadFull(_t, 1, m.esNState, m.esNParam, m.esNParam2, m.esNParam3, m.esUseCalcJac);
+    rxode2EventSensLoadFull(_t, m.esActive, m.esNState, m.esNParam, m.esNParam2, m.esNParam3, m.esUseCalcJac);
     _odeEsInstallC++;
     return true;
   }
@@ -557,7 +574,7 @@ static bool odeSwapEsInstall(int slot) {
     int active = 0;
     rxode2EventSensGetDims(&active, &m.esNState, &m.esNParam, &m.esNParam2, &m.esNParam3,
                            &m.esUseCalcJac);
-    m.esDims = active != 0 && m.esNState > 0 && m.esNParam > 0;
+    m.esDims = odeSwapEsHasDims(m, active);
   }
   return true;
 }
