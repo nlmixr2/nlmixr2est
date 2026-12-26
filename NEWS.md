@@ -491,6 +491,11 @@
   written.
 - `est="saem"` used the bounds of the wrong parameter for a theta without an eta when a
   mu-referenced covariate coefficient came before it (#2596).
+- `est="nlme"` follows the same rule for a theta or eta used outside its mu-referenced
+  expression, instead of using the subject's value or stopping (#2596).
+- `rmEta()`, and the removal of etas with a zero initial estimate before any fit, no longer
+  change other uses of a mu-referenced theta or eta: removing `eta.ka` turned `exp(tcl - 1)`
+  into `exp(tcl + eta.cl - 1)` and `exp(eta.v + eta.cl)` into `exp(eta.cl)` (#2596).
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
