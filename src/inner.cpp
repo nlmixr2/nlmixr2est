@@ -22573,6 +22573,7 @@ struct AdjSub {
   arma::vec uEta, sigExpl;
   arma::rowvec qA;
   arma::mat seedLdA;   // adjAgqHA: the seeds of the A set (those of adjAgqA's solve)
+  arma::vec cA0;       // FOCE-AGQ: the A set's seeds on the frozen R, swept on the eta = 0 solve
   // the Laplace adjoint (adjLap, see lapCb0)
   arma::mat Q, Hi;
   arma::vec kap;
@@ -25423,23 +25424,47 @@ static void adjSeeds(const arma::mat &sd, int nOut, double *os) {
   for (arma::uword o = 0; o < sd.n_rows; ++o)
     for (int k = 0; k < nOut; ++k) os[(size_t)o * nOut + k] = sd(o, k);
 }
-// AGQ node: seeds (rho_f, rho_R) on (f, R)
-static int adjCbSeedNode(const FoceiGradPooledSetup &G, const VaeOuterE &E, int nobs, double *outSeed, AdjSub &S) {
-  if (E.R.min() <= foceiRFloor) return -1;
-  foceiAdjRho(E.f, S.y, E.R, S.K.rf, S.K.rR, S.rhoSum);
+// AGQ node: seeds (rho_f, rho_R) on (f, R).  FOCE-AGQ (E0, the eta = 0 solve): the node reads R0, and rho_R (kept in
+// S.K.rR) is swept on the eta = 0 solve instead
+static int adjCbSeedNode(const FoceiGradPooledSetup &G, const VaeOuterE &E, const VaeOuterE *E0, int nobs,
+                         double *outSeed, AdjSub &S) {
+  const arma::vec &R = E0 != nullptr ? E0->R : E.R;
+  if ((int)R.n_elem != nobs || R.min() <= foceiRFloor) return -1;
+  foceiAdjRho(E.f, S.y, R, S.K.rf, S.K.rR, S.rhoSum);
   arma::mat sd(nobs, G.adjNout, arma::fill::zeros);
-  sd.col(0) = S.K.rf; sd.col(1) = S.K.rR;
+  sd.col(0) = S.K.rf;
   S.sigExpl.zeros(G.nsg);
-  for (int k = 0; k < G.nsg; ++k) S.sigExpl[k] = arma::dot(S.K.rR, E.Rsig.col(G.sigCol[(size_t)k] - 1));
+  if (E0 == nullptr) {
+    sd.col(1) = S.K.rR;
+    for (int k = 0; k < G.nsg; ++k) S.sigExpl[k] = arma::dot(S.K.rR, E.Rsig.col(G.sigCol[(size_t)k] - 1));
+  }
   adjSeeds(sd, G.adjNout, outSeed);
   return 1;
 }
-// AGQ: A : Ht's seeds at the mode
-static int adjCbSeedA(const FoceiGradPooledSetup &G, const VaeOuterE &E, const arma::mat &Amat, double *outSeed,
-                      AdjSub &S) {
+// AGQ: A : Ht's seeds at the mode.  FOCE-AGQ: Ht reads R0 and has no dR/deta term; its R seeds move to S.cA0
+static bool adjAgqSeedsA(const FoceiGradPooledSetup &G, const VaeOuterE &E, const VaeOuterE *E0, const arma::mat &Amat,
+                         AdjSub &S, arma::mat &sd) {
+  if (E0 == nullptr)
+    return E.R.min() > foceiRFloor &&
+      foceiAdjSeedsA(S.K, E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, E.R, S.floored, Amat, sd);
+  const arma::mat aR0(E.a.n_rows, E.a.n_cols, arma::fill::zeros);
+  if (E0->R.n_elem != E.a.n_rows || E0->R.min() <= foceiRFloor ||
+      !foceiAdjSeedsA(S.K, E.a, aR0, S.cens, S.lim, G.censOpt, E.f, S.y, E0->R, S.floored, Amat, sd)) return false;
+  S.cA0 = sd.col(1);
+  sd.col(1).zeros();
+  return true;
+}
+// FOCE-AGQ: the floor mask of the solve R0 comes from
+static bool adjFloorFromE0(const VaeOuterE *E0, int nobs, AdjSub &S) {
+  if (E0 == nullptr) return true;
+  if ((int)E0->rFloored.n_elem != nobs) return false;
+  S.floored = arma::find(E0->rFloored);
+  return true;
+}
+static int adjCbSeedA(const FoceiGradPooledSetup &G, const VaeOuterE &E, const VaeOuterE *E0, const arma::mat &Amat,
+                      double *outSeed, AdjSub &S) {
   arma::mat sd;
-  if (E.R.min() <= foceiRFloor ||
-      !foceiAdjSeedsA(S.K, E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, E.R, S.floored, Amat, sd)) return -1;
+  if (!adjFloorFromE0(E0, (int)E.a.n_rows, S) || !adjAgqSeedsA(G, E, E0, Amat, S, sd)) return -1;
   S.K.seedLd = sd;
   adjSeeds(sd, G.adjNout, outSeed);
   return 1;
@@ -25472,8 +25497,10 @@ static int adjCbSeed(int cSub, int nobs, int nBase, int np, double *outSeed, con
   ok = 0;
   if (np != G.adjNp || nBase != G.adjNbase || !adjReadBack(cSub, nobs, X, S)) return -1;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
-  if (M.kind == adjAgqNode) return adjCbSeedNode(G, E, nobs, outSeed, S);
-  if (M.kind == adjAgqA) return adjCbSeedA(G, E, (*M.Amat)[(size_t)cSub], outSeed, S);
+  // FOCE-AGQ: R frozen at the eta = 0 solve's
+  const VaeOuterE *E0 = M.foce && M.E0 != nullptr ? &(*M.E0)[(size_t)cSub] : nullptr;
+  if (M.kind == adjAgqNode) return adjCbSeedNode(G, E, E0, nobs, outSeed, S);
+  if (M.kind == adjAgqA) return adjCbSeedA(G, E, E0, (*M.Amat)[(size_t)cSub], outSeed, S);
   if (M.kind == adjPop) {
     if (nAdj == 0) { ok = 1; return 0; }
     return adjCbSeedPop(cSub, nobs, neta, nOut, outSeed, M, S);
@@ -25497,8 +25524,8 @@ static int adjCbSeedMode(int cSub, int nobs, double *outSeed, const AdjCtx &X, c
   // adjAgqHA: the q Hessian-row sets and the A : H set of the mode in ONE solve (A is known: the nodes were solved
   // first)
   if (M.kind == adjAgqHA &&
-      !foceiAdjSeedsA(S.K, E.a, E.aR, S.cens, S.lim, G.censOpt, E.f, S.y, E.R, S.floored, (*M.Amat)[(size_t)cSub],
-                      S.seedLdA)) return -1;
+      !adjAgqSeedsA(G, E, M.foce && M.E0 != nullptr ? &(*M.E0)[(size_t)cSub] : nullptr, (*M.Amat)[(size_t)cSub], S,
+                    S.seedLdA)) return -1;
   const int nSet = M.kind == adjAgqH ? neta : neta + 1;
   // the q Hessian-row sets, then A' (AGQ: the q Hessian-row sets only; adjAgqHA: then A's seeds)
   for (int l = 0; l < nSet; ++l)
@@ -25872,6 +25899,12 @@ struct AdjAgqW {
   std::vector<arma::vec> ctr, phi, p, b;   // ctr: fixed grid, the node centre of each subject
   std::vector<VaeOuterE> EsA;
   std::vector<AdjSub> adjA;
+  // FOCE-AGQ: the eta = 0 solves R0 comes from; the R seeds of the nodes (rRN, nobs x nn), of A and of the mode's score
+  // gather in s0, one seed set swept on that solve (pop)
+  const std::vector<VaeOuterE> *E0 = nullptr;
+  std::vector<arma::mat> rRN;
+  std::vector<arma::vec> lam, s0;
+  std::vector<AdjSub> pop;
 };
 // the objective's determinant Hessian is kept from its evaluation at this theta and these etas
 static bool adjAgqHaveH(const AdjAgqW &W) {
@@ -25992,7 +26025,8 @@ static int adjAgqNodeResolve(AdjAgqW &W, AgqNodeSel &N, const arma::mat &etaK, c
   N.batch.reset();   // the outer model's own event-sensitivity shape for the re-solve
   std::vector<VaeOuterE> Ez((size_t)W.nsub);
   std::vector<AdjSub> Sz;
-  int siteZ = adjSolve(*W.G, *W.thVals, etaK, *W.Oi, W.cores, W.op, W.nsub, W.neta, Ez, Sz, AdjMode{adjAgqNode});
+  int siteZ = adjSolve(*W.G, *W.thVals, etaK, *W.Oi, W.cores, W.op, W.nsub, W.neta, Ez, Sz,
+                       AdjMode{adjAgqNode, W.E0 != nullptr, W.E0});
   if (siteZ == 0) siteZ = adjAgqRefused(Ez);
   if (siteZ != 0) return siteZ;
   for (int i = 0; i < W.nsub; ++i) if (nodeChk[(size_t)i] >= 2) {
@@ -26014,6 +26048,9 @@ static void adjAgqNodeStore(AdjAgqW &W, int k, const arma::mat &etaK, const std:
     W.gam[s].row(k) = (S.uEta + *W.Oi * e).t();
     for (int r = 0; r < W.nAdj; ++r) W.sweptN[s](k, r) = S.out[(size_t)r];
     for (int c = 0; c < W.nsg; ++c) W.sigN[s](k, c) = S.sigExpl[c];
+    if (W.E0 == nullptr) continue;
+    if (W.rRN[s].n_cols != (arma::uword)W.nn) W.rRN[s].zeros(S.K.rR.n_elem, W.nn);
+    W.rRN[s].col(k) = S.K.rR;
   }
 }
 // the nodes: (nn x neta) etas, Phi, score and swept quadratures per subject.  The decline site, or 0
@@ -26024,6 +26061,7 @@ static int adjAgqNodes(AdjAgqW &W) {
   W.sweptN.assign(n, arma::mat(W.nn, std::max(W.nAdj, 0)));
   W.sigN.assign(n, arma::mat(W.nn, W.nsg));
   W.phi.assign(n, arma::vec(W.nn));
+  W.rRN.assign(n, arma::mat());
   AgqNodeSel N;
   agqNodeSelect(*W.G, W.op, N);
   for (int k = 0; k < W.nn; ++k) {
@@ -26031,7 +26069,8 @@ static int adjAgqNodes(AdjAgqW &W) {
     std::vector<VaeOuterE> Ek(n);
     std::vector<AdjSub> Sk;
     std::vector<int> nodeChk;
-    int site = adjSolve(*N.Gn, *W.thVals, etaK, *W.Oi, W.cores, W.op, W.nsub, W.neta, Ek, Sk, AdjMode{adjAgqNode},
+    int site = adjSolve(*N.Gn, *W.thVals, etaK, *W.Oi, W.cores, W.op, W.nsub, W.neta, Ek, Sk,
+                        AdjMode{adjAgqNode, W.E0 != nullptr, W.E0},
                         N.slot, N.fns, N.plain ? &nodeChk : nullptr);
     if (site == 0 && N.plain) site = adjAgqNodeResolve(W, N, etaK, nodeChk, Ek, Sk);
     if (site == 0) site = adjAgqRefused(Ek);
@@ -26072,6 +26111,18 @@ static double adjAgqPriorShift(const AdjAgqW &W, int i, const arma::vec &p, cons
   for (int j = 0; j < W.nn; ++j) d += p[j] * arma::dot(W.gam[s].row(j).t(), M_SQRT2 * (dS * W.qx.row(j).t()));
   return d;
 }
+// FOCE-AGQ: R0's share of subject i's entries, s0 swept on the eta = 0 solve: its eta sensitivities for the
+// mu-referenced thetas, its swept quadratures, its sigma columns (zero without a frozen R0)
+static void adjAgqR0Mu(const AdjAgqW &W, int i, arma::vec &mu) {
+  if (W.E0 != nullptr) mu += (*W.E0)[(size_t)i].aR.cols(0, W.neta - 1).t() * W.s0[(size_t)i];
+}
+static double adjAgqR0Swept(const AdjAgqW &W, int i, int r) {
+  return W.E0 != nullptr && W.nAdj > 0 ? W.pop[(size_t)i].out[(size_t)r] : 0.0;
+}
+static double adjAgqR0Sigma(const AdjAgqW &W, int i, int k) {
+  if (W.E0 == nullptr) return 0.0;
+  return arma::dot(W.s0[(size_t)i], (*W.E0)[(size_t)i].Rsig.col(W.G->sigCol[(size_t)k] - 1));
+}
 // a fixed grid: one subject's gradient from the nodes' explicit terms (and, for "prior", the displacement of the nodes
 // with Omega).  The decline site, or 0
 static int adjAgqFixedSubject(const AdjAgqW &W, int i, arma::vec &g) {
@@ -26085,13 +26136,17 @@ static int adjAgqFixedSubject(const AdjAgqW &W, int i, arma::vec &g) {
   for (int j = 0; j < W.nn; ++j) uD.row(j) = W.gam[s].row(j) - (*W.Oi * W.etaN[s].row(j).t()).t();
   arma::vec mu(W.neta);
   for (int l = 0; l < W.neta; ++l) mu[l] = 2.0 * arma::dot(p, uD.col(l));
+  adjAgqR0Mu(W, i, mu);
   int rank = 0;
   for (int q = 0; q < W.nth; ++q) {
     if (G.adjType[(size_t)q] == 0) g[q] = mu[G.adjSrc[(size_t)q] - 1];
-    else if (G.adjType[(size_t)q] == 1) g[q] = 2.0 * arma::dot(p, W.sweptN[s].col(rank++));
+    else if (G.adjType[(size_t)q] == 1) {
+      g[q] = 2.0 * arma::dot(p, W.sweptN[s].col(rank)) + adjAgqR0Swept(W, i, rank);
+      rank++;
+    }
   }
   adjAgqScaledCols(W, i, mu, g);
-  for (int k = 0; k < W.nsg; ++k) g[W.nth + k] = 2.0 * arma::dot(p, W.sigN[s].col(k));
+  for (int k = 0; k < W.nsg; ++k) g[W.nth + k] = 2.0 * arma::dot(p, W.sigN[s].col(k)) + adjAgqR0Sigma(W, i, k);
   for (int k = 0; k < W.nom; ++k) {
     const arma::mat &dOi = W.dOiEst->slice(k);
     const double v = adjAgqNodeQuad(W, i, p, dOi);
@@ -26112,7 +26167,7 @@ static int adjAgqModeA(AdjAgqW &W) {
                           W.aqHi, aqNodeOffset(i))) return 18;
   }
   AdjMode mode;
-  mode.kind = W.haveH ? adjAgqHA : adjAgqA; mode.Amat = &W.Amat;
+  mode.kind = W.haveH ? adjAgqHA : adjAgqA; mode.foce = W.E0 != nullptr; mode.E0 = W.E0; mode.Amat = &W.Amat;
   std::vector<VaeOuterE> &Esol = W.haveH ? *W.Es : W.EsA;
   std::vector<AdjSub> &Ssol = W.haveH ? *W.adjS : W.adjA;
   Esol.resize(n);
@@ -26145,6 +26200,56 @@ static void adjAgqSigmaCols(const AdjAgqW &W, int i, const arma::vec &lam, arma:
     g[W.nth + k] = v;
   }
 }
+// lam = H^-1 (b + pi_eta) of subject i (FOCE-AGQ: kept from adjAgqFoceR0)
+static bool adjAgqLam(const AdjAgqW &W, int i, arma::vec &lam) {
+  const size_t s = (size_t)i;
+  if (s < W.lam.size() && W.lam[s].n_elem == (arma::uword)W.neta) {
+    lam = W.lam[s];
+    return true;
+  }
+  const AdjSub &S = (*W.adjS)[s], &SA = W.haveH ? S : W.adjA[s];
+  const arma::vec pe = SA.qA.cols(W.nAdj, W.nAdj + W.neta - 1).t();   // pi_eta
+  return arma::solve(lam, S.C, W.b[s] + pe) && lam.is_finite();
+}
+// FOCE-AGQ: R0's seeds s0 of subject i: the nodes' rho_R, less A's, plus the mode score's lambda' dS/dR0 (Ra lambda).
+// The decline site, or 0
+static int adjAgqFoceS0(AdjAgqW &W, int i) {
+  const size_t s = (size_t)i;
+  if (W.fixedGrid && !foceiAdjAgqWeights(W.qx, W.lw, W.phi[s], W.p[s], W.aqLo, W.aqHi, aqNodeOffset(i))) return 18;
+  if (W.rRN[s].n_cols != (arma::uword)W.nn || W.rRN[s].n_rows != (*W.E0)[s].R.n_elem) return 18;
+  W.s0[s] = 2.0 * (W.rRN[s] * W.p[s]);
+  if (W.fixedGrid) return W.s0[s].is_finite() ? 0 : 18;
+  const AdjSub &S = (*W.adjS)[s], &SA = W.haveH ? S : W.adjA[s];
+  arma::vec lam;
+  if (!adjAgqLam(W, i, lam) || SA.cA0.n_elem != W.s0[s].n_elem || S.Ra.n_rows != W.s0[s].n_elem ||
+      S.Ra.n_cols != (arma::uword)W.neta) return 18;
+  W.s0[s] += -2.0 * SA.cA0 + 2.0 * (S.Ra * lam);
+  W.lam[s] = lam;
+  return W.s0[s].is_finite() ? 0 : 18;
+}
+// FOCE-AGQ: every subject's s0, then one seed set of s0 on the eta = 0 solve for the swept thetas.  The decline site,
+// or 0
+static int adjAgqFoceR0(AdjAgqW &W) {
+  const size_t n = (size_t)W.nsub;
+  W.s0.assign(n, arma::vec());
+  W.lam.assign(n, arma::vec());
+  if (W.fixedGrid) W.p.resize(n);
+  for (int i = 0; i < W.nsub; ++i) {
+    const int site = adjAgqFoceS0(W, i);
+    if (site != 0) return site;
+  }
+  if (W.nAdj <= 0) return 0;
+  std::vector<AdjSub> S0(n);
+  for (size_t s = 0; s < n; ++s) S0[s].K.R0bar = W.s0[s];
+  const arma::mat zeroEta((unsigned int)W.nsub, (unsigned int)W.neta, arma::fill::zeros);
+  std::vector<VaeOuterE> Epop(n);
+  int site = adjSolve(*W.G, *W.thVals, zeroEta, *W.Oi, W.cores, W.op, W.nsub, W.neta, Epop, W.pop,
+                      AdjMode{adjPop, true, nullptr, &S0});
+  if (site == 0) site = adjAgqRefused(Epop);
+  for (size_t s = 0; site == 0 && s < n; ++s)
+    if (W.pop[s].out.size() != (size_t)W.nAdj) site = 18;
+  return site;
+}
 // one subject's gradient with the grid on the mode: lam = H^-1 (b + pi_eta), then the theta, sigma and omega entries.
 // The
 // decline site, or 0
@@ -26153,15 +26258,15 @@ static int adjAgqFreeSubject(const AdjAgqW &W, int i, arma::vec &g) {
   const size_t s = (size_t)i;
   const AdjSub &S = (*W.adjS)[s], &SA = W.haveH ? S : W.adjA[s];
   const arma::vec ehat = W.ebes->row(i).t();
-  const arma::vec pe = SA.qA.cols(W.nAdj, W.nAdj + W.neta - 1).t();   // pi_eta
   arma::vec lam;
-  if (!arma::solve(lam, S.C, W.b[s] + pe) || !lam.is_finite()) return 18;
+  if (!adjAgqLam(W, i, lam)) return 18;
   const arma::vec etabar = W.etaN[s].t() * W.p[s];
-  const arma::vec muScore = -2.0 * (*W.Oi * (etabar + lam));
+  arma::vec muScore = -2.0 * (*W.Oi * (etabar + lam));
+  adjAgqR0Mu(W, i, muScore);
   g.zeros(W.nth + W.nsg + W.nom);
   std::vector<double> swept((size_t)std::max(W.nAdj, 0), 0.0);
   for (int r = 0; r < W.nAdj; ++r) {
-    double v = 2.0 * arma::dot(W.p[s], W.sweptN[s].col(r)) - 2.0 * SA.qA[r];
+    double v = 2.0 * arma::dot(W.p[s], W.sweptN[s].col(r)) - 2.0 * SA.qA[r] + adjAgqR0Swept(W, i, r);
     if ((int)S.dSth.n_cols > r) v += 2.0 * arma::dot(lam, S.dSth.col(r));
     swept[(size_t)r] = v;
   }
@@ -26171,7 +26276,8 @@ static int adjAgqFreeSubject(const AdjAgqW &W, int i, arma::vec &g) {
     else if (G.adjType[(size_t)q] == 1) g[q] = swept[(size_t)rank++];
   }
   adjAgqScaledCols(W, i, muScore, g);
-  adjAgqSigmaCols(W, i, lam, g);
+  if (W.E0 == nullptr) adjAgqSigmaCols(W, i, lam, g);
+  else for (int k = 0; k < W.nsg; ++k) g[W.nth + k] = adjAgqR0Sigma(W, i, k);
   for (int k = 0; k < W.nom; ++k) {
     const arma::mat &dOi = W.dOiEst->slice(k);
     const double v = adjAgqNodeQuad(W, i, W.p[s], dOi);
@@ -26181,8 +26287,12 @@ static int adjAgqFreeSubject(const AdjAgqW &W, int i, arma::vec &g) {
   return g.is_finite() ? 0 : 18;
 }
 // every subject's gradient, on a fixed grid or on the mode's
-static int adjAgqSubjects(const AdjAgqW &W, std::vector<arma::vec> &gOut) {
+static int adjAgqSubjects(AdjAgqW &W, std::vector<arma::vec> &gOut) {
   gOut.assign((size_t)W.nsub, arma::vec());
+  if (W.E0 != nullptr) {
+    const int site = adjAgqFoceR0(W);
+    if (site != 0) return site;
+  }
   for (int i = 0; i < W.nsub; ++i) {
     const int site = W.fixedGrid ? adjAgqFixedSubject(W, i, gOut[(size_t)i]) : adjAgqFreeSubject(W, i, gOut[(size_t)i]);
     if (site != 0) return site;
@@ -26195,16 +26305,22 @@ static int adjAgqSubjects(const AdjAgqW &W, std::vector<arma::vec> &gOut) {
 static int adjAgqModeFirst(AdjAgqW &W) {
   if (W.haveH) return 0;
   int site = adjSolve(*W.G, *W.thVals, *W.ebes, *W.Oi, W.cores, W.op, W.nsub, W.neta, *W.Es, *W.adjS,
-                      AdjMode{adjAgqH});
+                      AdjMode{adjAgqH, W.E0 != nullptr, W.E0});
   if (site == 0) site = adjAgqRefused(*W.Es);
   return site;
 }
 static int adjAgqRun(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                      const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28, int cores,
                      rx_solving_options *op, int nsub, int neta, std::vector<VaeOuterE> &Es, std::vector<AdjSub> &adjS,
-                     std::vector<arma::vec> &gOut) {
+                     std::vector<arma::vec> &gOut, const std::vector<VaeOuterE> *E0s = nullptr) {
   AdjAgqW W;
   int site = adjAgqSetup(W, G, thVals, ebes, Oi, dOiEst, tr28, cores, op, nsub, neta, Es, adjS);
+  // FOCE-AGQ with R reading the prediction: R0 from the eta = 0 solves (every subject's, solved)
+  W.E0 = E0s;
+  if (site == 0 && E0s != nullptr) {
+    if ((int)E0s->size() != nsub) site = 18;
+    for (int i = 0; site == 0 && i < nsub; ++i) if (!(*E0s)[(size_t)i].ok) site = 18;
+  }
   if (site == 0) site = adjAgqModeFirst(W);
   if (site == 0) site = adjAgqGrid(W);
   if (site == 0) site = adjAgqNodes(W);
@@ -26314,9 +26430,10 @@ static void gradPooledSolveForward(const FoceiGradPooledSetup &G, const std::vec
 static int adjAgqRoute(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                        const arma::mat &Oi, const arma::cube &dOiEst, const arma::vec &tr28, int cores,
                        rx_solving_options *op, int nsub, int neta, bool isFoce, std::vector<VaeOuterE> &Es,
-                       std::vector<AdjSub> &adjS, std::vector<arma::vec> &agqG) {
-  const int site = adjAgqRun(G, thVals, ebes, Oi, dOiEst, tr28, cores, op, nsub, neta, Es, adjS, agqG);
-  return site == 0 && isFoce ? adjFoceAgqRFree(Es) : site;
+                       std::vector<AdjSub> &adjS, std::vector<arma::vec> &agqG,
+                       const std::vector<VaeOuterE> *E0s) {
+  const int site = adjAgqRun(G, thVals, ebes, Oi, dOiEst, tr28, cores, op, nsub, neta, Es, adjS, agqG, E0s);
+  return site == 0 && isFoce && E0s == nullptr ? adjFoceAgqRFree(Es) : site;
 }
 // the solves of every subject at the kernels' etas.  On the adjoint route one that seeds the sweeps; false: that
 // route declined (the site is recorded)
@@ -26336,7 +26453,8 @@ static bool gradPooledSolveAll(const FoceiGradPooledSetup &G, const std::vector<
     Es = std::move(adjKeep.Es);
     adjS = std::move(adjKeep.S);
   } else if (isAgq) {
-    site = adjAgqRoute(G, thVals, ebesUse, Oi, dOiEst, tr28, cores, op, nsub, neta, isFoce, Es, adjS, agqG);
+    site = adjAgqRoute(G, thVals, ebesUse, Oi, dOiEst, tr28, cores, op, nsub, neta, isFoce, Es, adjS, agqG,
+                       needE0 ? &E0s : nullptr);
   } else {
     site = adjSolve(G, thVals, ebesUse, Oi, cores, op, nsub, neta, Es, adjS,
                     // FOCE without an eta = 0 solve (R does not read f0): R is this solve's own, as foce+ (the forward
@@ -26346,12 +26464,12 @@ static bool gradPooledSolveAll(const FoceiGradPooledSetup &G, const std::vector<
   }
   // FOCE's R at the population prediction: the swept thetas' share of its eta = 0 solve
   std::vector<VaeOuterE> Epop((size_t)nsub);
-  if (site == 0 && needE0 && G.adjNp > neta) {
+  if (site == 0 && needE0 && !isAgq && G.adjNp > neta) {
     const arma::mat zeroEta((unsigned int)nsub, (unsigned int)neta, arma::fill::zeros);
     site = adjSolve(G, thVals, zeroEta, Oi, cores, op, nsub, neta, Epop, popS,
                     AdjMode{adjPop, true, nullptr, &adjS});
   }
-  if (site == 0) site = adjRefusedFlag(G, needE0, nsub, neta, foceSkip, Epop, Es);
+  if (site == 0) site = adjRefusedFlag(G, needE0 && !isAgq, nsub, neta, foceSkip, Epop, Es);
   if (site != 0) {
     op_focei.adjRefusedSite = site;
     return declineHere(site);
@@ -26422,7 +26540,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   std::vector<char> foceSkip((size_t)nsub, 0);
   AdjKeep adjKeep;   // adjoint route: FOCE's last Newton solve
   std::vector<VaeOuterE> esNewton;   // the Newton's last solve, when taken at the etas it returns
-  const bool needE0 = foceMode && (G.foceType == 0) && G.dependsF0;
+  // (FOCE-AGQ: R0 from the eta = 0 solve whatever R reads; an additive sd may move with an eta)
+  const bool needE0 = isFoce && (G.foceType == 0) && (G.dependsF0 || isAgq);
   // The inner already polished these etas at this point (innerEtaPolish: FOCE "nonmem"'s
   // frozen-variance Newton, the eta = 0 solve and the subjects it could not solve), and the
   // objective was evaluated there: take them as they are.
@@ -26461,6 +26580,8 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   std::vector<VaeOuterE> Es((size_t)nsub);
   std::vector<AdjSub> adjS, popS;
   std::vector<arma::vec> agqG;   // AGQ on the adjoint: each subject's kernel gradient
+  // the quadrature has no per-subject finite difference: a subject without its eta = 0 solve declines this gradient
+  if (isAgq && std::find(foceSkip.begin(), foceSkip.end(), 1) != foceSkip.end()) return declineHere(11);
   if (!gradPooledSolveAll(G, thVals, ebesUse, Oi, dOiEst, tr28, cores, op, nsub, neta, isFoce, isAgq, needE0, E0s,
                           foceEta, foceSkip, adjKeep, esNewton, Es, adjS, popS, agqG)) return false;
   if (isFoce) {
@@ -26493,7 +26614,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
 
   // ---- stack ------------------------------------------------------------------------
   GradPooledBlocks B;
-  if (!gradPooledStack(G, Es, E0s, needE0, foceMode, nsub, nd, nsg, B, jacLam)) return false;
+  if (!gradPooledStack(G, Es, E0s, needE0 && foceMode, foceMode, nsub, nd, nsg, B, jacLam)) return false;
   const arma::ivec &off = B.off;
   const std::vector<int> &nobsAll = B.nobs;
 
@@ -26533,6 +26654,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   const bool lagOn = lagReserveOn(G, nsub, neta);
   // foce+ evaluates at its own exact truncated-score root, so only "nonmem" FOCE takes the multiplier
   const bool lagFoce = lagOn && G.foceType != 1;
+  const AdjSub agqNoPop;
   nmForEachSubject(rx, nsub, kcores, kcores > 1, [&](int i) {
     if (!Es[(size_t)i].ok) return;
     try {
@@ -26549,8 +26671,11 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       arma::vec gi; arma::mat etaPi;
       if (G.adjOn && isAgq) {
         gi = agqG[(size_t)i];
-        adjSubjectEtaP(G, adjS[(size_t)i], nullptr, Es[(size_t)i], Es[(size_t)i], false, false,
-                       ebesUse.row(i).t(), Oi, dOiEst, sigColV, etaPi);
+        // FOCE-AGQ: R frozen at R0; the swept thetas' share of R0 is not kept (agqNoPop), so their columns are
+        // unavailable
+        adjSubjectEtaP(G, adjS[(size_t)i], needE0 ? &agqNoPop : nullptr, Es[(size_t)i],
+                       needE0 ? E0s[(size_t)i] : Es[(size_t)i], needE0, false, ebesUse.row(i).t(), Oi, dOiEst,
+                       sigColV, etaPi);
       } else if (G.adjOn) {
         gradPooledAdjSubject(G, i, adjS, popS, Es, needE0, E0s, isFoce, ebesUse, Oi, dOiEst, tr28,
                              sigColV, lagOn, gi, etaPi);
