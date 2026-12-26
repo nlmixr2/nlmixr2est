@@ -123,8 +123,10 @@ nmTest({
       .dss <- .dl
       .dss$SS <- ifelse(.dss$EVID != 0, 1L, 0L)
       .dss$II <- ifelse(.dss$EVID != 0, 24, 0)
+      .f2 <- .fit(TRUE, .m, mod = .lag, dat = .dss, tol = 1e-9)
+      expect_gt(.f2$env$nAdjSeeded, 0L)
       expect_equal(
-        .foceiGradDirect(.fit(TRUE, .m, mod = .lag, dat = .dss, tol = 1e-9)),
+        .foceiGradDirect(.f2),
         .foceiGradDirect(.fit(FALSE, .m, mod = .lag, dat = .dss, tol = 1e-9)),
         tolerance = 1e-6
       )

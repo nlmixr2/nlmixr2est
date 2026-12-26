@@ -18,7 +18,7 @@
   .need <- c("adjLayout", "adjLayoutSwap", "adjSeedKSet", "adjPairSet", "adjJacSet", "adjJac2Set")
   all(.rxode2Optional()[.need]) &&
     !is.null(.expand) &&
-    all(c("jac", "hvp", "outputs", "hess", "outputs1") %in% names(formals(.expand))) &&
+    all(c("jac", "hvp", "outputs", "hess", "outputs1", "stiffSp") %in% names(formals(.expand))) &&
     !is.null(.nmRxFun(".rxAdjointVjpModel")) &&
     "liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL))
 }
@@ -231,9 +231,15 @@
         "time in a statement that reads no state is not covered"
       }
     },
-    # an rxode2 whose event jumps do not move the tangent states
+    # an rxode2 whose event jumps do not move the tangent states; with them the backward sweep is still not the
+    # transpose of a modeled rate or duration that moves with the clock or a covariate
     dose = function(x) {
+      .re <- paste(c("t", "time", "tad0?", "tafd0?", "tlast0?", "tfirst", "dose", "podo0?", x$facts$tv), collapse = "|")
+      .moves <- function(.d) any(.foceiReads(sub("^[^=]*=", "", .d), paste0("(", .re, ")")))
       if (isTRUE(x$facts$jump)) {
+        if (.moves(grep("^\\s*(rate|dur)\\(", x$dose, value = TRUE))) {
+          return("a modeled rate or duration reading time or a time-varying covariate is not covered")
+        }
         return(NULL)
       }
       if (.foceiAdjointEtaDose(x$dose)) {
@@ -242,8 +248,7 @@
       if (isTRUE(x$facts$anySs) && any(grepl("^\\s*(rate|dur)\\(", x$dose))) {
         return("a modeled rate or duration with steady-state doses is not covered")
       }
-      .re <- paste(c("t", "time", "tad", "tafd", "tlast", "tfirst", "dose", "podo", x$facts$tv), collapse = "|")
-      if (any(.foceiReads(sub("^[^=]*=", "", x$dose), paste0("(", .re, ")")))) {
+      if (.moves(x$dose)) {
         "a dosing modifier reading time or a time-varying covariate is not covered"
       }
     }

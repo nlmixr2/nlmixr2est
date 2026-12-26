@@ -110,9 +110,9 @@ nmTest({
   }
   .e0 <- "eta.cl ~ 0.1; eta.v ~ 0.08"
   .ev <- function(...) rxode2::et(amt = 100, cmt = "center", ...)
-  # mayRestart: a subject whose modeled infusion is as long as the interval (or longer) at its mode is refused by rxode2
-  # (no term for the overlapping infusions); the fit then starts again on the forward gradient, never on a finite
-  # difference of that subject
+  # mayRestart: rxode2 may refuse a subject whose modeled infusion is as long as the interval (or longer) at its mode (no
+  # term for the overlapping infusions); that subject then takes a finite difference, or, with many of them, the fit
+  # starts again on the forward gradient
   .served <- function(mod, dat, hess, rich = NULL, mayRestart = FALSE) {
     .f0 <- .fit(mod, dat, FALSE, hess)$f
     .r1 <- .fit(mod, dat, TRUE, hess)
@@ -252,6 +252,11 @@ nmTest({
     expect_null(.why("dur(center)=THETA_3_", anySs = FALSE))
     expect_match(.why("f(center)=THETA_3_*WT", tv = "WT"), "reading time or a time-varying covariate", fixed = TRUE)
     expect_null(.why("f(center)=THETA_3_*WT"))
+    # with the jump rule too: a rate or duration that moves with the clock or a covariate
+    for (.d in c("dur(center)=1+THETA_3_*t", "rate(center)=THETA_3_*WT")) {
+      expect_match(.why(.d, TRUE, tv = "WT"), "modeled rate or duration reading time", fixed = TRUE)
+    }
+    expect_null(.why("alag(center)=THETA_3_*tlast0", TRUE))
     expect_match(.foceiAdjointTable$control$events(list(facts = list(evBad = TRUE))), "replace, multiply", fixed = TRUE)
     testthat::local_mocked_bindings(.nmRxFun = function(name) function() c(ss2 = TRUE))
     expect_false(.foceiAdjointTanJump())

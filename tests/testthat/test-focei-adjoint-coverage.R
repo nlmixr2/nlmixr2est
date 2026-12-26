@@ -429,7 +429,9 @@ nmTest({
     .noEvid$MDV <- ifelse(.noEvid$EVID == 1L, 1L, 0L)
     .noEvid$EVID <- NULL
     .g0 <- .foceiGradDirect(.fit(.m, .noEvid, FALSE))
-    .g1 <- .foceiGradDirect(.fit(.m, .noEvid, TRUE))
+    .f1 <- .fit(.m, .noEvid, TRUE)
+    expect_gt(.f1$env$nAdjSeeded, 0L)
+    .g1 <- .foceiGradDirect(.f1)
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-7)
   })
 })
