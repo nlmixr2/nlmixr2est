@@ -109,6 +109,13 @@ test_that("covariate coefficients follow the same rule", {
 test_that("a theta or coefficient multiplying another covariate is a use of its own", {
   .ui <- .murefSharedUi(v = "v <- exp(tv + eta.v + WT * tcl)")
   expect_equal(.murefSharedLines(.ui), c("cl <- exp(tcl + eta.cl)", "v <- exp(tv + WT * tcl)"))
+  # nor does such a theta absorb its own covariate
+  .ok <- .muRefHolds(
+    list(quote(cl <- exp(tcl + eta.cl + b * WT)), quote(v <- exp(tv + eta.v + tcl * AGE))),
+    data.frame(theta = c("tcl", "tv"), eta = c("eta.cl", "eta.v")),
+    data.frame(theta = c("tcl", "tv"), covariate = c("WT", "AGE"), covariateParameter = c("b", "tcl"))
+  )
+  expect_equal(.ok, list(mu = c(FALSE, TRUE), cov = c(FALSE, FALSE)))
   .ui <- .murefSharedUi(
     cl = "cl <- exp(tcl + eta.cl + WT * b)",
     v = "v <- exp(tv + eta.v + AGE * b)",

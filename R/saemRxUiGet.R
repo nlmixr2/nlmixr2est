@@ -268,7 +268,7 @@ rxUiGet.saemFunction <- function(x, ...) {
 attr(rxUiGet.saemFunction, "rstudio") <- function() {}
 
 #' @export
-rxUiGet.saemFixed <- function(x, ...) {
+rxUiGet.saemFixed <- function(x, ..., all = FALSE) {
   .ui <- x[[1]]
   .df <- .ui$iniDf
   .dft <- .df[!is.na(.df$ntheta), ]
@@ -277,11 +277,11 @@ rxUiGet.saemFixed <- function(x, ...) {
     .dft <- .dft[!(.dft$name %in% .ui$mixProbs), ]
   }
   .dft <- setNames(.dft$fix, paste(.dft$name))
-  .cov <- rxUiGet.saemMuRefCovariateDataFrame(x, ...)
+  .cov <- rxUiGet.saemMuRefCovariateDataFrame(x, ..., all = all)
   if (length(.cov$theta) > 0) {
     .theta <- .dft
     .theta <- .theta[!(names(.theta) %in% .cov$covariateParameter)]
-    .allCovs <- rxUiGet.saemCovars(x, ...)
+    .allCovs <- unique(.cov$covariate)
     .lc <- length(.allCovs)
     .m <- matrix(rep(NA_character_, .lc * length(.theta)), ncol = .lc)
     dimnames(.m) <- list(names(.theta), .allCovs)
@@ -295,7 +295,7 @@ rxUiGet.saemFixed <- function(x, ...) {
     .m <- as.vector(t(.m))
     .dft <- .dft[.m[!is.na(.m)]]
   }
-  .extra <- .saemMuRef(.ui)$nonMuEtas
+  .extra <- .saemMuRef(.ui, all = all)$nonMuEtas
   .extra <- setNames(rep(TRUE, length(.extra)), .extra)
   c(.dft, .extra)
 }
