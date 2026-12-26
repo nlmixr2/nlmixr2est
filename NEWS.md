@@ -302,7 +302,8 @@
   including a `lag()`ged variable assigned more than once (#2277).
 - When only one term of such an `ll()` observation is frozen, e.g. `DV * log(haz) - cumhaz` with an event at
   zero hazard, that term alone is now a constant to the FOCEi/Laplace eta score, exact Hessian and forward
-  analytic gradient; the terms beside it keep their derivatives.  This includes a `linCmt()` log-density (#2253).
+  analytic gradient; the terms beside it keep their derivatives.  This includes a `linCmt()` log-density, and the theta sensitivities the
+  `impmap` and `advi` M-steps read (#2253).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
