@@ -231,4 +231,37 @@ nmTest({
     expect_lt(max(abs(.sw$env$.fdFullR - .gr$env$.fdFullR)) / max(abs(.gr$env$.fdFullR)), 1e-4)
     expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-3)
   })
+
+  test_that("AGQ with an llikLow clamp takes R from the sweep too", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.covSweepOk())
+    # from the free grid's estimates: a clamp active at the start drives add.sd to its boundary
+    .free <- suppressMessages(suppressWarnings(nlmixr2(
+      .covSweepModel,
+      nlmixr2data::theo_sd,
+      "agq",
+      agqControl(print = 0, fast = TRUE, nAGQ = 2L, outerOpt = "trust", covMethod = "")
+    )))
+    .agq <- function(sweep, ...) {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
+        suppressWarnings(nlmixr2(
+          .free$finalUi,
+          nlmixr2data::theo_sd,
+          "agq",
+          agqControl(print = 0, fast = TRUE, nAGQ = 2L, outerOpt = "trust", covMethod = "r,s", llikLow = -9, ...)
+        ))
+      })
+    }
+    # the clamp makes the objective non-smooth: two separate fits stop in different optima, so the
+    # routes are compared at the gradient fit's estimates (no outer iterations)
+    .gr <- .agq(FALSE, covGrad = TRUE)
+    .sw <- .covSweepAt(.gr, nlmixr2, agqControl, "agq", nAGQ = 2L, llikLow = -9, rxControl = .tight)
+    # the clamp is active at the estimates
+    expect_gt(abs(.sw$objf - .free$objf), 1)
+    expect_true(isTRUE(.sw$env$covRSweep))
+    expect_identical(.sw$env$covRSource, "sweep")
+    .expectSameR(.sw, .gr, tol = 1e-4, info = "AGQ clamp")
+    expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-3)
+  })
 })

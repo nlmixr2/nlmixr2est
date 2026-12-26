@@ -200,6 +200,7 @@
           interaction = .interaction,
           foceType = as.integer(st$foceType),
           nAGQ = .nAGQ,
+          foceAgq = isTRUE(st$foceAgq),
           ebeTol = {
             ## FOCE frozen-R0 Newton score tolerance -- a fixed 1e-9, NOT derived from
             ## sigdig.  foceiControl(foceEbeTol=) overrides it.
@@ -547,6 +548,9 @@
   if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fo", FALSE)))) {
     return(NULL)
   }
+  if (.llikClampLaplace(ui)) {
+    return(NULL)
+  } # only the AGQ kernel applies llikLow/llikHi
   # ll()/generalized likelihood (needOptimHess -> interaction=0, EXACT inner
   # Hessian): rx_pred_ is the log-density, so skip the Gaussian ErrFull and set up
   # the direct-log-density core (gradPooledCoreLL in C++).
@@ -585,10 +589,18 @@
   ## Newton that still cannot converge declines per fit at its own site rather than
   ## being refused for the whole method.
   nAGQ <- as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L))
-  # agqControl() forces interaction=TRUE, so only the FOCEI (f,R) kernel has a quadrature
-  # form -- a FOCE-AGQ combination cannot arise.
-  if (nAGQ > 1L && interaction != 1L) {
-    return(NULL)
+  # FOCE-AGQ with an additive error has FOCEI-AGQ's objective (C++ checks dR/deta = 0 at run time); any
+  # other error has its own kernel with R frozen at eta = 0 ("nonmem" only: foce+ keeps R live at the nodes)
+  .foceAgq <- nAGQ > 1L && interaction != 1L
+  if (.foceAgq) {
+    if (.foceiAgqFoceAsFocei(ui)) {
+      interaction <- 1L
+      foceType <- 0L
+    } else if (foceType != 0L) {
+      return(NULL)
+    } else {
+      .foceAgq <- FALSE
+    }
   }
   # the node terms are differentiated around the EBE; a fixed grid is not placed there
   if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
@@ -652,8 +664,27 @@
     etaNames = etaNames,
     interaction = interaction,
     foceType = foceType,
-    nAGQ = nAGQ
+    nAGQ = nAGQ,
+    foceAgq = .foceAgq
   )
+}
+
+#' Is this FOCE-AGQ fit's objective FOCEI-AGQ's?
+#'
+#' FOCE keeps the residual variance at its eta = 0 value; when every endpoint's error is additive (and
+#' untransformed) it does not move with eta, so FOCE's nodes and Gauss-Newton Hessian are FOCEI's.  An
+#' additive sd that reads an eta is refused at run time (dR/deta is not zero).
+#' @param ui model UI holding the fit's control
+#' @return logical
+#' @noRd
+.foceiAgqFoceAsFocei <- function(ui) {
+  .p <- ui$predDf
+  as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+    as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 0L &&
+    !is.null(.p) &&
+    all(as.character(.p$errType) == "add") &&
+    all(as.character(.p$transform) == "untransformed") &&
+    all(as.character(.p$distribution) %in% c("norm", "dnorm"))
 }
 
 #' Post-fit analytic natural-scale gradient, computed by the fit's OWN C++ path.
