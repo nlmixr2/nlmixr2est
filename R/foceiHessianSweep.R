@@ -100,6 +100,8 @@
 #' @param why the reason
 #' @noRd
 .foceiHessianSweepSay <- function(ui, why) {
+  # (a model bundle served from the cache says it again: rxUiGet.foceiModel)
+  nlmixr2global$hsDecline <- list(why = why)
   .foceiDecline(
     ui,
     "outerHessianSweep",
@@ -387,13 +389,12 @@
   .evid <- .col("EVID")
   # classic rxode2 EVIDs (> 100) carry the dose kind in their digits: the 10000s replace (4)
   # / multiply (5), the last two compartment off (30) / steady state
-  .cls <- !is.na(.evid) & .evid > 100
-  .wh0 <- .evid[.cls] %% 100
-  .whI <- (.evid[.cls] %/% 10000) %% 10
-  .ss <- any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40))
+  .classic <- .foceiClassicEvid(.evid)
+  .wh0 <- .classic$flag[.classic$cls]
+  .whI <- .classic$kind[.classic$cls]
+  .ss <- any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 11, 12, 13, 19, 20, 40))
   .cmt <- if ("CMT" %in% names(.rd)) .rd[["CMT"]] else NULL
-  .cmtOff <- any(.wh0 == 30) ||
-    (!is.null(.cmt) && if (is.numeric(.cmt)) any(.cmt < 0, na.rm = TRUE) else any(grepl("^\\s*-", as.character(.cmt))))
+  .cmtOff <- .foceiHasCmtOff(.cmt, .classic)
   # a missing DV or an MDV = 1 observation is solved as an EVID 2 record
   .obs <- is.na(.evid) | .evid == 0
   .dv <- .col("DV")
@@ -404,14 +405,14 @@
   .evPairs <- .foceiHessianSweepEvents()
   if (.evPairs && .ss) {
     # (the classic EVIDs of a lagged steady-state dose: not looked at)
-    .ss <- any(.wh0 %in% c(9, 19))
+    .ss <- any(.wh0 %in% c(9, 12, 19))
   }
   list(
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
     ss = .ss,
     evPairs = .evPairs,
     # for a model whose dosing modifiers read a direction: steady-state doses, infusions, multiply records
-    anySs = any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40)),
+    anySs = any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 11, 12, 13, 19, 20, 40)),
     anyInf = any(.col("RATE") != 0, na.rm = TRUE) ||
       any(.col("DUR") != 0, na.rm = TRUE) ||
       any(!(.whI %in% c(0, 4, 5))) ||
@@ -447,12 +448,39 @@
 #' @return data frame, or `NULL` when the data cannot be read
 #' @noRd
 .foceiEventFrame <- function(data) {
+  # `as.data.frame(NULL)` is an empty data frame, not an error
+  if (is.null(data)) {
+    return(NULL)
+  }
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
   if (is.null(.rd)) {
     return(NULL)
   }
   names(.rd) <- toupper(names(.rd))
   tryCatch(.nmWithEvid(.rd), error = function(e) .rd)
+}
+
+#' The digits of classic rxode2 EVIDs (> 100)
+#' @param evid numeric EVID column
+#' @return list: `cls`, the record is a classic one; `kind`, its 10000s digit (1 rate, 2 duration infusion,
+#'   4 replace, 5 multiply, 6-9 modeled rate / duration); `flag`, its last two digits (30 compartment off,
+#'   40 steady-state constant infusion).  Both are 0 for other records.
+#' @noRd
+.foceiClassicEvid <- function(evid) {
+  .cls <- is.finite(evid) & evid > 100
+  list(cls = .cls, kind = ifelse(.cls, (evid %/% 10000) %% 10, 0), flag = ifelse(.cls, evid %% 100, 0))
+}
+
+#' Do event records turn a compartment off (classic EVID xx30, or a negative `CMT`)?
+#' @param cmt the `CMT` column (numbers or names), or `NULL` without one
+#' @param classic `.foceiClassicEvid()` of the `EVID` column
+#' @return logical
+#' @noRd
+.foceiHasCmtOff <- function(cmt, classic) {
+  if (any(classic$flag == 30)) {
+    return(TRUE)
+  }
+  if (is.numeric(cmt)) any(cmt < 0, na.rm = TRUE) else any(grepl("^\\s*-", as.character(cmt)))
 }
 
 #' Do the installed rxode2's pair rows cross event records (steady-state doses, replace / multiply,

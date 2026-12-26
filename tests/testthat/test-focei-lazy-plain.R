@@ -70,11 +70,9 @@ nmTest({
       expect_s3_class(.raw$innerLlik, "rxode2")
       expect_s3_class(.raw$predNoLhsLlik, "rxode2")
       expect_s3_class(.raw$predNoLhs, "rxode2")
+      expect_s3_class(.raw$innerHess2, "rxode2")
       if (.fast) {
-        expect_s3_class(.raw$innerHess2, "rxode2")
         expect_s3_class(.raw$outer, "rxode2")
-      } else {
-        expect_null(.raw$innerHess2)
       }
       # not built: the plain set the tables read
       for (.n in c("inner", "predOnly", "innerOeta")) {
@@ -114,5 +112,33 @@ nmTest({
     ))
     expect_true(all(c("IPRED", "PRED") %in% names(.fit)))
     expect_true(all(is.finite(.fit$IPRED)))
+  })
+  test_that("the adjoint gradient of a Laplace fit builds no model set a second time", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
+    .asked <- character(0)
+    .build <- .foceiLazyBuild
+    local_mocked_bindings(.foceiLazyBuild = function(spec, name) {
+      .asked <<- c(.asked, name)
+      .build(spec, name)
+    })
+    .fit <- suppressMessages(nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      "laplace",
+      laplaceControl(
+        fast = TRUE,
+        adjointGrad = TRUE,
+        etaPolish = "none",
+        maxOuterIterations = 1L,
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        rxControl = rxode2::rxControl(method = "liblsoda")
+      )
+    ))
+    expect_gt(unlist(.fit$env$nAdjSeeded)[1], 0)
+    expect_identical(.asked, character(0))
   })
 })

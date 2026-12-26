@@ -173,6 +173,10 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
     "137" = "the second-order (innerHess2) model is missing",
     "138" = "a subject's second-order Hessian solve failed"
   )[as.character(site)]
+  # site 101: the set-up declined; the model build noted why
+  if (site == 101L && !is.null(.foceiAnalyticWhy$detail)) {
+    return(paste0(": ", .foceiAnalyticClip(.foceiAnalyticWhy$detail, 80L)))
+  }
   if (is.na(.r)) "" else paste0(": ", .r)
 }
 

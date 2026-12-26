@@ -2247,8 +2247,9 @@
   .covMap[vapply(
     .covMap,
     function(.m) {
-      .v <- all.vars(parse(text = .m$scale)[[1]])
-      length(.v) > 0L && all(.v %in% .constCovs)
+      .e <- str2lang(.m$scale)
+      .v <- all.vars(.e)
+      length(.v) > 0L && all(.v %in% .constCovs) && !.foceiVaries(.e)
     },
     logical(1)
   )]
@@ -2324,11 +2325,15 @@
 #'
 #' The adjoint gradient and the outer Hessian sweep drop the shared definitions from their companion models
 #' (nlmixr2/nlmixr2est#2217), so a fit asking for either keeps the unshared text.
+#'
+#' A `linCmt()` model keeps it too: the shared writer never makes a temporary of an expression holding a `linCmtB()`
+#' call, while `rxOptExpr()` shares the calls that only read the record's state.
 #' @param ui model UI holding the fit's control
 #' @return logical
 #' @noRd
 .foceiOuterShare <- function(ui) {
   isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE)) &&
+    !.foceiUsesLinCmt(ui) &&
     !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
     !isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
     "share" %in% names(formals(rxode2::.rxSens)) &&
@@ -2424,12 +2429,25 @@
   third = FALSE,
   llik = .foceiOuterLlik(ui),
   minimal = FALSE,
-  adj = NULL
+  adj = NULL,
+  lcSlots = FALSE
 ) {
+  # the forward second derivatives of these dose parameters read 0; the costate sweep (lcSlots) and the tape have them
+  .tape <- !isTRUE(lcSlots) && .foceiLinCmtTapeDoses(ui)
+  if (!isTRUE(lcSlots) && !.tape && .foceiLinCmtNoSecondOrder(ui)) {
+    .foceiAnalyticWhy$detail <- "a linCmt() model with this dose parameter has no forward second-order sensitivities"
+    return(NULL)
+  }
   order <- as.integer(order)
   # the ll() route (third) has its own symmetric layout (.symL below): the minimal grid is for FOCEI / FOCE
-  minimal <- isTRUE(minimal) && !isTRUE(third) && order >= 2L && "symmetric" %in% names(formals(rxode2::.rxSens))
+  # (a model read from the tape writes no second-order expression at all)
+  minimal <- isTRUE(minimal) &&
+    !.tape &&
+    !isTRUE(third) &&
+    order >= 2L &&
+    "symmetric" %in% names(formals(rxode2::.rxSens))
   .minAsked <- minimal
+  .lcHess <- !isTRUE(llik) && (.tape || .foceiLinCmtHessAsk(ui))
   .key <- tryCatch(
     paste0(
       rxUiGet.foceiModelDigest(list(ui)),
@@ -2447,6 +2465,9 @@
       "|lcn",
       rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L),
       if (isTRUE(third) && order >= 2L) "|f3",
+      if (isTRUE(lcSlots)) "|lcs",
+      if (.lcHess) "|lch",
+      if (.tape) "|tape",
       if (isTRUE(llik)) "|llk",
       if (.foceiOuterShare(ui)) "|shr",
       if (minimal) "|min",
@@ -2479,7 +2500,11 @@
   .res <- tryCatch(
     {
       # dnorm/t/cauchy on the ll() route: rx_pred_ is the closed-form log-density
-      .s <- if (isTRUE(llik)) .foceiWithLlik(ui$loadPruneSens) else ui$loadPruneSens
+      .s <- if (isTRUE(llik)) {
+        .foceiWithLlik(.foceiLoadPruneSens(list(ui), linCmtLag = TRUE))
+      } else {
+        .foceiLoadPruneSens(list(ui), linCmtLag = TRUE)
+      }
       .st <- rxode2::rxStateOde(.s)
       .dl <- .foceiDelayLagParams(.s)
       if (any(c(paste0("THETA_", .dl$theta, "_"), paste0("ETA_", .dl$eta, "_")) %in% dirs)) {
@@ -2635,7 +2660,7 @@
       # Shared text (see .foceiOuterShare()): the heavy expressions (prediction / variance derivatives) are
       # collected as symengine expressions, each right-hand side stays a token until all are written at once
       # from one expression graph, every distinct sub-expression once.
-      .shr <- .foceiOuterShare(ui)
+      .shr <- !lcSlots && !.tape && .foceiOuterShare(ui)
       .shBox <- new.env(parent = emptyenv())
       .shBox$expr <- list()
       .toRxS <- function(.l) {
@@ -3232,6 +3257,35 @@
       if (is.null(.pastLines)) {
         .pastLines <- character(0)
       }
+      # the linCmt() slots and their derivatives, for the adjoint gradient's sweep (lcSlots) or the outer Hessian; a
+      # model with its own first and second order (not .fromTape) that they do not serve keeps the differenced third
+      .fromTape <- isTRUE(lcSlots) || .tape
+      .lc <- NULL
+      if (isTRUE(lcSlots) || (.lcHess && order >= 2L && !minimal)) {
+        .lc <- if (!is.null(.lcc)) {
+          "a time-varying linCmt() parameter"
+        } else if (isTRUE(lcSlots)) {
+          .foceiLinCmtSlotLines(ui, .s, dirs[startsWith(dirs, "ETA_")], .sigTh)
+        } else {
+          .foceiLinCmtSlotLines(ui, .s, dirs, .sigTh, order = 3L, muRef = FALSE)
+        }
+        if (is.list(.lc) && !.fromTape && any(.lc$cols$used > 7L)) {
+          .lc <- "an estimated f(), alag(), rate() or dur()"
+        }
+        if (is.character(.lc)) {
+          if (.fromTape) {
+            return(.foceiAnalyticNote(.lc))
+          }
+          .foceiLinCmtHessSay(ui, .lc)
+          .lc <- NULL
+        }
+        if (.fromTape) {
+          .fL1 <- .foceiLinCmtZeroFirst(.fL1)
+          .fL2 <- .foceiLinCmtZeroFirst(.fL2)
+          .rvarL <- .foceiLinCmtZeroFirst(.rvarL)
+          .sigL <- .foceiLinCmtZeroFirst(.sigL)
+        }
+      }
       .predfL <- paste0("rx_predf_=", .toRxS(.pred))
       .fDefs <- character(0)
       if (.shr && length(.shBox$expr) > 0L) {
@@ -3264,6 +3318,7 @@
           .pastLines,
           .lcc$lines,
           .foceiLinCmtCarryPad(ui, .s),
+          .lc$lines,
           .fDefs,
           .predfL,
           .fL1,
@@ -3358,7 +3413,7 @@
       })
       # a layout rxode2's dose jumps refuse: use the full grid instead
       if (minimal && .dosed && !.foceiSymGuardOk(.augMod)) {
-        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj))
+        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj, lcSlots = lcSlots))
       }
       list(
         augMod = .augMod,
@@ -3384,11 +3439,14 @@
               list(i3 = match(.P3$i, dirs), j3 = match(.P3$j, dirs), k3 = match(.P3$k, dirs))
             )
           },
-          if (!is.null(.lapCols)) list(lap = .lapCols)
+          if (!is.null(.lapCols)) list(lap = .lapCols),
+          if (!is.null(.lc)) list(lc = .lc$cols)
         ),
         cores = .cores,
         key = .key,
         minimal = minimal,
+        # the sensitivity columns are 0 here ([.foceiLinCmtZeroFirst()])
+        fromTape = .fromTape,
         adj = .adj,
         hs = .hs,
         hsWhy = .hsWhy
@@ -4849,6 +4907,9 @@
 #' @noRd
 .foceiAnalyticRxSolve <- function(aug, params, ev, tol) {
   .foceiAnalyticNote(NULL)
+  if (isTRUE(aug$fromTape)) {
+    return(.foceiAnalyticNote("the linCmt() sensitivities come from the fit's own solve only"))
+  }
   .esKeep <- .foceiEsShapeSave()
   on.exit(.foceiEsShapeRestore(.esKeep), add = TRUE)
   # DDE: force pure dop853 (dense, no Jacobian).  Its 8th-order dense history reproduces the

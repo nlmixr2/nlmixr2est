@@ -5,6 +5,7 @@
 #include "inner.h"
 #include <set>
 #include "odeSwap.h"
+#include "nmParallel.h"
 #include <algorithm>
 #include <atomic>
 #include <R_ext/Rdynload.h>
@@ -514,7 +515,11 @@ int odeSwapEsModelForSlot(int slot) {
   }
 }
 
-int  odeSwapEsInstalledModel()          { return _odeEsSlot; }
+// the second-order model's shape for the threads of a subject loop (nmHess2EsFork())
+static std::vector<char> _odeEsThreadShape;
+static thread_local bool _odeEsThreadOn = false;
+
+int  odeSwapEsInstalledModel()          { return _odeEsThreadOn ? odeEsHess2 : _odeEsSlot; }
 
 // focei.R installs the inner model's shape from R before the fit; the library it
 // resolved can be reloaded when the fit loads its models (rxDynLoad), leaving that
@@ -645,6 +650,79 @@ OdeSwapEsBatch::~OdeSwapEsBatch() {
   _odeEsSlotIdx = prevSlotIdx_;
 }
 
+#ifdef RXODE2_ES_THREAD_SHAPE
+// Looked up on the main thread only, under R_ToplevelExec: for an rxode2 without the function R_GetCCallable() raises
+// an R error rather than returning NULL (see solveWarnHelper.h), and the subject loops stay serial instead
+static rxode2EventSensThreadShape_t _odeThreadShapeFn = NULL;
+static bool _odeThreadShapeLooked = false;
+static std::string _odeThreadShapeName("rxode2EventSensThreadShape");
+
+static void odeSwapThreadShapeLookup(void *fn) {
+  *static_cast<DL_FUNC*>(fn) = R_GetCCallable("rxode2", _odeThreadShapeName.c_str());
+}
+
+static bool odeSwapThreadShapeFound() {
+  if (!_odeThreadShapeLooked) {
+    DL_FUNC fn = NULL;
+    if (R_ToplevelExec(odeSwapThreadShapeLookup, &fn)) {
+      _odeThreadShapeFn = reinterpret_cast<rxode2EventSensThreadShape_t>(fn);
+    }
+    _odeThreadShapeLooked = true;
+  }
+  return _odeThreadShapeFn != NULL;
+}
+#endif
+
+// Can the subject loops give each thread its own shape?  For the tests: a name looks that function up instead, which
+// stands for an rxode2 without it.
+extern "C" SEXP _nlmixr2est_esThreadShape(SEXP name) {
+#ifdef RXODE2_ES_THREAD_SHAPE
+  if (!Rf_isNull(name)) {
+    _odeThreadShapeName = CHAR(STRING_ELT(name, 0));
+    _odeThreadShapeFn = NULL;
+    _odeThreadShapeLooked = false;
+    _odeEsThreadShape.clear();
+  }
+  return Rf_ScalarLogical(odeSwapThreadShapeFound());
+#else
+  return Rf_ScalarLogical(FALSE);
+#endif
+}
+
+bool nmHess2EsFork() {
+#ifdef RXODE2_ES_THREAD_SHAPE
+  // the outer loop took the snapshot before it forked; without one, stay serial
+  if (omp_in_parallel()) return !_odeEsThreadShape.empty();
+  if (!odeSwapThreadShapeFound()) return false;
+  // install, copy and put back: the models' libraries may have been reloaded since the last loop
+  OdeSwapEsBatch batch(odeSlotHess2);
+  if (!odeSwapEsSlotLive(odeSlotHess2)) return false;
+  _odeEsThreadShape.resize((size_t)rxode2EventSensShapeSize());
+  if (rxode2EventSensShapeSave(_odeEsThreadShape.data(), (int)_odeEsThreadShape.size()) != 0) return true;
+  _odeEsThreadShape.clear();   // no snapshot: a nested loop must not take this one for one
+  return false;
+#else
+  return false;
+#endif
+}
+
+OdeSwapEsThread::OdeSwapEsThread() {
+#ifdef RXODE2_ES_THREAD_SHAPE
+  _odeEsThreadOn = !_odeEsThreadShape.empty() &&
+    _odeThreadShapeFn(_odeEsThreadShape.data(), (int)_odeEsThreadShape.size()) != 0;
+#endif
+}
+
+// this thread solves under the installed shape again
+static void odeSwapEsThreadOff() {
+#ifdef RXODE2_ES_THREAD_SHAPE
+  if (_odeEsThreadOn) _odeThreadShapeFn(NULL, 0);
+#endif
+  _odeEsThreadOn = false;
+}
+
+OdeSwapEsThread::~OdeSwapEsThread() { odeSwapEsThreadOff(); }
+
 void odeSwapClear(int slot) {
   if (!odeSlotOk(slot)) return;
   OdeModelReg &m = _odeReg[slot];
@@ -679,6 +757,8 @@ void odeSwapClear(int slot) {
 }
 
 void odeSwapClearAll() {
+  odeSwapEsThreadOff();      // (an R error on the main thread skips ~OdeSwapEsThread(); the other threads run theirs)
+  _odeEsThreadShape.clear(); // no shape of an earlier fit
   for (int s = 0; s < odeSlotN; ++s) odeSwapClear(s);
   odeSwapSlotListFree(&_odeModels);
   odeSwapSlotListFree(&_odeTrans);

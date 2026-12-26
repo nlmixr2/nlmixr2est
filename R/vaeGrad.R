@@ -116,6 +116,14 @@
     .o$sigA <- if (is.null(.cm$sigP2)) integer(0) else as.integer(.cm$sigP2$a - 1L)
     .o$sigB <- if (is.null(.cm$sigP2)) integer(0) else as.integer(.cm$sigP2$b - 1L)
   }
+  # the linCmt() slots' columns (.foceiLinCmtSlotLines())
+  if (!is.null(.cm$lc)) {
+    .lc <- lapply(.cm$lc[c("slot", "d", "r")], .ix)
+    if (any(vapply(.lc, is.null, logical(1)))) {
+      return(NULL)
+    }
+    .o$lc <- utils::modifyList(.cm$lc, .lc)
+  }
   .o$cs <- .ix(.cm$cs)
   if (length(.cm$cs) && is.null(.o$cs)) {
     return(NULL)

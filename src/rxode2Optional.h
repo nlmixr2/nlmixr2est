@@ -67,6 +67,11 @@ extern "C" {
                                 int *pairSet, void *ctx);
   typedef void (*nmAdjSeedKSet_t)(nmAdjSeedKFn_t fn, void *ctx, int kMax);
   extern nmAdjSeedKSet_t nmAdjSeedKSet;
+  // The linCmt() costate sweep (slot 149): the callback runs after a pure-linCmt subject's forward solve, on its tape
+  typedef void (*nmLinCmtAdjSet_t)(void *fn, void *ctx);
+  extern nmLinCmtAdjSet_t nmLinCmtAdjSet;
+  // the same for the solves of the calling thread only (slot 154)
+  extern nmLinCmtAdjSet_t nmLinCmtAdjSetThread;
   typedef void (*nmAdjPairSet_t)(const int *tan, const int *par, const int *kind, int nDir, int nBase,
                                  int nRec, int nh, int nOut, int hess);
   extern nmAdjPairSet_t nmAdjPairSet;
