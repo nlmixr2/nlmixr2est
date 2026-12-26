@@ -191,4 +191,136 @@ nmTest({
     .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "add.sd"), "SE"])
     expect_equal(.se, c(0.054, 0.055, 0.0167), tolerance = 0.1)
   })
+
+  .mixSsrFit <- function(mod, d, covMethod) {
+    suppressMessages(suppressWarnings(nlmixr2(
+      mod,
+      d,
+      "saem",
+      control = saemControl(
+        print = 0,
+        seed = 1,
+        calcTables = FALSE,
+        covMethod = covMethod,
+        mixSampleMethod = "parallel",
+        mixProbMethod = "regularized"
+      )
+    )))
+  }
+
+  .mixSsrTime <- c(0.5, 1, 2, 4, 8, 12, 24)
+
+  # one dosed subject block per endpoint; cl comes from the two components
+  .mixSsrData <- function(nEnd = 1L, cor = 0) {
+    rxode2::rxWithSeed(42, {
+      .n <- 40
+      .cl <- ifelse(rxode2::rxbinom(1, 0.5, n = .n) == 1, 1.2, 6) * exp(rxode2::rxnorm(0, 0.2, .n))
+      .tt <- .mixSsrTime
+      .err <- function(sd) {
+        .e <- numeric(length(.tt))
+        .z <- rxode2::rxnorm(0, 1, length(.tt))
+        .e[1] <- sd * .z[1]
+        for (.j in seq_along(.tt)[-1]) {
+          .p <- cor^(.tt[.j] - .tt[.j - 1])
+          .e[.j] <- .p * .e[.j - 1] + sqrt(1 - .p^2) * sd * .z[.j]
+        }
+        .e
+      }
+      do.call(
+        rbind,
+        lapply(seq_len(.n), function(i) {
+          .k <- .cl[i] / 24
+          .cp <- 100 * 1.5 / (24 * (1.5 - .k)) * (exp(-.k * .tt) - exp(-1.5 * .tt))
+          .ret <- rbind(
+            data.frame(ID = i, TIME = 0, AMT = 100, EVID = 1, DV = 0, CMT = "depot"),
+            data.frame(ID = i, TIME = .tt, AMT = 0, EVID = 0, DV = .cp + .err(0.3), CMT = "cp")
+          )
+          if (nEnd > 1L) {
+            .ret <- rbind(
+              .ret,
+              data.frame(ID = i, TIME = .tt, AMT = 0, EVID = 0, DV = 5 + 10 * .cp + .err(0.5), CMT = "ef")
+            )
+          }
+          .ret
+        })
+      )
+    })
+  }
+
+  .mixSsrMulti <- function() {
+    ini({
+      tka <- log(1.5)
+      tcl1 <- log(1.5)
+      tcl2 <- log(5)
+      tv <- log(24)
+      p1 <- 0.5
+      eta.cl ~ 0.1
+      eta.v ~ 0.01
+      add.sd <- 0.3
+      add.e <- 0.5
+    })
+    model({
+      ka <- exp(tka)
+      cl <- mix(exp(tcl1 + eta.cl), p1, exp(tcl2 + eta.cl))
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      ef <- 5 + 10 * cp
+      cp ~ add(add.sd)
+      ef ~ add(add.e)
+    })
+  }
+
+  .mixSsrAr <- function() {
+    ini({
+      tka <- log(1.5)
+      tcl1 <- log(1.5)
+      tcl2 <- log(5)
+      tv <- log(24)
+      p1 <- 0.5
+      eta.cl ~ 0.1
+      eta.v ~ 0.01
+      add.sd <- 0.3
+      ar1.cor <- 0.5
+    })
+    model({
+      ka <- exp(tka)
+      cl <- mix(exp(tcl1 + eta.cl), p1, exp(tcl2 + eta.cl))
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd) + ar(ar1.cor)
+    })
+  }
+
+  test_that("FIM residual SEs of a multi-endpoint mixture match linFim (#2310)", {
+    skip_on_cran()
+    .d <- .mixSsrData(2L)
+    .fim <- .mixSsrFit(.mixSsrMulti, .d, "fim")
+    # separated components, so each one's residual SSR differs
+    expect_gt(diff(sort(unname(.fim$theta[c("tcl1", "tcl2")]))), 0.8)
+    .lin <- .mixSsrFit(.mixSsrMulti, .d, "linFim")
+    expect_equal(.fim$covMethod, "fim")
+    expect_equal(.lin$covMethod, "linFim")
+    .se <- function(f) unname(f$parFixedDf[c("add.sd", "add.e"), "SE"])
+    expect_true(all(is.finite(.se(.fim))))
+    # each endpoint's own residual score
+    expect_equal(.se(.fim), .se(.lin), tolerance = 0.15)
+  })
+
+  test_that("FIM residual SE of an ar() mixture matches linFim (#2310)", {
+    skip_on_cran()
+    .d <- .mixSsrData(1L, cor = 0.6)
+    .fim <- .mixSsrFit(.mixSsrAr, .d, "fim")
+    # separated components, so each one's residual SSR differs
+    expect_gt(diff(sort(unname(.fim$theta[c("tcl1", "tcl2")]))), 0.8)
+    .lin <- .mixSsrFit(.mixSsrAr, .d, "linFim")
+    expect_equal(.fim$covMethod, "fim")
+    expect_equal(.lin$covMethod, "linFim")
+    .se <- function(f) unname(f$parFixedDf["add.sd", "SE"])
+    expect_true(is.finite(.se(.fim)))
+    expect_equal(.se(.fim), .se(.lin), tolerance = 0.15)
+  })
 })
