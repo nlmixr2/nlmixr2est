@@ -1,12 +1,11 @@
 nmTest({
   # adjointGrad = TRUE with an eta in a modeled bioavailability or lag: the tangent states of the eta
-  # sensitivities get the dose jump (rxode2::.rxAdjointDoseTangents()), so the gradient is served by the
+  # sensitivities get the dose jump (the event jumps of rxode2), so the gradient is served by the
   # adjoint and equals the forward analytic gradient.
   .skipDisc <- function() {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
-    skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
-    skip_if_not(!is.null(.nmRxFun(".rxAdjointDoseTangents")), "this rxode2 does not jump the tangents at a dose")
+    skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not jump the adjoint's tangent states")
   }
   .pk <- function(dose, ini, eta = "eta.cl ~ 0.1; eta.v ~ 0.08") {
     .src <- c(
@@ -69,6 +68,7 @@ nmTest({
       calcTables = FALSE,
       fast = TRUE,
       adjointGrad = adj,
+      etaPolish = "none", # (as with adjointGrad = TRUE: the two fits then stop at the same modes)
       outerOpt = "nlminb",
       sigdig = sigdig,
       maxOuterIterations = it,
@@ -146,28 +146,16 @@ nmTest({
     expect_equal(.f1$objf, .f0$objf, tolerance = 5e-3)
   })
 
-  test_that("steady state, a rate infusion and a mixed record set with such an eta are declined and named", {
+  test_that("steady state and a rate infusion with such an eta", {
     .skipDisc()
     .mF <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1")
     .d <- .sim(.mF)
     .d$SS <- 0L
     .d$II <- 0
-    .d$RATE <- ifelse(.d$EVID == 1L, 50, 0) # (a steady-state infusion stays declined whatever the engine reports)
+    .d$RATE <- ifelse(.d$EVID == 1L, 50, 0)
     .d$SS[.d$EVID == 1L] <- 1L
     .d$II[.d$EVID == 1L] <- 24
-    .msg <- character(0)
-    .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(.mF, .d, "focei", .ctl(TRUE))),
-      message = function(m) {
-        .msg <<- c(.msg, conditionMessage(m))
-        invokeRestart("muffleMessage")
-      }
-    )
-    expect_equal(
-      sum(grepl("adjointGrad: a steady-state dose with an eta in a bioavailability or lag is not covered", .msg)),
-      1L
-    )
-    expect_equal(.f$env$nAdjSeeded, 0L)
+    .check(.mF, .d)
   })
 
   # a bolus into depot at 0 and an infusion (rate `rate`) into center at 12; the residual draws are threefry's
@@ -216,9 +204,8 @@ nmTest({
     expect_lt(abs((4 * .cd(5e-4) - .cd(1e-3)) / 3 - .g) / abs(.g), 1e-5)
   }
 
-  test_that("bolus and infusion records into different compartments: the eta's compartment decides", {
+  test_that("bolus and infusion records into one or two compartments, whatever the modifier with the eta", {
     .skipDisc()
-    skip_if_not(.foceiAdjointDoseCaps()[["etaRateDur"]], "this rxode2 does not report the capability")
     .e3 <- function(e) paste0("eta.cl ~ 0.1; eta.v ~ 0.08; ", e, " ~ 0.1")
     .mF <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", .e3("eta.f"))
     .mL <- .pk("alag(depot) <- exp(tlag + eta.lag)", "tlag <- -1", .e3("eta.lag"))
@@ -227,9 +214,7 @@ nmTest({
     .checkFd(.mF, .simMixed(.mF), "tf")
     .checkFd(.mL, .simMixed(.mL), "tlag")
     .checkFd(.mR, .simMixed(.mR, rate = -1), "trate")
-    if (.foceiAdjointDoseCaps()[["etaFixedRateF"]]) {
-      .checkFd(.mC, .simMixed(.mC), "tf")
-    }
+    .checkFd(.mC, .simMixed(.mC), "tf")
     .checkFd(.mC, .simMixed(.mC, rate = 0, dur = 2), "tf")
     # an eta in f() of the bolus compartment next to a modeled-rate infusion into the other
     .mFr <- .pk(
@@ -259,10 +244,8 @@ nmTest({
       .e3("eta.lag")
     )
     .checkFd(.mLd, .simMixed(.mLd, rate = -2), "tlag")
-    if (.foceiAdjointDoseCaps()[["etaFRateDur"]]) {
-      .mCr <- .pk("f(center) <- exp(tf + eta.f); rate(center) <- exp(trate)", "tf <- -0.2; trate <- 3", .e3("eta.f"))
-      .checkFd(.mCr, .simMixed(.mCr, rate = -1), "tf")
-    }
+    .mCr <- .pk("f(center) <- exp(tf + eta.f); rate(center) <- exp(trate)", "tf <- -0.2; trate <- 3", .e3("eta.f"))
+    .checkFd(.mCr, .simMixed(.mCr, rate = -1), "tf")
     # the same dose kinds in swapped compartments (a bolus into center, the infusion into depot): its own expansion,
     # not the cached one of the data above
     .dS <- .simMixed(.mF)
@@ -283,10 +266,8 @@ nmTest({
     .checkFd(.mF, .dc, "tf")
     .mD <- .pk("dur(center) <- exp(tdur + eta.d)", "tdur <- 0.5", .e3("eta.d"))
     .checkFd(.mD, .simMixed(.mD, rate = -2), "tdur")
-    if (all(.foceiAdjointDoseCaps()[c("etaLagInf", "etaLagInfRetrans")])) {
-      .mLc <- .pk("alag(center) <- exp(tlag + eta.lag)", "tlag <- -1", .e3("eta.lag"))
-      .checkFd(.mLc, .simMixed(.mLc), "tlag")
-    }
+    .mLc <- .pk("alag(center) <- exp(tlag + eta.lag)", "tlag <- -1", .e3("eta.lag"))
+    .checkFd(.mLc, .simMixed(.mLc), "tlag")
     # numeric compartments of a model whose states are numbered center first
     .mN <- function() {
       ini({
@@ -314,45 +295,18 @@ nmTest({
     .dN <- .simMixed(.mN)
     .dN$CMT <- ifelse(.dN$CMT == "depot", 2L, 1L)
     .checkFd(.mN, .dN, "tf")
-    .declined <- function(dat, why) {
-      .msg <- character(0)
-      .f <- withCallingHandlers(
-        suppressWarnings(nlmixr2(.mF, dat, "focei", .ctl(TRUE))),
-        message = function(m) {
-          .msg <<- c(.msg, conditionMessage(m))
-          invokeRestart("muffleMessage")
-        }
-      )
-      expect_equal(sum(grepl(why, .msg, fixed = TRUE)), 1L, info = why)
-      expect_equal(.f$env$nAdjSeeded, 0L, info = why)
-    }
-    .both <- "both bolus and infusion records into a compartment with an eta in its bioavailability or lag"
-    # with steady state the other compartment's infusion counts
-    .declined(.simMixed(.mF, ss = 1L), "a steady-state dose with an eta in a bioavailability or lag is not covered")
+    # with steady state too
+    .check(.mF, .simMixed(.mF, ss = 1L), etaTol = 1e-5)
     # an infusion into the eta's own compartment next to its bolus
     .d <- .simMixed(.mF)
     .d$CMT[.d$EVID == 1L & .d$TIME == 12] <- "depot"
-    .declined(.d, .both)
+    .check(.mF, .d, etaTol = 1e-5)
     # an eta in rate() of a compartment the data gives a fixed rate: rate() is inert there
-    .fx <- "an eta in a modeled rate or duration with a fixed rate or duration in the data is not covered"
-    .declinedR <- function(dat, mod = .mR, why = .fx) {
-      .msg <- character(0)
-      .f <- withCallingHandlers(
-        suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(TRUE))),
-        message = function(m) {
-          .msg <<- c(.msg, conditionMessage(m))
-          invokeRestart("muffleMessage")
-        }
-      )
-      expect_equal(sum(grepl(why, .msg, fixed = TRUE)), 1L)
-      expect_equal(.f$env$nAdjSeeded, 0L)
-    }
     .d <- .simMixed(.mR)
-    .declinedR(.d)
-    .declinedR(.d[!(.d$EVID == 1L & .d$CMT == "depot"), ])
-    .declinedR(.simMixed(.mD), .mD)
-    # a fixed-rate infusion into depot next to the modeled rate into center is served; the same kinds swapped (the
-    # fixed rate into center) are declined, not served from the first data's cached expansion
+    .check(.mR, .d)
+    .check(.mR, .d[!(.d$EVID == 1L & .d$CMT == "depot"), ])
+    .check(.mD, .simMixed(.mD))
+    # a fixed-rate infusion into depot next to the modeled rate into center, and the same kinds swapped
     .mR2 <- .pk(
       "rate(depot) <- exp(trd); rate(center) <- exp(trate + eta.r)",
       "trd <- 3.5; trate <- 3",
@@ -363,50 +317,29 @@ nmTest({
     .checkFd(.mR2, .dA, "trate")
     .dB <- .dA
     .dB$CMT[.dB$EVID == 1L] <- ifelse(.dB$CMT[.dB$EVID == 1L] == "depot", "center", "depot")
-    .declinedR(.dB, .mR2)
+    .check(.mR2, .dB)
     # an eta in rate() of a compartment that gets only boluses: rate() is inert and rxode2 adds no jump, served
     .dB <- .simMixed(.mR, rate = 0)
     .dB$CMT[.dB$EVID == 1L] <- "center"
     .check(.mR, .dB)
     # an eta in rate() of a compartment whose doses use the modeled duration
     .mDR <- .pk("rate(center) <- exp(trate + eta.r); dur(center) <- exp(tdur)", "trate <- 3; tdur <- 0.5", .e3("eta.r"))
-    .declinedR(
-      .simMixed(.mDR, rate = -2),
-      .mDR,
-      "an eta in rate() with modeled-duration doses, or in dur() with modeled-rate doses, is not covered"
-    )
+    .check(.mDR, .simMixed(.mDR, rate = -2))
     # an eta in dur() of a compartment whose doses use the modeled rate
     .mRD <- .pk("rate(center) <- exp(trate); dur(center) <- exp(tdur + eta.d)", "trate <- 3; tdur <- 0.5", .e3("eta.d"))
-    .declinedR(
-      .simMixed(.mRD, rate = -1),
-      .mRD,
-      "an eta in rate() with modeled-duration doses, or in dur() with modeled-rate doses, is not covered"
-    )
+    .check(.mRD, .simMixed(.mRD, rate = -1))
     # a dose without a compartment counts for every compartment
     .d <- .simMixed(.mF)
     .d$CMT[.d$EVID == 1L & .d$TIME == 12] <- NA
-    .declined(.d, .both)
+    .check(.mF, .d)
   })
 
-  test_that("a steady-state bolus with an eta in the bioavailability is covered with rxode2's etaDoseSs, declined and named without", {
+  test_that("a steady-state bolus with an eta in the bioavailability", {
     .skipDisc()
     .mF <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1")
     .d <- .sim(.mF)
     .d$SS <- ifelse(.d$EVID == 1L, 1L, 0L)
     .d$II <- ifelse(.d$EVID == 1L, 24, 0)
-    if (.foceiAdjointDoseCaps()[["etaDoseSs"]]) {
-      .check(.mF, .d)
-    } else {
-      .msg <- character(0)
-      .f <- withCallingHandlers(
-        suppressWarnings(nlmixr2(.mF, .d, "focei", .ctl(TRUE))),
-        message = function(m) {
-          .msg <<- c(.msg, conditionMessage(m))
-          invokeRestart("muffleMessage")
-        }
-      )
-      expect_equal(sum(grepl("a steady-state dose with an eta in a bioavailability or lag is not covered", .msg)), 1L)
-      expect_equal(.f$env$nAdjSeeded, 0L)
-    }
+    .check(.mF, .d)
   })
 })

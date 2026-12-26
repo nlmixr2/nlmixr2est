@@ -1,15 +1,12 @@
 nmTest({
-  # A steady-state bolus with an eta in the bioavailability or the lag (adjointGrad = TRUE): the tangent states' own doses
-  # of the steady-state record are found through the splitBolus() targets of the model that is solved.  With the adjoint model
-  # a PEER of the pool (innerHessian = "conditional": the exact-Hessian model sizes the pool; "focei": a tie in the number of
-  # states goes to the inner model) those targets were the pool model's (none), the tangent states got no steady-state dose
-  # and the gradient was wrong (1e-2 relative); it is the forward one to 1e-7 as the pool and as a peer.
+  # A steady-state bolus with an eta in the bioavailability or the lag (adjointGrad = TRUE), the adjoint model the pool or
+  # a PEER of it (innerHessian = "conditional": the exact-Hessian model sizes the pool; "focei": a tie in the number of
+  # states goes to the inner model): the adjoint gradient is the forward one to 1e-7.
   .skipDisc <- function() {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
     skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
-    skip_if_not(!is.null(.nmRxFun(".rxAdjointDoseTangents")), "this rxode2 does not jump the tangents at a dose")
-    skip_if_not(.foceiAdjointDoseCaps()[["etaDoseSs"]], "this rxode2 has no steady-state dose tangents")
+    skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not jump the adjoint's tangent states")
     .h <- system.file("include", "rxode2ptr.h", package = "rxode2")
     skip_if_not(
       nzchar(.h) && any(grepl("ind_solve_peer", readLines(.h, warn = FALSE), fixed = TRUE)),

@@ -53,6 +53,26 @@
   list(struct = .struct, sigma = .sigma, all = sort(unique(c(.struct, .sigma))))
 }
 
+#' Thetas whose column of the theta-sensitivity model is differenced instead
+#'
+#' The symbolic sensitivities miss the term of a delay() duration (#1300) and of a dose the model gives, so those
+#' columns are central differences of the pred model (`impThetaSensCollect()`).  With a lag, rate or duration next to
+#' the model's doses it is every structural theta.
+#' @param ui rxode2 ui
+#' @return 0-based theta indices
+#' @noRd
+.impmapFdTheta <- function(ui) {
+  if (!any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = c(.modelDoseFns(), "delay")))) {
+    return(integer(0))
+  }
+  .fd <- .foceiFdParams(rxUiGet.loadPruneSens(list(ui)), ui)
+  if (!.fd$any) {
+    return(integer(0))
+  }
+  .struct <- .impmapEstTheta(ui)$struct
+  as.integer(if (.fd$modified) .struct else intersect(.struct, .fd$theta)) - 1L
+}
+
 #' Does the theta-sensitivity model need the log-density form of rx_pred_?
 #'
 #' Same rule as `rxUiGet.focei()`'s llik inner build: a dnorm()/t()/cauchy()
@@ -131,10 +151,6 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
   }
   if (!exists("..maxTheta", .s)) {
     return(NULL)
-  }
-  .dl <- .foceiDelayLagParams(.s)
-  if (length(.dl$theta) + length(.dl$eta) > 0L) {
-    return(NULL) # #1300: the symbolic sensitivities miss a delay() lag's term
   }
   .stateVars <- .rxode2stateOdeNoOutput(.s)
   # State sensitivities only for the structural thetas.

@@ -111,4 +111,49 @@ static inline void lhsWalkRecord(rx_solving_options_ind *ind, int j, LhsWalk &w)
   }
   nmSetIndNewind(ind, newind);
 }
+
+// A subject's solved states together with the record order they are in.  Row j
+// of ind->solve belongs to record ind->ix[j], and every solve sorts the records
+// again: one at another parameter point (a finite difference leg, eta = 0)
+// moves a dose past other records when the step moves its alag() there.  So
+// states that are put back take their order with them.  Only with an rxode2 that
+// sorts them again (see nmKeepRecordOrder): without it the order stays as the
+// last solve left it, as before.
+extern bool nmKeepRecordOrder;
+
+struct IndSolveSnapshot {
+  std::vector<double> rows, time;
+  std::vector<int> ix;
+  int ixds = 0;
+  double curShift = 0.0;
+  int nAll = 0; // records at save(), the doses the model pushed included
+
+  bool empty() const { return rows.empty(); }
+
+  // n is the number of state doubles to keep
+  void save(rx_solving_options_ind *ind, size_t n) {
+    const double *solve = getIndSolve(ind);
+    rows.assign(solve, solve + n);
+    nAll = ind->n_all_times;
+    if (!nmKeepRecordOrder) {
+      ix.clear();
+      return;
+    }
+    ix.assign(ind->ix, ind->ix + ind->n_all_times);
+    time.assign(ind->timeThread, ind->timeThread + ind->n_all_times);
+    ixds = ind->ixds;
+    curShift = ind->curShift;
+  }
+
+  void restore(rx_solving_options_ind *ind) const {
+    std::copy(rows.begin(), rows.end(), getIndSolve(ind));
+    if (ix.empty()) return;
+    // records pushed while solving only ever grow these buffers
+    std::copy(ix.begin(), ix.end(), ind->ix);
+    std::copy(time.begin(), time.end(), ind->timeThread);
+    ind->n_all_times = (int)ix.size();
+    ind->ixds = ixds;
+    ind->curShift = curShift;
+  }
+};
 #endif

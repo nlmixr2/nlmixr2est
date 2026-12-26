@@ -49,11 +49,6 @@ NULL
       }
     },
     steady = function(x) if (isTRUE(x$facts$ss)) "steady-state doses are not covered",
-    # (with an rxode2 that crosses steady-state records `ss` is FALSE, and SS = 1 is covered; SS = 2 is wrong in
-    # the engine)
-    ss2 = function(x) {
-      if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
-    },
     censoring = function(x) {
       # censored observations of a Gaussian endpoint are scored by the censored normal density of (f, r)
       if (isTRUE(x$facts$cens)) {
@@ -135,6 +130,9 @@ NULL
     if (!is.null(.hit)) {
       return(.hit)
     }
+  }
+  if (.modelDoseDependence(ui)$depends) {
+    return(.foceiAnalyticNote("a dose the model gives whose amount or time depends on a parameter"))
   }
   .foceiAnalyticNote(NULL)
   .res <- tryCatch(.foceiLapAugBuild(ui, dir, split, .key), error = function(e) {

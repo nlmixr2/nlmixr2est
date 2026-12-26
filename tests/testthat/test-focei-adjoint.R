@@ -104,43 +104,12 @@ nmTest({
 
   test_that("a fit the route does not cover says why once and runs on the forward analytic gradient", {
     .skipAdj()
-    # an eta in a lag with steady-state doses is not covered (decided from the model text and the data)
-    .dss <- .d
-    .dss$SS <- ifelse(.dss$EVID != 0, 1L, 0L)
-    .dss$II <- ifelse(.dss$EVID != 0, 24, 0)
-    .dss$RATE <- ifelse(.dss$EVID != 0, 50, 0) # (a steady-state INFUSION: declined with or without rxode2's etaDoseSs)
-    .lag <- function() {
-      ini({
-        tka <- log(1.5)
-        tcl <- log(2.7)
-        tv <- log(31.5)
-        tlag <- log(0.2)
-        eta.cl ~ 0.3
-        eta.v ~ 0.1
-        eta.lag ~ 0.05
-        add.sd <- 0.7
-      })
-      model({
-        ka <- exp(tka)
-        cl <- exp(tcl + eta.cl)
-        v <- exp(tv + eta.v)
-        alag(depot) <- exp(tlag + eta.lag)
-        d/dt(depot) <- -ka * depot
-        d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v
-        cp ~ add(add.sd)
-      })
-    }
-    .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L), .dss)
-    expect_equal(sum(grepl("adjointGrad: .* not covered; fitting as with adjointGrad = FALSE", .r$msg)), 1L)
-    expect_equal(.r$fit$env$nAdjSeeded, 0L)
-    expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
     # another solver, an explicit etaPolish (decided from the control)
     .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L, etaPolish = "newton"))
     expect_equal(sum(grepl("adjointGrad: etaPolish is not covered", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
-    .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L, method = "dop853"))
-    expect_equal(sum(grepl("adjointGrad: the 'dop853' solver is not covered", .r$msg)), 1L)
+    .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L, method = "lsoda"))
+    expect_equal(sum(grepl("adjointGrad: the 'lsoda' solver is not covered \\(liblsoda(, .*)? only\\)", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
   })
 
@@ -177,14 +146,18 @@ nmTest({
     expect_gt(.r$fit$env$nOuterFdInd, 0L)
     expect_equal(.r$fit$objf, .r0$fit$objf, tolerance = 1e-4)
     # most subjects refused: not the route for this model, the fit goes forward
-    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "0,1,2,3,4,5")
-    .rm <- .fitMsg(.adjMod, .ctl(TRUE, iter = 3L))
-    Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
-    expect_equal(
-      sum(grepl("adjointGrad: rxode2 declined 6 subject\\(s\\) at run time.*the fit starts again", .rm$msg)),
-      1L
-    )
-    expect_equal(.rm$fit$env$nAdjSeeded, 0L)
+    # (FOCE: its Newton iteration meets the refusal first)
+    for (.int in c(TRUE, FALSE)) {
+      Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "0,1,2,3,4,5")
+      .rm <- .fitMsg(.adjMod, .ctl(TRUE, iter = 3L, interaction = .int))
+      Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+      expect_equal(
+        sum(grepl("adjointGrad: rxode2 declined 6 subject\\(s\\) at run time.*the fit starts again", .rm$msg)),
+        1L
+      )
+      expect_equal(.rm$fit$env$nAdjSeeded, 0L)
+      expect_gt(.rm$fit$env$nAnalyticGradDirect, 0L)
+    }
   })
 
   test_that("a subject rxode2 refuses at run time and cannot be served per subject: the fit reruns on the forward gradient, said once", {
@@ -247,10 +220,6 @@ nmTest({
     .u2 <- .mk(adjointGrad = TRUE)
     rxode2::rxAssignControlValue(.u2, "adjointDataFacts", list(ss = FALSE))
     expect_false(identical(.dig(.u1), .dig(.u2)))
-    # what the adjoint gets right at doses decides the text declines: a changed capability is another model
-    .on <- withr::with_options(list(nlmixr2est.adjointDoseCaps = c(lagSs = TRUE)), .dig(.u1))
-    .off <- withr::with_options(list(nlmixr2est.adjointDoseCaps = c(lagSs = FALSE)), .dig(.u1))
-    expect_false(identical(.on, .off))
   })
 
   test_that("a declined fit is the fit of the same call without adjointGrad: fast, etaPolish and the outer optimizer are given back", {
@@ -263,7 +232,7 @@ nmTest({
         adjointGrad = adj,
         sigdig = 3,
         maxOuterIterations = 30L,
-        rxControl = rxode2::rxControl(method = "dop853", atol = 1e-8, rtol = 1e-8)
+        rxControl = rxode2::rxControl(method = "lsoda", atol = 1e-8, rtol = 1e-8)
       )
       if (withFast) {
         .a$fast <- TRUE
@@ -278,7 +247,7 @@ nmTest({
       expect_true(.c1$fast)
       .r0 <- .fitMsg(.adjMod, .c(FALSE, .fast))
       .r1 <- .fitMsg(.adjMod, .c(TRUE, .fast))
-      expect_equal(sum(grepl("adjointGrad: the 'dop853' solver is not covered", .r1$msg)), 1L)
+      expect_equal(sum(grepl("adjointGrad: the 'lsoda' solver is not covered", .r1$msg)), 1L)
       # (the plain fit of a call without `fast` has no adjoint counters at all)
       expect_true(is.null(.r1$fit$env$nAdjSeeded) || .r1$fit$env$nAdjSeeded == 0L)
       # the same fit as the call without the flag: objective, estimates, evaluation counts
