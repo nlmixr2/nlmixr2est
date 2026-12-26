@@ -41,17 +41,20 @@ test_that("the solve pool refuses a peer rxPeerSolvable() refuses (#1936)", {
   expect_gt(.odeSwapInfo()$peerRefusedN, .refused0)
 })
 
-test_that("a carried linCmt() fit declines its refused pred peer and still fits (#1936)", {
+test_that("a carried linCmt() fit pools its pred peer without the carry states (#1936)", {
   skip_on_cran()
   skip_if_not(isTRUE(.rxode2Optional()[["peerSolvable"]]), "rxode2 without rxPeerSolvable()")
   skip_if_not(.rxFoceiLinCmtCarryCapable())
   .dat <- .carryFitDat()
   .dat$dv <- 1
+  .asked0 <- .odeSwapInfo()$peerAskedN
   .refused0 <- .odeSwapInfo()$peerRefusedN
   .fit <- suppressWarnings(suppressMessages(
     nlmixr2(.carryModCov, .dat, est = "focei", control = .carryFitCtl("auto", 0L))
   ))
   expect_true(is.finite(.fit$objective))
-  # the pred model (no carry states) differs from the carried inner model
-  expect_gt(.odeSwapInfo()$peerRefusedN, .refused0)
+  # the pred model only drops the carry states of the pure linCmt() inner model,
+  # which rxode2 solves in closed form (nlmixr2/rxode2#2436)
+  expect_gt(.odeSwapInfo()$peerAskedN, .asked0)
+  expect_equal(.odeSwapInfo()$peerRefusedN, .refused0)
 })

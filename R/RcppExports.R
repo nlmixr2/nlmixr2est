@@ -63,6 +63,10 @@ foceiIndEventCounts_ <- function() {
     .Call(`_nlmixr2est_foceiIndEventCounts_`)
 }
 
+foceiLhsStoreN_ <- function(reset) {
+    .Call(`_nlmixr2est_foceiLhsStoreN_`, reset)
+}
+
 foceiInnerLp <- function(eta, id = 1L) {
     .Call(`_nlmixr2est_foceiInnerLp`, eta, id)
 }
