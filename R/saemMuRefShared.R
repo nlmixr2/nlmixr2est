@@ -112,7 +112,9 @@
       function(i) {
         .coef <- cov$covariateParameter[i]
         .term <- paste0(cov$covariate[i], "*", .coef)
-        .together(cov$theta[i], .term) &&
+        # saem has one coefficient per theta and covariate
+        sum(cov$theta == cov$theta[i] & cov$covariate == cov$covariate[i]) == 1L &&
+          .together(cov$theta[i], .term) &&
           !(.coef %in% .terms) &&
           !(cov$theta[i] %in% .coefs) &&
           sum(.coefs == .coef) == sum(.terms == .term)
