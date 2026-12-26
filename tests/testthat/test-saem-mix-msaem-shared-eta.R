@@ -138,4 +138,57 @@ nmTest({
       expect_equal(unname(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"]), c(0.057, 0.049), tolerance = 0.1, label = .m)
     }
   })
+  test_that("FIM SEs of shared-eta thetas include the label variance (#2280)", {
+    skip_on_cran()
+    # overlapping components under soft EM: the parallel fit classifies
+    # subjects only softly, so the label adds score variance (to the residual
+    # score too, as add.sd is estimated)
+    .d <- .msaemSharedEtaData(2, 3.5, c(0.5, 1, 2, 4, 8, 12, 24), 0.3)
+    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
+    .fit <- suppressMessages(suppressWarnings(nlmixr2(
+      .mod,
+      .d,
+      "saem",
+      control = saemControl(
+        print = 0,
+        seed = 1,
+        calcTables = FALSE,
+        covMethod = "fim",
+        mixSampleMethod = "parallel",
+        mixProbMethod = "regularized"
+      )
+    )))
+    expect_equal(.fit$covMethod, "fim")
+    .w <- .fit$env$saem$mixWeights
+    expect_gt(mean(.w[, 1] * (1 - .w[, 1])), 0.1)
+    # with the weights standing in for the labels: 0.074/0.073/0.0131; the
+    # label-corrected linFim of the same fit gives 0.129/0.135
+    .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "add.sd"), "SE"])
+    expect_equal(.se, c(0.136, 0.134, 0.0136), tolerance = 0.05)
+  })
+
+  test_that("msaem's label variance keeps its FIM positive definite (#2280)", {
+    skip_on_cran()
+    # the label taken at the pooled posterior turned the information indefinite
+    # (fim fell back to linFim), and its mean and variance disagreed (0.063/0.071)
+    .d <- .msaemSharedEtaData(2, 3.5, c(0.5, 1, 2, 4, 8, 12, 24), 0.3)
+    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
+    .fit <- suppressMessages(suppressWarnings(nlmixr2(
+      .mod,
+      .d,
+      "saem",
+      control = saemControl(
+        print = 0,
+        seed = 1,
+        calcTables = FALSE,
+        covMethod = "fim",
+        mixSampleMethod = "msaem",
+        mixProbMethod = "regularized"
+      )
+    )))
+    expect_equal(.fit$covMethod, "fim")
+    # the same fit's linFim SEs, an independent route: 0.054/0.055/0.0167
+    .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "add.sd"), "SE"])
+    expect_equal(.se, c(0.054, 0.055, 0.0167), tolerance = 0.1)
+  })
 })
