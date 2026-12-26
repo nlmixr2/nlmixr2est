@@ -23,6 +23,100 @@
     "liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL))
 }
 
+#' Does the installed rxode2lincmt register the entry points of the linCmt() costate sweep?
+#'
+#' rxode2 resolves `linCmtAdjTape` from rxode2lincmt when the callback is armed, nlmixr2est resolves the sweep itself
+#' (`linCmtAdjObs`); an older rxode2lincmt lacks them and the resolution is an error, so the capability check asks
+#' first.  The argument struct of the sweep must have the layout nlmixr2est was built with (`linCmtAdjObsLayout`).
+#' `options(nlmixr2est.lincmtEntries)` (a logical) overrides the answer, for tests.
+#' @return logical; FALSE carries the reason in `attr(, "reason")`
+#' @noRd
+.foceiLinCmtEntriesOk <- function() {
+  .o <- getOption("nlmixr2est.lincmtEntries")
+  if (is.logical(.o) && length(.o) == 1L && !is.na(.o)) {
+    .ok <- .o
+  } else {
+    .ok <- tryCatch(
+      {
+        loadNamespace("rxode2lincmt")
+        # every dosing record is left to the sweep, so an older kernel without event rows is not enough
+        .caps <- get0(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
+        is.function(.caps) &&
+          all(c("adjEvents", "adjApplied", "adjSteadyStateDose") %in% .caps()) &&
+          all(vapply(
+            c("linCmtAdjTape", "linCmtAdjObs", "linCmtAdjObsLayout", "linCmtAdjValueOnly"),
+            function(.n) isTRUE(.Call(`_nlmixr2est_lincmtEntry`, .n, PACKAGE = "nlmixr2est")),
+            logical(1)
+          ))
+      },
+      error = function(e) FALSE
+    )
+  }
+  if (isTRUE(.ok)) {
+    return(.foceiLinCmtLayoutOk())
+  }
+  structure(
+    FALSE,
+    reason = paste0(
+      "the installed rxode2lincmt has no linCmt() costate entry points ",
+      "(it needs the capabilities \"adjEvents\", \"adjApplied\" and \"adjSteadyStateDose\": a costate sweep that ",
+      "applies f() to a record as the solve does and takes a steady-state dose beside a dose parameter, ",
+      "rxode2lincmt PR 60)"
+    )
+  )
+}
+
+#' Has the costate sweep of the installed rxode2lincmt the argument layout nlmixr2est was built with?
+#'
+#' @param layout c(installed, needed)
+#' @return logical; FALSE carries the reason in `attr(, "reason")`
+#' @noRd
+.foceiLinCmtLayoutOk <- function(layout = .Call(`_nlmixr2est_lincmtLayout`, PACKAGE = "nlmixr2est")) {
+  if (layout[1] == layout[2]) {
+    return(TRUE)
+  }
+  structure(
+    FALSE,
+    reason = sprintf(
+      paste0(
+        "the linCmt() costate sweep of the installed rxode2lincmt has layout %d, this nlmixr2est needs %d ",
+        "(reinstall both)"
+      ),
+      layout[1],
+      layout[2]
+    )
+  )
+}
+
+#' Does the installed rxode2 carry the linCmt() costate sweep (first step of serving linCmt() models)?
+#'
+#' rxode2 arms the callback that runs after a subject's solve (`rxode2LinCmtAdjArm()`, pointer slot 149) and
+#' rxode2lincmt sweeps the tape of that solve (`linCmtAdjObs`).
+#' @param ui optional rxode2 ui: also asks whether this model's slots are served (a pure `linCmt()` model,
+#'   constant slots, every theta in them mu-referenced), see [.foceiLinCmtSlotLines()]
+#' @return logical; FALSE carries the reason in `attr(, "reason")`
+#' @noRd
+.foceiLinCmtAdjOk <- function(ui = NULL) {
+  .ok <- isTRUE(unname(.rxode2Optional()["linCmtAdjSet"]))
+  if (!.ok) {
+    return(structure(FALSE, reason = "the installed rxode2 has no linCmt() costate sweep"))
+  }
+  .e <- .foceiLinCmtEntriesOk()
+  if (!isTRUE(.e)) {
+    return(.e)
+  }
+  if (is.null(ui)) {
+    return(TRUE)
+  }
+  # the model: pure linCmt(), constant slots, every swept theta mu-referenced (cs = etas)
+  .eta <- paste0("ETA_", seq_len(max(0L, as.integer(ui$iniDf$neta1), na.rm = TRUE)), "_", recycle0 = TRUE)
+  .r <- tryCatch(.foceiLinCmtSlotLines(ui, ui$loadPruneSens, .eta), error = function(e) conditionMessage(e))
+  if (is.character(.r)) {
+    return(structure(FALSE, reason = .r))
+  }
+  TRUE
+}
+
 #' What the installed rxode2's adjoint gets right at doses
 #'
 #' The engine's pair rows were wrong (silently) for `SS = 2`, a lag or a modeled rate or duration with steady-state
@@ -96,9 +190,13 @@
   }
   .f$addl <- is.null(.rd) ||
     ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
-  .f$dose <- .foceiAdjointDoseKinds(data)
+  # the kinds of dose are read from the translated records, never from the data's own spellings
+  .et <- .foceiAdjointRecords(ui, data)
+  .f$dose <- .foceiAdjointDoseKinds(.et)
   .f$states <- tryCatch(rxode2::rxModelVars(ui)$state, error = function(e) character(0))
-  .f$doseCmt <- .foceiAdjointDoseKindsByCmt(data, .f$states)
+  .f$doseCmt <- .foceiAdjointDoseKindsByCmt(.et, .f$states)
+  .f$anySs <- isTRUE(.f$anySs) || .f$dose$ss
+  .f$anySs2 <- isTRUE(.f$anySs2) || .f$dose$ss2
   .f$nEndpoints <- tryCatch(nrow(ui$predDf), error = function(e) NA_integer_)
   # M2/M4 bounds (a finite LIMIT on an observation, whatever its CENS), which an estimated lambda also moves
   .f$limit <- !is.null(.rd) &&
@@ -114,17 +212,42 @@
   .f
 }
 
-#' The dose kinds of the data
+#' The dosing records the solve sees
 #'
-#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`); `infRate`: infusions of a
-#' fixed (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the
-#' translated start and stop of a split record do not pair again when the pooled solve translates them once more).
+#' `etTrans()` of the data's dosing columns with the model that splits the doses (`splitBolus()` and the like), as
+#' `.foceiPreProcessData()` translates them: every record is a classic `EVID`, however the data spelled it.
+#' @param ui model UI
 #' @param data the fit's data
-#' @return list(bolus, infDur, infRate, infFixed, infModel, infModelRate, infModelDur)
+#' @return data frame, or `NULL` when the data cannot be translated
 #' @noRd
-.foceiAdjointDoseKinds <- function(data) {
+.foceiAdjointRecords <- function(ui, data) {
   .rd <- .foceiEventFrame(data)
   if (is.null(.rd)) {
+    return(NULL)
+  }
+  .cols <- c("ID", "TIME", "EVID", "AMT", "II", "SS", "ADDL", "RATE", "DUR", "CMT", "DVID", "DV", "MDV")
+  tryCatch(
+    {
+      .norm <- if (.foceiDataUsesMvL(ui)) ui$mvL$model["normModel"] else ui$mv0$model["normModel"]
+      .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(.norm, .foceiToCmtLinesAndDvid(ui), NULL))
+      suppressMessages(suppressWarnings(as.data.frame(
+        rxode2::etTrans(.rd[, intersect(.cols, names(.rd)), drop = FALSE], .mod, dropUnits = TRUE)
+      )))
+    },
+    error = function(e) NULL
+  )
+}
+
+#' The dose kinds of the translated records
+#'
+#' `bolus`: bolus records; `infDur`: infusions of a data duration; `infRate`: infusions of a fixed rate or of a
+#' modeled rate or duration (the translated start and stop of a split record do not pair again when the pooled solve
+#' translates them once more); `ss`, `ss2`: steady-state doses, and those that add to the state.
+#' @param rd translated records ([.foceiAdjointRecords()]); `NULL` counts as every kind
+#' @return list(bolus, infDur, infRate, infFixed, infModel, infModelRate, infModelDur, ss, ss2)
+#' @noRd
+.foceiAdjointDoseKinds <- function(rd) {
+  if (is.null(rd)) {
     return(list(
       bolus = TRUE,
       infDur = TRUE,
@@ -132,41 +255,59 @@
       infFixed = TRUE,
       infModel = TRUE,
       infModelRate = TRUE,
-      infModelDur = TRUE
+      infModelDur = TRUE,
+      ss = FALSE,
+      ss2 = FALSE
     ))
   }
-  .col <- function(.n) if (.n %in% names(.rd)) suppressWarnings(as.numeric(.rd[[.n]])) else rep(0, nrow(.rd))
-  .evid <- .col("EVID")
-  .rate <- .col("RATE")
-  .rate[is.na(.rate)] <- 0
-  .ss <- .col("SS")
-  # (a steady-state constant infusion: AMT = 0 with a rate)
-  .dose <- !is.na(.evid) &
-    (.evid == 1 | .evid == 4 | .evid > 100) &
-    (.col("AMT") != 0 | (.rate > 0 & !is.na(.ss) & .ss == 1))
-  .dur <- .col("DUR")
-  .dur[is.na(.dur)] <- 0
-  # classic EVIDs (> 100) carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
-  # and a steady-state constant infusion (last two digits 40) its rate in AMT
-  .cls <- .dose & .evid > 100
-  .whI <- ifelse(.cls, (.evid %/% 10000) %% 10, 0)
-  .wh0 <- ifelse(.cls, .evid %% 100, 0)
-  .cFixed <- .cls & (.whI == 1 | .wh0 == 40)
-  .cDur <- .cls & .whI == 2
-  .cModel <- .cls & .whI %in% 6:9
-  # (9 / 7 start and stop a modeled rate, 8 / 6 a modeled duration)
-  .cModelRate <- .cls & .whI %in% c(7, 9)
-  .cModelDur <- .cls & .whI %in% c(6, 8)
-  .plain <- !(.cFixed | .cDur | .cModel)
+  names(rd) <- toupper(names(rd))
+  .evid <- suppressWarnings(as.numeric(rd[["EVID"]]))
+  .amt <- suppressWarnings(as.numeric(rd[["AMT"]]))
+  # (dosing records are the classic EVIDs, > 100: the 10000s digit is the infusion kind (1 rate, 2 duration, 6-9
+  # modeled), the last two digits the steady state; a steady-state constant infusion (40) has its rate in AMT)
+  .dose <- !is.na(.evid) & .evid > 100 & !is.na(.amt) & .amt != 0
+  .whI <- ifelse(.dose, (.evid %/% 10000) %% 10, 0)
+  .wh0 <- ifelse(.dose, .evid %% 100, 0)
+  .fixed <- .whI == 1 | .wh0 %in% c(13, 40)
+  .dur <- .whI == 2
+  .model <- .whI %in% 6:9
   list(
-    bolus = any(.dose & .plain & .rate == 0 & .dur <= 0),
-    infDur = any(.cDur | (.dose & .plain & .rate == 0 & .dur > 0)),
-    infRate = any(.cFixed | .cModel | (.dose & (.rate > 0 | .rate < 0))),
-    infFixed = any(.cFixed | (.dose & .rate > 0)),
-    infModel = any(.cModel | (.dose & .rate < 0)),
-    infModelRate = any(.cModelRate | (.dose & .rate == -1)),
-    infModelDur = any(.cModelDur | (.dose & .rate == -2))
+    bolus = any(.dose & !(.fixed | .dur | .model)),
+    infDur = any(.dur),
+    infRate = any(.fixed | .model),
+    infFixed = any(.fixed),
+    infModel = any(.model),
+    # (9 / 7 start and stop a modeled rate, 8 / 6 a modeled duration)
+    infModelRate = any(.whI %in% c(7, 9)),
+    infModelDur = any(.whI %in% c(6, 8)),
+    # (11, 12, 13 are how SS = 3 is written)
+    ss = any(.wh0 %in% c(9, 10, 11, 12, 13, 19, 20, 40)),
+    ss2 = any(.wh0 %in% c(19, 20))
   )
+}
+
+#' The compartment of every record of the data, by name
+#'
+#' `CMT` (a number or a name), or the hundreds digits of a classic `EVID`; `NA` for a record without a compartment
+#' (no `CMT`: the default compartment) and `.unknown` for one that cannot be named (a number beyond the states,
+#' an unknown name).
+#' @param rd event data frame with upper-case names ([.foceiEventFrame()])
+#' @param states the model's states, in compartment-number order
+#' @return character vector, one per row
+#' @noRd
+.foceiAdjointRecordCmt <- function(rd, states) {
+  .cmt <- if ("CMT" %in% names(rd)) trimws(as.character(rd[["CMT"]])) else rep(NA_character_, nrow(rd))
+  .cmt[!is.na(.cmt) & !nzchar(.cmt)] <- NA_character_
+  .num <- suppressWarnings(as.integer(.cmt))
+  # a classic EVID (> 100) carries its compartment in the hundreds (and 100000s) digits
+  .evid <- if ("EVID" %in% names(rd)) suppressWarnings(as.numeric(rd[["EVID"]])) else rep(NA_real_, nrow(rd))
+  .cls <- !is.na(.evid) & .evid > 100
+  .num[.cls] <- as.integer((.evid[.cls] %/% 100) %% 100 + 100 * (.evid[.cls] %/% 100000))
+  .cmt[.cls] <- NA_character_
+  .byNum <- !is.na(.num) & .num >= 1L & .num <= length(states)
+  .cmt[.byNum] <- states[.num[.byNum]]
+  .cmt[(!is.na(.cmt) | .cls) & !(.cmt %in% states)] <- ".unknown"
+  .cmt
 }
 
 #' The dose kinds of the data, by dosing compartment
@@ -174,25 +315,18 @@
 #' `.foceiAdjointDoseKinds()` of the dose records into each compartment (`CMT`, or the digits of a classic `EVID`);
 #' records whose compartment cannot be named (no `CMT`, an unknown number) are under `.unknown` and count for every
 #' compartment.
-#' @param data the fit's data
+#' @param rd translated records ([.foceiAdjointRecords()])
 #' @param states the model's states, in compartment-number order
 #' @return named list, or `NULL` when the data cannot be read
 #' @noRd
-.foceiAdjointDoseKindsByCmt <- function(data, states) {
-  .rd <- .foceiEventFrame(data)
-  if (is.null(.rd)) {
+.foceiAdjointDoseKindsByCmt <- function(rd, states) {
+  if (is.null(rd)) {
     return(NULL)
   }
-  .cmt <- if ("CMT" %in% names(.rd)) trimws(as.character(.rd[["CMT"]])) else rep(NA_character_, nrow(.rd))
-  .num <- suppressWarnings(as.integer(.cmt))
-  # a classic EVID (> 100) carries its compartment in the hundreds (and 100000s) digits
-  .evid <- if ("EVID" %in% names(.rd)) suppressWarnings(as.numeric(.rd[["EVID"]])) else rep(NA_real_, nrow(.rd))
-  .cls <- !is.na(.evid) & .evid > 100
-  .num[.cls] <- as.integer((.evid[.cls] %/% 100) %% 100 + 100 * (.evid[.cls] %/% 100000))
-  .cmt[.cls] <- NA_character_
-  .byNum <- !is.na(.num) & .num >= 1L & .num <= length(states)
-  .cmt[.byNum] <- states[.num[.byNum]]
-  .cmt[is.na(.cmt) | !(.cmt %in% states)] <- ".unknown"
+  .rd <- rd
+  names(.rd) <- toupper(names(.rd))
+  .cmt <- .foceiAdjointRecordCmt(.rd, states)
+  .cmt[is.na(.cmt)] <- ".unknown"
   lapply(split(seq_len(nrow(.rd)), factor(.cmt, levels = unique(.cmt))), function(.i) {
     .foceiAdjointDoseKinds(.rd[.i, , drop = FALSE])
   })
@@ -431,13 +565,27 @@
         "detHessian = \"conditional\" is not covered"
       }
     },
-    linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
+    linCmt = function(x) {
+      if (.foceiUsesLinCmt(x$ui)) {
+        .ok <- .foceiLinCmtAdjOk(x$ui)
+        if (!isTRUE(.ok)) {
+          paste0("a linCmt() model is not covered (", attr(.ok, "reason"), ")")
+        } else if (length(x$dir$lamNames)) {
+          "a linCmt() model with an estimated boxCox/yeoJohnson lambda is not covered"
+        } else {
+          .foceiLinCmtInnerDoseWhy(x$ui, x$facts)
+        }
+      }
+    },
     lambda = function(x) .foceiAdjointLambdaWhy(x),
+    # ss2 and events are about the ODE adjoint's sweep: the linCmt() costate sweep transposes every dosing record
     ss2 = function(x) {
-      if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
+      if (!.foceiUsesLinCmt(x$ui) && isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) {
+        "steady-state doses with SS = 2 are not covered"
+      }
     },
     events = function(x) {
-      if (isTRUE(x$facts$evBad)) {
+      if (!.foceiUsesLinCmt(x$ui) && isTRUE(x$facts$evBad)) {
         "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
       }
     },
@@ -518,12 +666,8 @@
       }
     },
     timeDose = function(x) {
-      .re <- paste0(
-        "(^|[^A-Za-z0-9_.])(",
-        paste(c("t", "time", "tad", "tafd", "tlast", "tfirst", "dose", "podo", x$facts$tv), collapse = "|"),
-        ")($|[^A-Za-z0-9_.])"
-      )
-      if (any(grepl(.re, sub("^[^=]*=", "", x$dose)))) {
+      .rhs <- trimws(sub("^[^=]*=", "", x$dose))
+      if (any(vapply(.rhs, function(.l) .foceiVaries(str2lang(sub(";$", "", .l)), x$facts$tv), logical(1)))) {
         "a dosing modifier reading time or a time-varying covariate is not covered"
       }
     }
@@ -577,9 +721,7 @@
   }
   .neta <- sum(grepl("^ETA_[0-9]+_$", dir$dirs))
   .nth <- length(dir$thStruct)
-  .const <- rxode2::rxGetControl(ui, "foceiConstCovs", NULL)
-  .cm <- .foceiAnalyticCovDirMap(ui, dir$dirs)
-  .cm <- .cm[vapply(.cm, function(.m) all(all.vars(str2lang(.m$scale)) %in% .const), logical(1))]
+  .cm <- .foceiAnalyticCovDirMapConst(ui, dir$dirs)
   .nm <- dir$dirs[dir$dirTh]
   .type <- ifelse(dir$dirTh <= .neta, 0L, 1L)
   .src <- ifelse(.type == 0L, dir$dirTh, 0L)
@@ -615,7 +757,13 @@
       .scale[.p] <- .m$scale
     }
   }
+  .lc <- .foceiUsesLinCmt(ui)
+  if (.lc && any(.type != 0L)) {
+    .foceiAdjointWhy$split <- "a linCmt() model with a theta that is not mu-referenced is not covered"
+    return(NULL)
+  }
   list(
+    lc = .lc,
     dirs = dir$dirs[seq_len(.neta)],
     adjTheta = .nm[.type == 1L],
     type = .type,
@@ -903,6 +1051,19 @@
 #' @noRd
 .foceiAdjointSetup <- function(am, ui = NULL) {
   .a <- am$adj
+  if (isTRUE(.a$lc)) {
+    # linCmt(): no companion; the forward outer model (eta directions) is swept by rxode2's costate driver
+    return(list(
+      adjLc = 1L,
+      adjType = as.integer(.a$type),
+      adjSrc = as.integer(.a$src),
+      adjScale = rep(0L, length(.a$type)),
+      adjNbase = 0L,
+      adjMethod = 0L,
+      adjNout = as.integer(2L + 2L * length(.a$dirs)),
+      adjNp = as.integer(length(.a$dirs))
+    ))
+  }
   # a steady-state dose with a modeled rate() / dur(): rxode2 refuses a subject whose infusion is as long as the
   # interval (or longer), and the finite difference that takes over for a refused subject is not exact there
   .fa <- if (!is.null(ui)) rxode2::rxGetControl(ui, "adjointDataFacts", NULL)

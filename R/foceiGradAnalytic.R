@@ -443,6 +443,11 @@
       return(.foceiAnalyticNote(paste0("subject ", labels[i], ": ", .foceiAnalyticWhy$detail)))
     }
     .keep <- .ri
+    # An NA read (e.g. a second-order linCmt() read the kernel cannot supply) must decline the
+    # analytic gradient, never reach the assembly where it would count as a 0.
+    if (anyNA(.M1[.keep, ]) || anyNA(.M2[.keep, ])) {
+      return(.foceiAnalyticNote(paste0("subject ", labels[i], ": NA sensitivity reads")))
+    }
     no <- length(.keep)
     a <- matrix(0, no, nd)
     a[, .cm$fDirIdx] <- .M1[.keep, , drop = FALSE]
@@ -525,7 +530,7 @@
   if (.foceiAnalyticIsMixture(ui)) {
     return(NULL)
   } # mixtures: weighted sum, no treatment yet
-  if (.foceiLinCmtNoSecondOrder(ui)) {
+  if (.foceiLinCmtNoOuter(ui)) {
     return(NULL)
   } # linCmt() without its second-order reads (nlmixr2/rxode2lincmt#17)
   if (.foceiUsesLagVar(ui)) {
@@ -807,6 +812,7 @@
         ui$lstExpr,
         ui$iniDf,
         .foceiOuterDirsControl(ui),
+        .foceiLinCmtNoOuter(ui),
         ui$boundedTransforms,
         ui$predDfFocei$distribution,
         nlmixr2global$rxPredLlik,
@@ -863,7 +869,7 @@
   if (.foceiAnalyticIsMixture(ui)) {
     return(NULL)
   } # mixtures: weighted sum, no treatment yet
-  if (.foceiLinCmtNoSecondOrder(ui)) {
+  if (.foceiLinCmtNoOuter(ui)) {
     return(NULL)
   } # linCmt() without its second-order reads (nlmixr2/rxode2lincmt#17)
   if (.foceiUsesLagVar(ui)) {
@@ -1046,7 +1052,13 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .adj <- .foceiAdjointSplit(.ui, .dir)
   .why <- .foceiAdjointWhy$split
   if (!is.null(.adj)) {
-    .am <- if (is.null(.dirLL)) {
+    .am <- if (isTRUE(.adj$lc)) {
+      .a0 <- .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, lcSlots = TRUE)
+      if (!is.null(.a0)) {
+        .a0$adj <- .adj
+      }
+      .a0
+    } else if (is.null(.dirLL)) {
       .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj)
     } else {
       .foceiLapAugModel(.ui, .dir, .adj)

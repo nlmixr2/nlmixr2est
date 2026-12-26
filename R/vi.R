@@ -31,6 +31,9 @@
     indTolRelax = control$indTolRelax,
     stickyRecalcN = control$stickyRecalcN
   )
+  .ui$control <- .fc
+  .foceiNoteConstCovs(.ui, data)
+  .fc <- .ui$control
   ## 0-based non-mu theta indices with d(f)/d(theta) & d(V)/d(theta) outputs; the
   ## theta-sensitivity model (built in .foceiOptEnvLik for est="advi") supplies
   ## the columns and foceiSetup_ records their lhs offsets in op_focei.
@@ -48,6 +51,7 @@
   .env$adviOmegaMat <- .ob$mat
   .env$adviOmegaFixMat <- .ob$fixMat
   .nlmixr2estSetModelBand(.env$model, .env$control$rxControl)
+  .nlmixr2estLoadModels(.env$model)
   vaeInnerSetup_(.env)
   .env
 }
