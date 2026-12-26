@@ -66,7 +66,7 @@
 #'   does not share an additive position with exactly one mu-referenced eta
 #' @noRd
 .saemIovThetaFor <- function(ui, iovName) {
-  .muRef <- ui$muRefDataFrame
+  .muRef <- .saemMuRef(ui)$mu
   .chains <- do.call(`c`, c(list(list()), lapply(ui$lstExpr, .saemIovPlusChains)))
   .hit <- NULL
   for (.ch in .chains) {
