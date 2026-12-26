@@ -9,7 +9,8 @@
 #' At the fit's own estimates the fit's empirical Bayes estimates are used as-is,
 #' so the objective equals `fit$objective`.  At any other point the etas are
 #' re-optimized (warm-started from the fit's) before the objective and gradient
-#' are evaluated.
+#' are evaluated.  A fit with `maxInnerIterations = 0` keeps its ETAs at every
+#' point, and its gradient is the derivative with those ETAs held.
 #'
 #' @param fit A fit from a FOCEi-family estimation method.
 #' @param theta Population fixed effects and residual parameters to evaluate
@@ -175,6 +176,10 @@ nlmixr2ObjGrad <- function(
   ui
 }
 
+#' The agqCenter="start" grid of the fit a refit evaluates, read where the grid is set up
+#' @noRd
+.agqRefitGrid <- new.env(parent = emptyenv())
+
 #' Re-enter estimation at a pinned ui and read back the objective and gradient
 #'
 #' The gradient is the one `analyticOuterGrad()` stashes in the fit's own C++ path
@@ -197,6 +202,10 @@ nlmixr2ObjGrad <- function(
       }
       .control <- .env$foceiControl
       if (!reoptimize) {
+        if (!.foceiEtasHeld(.control)) {
+          # the fit's ETAs are its modes: the gradient keeps d eta-hat / d theta
+          .control$covMaxInnerIterations <- .covInnerIterations(.control)
+        }
         .control$maxInnerIterations <- 0L # evaluate at the fit's EBEs
       }
       .control$maxOuterIterations <- 0L # no outer step: the gradient is at THIS theta
@@ -216,6 +225,15 @@ nlmixr2ObjGrad <- function(
       .etaMat <- .fitEtaMat(fit)
       if (!is.null(.etaMat)) {
         .control$etaMat <- .etaMat
+      }
+      # agqCenter = "start": the fit's own grid, not one placed at this evaluation (not a
+      # control field: the control is rebuilt on the way in, which drops it)
+      .grid <- .env$aqStartGrid
+      if (!is.null(.grid)) {
+        .grid$id <- .env$idLvl
+        .grid$eta <- ui$eta
+        .agqRefitGrid$grid <- .grid
+        on.exit(.agqRefitGrid$grid <- NULL, add = TRUE)
       }
       # the nested re-fit resets mu-referencing global state (.muRefTrans$cur); restore it
       .savedMuRef <- .muRefTrans$cur

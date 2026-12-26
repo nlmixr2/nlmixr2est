@@ -85,3 +85,37 @@ if (!dir.exists(.gradRefDir)) {
 
 ## Back-compat alias: the gradient tests read better with the specific name.
 .gradRef <- .numRef
+
+#' An `outerOpt` that stores the analytic gradient at the start values and differences of the same objective
+#'
+#' @param st environment: `st$g` the gradient, `st$fd` the Richardson extrapolation of the central differences
+#' @param h steps, each half the one before, relative to `max(abs(par), 0.1)`; `NULL`: the gradient alone
+#' @return a function for `outerOpt`
+#' @noRd
+.gradFdHook <- function(st, h) {
+  force(h)
+  function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+    st$g <- gr(par)
+    if (!is.null(h)) {
+      st$fd <- vapply(
+        seq_along(par),
+        function(i) {
+          .D <- vapply(
+            h * max(abs(par[i]), 0.1),
+            function(.h) {
+              .e <- replace(numeric(length(par)), i, .h)
+              (fn(par + .e) - fn(par - .e)) / (2 * .h)
+            },
+            1
+          )
+          for (.l in seq_along(h)[-1L] - 1L) {
+            .D <- (4^.l * .D[-1L] - .D[-length(.D)]) / (4^.l - 1)
+          }
+          .D
+        },
+        1
+      )
+    }
+    list(x = par, convergence = 0L, message = "hook")
+  }
+}

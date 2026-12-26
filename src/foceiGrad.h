@@ -80,6 +80,16 @@ void foceiHessianSweepSeedsFoce(const arma::mat& a, const arma::cube& A,
 // inner.cpp can call it directly: that driver already holds the per-subject sensitivity
 // structures in C++, and routing them out to R only to have R stack them and hand them
 // back was the round trip Phase 8E removes.
+// The ETAs are held (maxInnerIterations = 0): they are not modes, so d eta-hat / d p = 0 in the outer gradient
+extern bool foceiEtasHeld;
+inline void foceiHoldEtaP(arma::mat& etaP) { if (foceiEtasHeld) etaP.zeros(); }
+// The only way to set the flag: for one fit, and restored after it
+struct FoceiHeldEtas {
+  const bool saved;
+  explicit FoceiHeldEtas(bool held) : saved(foceiEtasHeld) { foceiEtasHeld = held; }
+  ~FoceiHeldEtas() { foceiEtasHeld = saved; }
+};
+
 void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::mat& aR, const arma::cube& AR,
                          const arma::mat& Rsig, const arma::cube& RsigDir,
@@ -96,6 +106,7 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
 // adjointGrad = TRUE (see foceiGrad.cpp): one subject's FOCEI / FOCE seeds and gradient entries
 struct FoceiAdj {
   arma::vec rf, rR, rff, rfR, rRR, mu, R0bar;
+  arma::vec heldRhs;   // held ETAs: the mu solve's right-hand side
   // seeds: nobs x (2 + 2 neta) on (f, R, df/deta, dR/deta): seedA the objective's and log-determinant's,
   // seedS (one slice per inner-score row) the Hessian's, seedLd / seedB the closed-form pieces
   arma::mat Hti, seedLd, seedA, seedB;
@@ -103,9 +114,17 @@ struct FoceiAdj {
 };
 bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::ivec& censv,
                 const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
-                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live = false);
+                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live = false,
+                const arma::mat* A = nullptr, arma::mat* seedLdA = nullptr);
 bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::mat& H,
                 const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live = false);
+void foceiAdjRho(const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv, arma::vec& rf, arma::vec& rR,
+                 double& rho);
+bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::vec& phi, arma::vec& p,
+                        double lo = -INFINITY, double hi = INFINITY, double off = 0.0);
+bool foceiAdjAgqNodes(const arma::mat& Hti, const arma::mat& G, const arma::mat& qx, const arma::vec& lw,
+                      const arma::vec& phi, const arma::mat& gam, arma::vec& p, arma::vec& b, arma::mat& A,
+                      double lo = -INFINITY, double hi = INFINITY, double off = 0.0);
 void foceiAdjGrad(const FoceiAdj& K, const arma::vec& ehat, const arma::mat& Oi,
                   const arma::cube& dOiEst, const arma::vec& tr28, const arma::mat& Rsig,
                   const arma::cube& RsigDir, const arma::ivec& sigCol, int nth, int nsg, int nom,

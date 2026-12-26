@@ -48,6 +48,7 @@
   .env$adviOmegaMat <- .ob$mat
   .env$adviOmegaFixMat <- .ob$fixMat
   .nlmixr2estSetModelBand(.env$model, .env$control$rxControl)
+  .nlmixr2estLoadModels(.env$model)
   vaeInnerSetup_(.env)
   .env
 }

@@ -76,16 +76,31 @@
         },
         error = function(.) NULL
       )
-      if (is.null(am) || (is.null(am$adj) && !identical(am$dirs, st$dir$dirs))) {
+      if (is.null(am) || (is.null(am[["adj"]]) && !identical(am$dirs, st$dir$dirs))) {
         am <- .foceiAnalyticAugModelDirs(ui, st$dir$dirs, third = .isLL)
       }
       if (is.null(am)) {
         return(NULL)
       }
+      # an AGQ option only the adjoint route covers, and no adjoint model: the forward route is
+      # not this objective's gradient
+      if (isTRUE(st$agqOpt) && is.null(am$adj)) {
+        return(NULL)
+      }
       # adjointGrad whose model declined at build time: the forward model runs, said once
-      if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) && is.null(am$adj) && is.environment(e)) {
+      if (
+        isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE)) &&
+          is.null(am[["adj"]]) &&
+          is.environment(e) &&
+          !isTRUE(am$adjSweepServes)
+      ) {
         .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy, ui)
         .foceiAdjointUndo(ui)
+        # adaptive quadrature of an ll() endpoint has no forward analytic gradient: the decline leaves main's
+        # finite differences, not the Laplace-type ll() gradient on an AGQ objective
+        if (.isLL && .nAGQ > 1L) {
+          return(NULL)
+        }
       }
       .cols <- tryCatch(.vaeOuterCols(am), error = function(.) NULL)
       if (is.null(.cols)) {
@@ -102,7 +117,27 @@
       ## model setup; fall back to building it, and then to the order-2 model, which is
       ## what the nodes used before that optimization existed.
       .colsNode <- NULL
-      if (.nAGQ > 1L) {
+      .nodeAdj <- NULL
+      if (.nAGQ > 1L && !is.null(am$adj)) {
+        # the plain adjoint node model, when it built: its own companion and the columns it carries
+        .amA <- tryCatch(
+          {
+            .fmA <- if (is.null(e$model)) ui$foceiModel else e$model
+            if (
+              inherits(.fmA$outerNode, "rxode2") && !is.null(.fmA$outerNodeMeta) && isTRUE(.fmA$outerNodeMeta$adj$plain)
+            ) {
+              c(list(augMod = .fmA$outerNode), .fmA$outerNodeMeta)
+            }
+          },
+          error = function(.) NULL
+        )
+        if (!is.null(.amA)) {
+          .nodeAdj <- .foceiAdjointSetup(.amA)
+          .colsNode <- if (!is.null(.nodeAdj)) .foceiAdjNodeCols(.amA)
+          if (is.null(.colsNode)) .nodeAdj <- NULL
+        }
+      }
+      if (.nAGQ > 1L && is.null(am$adj)) {
         .amN <- tryCatch(
           {
             .fmN <- ui$foceiModel
@@ -159,7 +194,7 @@
       .sigCol <- match(ui$iniDf$ntheta[match(.sgK, ui$iniDf$name)], am$sigTh)
       ## a covariate coefficient in closed form: its kernel row (its eta's) times the subject's
       ## rx_cs_ column (gScale pairs: kernel slot, cs column); the adjoint engine scales them itself
-      .covScaled <- if (is.null(am$adj)) st$dir$covScaled else character(0)
+      .covScaled <- if (is.null(am[["adj"]])) st$dir$covScaled else character(0)
       .csCol <- match(ui$iniDf$ntheta[match(.covScaled, ui$iniDf$name)], am$csTh)
       if (anyNA(.sigCol) || anyNA(.csCol)) {
         return(NULL)
@@ -170,18 +205,28 @@
         integer(0)
       })
       # adjointGrad: the engine's columns and companion
-      .adjList <- if (!is.null(am$adj)) {
-        .a <- .foceiAdjointSetup(am, ui)
-        if (!is.null(.a) && !is.null(am$adj$lap)) {
-          c(.a, list(lapKap = am$adj$lap$kap, lapCens = am$adj$lap$cens))
+      .adjList <- if (!is.null(am[["adj"]])) {
+        .a <- .foceiAdjointSetup(am, ui, sweepOnly = .foceiAdjointSweepOnly(ui))
+        if (!is.null(.a) && !is.null(am[["adj"]]$lap)) {
+          c(.a, list(lapKap = am[["adj"]]$lap$kap, lapCens = am[["adj"]]$lap$cens))
         } else {
           .a
         }
       }
+      # the sweep Hessian: the model's own, or an adjointGrad fit's forward model of the minimal grid
+      .sw <- tryCatch(
+        if (!is.null(am[["adj"]])) {
+          .foceiAdjointSweepSetup(.fm, ui, .sgK)
+        } else {
+          .foceiHessianSweepSetup(am)
+        },
+        error = function(e) NULL
+      )
       c(
         list(
           cols = .cols,
           colsNode = .colsNode,
+          nodeAdj = .nodeAdj,
           neta = as.integer(st$neta),
           nth = as.integer(st$dir$nth),
           nsg = as.integer(length(.sgK)),
@@ -218,8 +263,10 @@
           parNames = .kernelNames[.gMap + 1L]
         ),
         .adjList,
-        list(hsMinimal = isTRUE(am$minimal)),
-        tryCatch(.foceiHessianSweepSetup(am), error = function(e) NULL)
+        # the sweep's solve serves the gradients and no adjoint model was derived: the setup says so
+        if (is.null(am[["adj"]]) && isTRUE(am$adjSweepServes)) list(adjSweepOnly = TRUE),
+        list(hsMinimal = isTRUE(am$minimal) || !is.null(.sw$hsCols)),
+        .sw
       )
     },
     error = function(e) NULL
@@ -547,6 +594,9 @@
   if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fo", FALSE)))) {
     return(NULL)
   }
+  if (.llikClampLaplace(ui)) {
+    return(NULL)
+  } # only the AGQ kernel applies llikLow/llikHi
   # ll()/generalized likelihood (needOptimHess -> interaction=0, EXACT inner
   # Hessian): rx_pred_ is the log-density, so skip the Gaussian ErrFull and set up
   # the direct-log-density core (gradPooledCoreLL in C++).
@@ -571,7 +621,7 @@
       etaNames = .map$etaNames,
       interaction = 0L,
       foceType = 0L,
-      nAGQ = 1L
+      nAGQ = as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L))
     ))
   }
   interaction <- as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) # 1 FOCEI / 0 FOCE
@@ -590,16 +640,13 @@
   if (nAGQ > 1L && interaction != 1L) {
     return(NULL)
   }
-  # the node terms are differentiated around the EBE; a fixed grid is not placed there
-  if (nAGQ > 1L && !identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
-    return(NULL)
-  }
-  # The grid is placed by Ht's Cholesky FACTOR (etaCur = etahat + chol(Ht)^-1 x), so we
-  # must differentiate the exact factorization the objective used.  cholSEOpt forces the
-  # generalized Cholesky, whose factor differs from chol() even for a PD matrix.  (The
-  # runtime doChol flips are temporary and fire only when the plain Cholesky fails --
-  # where chol(Ht) fails in R too, so those are already covered.)
-  if (nAGQ > 1L && isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE)))) {
+  # a centre other than the mode, or the generalized Cholesky (cholSEOpt), moves the grid off
+  # etahat + chol(Ht)^-1 x; only the adjoint route (adjointGrad = TRUE, Gaussian endpoints)
+  # differentiates those.  The llikLow/llikHi clamp is handled by the forward node terms.
+  .agqOpt <- nAGQ > 1L &&
+    (!identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode") ||
+      isTRUE(as.logical(rxode2::rxGetControl(ui, "cholSEOpt", FALSE))))
+  if (.agqOpt && !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
     return(NULL)
   }
   ef <- .foceiAnalyticErrFull(ui)
@@ -652,7 +699,8 @@
     etaNames = etaNames,
     interaction = interaction,
     foceType = foceType,
-    nAGQ = nAGQ
+    nAGQ = nAGQ,
+    agqOpt = .agqOpt
   )
 }
 
@@ -962,7 +1010,12 @@
       if (isTRUE(as.logical(rxode2::rxGetControl(ui, "fo", FALSE)))) {
         return(FALSE)
       }
-      if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
+      # adaptive quadrature has no forward analytic gradient for an ll() endpoint; only the adjoint route (which
+      # says at set-up when it declines, and then clears adjointGrad) forms one
+      if (
+        as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
+          !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))
+      ) {
         return(FALSE)
       }
       if (!.analyticGradAllowsIov(ui, caller)) {
@@ -1015,6 +1068,50 @@
       (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || (.cur == "auto" && .foceiOuterAutoExact()))))
 }
 
+#' The columns the plain adjoint node model carries: f, R and the explicit sigma terms of R (no eta derivatives)
+#' @param am the plain node model (`augMod`, `dirs`, `sigTh`, `adj`)
+#' @return list for `colsFromList` in inner.cpp, or NULL when a column is missing
+#' @noRd
+.foceiAdjNodeCols <- function(am) {
+  .lhs <- as.character(rxode2::rxModelVars(am$augMod)$lhs)
+  .ix <- function(nm) {
+    .i <- match(nm, .lhs)
+    if (anyNA(.i)) NULL else as.integer(.i - 1L)
+  }
+  .cm <- am$cols
+  .predf <- .ix("rx_predf_")
+  .e <- integer(0)
+  .f <- list(predf = .predf, f1 = .e, f2 = .e, iiF = .e, jjF = .e, fDirIdx = .e, nd = length(am$dirs), hasT = FALSE)
+  if (is.null(.predf) || isTRUE(am$hasRvar) && isTRUE(am$hasTrans)) {
+    return(NULL)
+  }
+  if (!isTRUE(am$hasRvar)) {
+    # an ll() endpoint: the log-density alone
+    return(c(.f, hasR = FALSE))
+  }
+  .rvarf <- .ix("rx_rvarf_")
+  .rsig <- .ix(.cm$rsig)
+  if (is.null(.rvarf) || is.null(.rsig)) {
+    return(NULL)
+  }
+  c(
+    .f,
+    list(
+      hasR = TRUE,
+      rvarf = .rvarf,
+      rvar1 = .e,
+      rvar2 = .e,
+      ii = .e,
+      jj = .e,
+      rsig = .rsig,
+      rsig2 = .e,
+      rsig1 = lapply(seq_along(.cm$rsig), function(.i) .e),
+      sigA = .e,
+      sigB = .e
+    )
+  )
+}
+
 # Build the augmented outer-gradient sensitivity model (compiled model + `dirs` +
 # `P2`) for a UI.  This is the persistent `..outer` sibling of the inner model:
 # it depends only on the model + direction set (NOT theta/eta/omega), so it is
@@ -1043,15 +1140,17 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .dirLL <- if (.foceiLLGradInScope(.ui, .caller)) .dir
   .third <- !is.null(.dirLL)
   # adjointGrad: eta directions only, the rest by the adjoint; a decline keeps the forward model, said once
-  .adj <- .foceiAdjointSplit(.ui, .dir)
-  .why <- .foceiAdjointWhy$split
+  # (trust with the sweep Hessian: the sweep's own solve serves every gradient, the adjoint model is not derived)
+  .swServes <- is.null(.dirLL) && .foceiAdjointSweepOnly(.ui)
+  .adj <- if (!.swServes) .foceiAdjointSplit(.ui, .dir)
+  .why <- if (!.swServes) .foceiAdjointWhy$split
   if (!is.null(.adj)) {
     .am <- if (is.null(.dirLL)) {
-      .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj)
+      .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj, unify = nlmixr2global$foceiUnifyInner)
     } else {
       .foceiLapAugModel(.ui, .dir, .adj)
     }
-    if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am))) {
+    if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am, sweepOnly = .swServes))) {
       return(.am)
     }
     .why <- if (is.null(.am)) .foceiAnalyticWhy$detail else "the adjoint companion did not build"
@@ -1087,6 +1186,14 @@ rxUiGet.foceiOuter <- function(x, ...) {
   }
   if (!is.null(.am) && !is.null(.why)) {
     .am$adjWhy <- .why
+  }
+  if (!is.null(.am) && .swServes) {
+    # the sweep serves the gradients only when its companion loads: otherwise the build-time guards decline the adjoint
+    if (!is.null(.am$hs) && !is.null(.foceiHessianSweepSetup(.am))) {
+      .am$adjSweepServes <- TRUE
+    } else if (is.null(.am$adjWhy)) {
+      .am$adjWhy <- "the sweep model's companion did not load"
+    }
   }
   .am
 }
@@ -1130,6 +1237,32 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
   }
   if (as.integer(rxode2::rxGetControl(.ui, "nAGQ", 1L)) <= 1L) {
     return(NULL)
+  }
+  # adjointGrad: the nodes are solved and swept on a plain adjoint model, the states alone (an AGQ node's sweep needs
+  # no eta tangents: its seeds sit on f and R, or on L for an ll() endpoint)
+  if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
+    .am <- rxUiGet.foceiOuter(list(.ui))
+    if (is.null(.am) || is.null(.am$adj)) {
+      return(NULL)
+    }
+    if (isTRUE(.am$adj$plain) || !isTRUE(getOption("nlmixr2est.agqPlainNodes", TRUE))) {
+      return(NULL)
+    }
+    .ll <- !is.null(.am$adj$lap)
+    .dirN <- if (.ll) .foceiOuterDirsLL(.ui) else .foceiOuterDirs(.ui, .analyticGradCaller(.ui))
+    .split <- if (!is.null(.dirN)) .foceiAdjointSplit(.ui, .dirN)
+    if (is.null(.split)) {
+      return(NULL)
+    }
+    .amN <- if (.ll) {
+      .foceiLapAugModel(.ui, .dirN, .split, plain = TRUE)
+    } else {
+      .foceiAnalyticAugModelDirs(.ui, .split$dirs, order = 1L, adj = .split, adjPlain = TRUE)
+    }
+    if (is.null(.amN) || is.null(.foceiAdjointSetup(.amN))) {
+      return(NULL)
+    }
+    return(.amN)
   }
   .dir <- .foceiOuterDirs(.ui)
   if (is.null(.dir)) {

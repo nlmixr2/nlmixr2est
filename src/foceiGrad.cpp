@@ -279,6 +279,8 @@ static double foceiThetaDPhi(const arma::vec& rf, const arma::vec& rR, const Cen
     s += rf[o] * (hasDv ? a(o, d) - dvSens(o, d) : a(o, d)) + rR[o] * aR(o, d) + lm.L[o] * lm.e(o, d);
   return s;
 }
+bool foceiEtasHeld = false;
+
 void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::mat& aR, const arma::cube& AR,
                          const arma::mat& Rsig, const arma::cube& RsigDir,
@@ -315,6 +317,7 @@ void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
   };
   mat etaP(neta, np, fill::zeros);
   for (int pp = 0; pp < np; pp++) etaP.col(pp) = -HiM * Mcol(pp);
+  foceiHoldEtaP(etaP);
   foceiLagrangeLam(lamOut, HiM, Hti, dHtD, neta);
   // Finite inner tolerances leave a nonzero score: carry the ETA response
   // through the likelihood as well as the determinant. At the mode this vanishes.
@@ -367,7 +370,8 @@ static void adjZeroR(arma::mat& seed, const arma::uvec& rows, int q, bool all) {
 }
 bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arma::ivec& censv,
                 const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
-                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live) {
+                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live,
+                const arma::mat* A, arma::mat* seedLdA) {
   const int n = (int)a.n_rows, q = (int)a.n_cols;
   const mat aR = foce ? mat(n, q, fill::zeros) : aR0;
   foceiRhoPartials(fv, yv, Rv, K.rf, K.rR, K.rff, K.rfR, K.rRR);
@@ -377,15 +381,20 @@ bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
   mat cross = a.t() * (aR.each_col() % dfr);
   mat Ht = Oi + a.t() * (a.each_col() % dff) + cross + cross.t() + aR.t() * (aR.each_col() % drr);
   if (!arma::inv(K.Hti, Ht) || !K.Hti.is_finite()) return false;
-  mat Ha = a * K.Hti, HaR = aR * K.Hti;
-  vec qaa = sum(a % Ha, 1), qaR = sum(a % HaR, 1), qRR = sum(aR % HaR, 1);
-  K.seedLd.set_size(n, 2 + 2 * q);
-  K.seedLd.col(0) = pfff % qaa + 2.0 * pfrf % qaR + pfRR % qRR;
-  K.seedLd.col(1) = pffR % qaa + 2.0 * pfRR % qaR + pRRR % qRR;
-  K.seedLd.cols(2, 1 + q) = 2.0 * (Ha.each_col() % dff + HaR.each_col() % dfr);
-  K.seedLd.cols(2 + q, 1 + 2 * q) = 2.0 * (Ha.each_col() % dfr + HaR.each_col() % drr);
+  // the seeds of M : Ht at a fixed symmetric matrix M
+  auto ldSeeds = [&](const mat& M, mat& seed) {
+    mat Ha = a * M, HaR = aR * M;
+    vec qaa = sum(a % Ha, 1), qaR = sum(a % HaR, 1), qRR = sum(aR % HaR, 1);
+    seed.set_size(n, 2 + 2 * q);
+    seed.col(0) = pfff % qaa + 2.0 * pfrf % qaR + pfRR % qRR;
+    seed.col(1) = pffR % qaa + 2.0 * pfRR % qaR + pRRR % qRR;
+    seed.cols(2, 1 + q) = 2.0 * (Ha.each_col() % dff + HaR.each_col() % dfr);
+    seed.cols(2 + q, 1 + 2 * q) = 2.0 * (Ha.each_col() % dfr + HaR.each_col() % drr);
+    adjZeroR(seed, floored, q, false);
+  };
+  ldSeeds(K.Hti, K.seedLd);
+  if (A != nullptr) ldSeeds(*A, *seedLdA);   // AGQ: A in place of Ht^-1 (not finite: neither are its quadratures)
   K.rR.elem(floored).zeros();   // a floored R is constant in every direction
-  adjZeroR(K.seedLd, floored, q, false);
   if (foce) K.seedLd.cols(2 + q, 1 + 2 * q).zeros();
   // the two kinds of seed sets of the sweeps: A' = the objective's own seeds 2 rho plus the
   // log-determinant's (its eta quadratures give 2 G + u - 2 Oi eta), and one set per row l of the
@@ -414,8 +423,16 @@ bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
                 const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live) {
   const int n = (int)a.n_rows, q = (int)a.n_cols;
   const mat aR = foce ? mat(n, q, fill::zeros) : aR0;
-  // foce+: the truncated score's Jacobian H is not symmetric: mu' H = dF/deta
-  if (!(live ? arma::solve(K.mu, H.t(), rhs) : arma::solve(K.mu, H, rhs)) || !K.mu.is_finite()) return false;
+  // held ETAs do not move: no multiplier (foceiAdjGrad then reads the mu scores from rhs)
+  K.heldRhs.reset();
+  if (foceiEtasHeld) {
+    if (!rhs.is_finite()) return false;   // this subject alone is finite-differenced
+    K.heldRhs = rhs;
+    K.mu.zeros(q);
+  } else if (!(live ? arma::solve(K.mu, H.t(), rhs) : arma::solve(K.mu, H, rhs)) || !K.mu.is_finite()) {
+    // foce+: the truncated score's Jacobian H is not symmetric: mu' H = dF/deta
+    return false;
+  }
   vec ma = a * K.mu, maR = aR * K.mu;
   K.seedB.set_size(n, 2 + 2 * q);
   K.seedB.col(0) = 2.0 * K.rf + K.seedLd.col(0) - (K.rff % ma + K.rfR % maR);
@@ -429,6 +446,62 @@ bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
   return K.seedB.is_finite();
 }
 
+// ---- adjointGrad = TRUE with AGQ (nAGQ > 1) ----------------------------------------------------------------------
+// The AGQ objective  L = log sum_j exp(-Phi(eta_j) + log W_j + x_j'x_j) - 1/2 log det Ht,  eta_j = eta-hat + sqrt(2) G
+// x_j,
+// G = inv(chol(Ht)) (Ht the Gauss-Newton determinant Hessian), has the exact gradient
+//   dL = -sum_j p_j dPhi_j|explicit + pi_phi - lam' m_phi,   lam = H^-1 (b + pi_eta),
+// with p_j the node weights, b = sum_j p_j g_j (g_j = -dPhi/deta at the node), H the exact inner Hessian, m_phi =
+// d(dPhi/deta)/dphi
+// and pi = d(A : Ht) at the FIXED symmetric matrix A = -1/2 Ht^-1 - sqrt(2) G Q G' (Q: the half-diagonal triangular
+// fold of
+// sum_j p_j v_j x_j', v_j = G' g_j: the Cholesky factor's own derivative dG = -G Phi(G' dHt G)).  The node terms are
+// one
+// first-order sweep per node trajectory (seeds rho_f, rho_R); A : dHt is the log-determinant's seed set with A in
+// place of
+// Ht^-1.  See AGQ-ADJOINT.md.
+void foceiAdjRho(const arma::vec& fv, const arma::vec& yv, const arma::vec& Rv, arma::vec& rf, arma::vec& rR,
+                 double& rho) {
+  arma::vec rff, rfR, rRR;
+  foceiRhoPartials(fv, yv, Rv, rf, rR, rff, rfR, rRR);
+  rho = 0.0;
+  for (uword o = 0; o < fv.n_elem; o++) rho += 0.5 * (std::pow(yv[o] - fv[o], 2) / Rv[o] + std::log(Rv[o]));
+}
+// weights p_j, b = sum_j p_j g_j and the fixed matrix A from the node values: qx the standard nodes (K x q), lw log
+// W_j, phi
+// the nodes' Phi, gam the nodes' dPhi/deta (K x q), G = inv(chol(Ht)), Hti = Ht^-1
+// The node weights of the objective's log-sum-exp: p_j = softmax(clamp(s_j)), s_j = -Phi_j + log W_j + x_j'x_j, and
+// the weights the
+// derivative carries: a node the objective clamps (llikLow / llikHi) is constant in every parameter, so its weight is
+// zero there
+bool foceiAdjAgqWeights(const arma::mat& qx, const arma::vec& lw, const arma::vec& phi, arma::vec& p, double lo,
+                        double hi, double off) {
+  const int K = (int)qx.n_rows;
+  vec s(K);
+  // off: the constant the objective's node value carries beyond -Phi + log W + x'x (adjLik: nNonNormal * log sqrt(2
+  // pi)); it
+  // matters only against the llikLow / llikHi bounds
+  for (int j = 0; j < K; j++) s[j] = -phi[j] + lw[j] + dot(qx.row(j), qx.row(j)) + off;
+  if (!s.is_finite()) return false;
+  vec sc = s;
+  for (int j = 0; j < K; j++) sc[j] = std::min(std::max(s[j], lo), hi);
+  p = exp(sc - sc.max()); p /= sum(p);
+  for (int j = 0; j < K; j++) if (s[j] <= lo || s[j] >= hi) p[j] = 0.0;
+  return p.is_finite();
+}
+bool foceiAdjAgqNodes(const arma::mat& Hti, const arma::mat& G, const arma::mat& qx, const arma::vec& lw,
+                      const arma::vec& phi, const arma::mat& gam, arma::vec& p, arma::vec& b, arma::mat& A, double lo,
+                      double hi, double off) {
+  if (!foceiAdjAgqWeights(qx, lw, phi, p, lo, hi, off)) return false;
+  b = -(gam.t() * p);
+  mat V = -gam * G;                       // rows v_j' = g_j' G, g_j = -gam_j
+  mat Y = V.t() * (qx.each_col() % p);    // Y_ab = sum_j p_j v_ja x_jb
+  mat AG = -M_SQRT2 * G * (0.5 * arma::symmatu(Y)) * G.t();
+  A = -0.5 * Hti + AG;
+  A = 0.5 * (A + A.t());
+  return A.is_finite() && b.is_finite();
+}
+
 // The entries of the kernel's gradient the sweeps do not give: the mu-referenced thetas'
 // value (Oi (mu - 2 eta))_k, the sigmas (explicit term of the R seeds; Rsig / RsigDir are those
 // of the solve R comes from) and the omegas.
@@ -438,6 +511,7 @@ void foceiAdjGrad(const FoceiAdj& K, const arma::vec& ehat, const arma::mat& Oi,
                   bool foce, arma::vec& muScore, arma::vec& g) {
   const int q = (int)ehat.n_elem;
   muScore = Oi * (K.mu - 2.0 * ehat);
+  if ((int)K.heldRhs.n_elem == q) muScore += K.heldRhs;
   for (int k = 0; k < nsg; k++) {
     int c = sigCol[k] - 1;
     double s = dot(foce ? K.R0bar : vec(K.seedB.col(1)), Rsig.col(c));
@@ -536,6 +610,7 @@ void foceiGradSubjectFoceFR_(const arma::mat& a, const arma::cube& A,
     int k = p - nth - nsg; return 0.5 * as_scalar(ehat.t() * dOiEst.slice(k) * ehat) - tr28[k]; };
   mat etaP(neta, np, fill::zeros);
   for (int p = 0; p < np; p++) etaP.col(p) = -HfInv * McolEBE(p);
+  foceiHoldEtaP(etaP);
   vec g(np, fill::zeros);
   for (int p = 0; p < np; p++) {
     double v = dPhiExplicit(p) + 0.5 * trace(Hti * dHt_p(p));
@@ -922,6 +997,7 @@ void foceiGradSubjectFullFR_(const arma::mat& a, const arma::cube& A, const arma
     vec m = (pp < ndirP) ? vec(C.N.col(dirP[pp] - 1)) : vec(dOiEst.slice(pp - ndirP) * ehat);
     etaP.col(pp) = -HiM * m;
   }
+  foceiHoldEtaP(etaP);
   vec innerScore(neta, fill::zeros);
   if (innerScore_) {
     innerScore = Oi * ehat;
@@ -1540,6 +1616,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
   };
   mat etaP(neta, np, fill::zeros);
   for (int pp = 0; pp < np; pp++) etaP.col(pp) = -HiM * Mcol(pp);
+  foceiHoldEtaP(etaP);
   // ---- Cholesky factor of Ht and its differential (the AGQ-specific algebra) ----
   // A non-PD Ht means the C++ objective took the nmNearPD/cholSE branch, which is a
   // different (non-smooth) function -- bail so the caller falls back to finite differences.
@@ -1595,7 +1672,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
     lk -= 0.5*as_scalar(etaCur.t()*Oi*etaCur);
     double lw = 0.0, xx = 0.0;
     for (int j = 0; j < neta; j++) { lw += std::log(qw(k, j)); xx += qx(k, j) * qx(k, j); }
-    // agqLow/agqHi clamp the node's log-weight as inner.cpp does: a clamped node is a constant, but
+    // llikLow/llikHi clamp the node's log-weight as inner.cpp does: a clamped node is a constant, but
     // still carries the log|Omega| term (-tr28) the objective adds outside the clamp
     double lc = std::min(std::max(lw + xx + lk, aqLow), aqHi);
     lognode[k] = lc - l0;   // exp(x'x) untilt (was 0.5*x'x)
