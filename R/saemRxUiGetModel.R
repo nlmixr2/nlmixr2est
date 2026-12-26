@@ -56,7 +56,13 @@
   }
   # a term of a sum; NULL when nothing is left of it
   .term <- function(x) {
-    if (.dropped(x)) NULL else if (.isSum(x)) .sum(x) else f(x)
+    if (.dropped(x)) {
+      NULL
+    } else if (.isSum(x)) {
+      .sum(x)
+    } else {
+      f(x)
+    }
   }
   .sum <- function(x) {
     if (length(x) == 2L) {
