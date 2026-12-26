@@ -33940,7 +33940,8 @@ struct FoceiHessianSubjects {
     FoceiHessianQuadrature quadrature;
     if (agq && !setupQuadrature(id,node,quadrature)) return false;
     if (foce) {
-      // FOCE-AGQ: only with R frozen at eta = 0 (foceiHessianObservationSupport)
+      // FOCE-AGQ: R frozen at eta = 0 ("nonmem") or live at every node (foce+)
+      quadrature.liveR = g.foceType == 1;
       addFoce(id,obs,information,agq ? &quadrature : nullptr);
     } else {
       information += foceiRSubjectFR_(e.a,e.A,third[id],e.aR,e.AR,thirdR[id],noDv,noDv,
@@ -34515,8 +34516,8 @@ static bool foceiHessianObjectiveSupport(bool covStep = false) {
 static bool foceiHessianObservationSupport() {
   const auto &g = _gradPooled;
   if ((hasRxCens(rx) || hasRxLimit(rx)) && g.censOpt != 0) return false;
-  // FOCE-AGQ: R frozen at eta = 0 ("nonmem" with its eta = 0 solve) only
-  if (g.nAGQ > 1 && g.interaction == 0 && (g.foceType != 0 || !g.dependsF0)) return false;
+  // FOCE-AGQ: R frozen at eta = 0 ("nonmem" with its eta = 0 solve) or live (foce+)
+  if (g.nAGQ > 1 && g.interaction == 0 && g.foceType == 0 && !g.dependsF0) return false;
   for (int k : g.gMap) if (k < 0 || k >= g.nth+g.nsg+g.nom) return false;
   return true;
 }
