@@ -106,6 +106,10 @@
   names that do not depend on the method, instead of `agqLow`/`agqHi`.  The old
   names still work and warn.  A finite bound is now an error for a method that
   does not apply it (FOCE, FOCEI, imp, ...); it used to be ignored (#1835).
+- AGQ without interaction and `foce = "foce+"` with an error that moves, such as
+  `prop()`, `add() + prop()` or an additive sd that reads an eta, now gets the
+  analytic outer gradient.  R stays live at the mode and at every node, as the
+  objective has it (#2240).
 
 ## Performance
 

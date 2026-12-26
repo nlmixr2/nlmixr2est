@@ -24607,6 +24607,27 @@ static bool gradPooledStack(const FoceiGradPooledSetup &G,
 // AGQ quadrature nodes: Ht per subject, its Cholesky factor, then one order-1 solve
 // per node.  The grid is already in C++ (op_focei.aqx/aqw, filled by setupAq1_ for the
 // objective itself), so nothing here comes from R.  Fills qx/qw and Ek[node][subject].
+// One subject's node solves stacked node-major: node k occupies rows k*no .. k*no+no-1
+struct AgqNodeStack {
+  arma::mat a, aR, Rsig;
+  arma::vec f, R;
+  AgqNodeStack(const std::vector< std::vector<VaeOuterE> > &Ek, int i, int no, int nn, int nd, int nsg)
+    : a((unsigned int)(nn * no), (unsigned int)nd, arma::fill::zeros),
+      aR((unsigned int)(nn * no), (unsigned int)nd, arma::fill::zeros),
+      Rsig((unsigned int)(nn * no), (unsigned int)(nsg > 0 ? nsg : 0), arma::fill::zeros),
+      f((unsigned int)(nn * no)), R((unsigned int)(nn * no)) {
+    for (int k = 0; k < nn; ++k) {
+      const VaeOuterE &En = Ek[(size_t)k][(size_t)i];
+      int r0 = k * no;
+      a.rows(r0, r0 + no - 1) = En.a;
+      aR.rows(r0, r0 + no - 1) = En.aR;
+      f.subvec(r0, r0 + no - 1) = En.f;
+      R.subvec(r0, r0 + no - 1) = En.R;
+      if (nsg > 0) Rsig.rows(r0, r0 + no - 1) = En.Rsig;
+    }
+  }
+};
+
 static bool gradPooledAgqNodes(const FoceiGradPooledSetup &G,
                                const std::vector<double> &thVals,
                                const std::vector<VaeOuterE> &Es,
@@ -25391,9 +25412,9 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   const bool fullDet = op_focei.conditionalDetRequested;
   if (fullDet && (isFoce || isAgq || G.nLam > 0)) return declineHere(26);
   if (adjRouteDeclined(G, isAgq, fullDet)) return declineHere(31);
-  // FOCE-AGQ has a kernel only with R frozen at eta = 0 ("nonmem" with its eta = 0 solve); an additive
-  // error is set up as FOCEI-AGQ by .foceiAnalyticGradSetup
-  if (isAgq && isFoce && (G.foceType != 0 || !G.dependsF0)) return declineHere(2);
+  // FOCE-AGQ: R frozen at eta = 0 ("nonmem" with its eta = 0 solve) or live (foce+); an additive error
+  // is set up as FOCEI-AGQ by .foceiAnalyticGradSetup
+  if (isAgq && isFoce && G.foceType == 0 && !G.dependsF0) return declineHere(2);
   if (isAgq && (!G.hasNode || odeSwapCanPool(odeSlotOuterNode) != odeDenyNone ||
                 rxOuterNode.calc_lhs == NULL)) return declineHere(3);
   if (odeSwapCanPool(odeSlotOuter) != odeDenyNone) return declineHere(4);
@@ -25552,6 +25573,15 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       if (G.adjOn) {
         gradPooledAdjSubject(G, i, adjS, popS, Es, needE0, E0s, isFoce, ebesUse, Oi, dOiEst, tr28,
                              sigColV, lagOn, gi, etaPi);
+      } else if (isAgq && isFoce && B.fp) {
+        // foce+: R live at the mode (B.R, B.aR, B.Rsig) and at every node
+        AgqNodeStack N(Ek, i, o1 - o0 + 1, nn, nd, nsg);
+        bool okI = false;
+        foceiGradSubjectFocePlusAgqFR_(ai, Ai, aRi, Rsigi, B.f.subvec(o0, o1), B.y.subvec(o0, o1),
+                                       B.R.subvec(o0, o1), N.a, N.aR, N.Rsig, N.f, N.R, qx, qw,
+                                       ebesUse.row(i).t(), Oi, dOiEst, tr28, neta, nth, nsg, nom, dirThV, sigColV,
+                                       gi, etaPi, okI, censi, limi, G.censOpt, op_focei.aqLow, op_focei.aqHi);
+        if (!okI) { gi.set_size(np); gi.fill(arma::datum::nan); etaPi.zeros(neta, np); }
       } else if (isAgq && isFoce) {
         // R0 (B.R), dR0/ddir (B.aRc) and dR0/dsigma (B.R0sig) from the eta = 0 solve hold at every node
         const int no = o1 - o0 + 1;
@@ -25573,21 +25603,9 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
       } else if (isAgq) {
         // Node arrays are NODE-MAJOR for this subject: node k occupies rows
         // k*no .. k*no+no-1.  y does not vary by node, so the kernel reuses yv.
-        const int no = o1 - o0 + 1;
-        arma::mat aN((unsigned int)(nn * no), (unsigned int)nd, arma::fill::zeros);
-        arma::mat aRN((unsigned int)(nn * no), (unsigned int)nd, arma::fill::zeros);
-        arma::mat RsigN((unsigned int)(nn * no), (unsigned int)(nsg > 0 ? nsg : 0),
-                        arma::fill::zeros);
-        arma::vec fN((unsigned int)(nn * no)), RN((unsigned int)(nn * no));
-        for (int k = 0; k < nn; ++k) {
-          const VaeOuterE &En = Ek[(size_t)k][(size_t)i];
-          int r0 = k * no;
-          aN.rows(r0, r0 + no - 1) = En.a;
-          aRN.rows(r0, r0 + no - 1) = En.aR;
-          fN.subvec(r0, r0 + no - 1) = En.f;
-          RN.subvec(r0, r0 + no - 1) = En.R;
-          if (nsg > 0) RsigN.rows(r0, r0 + no - 1) = En.Rsig;
-        }
+        AgqNodeStack N(Ek, i, o1 - o0 + 1, nn, nd, nsg);
+        const arma::mat &aN = N.a, &aRN = N.aR, &RsigN = N.Rsig;
+        const arma::vec &fN = N.f, &RN = N.R;
         bool okI = false;
         foceiGradSubjectAgqFR_(ai, Ai, aRi, ARi, Rsigi, RsigDiri,
                                B.f.subvec(o0, o1), B.y.subvec(o0, o1), B.R.subvec(o0, o1),

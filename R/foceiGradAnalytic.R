@@ -590,19 +590,17 @@
   ## being refused for the whole method.
   nAGQ <- as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L))
   # FOCE-AGQ with an additive error has FOCEI-AGQ's objective (C++ checks dR/deta = 0 at run time); any
-  # other error has its own kernel with R frozen at eta = 0 ("nonmem" only: foce+ keeps R live at the nodes)
+  # other error has its own kernel: R frozen at eta = 0 ("nonmem") or live at the mode and nodes (foce+)
   .foceAgq <- nAGQ > 1L && interaction != 1L
   .needF0 <- FALSE
   if (.foceAgq) {
     if (.foceiAgqFoceAsFocei(ui)) {
       interaction <- 1L
       foceType <- 0L
-    } else if (foceType != 0L) {
-      return(NULL)
     } else {
       .foceAgq <- FALSE
-      # R is frozen at eta = 0 whatever the error: the kernel needs the eta = 0 solve
-      .needF0 <- TRUE
+      # "nonmem": R is frozen at eta = 0 whatever the error, so the kernel needs the eta = 0 solve
+      .needF0 <- foceType == 0L
     }
   }
   # the node terms are differentiated around the EBE; a fixed grid is not placed there
@@ -678,9 +676,8 @@
 #' Is this FOCE-AGQ fit's objective FOCEI-AGQ's?
 #'
 #' FOCE keeps the residual variance at its eta = 0 value; when every endpoint's error is additive (and
-#' untransformed) it does not move with eta, so FOCE's nodes and Gauss-Newton Hessian are FOCEI's.  Under
-#' `foce = "nonmem"` an additive sd computed in the model (which may read an eta) takes the frozen-R kernel
-#' instead; under foce+ one that reads an eta is refused at run time (dR/deta is not zero).
+#' untransformed) it does not move with eta, so FOCE's nodes and Gauss-Newton Hessian are FOCEI's.  An
+#' additive sd computed in the model (which may read an eta) takes the FOCE-AGQ kernel instead.
 #' @param ui model UI holding the fit's control
 #' @return logical
 #' @noRd
@@ -692,7 +689,7 @@
     all(as.character(.p$errType) == "add") &&
     all(as.character(.p$transform) == "untransformed") &&
     all(as.character(.p$distribution) %in% c("norm", "dnorm")) &&
-    (as.integer(rxode2::rxGetControl(ui, "foceType", 0L)) != 0L || all(is.na(.p$a)))
+    all(is.na(.p$a))
 }
 
 #' Post-fit analytic natural-scale gradient, computed by the fit's OWN C++ path.
