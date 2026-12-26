@@ -304,6 +304,9 @@
   gradient-based `outerOpt`, or a `fast = TRUE` evaluation the analytic gradient declines) now
   carries the mu thetas' score through the regression M-step too (#2265), so it matches the
   analytic gradient instead of holding the mu thetas fixed.
+- The analytic outer Hessian of the mu-referenced FOCE family now includes the curvature of the
+  regression M-step's fixed point, `(d2b/dp2)' g_b` (#2265); `mfoce`'s Hessian was ~2% off the
+  derivative of its gradient without it.  The opt-in sweep Hessian still leaves the term out.
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)

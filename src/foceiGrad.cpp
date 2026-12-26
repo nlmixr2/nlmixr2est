@@ -1044,7 +1044,7 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
                            const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
                            int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
                            const FoceiHessianQuadrature *quadrature, const arma::mat *sweep,
-                           arma::mat *etaPOut) {
+                           arma::mat *etaPOut, arma::cube *eta2Out) {
   const int nobs = (int)a.n_rows;
   const int np = ndirP + nom;
   FoceiDensityChain C = foceiDensityChain(a, A, Ath, aR, AR, AthR, dvSens, dvSens2, censv, limv,
@@ -1087,6 +1087,8 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
   std::vector<vec> Mcols(np); for (int p = 0; p < np; p++) Mcols[p] = Mcol(p);
   mat etaP(neta, np); for (int p = 0; p < np; p++) etaP.col(p) = -HiM * Mcols[p];
   if (etaPOut != nullptr) *etaPOut = etaP;
+  // the sweep's third derivatives are contractions, not the arrays eta2 reads: no eta2 then
+  if (eta2Out != nullptr) eta2Out->reset();
   auto eta2 = [&](int aa, int bb) {
     mat SmA = Smat(aa).cols(0, neta - 1), SmB = Smat(bb).cols(0, neta - 1);
     vec b = Svec(aa, bb) + SmA * etaP.col(bb) + SmB * etaP.col(aa);
@@ -1105,9 +1107,12 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
     return work.calculate();
   }
   mat R(np, np, fill::zeros);
+  const bool keep2 = eta2Out != nullptr && sweep == nullptr;
+  if (keep2) eta2Out->set_size(np, np, neta);
   for (int aa = 0; aa < np; aa++) for (int bb = aa; bb < np; bb++) {
     double dat = d2Phi(aa, bb) - as_scalar(Mcols[aa].t() * HiM * Mcols[bb]);
     vec e2 = eta2(aa, bb);
+    if (keep2) for (int l = 0; l < neta; l++) (*eta2Out)(aa, bb, l) = (*eta2Out)(bb, aa, l) = e2[l];
     double ld = Cpp(aa, bb) + dot(CpeRow[aa], etaP.col(bb)) + dot(CpeRow[bb], etaP.col(aa)) +
       as_scalar(etaP.col(aa).t() * Cee * etaP.col(bb)) + dot(Cen, e2);
     R(aa, bb) = R(bb, aa) = dat + ld;
@@ -1228,7 +1233,8 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
                                const arma::vec& ehat, const arma::mat& Oi,
                                const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
                                int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
-                               const arma::mat *sweep, const arma::mat *sweep0, arma::mat *etaPOut) {
+                               const arma::mat *sweep, const arma::mat *sweep0, arma::mat *etaPOut,
+                               arma::cube *eta2Out) {
   const int nobs = (int)a.n_rows;
   const int np = ndirP + nom;
   vec res = yv - fv;
@@ -1364,8 +1370,12 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
   std::vector<vec> CpeRow(np);
   for (int p = 0; p < np; p++) { vec r(neta); for (int l = 0; l < neta; l++) r[l] = Cpe(p, l); CpeRow[p] = r; }
   mat R(np, np, fill::zeros);
+  const bool keep2 = eta2Out != nullptr && sweep == nullptr && sweep0 == nullptr;
+  if (eta2Out != nullptr) eta2Out->reset();
+  if (keep2) eta2Out->set_size(np, np, neta);
   for (int aa = 0; aa < np; aa++) for (int bb = aa; bb < np; bb++) {
     vec e2 = eta2(aa, bb);
+    if (keep2) for (int l = 0; l < neta; l++) (*eta2Out)(aa, bb, l) = (*eta2Out)(bb, aa, l) = e2[l];
     double dat = d2Phi(aa, bb) + dot(McolV[aa], etaP.col(bb)) + dot(McolV[bb], etaP.col(aa)) +
       as_scalar(etaP.col(aa).t() * H * etaP.col(bb)) + dot(gPhi, e2);
     double ld = Cpp(aa, bb) + dot(CpeRow[aa], etaP.col(bb)) + dot(CpeRow[bb], etaP.col(aa)) +

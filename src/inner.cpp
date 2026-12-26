@@ -1060,6 +1060,8 @@ struct focei_options {
   int nFDGradFast = 0;      // # FD fallbacks while fast was requested
   int nMuProfileOff = 0;    // # analytic gradients left unprofiled: a single M-step cycle
   int nMuProfileOn = 0;     // # analytic gradients profiled through the M-step
+  int nMuProfileHess2 = 0;  // # outer Hessians with the profile's (d2b/dp2)' g_b term
+  int nMuProfileHess2Off = 0; // # outer Hessians that left it out (no g_b or eta2 at that point)
   int nMuProfileFd = 0;     // # finite-difference gradients profiled through the M-step
   int nMuProfileFdOff = 0;  // # finite-difference gradients the profile could not difference
   int warnedAnalyticFallback = 0; // one-time FD-fallback warning latch
@@ -14341,6 +14343,8 @@ Environment foceiOuter(Environment e){
   op_focei.nFDGradFast=0;
   op_focei.nMuProfileOff=0;
   op_focei.nMuProfileOn=0;
+  op_focei.nMuProfileHess2=0;
+  op_focei.nMuProfileHess2Off=0;
   op_focei.nMuProfileFd=0;
   op_focei.nMuProfileFdOff=0;
   op_focei.warnedAnalyticFallback=0;
@@ -17613,6 +17617,8 @@ void foceiFinalizeTables(Environment e){
       }
       // fast or not: the finite-difference gradient is profiled too
       e["nMuProfileFd"] = IntegerVector::create(op_focei.nMuProfileFd);
+      e["nMuProfileHess2"] = IntegerVector::create(op_focei.nMuProfileHess2);
+      e["nMuProfileHess2Off"] = IntegerVector::create(op_focei.nMuProfileHess2Off);
       e["nMuProfileFdOff"] = IntegerVector::create(op_focei.nMuProfileFdOff);
       // Inner restarts ranked on the marginal objective, and how often that
       // ordered them differently from the inner objective.  Not gated on mceta:
@@ -25817,7 +25823,7 @@ static double foceiMuWeight(const FoceiMuCondition &c, int id) {
 // search rather than the parameters smoothly, so they are held.  nullptr on success (bi empty: nothing is regressed), else why not.
 template <typename EtaSens>
 static const char *foceiMuProfileDb(const FoceiGradPooledSetup &g, int ns, int np, EtaSens etaSens,
-                                    arma::uvec &bi, arma::mat &db) {
+                                    arma::uvec &bi, arma::mat &db, arma::mat *MbOut = nullptr) {
   bi.reset(); db.reset();
   const std::vector<FoceiMuCondition> cond = foceiMuConditions();
   if (cond.empty()) return nullptr;
@@ -25834,9 +25840,13 @@ static const char *foceiMuProfileDb(const FoceiGradPooledSetup &g, int ns, int n
     return "the mu regression's fixed point is singular in its thetas";
   }
   bi = cols;
+  if (MbOut != nullptr) *MbOut = M.cols(cols);
   return nullptr;
 }
 static bool gradMuProfileOn() { return op_focei.muModel != 0 && op_focei.muGroupN > 0; }
+// f_b, the last analytic gradient's (unprofiled) kernel slope along the regressed thetas: the outer Hessian's
+// (d2b/dp2)' f_b term reads it.  Empty when that gradient did not profile.
+static arma::vec _muProfGb;
 // A single M-step cycle (muModelMaxCycles = 1) evaluates the objective at the b carried over from the last
 // call, f(p, b), whose slope is f_p; with more cycles b follows p and the profile applies.
 static bool muProfileAtFixedPoint() { return op_focei.muGroupMaxCycles > 1; }
@@ -25942,6 +25952,7 @@ static bool gradDirectMuProfile(const FoceiGradPooledSetup &G, int nKer, const a
                                      bi, db);
   if (why != nullptr) return declineHere(140);
   if (bi.is_empty()) return true;
+  _muProfGb = gv.elem(bi);
   gv += db.t() * gv.elem(bi);
   if (!gv.is_finite()) return declineHere(140);
   if ((int)_gradIndKer.n_rows == nKer) _gradIndKer += db.t() * _gradIndKer.rows(bi);
@@ -26244,6 +26255,7 @@ static bool analyticOuterGradDirect(double *theta, double *g) {
   const int cores = getOpCores(getSolvingOptions(rx));
   arma::vec gv; arma::cube etaP;
   _gradEtaHat.reset();
+  _muProfGb.reset();
   {
     ScopedRestore<bool> _want(gradWantEtaP);   // ll() forms etaP only when asked: the mu profile needs it
     gradWantEtaP = gradWantEtaP || (gradMuProfileOn() && muProfileAtFixedPoint());
@@ -33990,8 +34002,29 @@ struct FoceiHessianCall {
   const FdFullCtx *nat = nullptr;   // the covariance step: Omega elements on the natural scale, the raw information out
   FoceiHessianProbes *probes = nullptr;
   int status = -4;
+  arma::vec muGb;   // the mu profile's f_b at x, in the information's units (empty: not formed)
 };
 
+static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g);
+// The profile's second-order term needs eta2, which the third-derivative arrays give and the sweep does not
+static bool foceiHessianMuSecondOrder(const FoceiHessianCall &d) {
+  return d.nat == nullptr && gradMuProfileOn() && muProfileAtFixedPoint() &&
+    !foceiHessianSweepOn(_gradPooled) && _gradPooled.nAGQ <= 1;
+}
+// f_b at x: the analytic gradient there leaves it in _muProfGb; halved, as the information is half the Hessian
+static void foceiHessianMuGb(FoceiHessianCall &d) {
+  // the fit's gradient diagnostics stay the outer search's
+  ScopedRestore<int> calcGrad(op_focei.calcGrad), on(op_focei.nMuProfileOn), off(op_focei.nMuProfileOff),
+    last(op_focei.lastDeclineSite), first(op_focei.firstDeclineSite);
+  op_focei.calcGrad = 1;
+  op_focei.outerFdIds.clear();
+  op_focei.adjRefusedSite = 0;
+  op_focei.curPenalSubj = 0;
+  std::vector<double> g((size_t)op_focei.npars);
+  arma::vec x = d.x;
+  if (analyticOuterGradDirect(x.memptr(), g.data()) && !_muProfGb.is_empty() && _muProfGb.is_finite())
+    d.muGb = 0.5 * _muProfGb;
+}
 static void foceiHessianPrepare(void *ptr) {
   auto &d = *static_cast<FoceiHessianCall*>(ptr);
   try {
@@ -34002,6 +34035,7 @@ static void foceiHessianPrepare(void *ptr) {
     else if (!std::isfinite(foceiOfv0(d.x.memptr()))) return;
     for (int id = 0; id < getRxNsub(rx); ++id)
       if (!R_FINITE(inds_focei[id].lik[0])) return;
+    if (foceiHessianMuSecondOrder(d)) foceiHessianMuGb(d);
     if (gradDirectEbes(getRxNsub(rx),op_focei.neta,d.eta)) d.status = 0;
   } catch (...) { d.status = -3; }
 }
@@ -34019,6 +34053,22 @@ static bool foceiHessianStackObs(const FoceiGradPooledSetup &g, const VaeOuterE 
 static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::vector<double> &theta,
                                      const arma::mat &eta, int id, int kind, const arma::vec *sg, const arma::vec *sd,
                                      const arma::mat *sa, const arma::mat *sb, VaeOuterE &Eout, arma::mat &T);
+// The mu profile's second-order sums A_k = sum_i x_ik w_ik d2(eta-hat_i)[eta_k], one np x np matrix per
+// condition, folded in subject by subject; ok turns false when a subject has no eta2
+struct FoceiMuSecondSums {
+  std::vector<FoceiMuCondition> cond = foceiMuConditions();
+  std::vector<arma::mat> A;
+  bool ok = true;
+  void add(int id, const arma::cube &e2) {
+    if (!ok) return;
+    if (e2.n_slices == 0 || (!A.empty() && (e2.n_rows != A[0].n_rows || e2.n_cols != A[0].n_cols))) {
+      ok = false;
+      return;
+    }
+    if (A.empty()) A.assign(cond.size(), arma::mat(e2.n_rows, e2.n_cols, arma::fill::zeros));
+    for (size_t k = 0; k < cond.size(); ++k) A[k] += foceiMuWeight(cond[k], id) * e2.slice(cond[k].eta);
+  }
+};
 struct FoceiHessianSubjects {
   FoceiHessianCall &d;
   const FoceiGradPooledSetup &g;
@@ -34032,6 +34082,9 @@ struct FoceiHessianSubjects {
   const std::vector<arma::mat> *corr0 = nullptr;  // FOCE: the same along the trajectory at eta = 0
   bool sweepAgq = false;   // AGQ with the sweep: a seeded sweep per node and one at the mode (third / thirdR are zero)
   std::vector<arma::mat> *modeSens = nullptr;   // each subject's d(eta-hat)/d(parameter), for the mu profile
+  FoceiMuSecondSums *muSecond = nullptr;          // and the second-order sums of its second derivatives
+  arma::cube eta2;                                // one subject's d2(eta-hat)/d(parameter)^2 (slice l: eta l)
+  arma::cube *eta2Out() { eta2.reset(); return muSecond != nullptr ? &eta2 : nullptr; }
 
   bool setupQuadrature(int id, std::vector<VaeOuterE> &node, FoceiHessianQuadrature &quadrature) {
     if (_aqn <= 0 || !op_focei.aqx || !op_focei.aqw) return false;
@@ -34076,7 +34129,8 @@ struct FoceiHessianSubjects {
       obs.cens,obs.lim,e.f,obs.y,p.R,d.eta.row(id).t(),op_focei.omegaInv,
       doi,d2oi,d2ld,ne,nd,g.nth+g.nsg,g.nom,dirs,
       corr != nullptr ? &(*corr)[id] : nullptr,corr0 != nullptr ? &(*corr0)[id] : nullptr,
-      modeSens != nullptr ? &(*modeSens)[id] : nullptr);
+      modeSens != nullptr ? &(*modeSens)[id] : nullptr,eta2Out());
+    if (muSecond != nullptr) muSecond->add(id,eta2);
   }
 
   bool add(int id, arma::mat &information) {
@@ -34095,7 +34149,8 @@ struct FoceiHessianSubjects {
       information += foceiRSubjectFR_(e.a,e.A,third[id],e.aR,e.AR,thirdR[id],noDv,noDv,
         obs.cens,obs.lim,e.f,obs.y,e.R,d.eta.row(id).t(),op_focei.omegaInv,
         doi,d2oi,d2ld,ne,nd,g.nth+g.nsg,g.nom,dirs,agq ? &quadrature : nullptr,
-        corr != nullptr ? &(*corr)[id] : nullptr,modeSens != nullptr ? &(*modeSens)[id] : nullptr);
+        corr != nullptr ? &(*corr)[id] : nullptr,modeSens != nullptr ? &(*modeSens)[id] : nullptr,eta2Out());
+      if (muSecond != nullptr) muSecond->add(id,eta2);
     }
     return true;
   }
@@ -34525,17 +34580,39 @@ static bool foceiHessianSolveAll(FoceiHessianCall &d, const FoceiGradPooledSetup
   if (frozen && !sweep && !model.population(population)) return false;
   return sweepOn || foceiHessianThird(d.step,d.eta,g,base,foce,solve,third,thirdR);
 }
+// (d2b/dp2)' g_b in kernel space before P: M_b d2b = -P' D2M P, so it is -P' (sum_k lambda_k D2M_k) P with
+// lambda = M_b^-T g_b and D2M_k = A_k.  False when a subject had no eta2.
+static bool foceiHessianMuSecond(const FoceiMuSecondSums &sums, const arma::mat &Mb, const arma::vec &gb, int np,
+                                 arma::mat &D) {
+  arma::vec lambda;
+  if (!sums.ok || sums.A.size() != sums.cond.size() || gb.n_elem != sums.cond.size() ||
+      !arma::solve(lambda, Mb.t(), gb, arma::solve_opts::no_approx)) return false;
+  D.zeros(np, np);
+  for (size_t k = 0; k < sums.A.size(); ++k) {
+    if ((int)sums.A[k].n_rows != np || (int)sums.A[k].n_cols != np) return false;
+    D += lambda[k] * sums.A[k];
+  }
+  return D.is_finite();
+}
 // The mu-referenced families profile the regressed thetas b out of the outer problem through the M-step's
 // fixed point M(p, b) = 0: the outer gradient is P' g with P = [I; db/dp], db/dp = -M_b^-1 M_p (#2251), so its
-// Jacobian is P' I P, plus (d2b/dp2)' g_b (not formed: #2265).
+// Jacobian is P' I P + (d2b/dp2)' g_b (#2265).  The second term needs the modes' second derivatives and g_b; without
+// them (the sweep, AGQ, a declined gradient) it is left out.
 static bool foceiHessianMuProfile(const FoceiGradPooledSetup &g, const std::vector<arma::mat> &modeSens,
-                                  arma::mat &information) {
+                                  const FoceiMuSecondSums &sums, const arma::vec &gb, arma::mat &information) {
   arma::uvec bi;
-  arma::mat db;
+  arma::mat db, Mb;
   const char *why = foceiMuProfileDb(g, (int)modeSens.size(), (int)information.n_cols,
-                                     [&](int id) -> const arma::mat & { return modeSens[id]; }, bi, db);
+                                     [&](int id) -> const arma::mat & { return modeSens[id]; }, bi, db, &Mb);
   if (why != nullptr) { foceiHessianWhy = why; return false; }
   if (bi.is_empty()) return true;
+  arma::mat D;
+  if (!gb.is_empty() && foceiHessianMuSecond(sums, Mb, gb, (int)information.n_cols, D)) {
+    information -= D;
+    op_focei.nMuProfileHess2++;
+  } else {
+    op_focei.nMuProfileHess2Off++;
+  }
   arma::mat ip = information + information.cols(bi) * db;
   arma::mat jac = ip + db.t() * ip.rows(bi);
   information = 0.5 * (jac + jac.t());
@@ -34545,7 +34622,7 @@ static bool foceiHessianMuProfile(const FoceiGradPooledSetup &g, const std::vect
 static bool foceiHessianInformation(FoceiHessianCall &d, const FoceiGradPooledSetup &g, int ns, bool foce,
                                     bool frozen, const arma::cube &doi, const arma::cube &d2oi,
                                     const arma::mat &d2ld, arma::mat &information,
-                                    std::vector<arma::mat> *modeSens) {
+                                    std::vector<arma::mat> *modeSens, FoceiMuSecondSums *muSecond) {
   std::vector<double> theta(op_focei.fullTheta,op_focei.fullTheta+op_focei.ntheta);
   FoceiHessianModel model{*d.probes,g,theta,frozen,getOpCores(getSolvingOptions(rx))};
   std::vector<VaeOuterE> base(ns);
@@ -34565,6 +34642,7 @@ static bool foceiHessianInformation(FoceiHessianCall &d, const FoceiGradPooledSe
   subjects.sweepAgq = sweepAgq;
   if (modeSens != nullptr) modeSens->assign(ns, arma::mat());
   subjects.modeSens = modeSens;
+  subjects.muSecond = muSecond;
   for (int id = 0; id < ns; ++id) if (!subjects.add(id,information)) return false;
   return true;
 }
@@ -34582,10 +34660,13 @@ static void foceiHessianAssemble(void *ptr) {
     if (!(d.nat ? foceiHessianOmegaNat(*d.nat,doi,d2oi,d2ld) : foceiHessianOmega(doi,d2oi,d2ld))) return;
     arma::mat information(np,np,arma::fill::zeros);
     std::vector<arma::mat> modeSens;
+    FoceiMuSecondSums muSecond;
     // the gradient's profile and gate
     const bool mu = d.nat == nullptr && gradMuProfileOn() && muProfileAtFixedPoint();
-    if (!foceiHessianInformation(d,g,ns,foce,frozen,doi,d2oi,d2ld,information,mu ? &modeSens : nullptr)) return;
-    if (mu && !foceiHessianMuProfile(g,modeSens,information)) return;
+    const bool mu2 = mu && !d.muGb.is_empty();
+    if (!foceiHessianInformation(d,g,ns,foce,frozen,doi,d2oi,d2ld,information,mu ? &modeSens : nullptr,
+                                 mu2 ? &muSecond : nullptr)) return;
+    if (mu && !foceiHessianMuProfile(g,modeSens,muSecond,d.muGb,information)) return;
     foceiHessianFinish(d,g,information);
   } catch (...) { d.status = -3; }
 }

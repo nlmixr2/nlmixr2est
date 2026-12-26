@@ -30,7 +30,8 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
                          const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
                          int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
                          const FoceiHessianQuadrature *quadrature = nullptr,
-                         const arma::mat *sweep = nullptr, arma::mat *etaPOut = nullptr);
+                         const arma::mat *sweep = nullptr, arma::mat *etaPOut = nullptr,
+                         arma::cube *eta2Out = nullptr);
 
 // The weights with which foceiRSubjectFR_ reads the second derivatives of the outputs along two
 // directions (it is linear in them): gam on d2f, del on d2R, alpha(o, l) on d2(df/deta_l),
@@ -57,7 +58,7 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
                              const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
                              int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
                              const arma::mat *sweep = nullptr, const arma::mat *sweep0 = nullptr,
-                             arma::mat *etaPOut = nullptr);
+                             arma::mat *etaPOut = nullptr, arma::cube *eta2Out = nullptr);
 
 // FOCE with the variance frozen at eta = 0 (foceType 0): the weights with which foceiRSubjectFoceFR_ reads
 // the second derivatives along two directions (it is linear in them).  gam on d2f and alpha(o, l) on
