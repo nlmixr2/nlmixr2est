@@ -99,13 +99,21 @@
     .a <- .count(a)
     all(.a == .count(b)) && all(.a <= 1L)
   }
+  .terms <- unlist(.sums)
+  # coefficient of each covariate * coefficient term
+  .coefs <- sub("^.*[*]", "", .terms[grepl("*", .terms, fixed = TRUE)])
   list(
-    mu = vapply(seq_along(mu$theta), function(i) .together(mu$theta[i], mu$eta[i]), logical(1)),
+    mu = vapply(
+      seq_along(mu$theta),
+      function(i) .together(mu$theta[i], mu$eta[i]) && !(mu$theta[i] %in% .coefs),
+      logical(1)
+    ),
     cov = vapply(
       seq_along(cov$theta),
       function(i) {
         .coef <- cov$covariateParameter[i]
-        .together(cov$theta[i], paste0(cov$covariate[i], "*", .coef)) && !any(.count(.coef) > 0L)
+        .term <- paste0(cov$covariate[i], "*", .coef)
+        .together(cov$theta[i], .term) && !(.coef %in% .terms) && sum(.coefs == .coef) == sum(.terms == .term)
       },
       logical(1)
     )
@@ -159,8 +167,10 @@
     .ret$report <- .saemReportLines(ui)
     .ok <- .muRefHolds(.lines[!.ret$report], .mu, .cov)
   }
-  # two etas on one theta are refused as written (.saemAssertEtaPhi())
-  .ok$mu <- .ok$mu | .mu$theta %in% .mu$theta[duplicated(.mu$theta)]
+  if (.saemOwnsUi(ui)) {
+    # saem refuses two etas on one theta as written (.saemAssertEtaPhi())
+    .ok$mu <- .ok$mu | .mu$theta %in% .mu$theta[duplicated(.mu$theta)]
+  }
   .ret$mu <- .mu[.ok$mu, , drop = FALSE]
   .ret$nonMuEtas <- c(ui$nonMuEtas, setdiff(.mu$eta[!.ok$mu], ui$nonMuEtas))
   .ret$covDrop <- .cov$covariateParameter[!.ok$cov]
