@@ -165,7 +165,8 @@ nmTest({
       .d <- .data("alag", 0, 0)
       .l <- .fit(.mod(TRUE, "alag", eta = FALSE, cl = !.pop), .d, .est)
       .o <- .fit(.mod(FALSE, "alag", eta = FALSE, cl = !.pop), .d, .est)
-      expect_true(.l$asOde)
+      # an rxode2 with rxS(linCmtLag=) gives this lag a derivative, and linCmt() is kept
+      expect_equal(.l$asOde, !.foceiLinCmtHasLagChain())
       expect_gt(abs(.l$fit$theta[["tp"]] + 0.6), 0.001)
       expect_equal(.l$fit$theta, .o$fit$theta, tolerance = 1e-3)
     })
@@ -549,7 +550,7 @@ test_that("the dosing parameters that need the ODEs are read from the model and 
   expect_null(.why("alag(central) <- exp(tp)", "vae"))
   expect_null(.why("alag(central) <- exp(tp)", "bobyqa"))
   expect_null(.why("alag(central) <- exp(tp)", "optim"))
-  expect_equal(.why("alag(central) <- exp(tp)", "optim", method = "BFGS"), "lag")
+  expect_equal(.why("alag(central) <- exp(tp)", "optim", method = "BFGS"), if (!.foceiLinCmtHasLagChain()) "lag")
 })
 
 test_that("every linCmt() translation to ODEs notes the user's compartment numbers", {
