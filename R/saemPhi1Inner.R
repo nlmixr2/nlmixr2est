@@ -199,7 +199,8 @@ attr(rxUiGet.saemPhi1Inner, "rstudio") <- emptyenv()
     }
     .v
   }
-  if (length(ui$nonMuEtas) > 0) {
+  .muRef <- .saemMuRef(ui)
+  if (length(.muRef$nonMuEtas) > 0) {
     return(NULL)
   }
   .cov <- rxUiGet.saemMuRefCovariateDataFrame(list(ui))
@@ -209,7 +210,7 @@ attr(rxUiGet.saemPhi1Inner, "rstudio") <- emptyenv()
 
   .iniDf <- ui$iniDf
   .parsAll <- rxUiGet.saemParamsToEstimateCov(list(ui))
-  .muRef <- ui$muRefDataFrame
+  .muRef <- .muRef$mu
   .isPhi1 <- .parsAll %in% .muRef$theta
   .phi1Names <- .parsAll[.isPhi1]
   .phi0Names <- .parsAll[!.isPhi1]

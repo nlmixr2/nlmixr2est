@@ -7,7 +7,7 @@ rxUiGet.transUE <- function(x, ...) {
     return(NULL)
   }
   .n <- .iniDf$name[.w]
-  .muRef <- .ui$muRefDataFrame
+  .muRef <- .saemMuRef(.ui)$mu
   vapply(
     .n,
     function(cur) {
@@ -38,7 +38,7 @@ attr(rxUiGet.transUE, "rstudio") <- c(eta.ka = "tka")
 #'
 #' @author Matthew L. Fidler
 .getMuValForUE <- function(name, trans, ui, pm, plus = TRUE, saem = TRUE, retName = FALSE) {
-  if (!saem || name %in% ui$nonMuEtas) {
+  if (!saem || name %in% .saemMuRef(ui)$nonMuEtas) {
     if (retName) {
       return(name)
     }

@@ -2473,7 +2473,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' @noRd
 .saemLambda1BoundNames <- function(ui, timeVarying = character(0), control = NULL) {
   .iniDf <- ui$iniDf
-  .mu <- ui$muRefDataFrame$theta
+  .mu <- .saemMuRef(ui)$mu$theta
   # a mu-referenced typical value (the intercept) is a phi1 coefficient too (#1797)
   .int <- .iniDf$name[!is.na(.iniDf$ntheta) & !.iniDf$fix & .iniDf$name %in% .mu]
   .int <- union(intersect(c(.mu7LogThetas(ui), .saemIovCollapsedBoundCopies(ui)), .mu), .int)
