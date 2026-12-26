@@ -163,6 +163,8 @@
 #' @param why the reason
 #' @noRd
 .foceiHessianSweepSay <- function(ui, why) {
+  # (a model bundle served from the cache says it again: rxUiGet.foceiModel)
+  nlmixr2global$hsDecline <- list(why = why)
   .foceiDecline(
     ui,
     "outerHessianSweep",
