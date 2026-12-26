@@ -197,14 +197,17 @@ nmTest({
     expect_equal(.f1$theta, .f0$theta, tolerance = 1e-3)
   })
 
-  test_that("a dose-like record (replace) keeps the forward gradient", {
+  test_that("a dose-like record (replace): the adjoint gradient is the forward one", {
     .skipAdj()
+    skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not move the tangent states at a dose")
     .d <- .make()
-    # a classic EVID of the 40000s: the dose replaces the amount of the compartment.  A replace
-    # record sets a state, not its tangents, so the adjoint declines it even where rxode2's event
-    # pair rows cross it for the sweep (.foceiAdjointFacts() sets evBad for it)
+    # a classic EVID of the 40000s: the dose replaces the amount of the compartment, and its tangents with it
     .d$EVID[which(.d$EVID > 100)[1]] <- 40101L
     .r <- .fitMsg(.d, .ctl(TRUE))
-    expect_true(any(grepl("not covered", .r$msg)))
+    expect_false(any(grepl("not covered|starts again|declined", .r$msg)), info = paste(.r$msg, collapse = "\n"))
+    expect_gt(.r$fit$env$nAdjSeeded, 0L)
+    .g1 <- .foceiGradDirect(.r$fit)
+    .f0 <- suppressMessages(suppressWarnings(nlmixr2(.adjMod, .d, "focei", .ctl(FALSE, etaPolish = "none"))))
+    expect_lt(.rel(.g1, .foceiGradDirect(.f0)), 1e-6)
   })
 })
