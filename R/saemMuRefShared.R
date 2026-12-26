@@ -158,6 +158,8 @@
     .ret$report <- .saemReportLines(ui)
     .ok <- .muRefHolds(.lines[!.ret$report], .mu, .cov)
   }
+  # two etas on one theta are refused as written (.saemAssertEtaPhi())
+  .ok$mu <- .ok$mu | .mu$theta %in% .mu$theta[duplicated(.mu$theta)]
   .ret$mu <- .mu[.ok$mu, , drop = FALSE]
   .ret$nonMuEtas <- c(ui$nonMuEtas, setdiff(.mu$eta[!.ok$mu], ui$nonMuEtas))
   .ret$covDrop <- .cov$covariateParameter[!.ok$cov]
