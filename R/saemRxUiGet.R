@@ -344,7 +344,7 @@ attr(rxUiGet.saemEtaTrans, "rstudio") <- c(1L, 3L)
 
 #' @export
 rxUiGet.saemEtaTransPred <- function(x, ...) {
-  .saemEtaTrans(x, ..., nonMu = TRUE)
+  .saemEtaTrans(x, ..., nonMu = TRUE, all = TRUE)
 }
 #attr(rxUiGet.saemEtaTrans, "desc") <- "Get the saem eta to theta translation"
 attr(rxUiGet.saemEtaTransPred, "rstudio") <- c(1L, 3L)
