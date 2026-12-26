@@ -45,42 +45,54 @@
   # keepEtas=TRUE (f-SAEM inner): absorb the non-time-varying covariates
   # into phi like saem but KEEP the mu-referenced etas so the FOCEi inner
   # can optimize them (saem drops them, collapsing theta+eta -> phi).
-  .dropped <- function(x) {
+  # a term is dropped only next to the theta it is mu-referenced to (`NA`: always)
+  .paired <- function(theta, terms) {
+    any(is.na(theta) | theta %in% terms)
+  }
+  .dropped <- function(x, terms) {
     if (is.name(x)) {
-      return(!keepEtas && as.character(x) %in% muRefDataFrame$eta)
+      return(
+        !keepEtas && .paired(muRefDataFrame$theta[muRefDataFrame$eta == as.character(x)], terms)
+      )
     }
-    .saemDropParametersIsMuRefCovariate(x, muRefCovariateDataFrame, noCovs = noCovs)
+    .saemDropParametersIsMuRefCovariate(x, muRefCovariateDataFrame, noCovs = noCovs) &&
+      .paired(
+        muRefCovariateDataFrame$theta[
+          muRefCovariateDataFrame$covariateParameter %in% vapply(as.list(x)[-1L], as.character, character(1))
+        ],
+        terms
+      )
   }
   .isSum <- function(x) {
     is.call(x) && as.character(x[[1]])[1] %in% c("+", "-", "(")
   }
   # a term of a sum; NULL when nothing is left of it
-  .term <- function(x) {
-    if (.dropped(x)) {
+  .term <- function(x, terms) {
+    if (.dropped(x, terms)) {
       NULL
     } else if (.isSum(x)) {
-      .sum(x)
+      .sum(x, terms)
     } else {
       f(x)
     }
   }
-  .sum <- function(x) {
+  .sum <- function(x, terms) {
+    .minus <- identical(x[[1]], quote(`-`))
     if (length(x) == 2L) {
-      if (identical(x[[1]], quote(`-`))) {
+      if (.minus) {
         return(as.call(list(x[[1]], f(x[[2]]))))
       }
-      .r <- .term(x[[2]])
+      .r <- .term(x[[2]], terms)
       if (is.null(.r) || identical(x[[1]], quote(`+`))) {
         return(.r)
       }
       return(as.call(list(x[[1]], .r)))
     }
-    .l <- .term(x[[2]])
-    if (identical(x[[1]], quote(`-`))) {
-      .r <- f(x[[3]])
-      return(as.call(c(list(x[[1]]), .l, .r)))
+    .l <- .term(x[[2]], terms)
+    if (.minus) {
+      return(as.call(c(list(x[[1]]), .l, f(x[[3]]))))
     }
-    .r <- .term(x[[3]])
+    .r <- .term(x[[3]], terms)
     if (is.null(.l)) {
       return(.r)
     }
@@ -91,8 +103,9 @@
   }
   f <- function(x) {
     if (.isSum(x)) {
-      .r <- .sum(x)
-      # no theta to stand for the whole sum: leave it as written
+      .names <- Filter(is.name, .muRefSumTerms(x)$terms)
+      .r <- .sum(x, vapply(.names, as.character, character(1)))
+      # nothing is left to stand for the sum: leave it as written
       return(if (is.null(.r)) x else .r)
     }
     if (is.call(x)) {
