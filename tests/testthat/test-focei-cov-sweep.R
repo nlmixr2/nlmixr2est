@@ -82,6 +82,61 @@ nmTest({
     expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-4)
   })
 
+  test_that("the covariance step serves a theta-dependent mu-reference scale from the sweep (#2263)", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.covSweepOk())
+    # sd <- add.sd * exp(eta.sd): the extended mu-referenced scale 1/add.sd moves with add.sd
+    .scaledSd <- function() {
+      ini({
+        tka <- log(1.5)
+        tcl <- 2.7
+        tv <- log(31.5)
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        eta.sd ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- tcl * exp(eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        sd <- add.sd * exp(eta.sd)
+        cp ~ add(sd)
+      })
+    }
+    .tight <- rxode2::rxControl(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
+    .fit <- function(sweep, ...) {
+      withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
+        suppressWarnings(nlmixr(
+          .scaledSd,
+          nlmixr2data::theo_sd,
+          "focei",
+          foceiControl(print = 0, fast = TRUE, outerOpt = "trust", covMethod = "r,s", rxControl = .tight, ...)
+        ))
+      })
+    }
+    .sw <- .fit(TRUE)
+    .gr <- .fit(FALSE, covGrad = TRUE)
+    # the sweep served R (a decline would fall back to the finite-difference route)
+    expect_true(isTRUE(.sw$env$covRSweep))
+    expect_identical(.sw$env$covRSource, "sweep")
+    .R <- .sw$env$.fdFullR
+    .Rg <- .gr$env$.fdFullR
+    expect_identical(dimnames(.R), dimnames(.Rg))
+    expect_lt(max(abs(.R - .Rg)) / max(abs(.Rg)), 1e-3)
+    expect_identical(.gr$env$covRSource, NULL)
+    # per-parameter, so a wrong scaled-theta SE is not averaged away
+    .se <- sqrt(diag(.sw$cov))
+    .seG <- sqrt(diag(.gr$cov))
+    expect_identical(names(.se), names(.seG))
+    expect_lt(max(abs(.se / .seG - 1)), 5e-3)
+  })
+
   test_that("the sweep covariance does not depend on the number of threads", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
