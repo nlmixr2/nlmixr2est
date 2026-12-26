@@ -134,18 +134,24 @@ nmTest({
     .m <- .decModels()
     withr::local_options(nlmixr2est.outerHessianSweep = TRUE)
     skip_if_not(.foceiHessianSweep()) # needs an rxode2 with the sweep
+    # with rxode2lincmt's third order the model has its own exact Hessian and the sweep is not missed
+    .own <- .foceiLinCmtThirdOk()
     .r <- .decFit(.m$lin, .m$data, fast = TRUE, outerOpt = "trust")
-    expect_identical(.count(.r$msg, "outer Hessian sweep:"), 1L)
-    expect_identical(.count(.r$msg, "covariance R from the sweep: not used"), 1L)
-    expect_match(.r$declines$outerHessianSweep, "linCmt")
-    expect_false(is.null(.r$declines$covSweep))
+    expect_identical(.count(.r$msg, "outer Hessian sweep:"), if (.own) 0L else 1L)
+    expect_identical(.count(.r$msg, "covariance R from the sweep: not used"), if (.own) 0L else 1L)
+    if (.own) {
+      expect_null(.r$declines$outerHessianSweep)
+    } else {
+      expect_match(.r$declines$outerHessianSweep, "linCmt")
+      expect_false(is.null(.r$declines$covSweep))
+    }
     .o <- .decFit(.m$ode, .m$data, fast = TRUE, outerOpt = "trust")
     expect_identical(.count(.o$msg, "sweep"), 0L)
     expect_null(.o$declines$outerHessianSweep)
     expect_null(.o$declines$covSweep)
     # a second fit takes its models from the cache and still gives the reason
     .r2 <- .decFit(.m$lin, .m$data, fast = TRUE, outerOpt = "trust")
-    expect_identical(.count(.r2$msg, "outer Hessian sweep:"), 1L)
+    expect_identical(.count(.r2$msg, "outer Hessian sweep:"), if (.own) 0L else 1L)
     expect_identical(.r2$declines$outerHessianSweep, .r$declines$outerHessianSweep)
   })
 
