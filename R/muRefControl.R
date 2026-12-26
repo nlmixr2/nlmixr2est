@@ -499,6 +499,9 @@ nmObjGetFoceiControl.ilaplace <- function(x, ...) {
   .n <- .n[.n != "posthoc"]
   .ret <- setNames(lapply(.n, function(n) if (n %in% names(set)) set[[n]] else .ctl[[n]]), .n)
   class(.ret) <- "foceiControl"
+  if (inherits(.ctl, "foceiFastAuto")) {
+    .ret <- .foceiMarkFastAuto(.ret)
+  }
   if (assign) {
     env$control <- .ret
   }
