@@ -219,6 +219,14 @@
 - `est = "vae"`, `"emvi"` and `"fbvi"` fits of an ODE model with an eta in `f()`, `alag()`, `rate()` or
   `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
   the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
+
+- The bounds of a `mix()` proportion (`p1 <- c(0, 0.5, 1)`) were applied to `mlogit(p1)`, which held
+  `p1` inside [0.5, 0.731] without saying so; the fit ended "Boundary issue" with no covariance.  With
+  two components the bounds are now on the probability.  `saem` no longer errors on a bounded proportion.
+  `saem`, `imp`, `impmap`, `its`, `qrpem`, `npag`, `npb` and `vae` set the proportion themselves: they
+  now warn that narrower bounds are not used.  When the estimate ends
+  outside bounds that were not used, the fit shows the bounds [0, 1] instead.
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong

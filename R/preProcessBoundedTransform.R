@@ -14,6 +14,42 @@
 #
 # Author: Hajar Besbassi & Matt Fidler
 
+#' Methods that set a mixture proportion themselves, so do not use its bounds
+#'
+#' saem is one with `boundedTransform = FALSE` too.
+#' @noRd
+.mixBoundsUnusedEst <- c(
+  "saem",
+  "imp",
+  "impmap",
+  "its",
+  "qrpem",
+  "npag",
+  "mnpag",
+  "inpag",
+  "npb",
+  "mnpb",
+  "inpb",
+  "vae"
+)
+
+#' The mixture proportions, warning when a bound of one is not applied
+#'
+#' @param ui rxode2 ui object
+#' @return names of the mixture proportions
+#' @noRd
+.boundedMixProbs <- function(ui) {
+  .mix <- ui$mixProbs
+  .iniDf <- ui$iniDf
+  .w <- which(.iniDf$name %in% .mix & !.iniDf$fix)
+  .lo <- .iniDf$lower[.w]
+  .hi <- .iniDf$upper[.w]
+  if (any(is.finite(.lo) & .lo > 0) || any(is.finite(.hi) & .hi < 1)) {
+    warning("bounds on mixture proportions are not applied with this method", call. = FALSE)
+  }
+  .mix
+}
+
 #' Identify which parameters need a bounded transform
 #'
 #' Scans the ui's iniDf for theta parameters with finite lower and/or upper
@@ -40,10 +76,12 @@
   }
   # a mu7 log typical value keeps its log bounds for the method to enforce
   .mu7 <- .mu7LogThetas(ui)
+  # mix() takes the proportion itself, which is estimated on the mlogit scale
+  .mix <- .boundedMixProbs(ui)
   .transforms <- list()
   for (i in seq_len(nrow(.thetaDf))) {
     .name <- .thetaDf$name[i]
-    if (.name %in% c(.saemCov, .mu7)) {
+    if (.name %in% c(.saemCov, .mu7, .mix)) {
       next
     }
     .lo <- .thetaDf$lower[i]
@@ -435,6 +473,10 @@
   nlmixr2global$transformMu <- FALSE
 
   if (!.isUnboundedMethod(est, control)) {
+    # .getBoundedParams() warns for the unbounded methods
+    if (est %in% .mixBoundsUnusedEst) {
+      .boundedMixProbs(ui)
+    }
     return(NULL)
   }
 
