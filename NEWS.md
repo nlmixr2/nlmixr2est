@@ -6,6 +6,17 @@
   `"radauiia5"`: any mix of boluses and infusions, an eta in `f()`, `alag()`, `rate()` or `dur()`, replace, multiply,
   compartment-off and EVID 7 records, and several endpoints.  It needs an rxode2 whose event jumps move the tangent
   states of the adjoint model (nlmixr2/rxode2#2928); with an older one these fits use the forward gradient and say so.
+
+- A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
+  `fit$env$declines`.
+
+- Fitting the last fitted model with a `dnorm()`, `t()` or `cauchy()` endpoint again reuses the models its
+  tables need instead of building them again.
+
+- A Laplace, `t()`, `cauchy()` or `dnorm()` fit with `adjointGrad = TRUE` no longer generates its inner
+  models a second time at the start of the fit, which also about halves the time of an `nlmixr2ObjGrad()`
+  call on such a fit.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
@@ -14,7 +25,8 @@
   The gradient is unchanged to round-off, but a fit can take a slightly different optimizer
   path.  `foceiControl(outerShare = FALSE)` restores the previous text.  It needs an rxode2
   with `.rxSens(share = )` (nlmixr2/rxode2#2221); a fit using `adjointGrad = TRUE` or the
-  outer Hessian sweep keeps the unshared text.
+  outer Hessian sweep, and a `linCmt()` model (whose repeated `linCmtB()` calls only the unshared text
+  shares), keeps the unshared text.
 
 - `est = "afoceif"` is `est = "focei"` with `foceiControl(adjointGrad = TRUE)` forced, as `est = "foceif"` forces
   `fast = TRUE`.
@@ -211,6 +223,10 @@
   from before at the inner solver's tolerance.  Quadrature (`nAGQ > 1`) is unchanged.
 
 ## Bug fixes
+
+- R no longer crashes (segfault) when a fit uses a compiled model kept in the session whose library was
+  unloaded, e.g. the same `fast = TRUE` fit again after `rxode2::rxClean()`: every model is loaded before the
+  C++ set-up binds it.
 
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
@@ -4054,7 +4070,6 @@
   that nothing set up any more.  `est = "nls"` calls `.nlmixrNlsFunValGrad()`,
   `.nlmixrNlsFunVal()` and `.nlmixrNlsFunGrad()`.
 
-
 # nlmixr2est 7.1.0
 
 ## Breaking changes
@@ -4117,7 +4132,6 @@
 
   Diagnostics only: they accumulate counters and read the sampled parameters,
   and change no fitted value.  Asserted against pinned estimates.
-
 
 - `setCov()` is now an S3 generic dispatched on the covariance method, so
   other packages (for example SIR or bootstrap) can add a method with
@@ -4317,7 +4331,6 @@
   for their own implementation (-8.7%/-10.9%/-5.4%), and leaves the residual
   error 2.9% high.  `iovMethod = "theta"` restores the old behavior.
 
-
 - Inter-occasion variability can now be **correlated**.  `iov.cl + iov.v ~
   c(0.1, 0.03, 0.2) | occ` estimates the occasion covariance instead of
   erroring with "correlated inter-occasion random effects are not
@@ -4366,7 +4379,6 @@
   the occasion standard deviation, which is 1 in this mode, and would have
   overwritten the estimated per-occasion variances rather than merely
   being conservative.
-
 
 - `foceiControl(innerOpt=)` adds a trust-region Newton inner (per-subject eta)
   optimizer backed by the `RcppTrust` package, `"trust"`. Unlike `n1qn1`, which
@@ -4653,7 +4665,6 @@
   changes at all, confirmed by new tests in `test-focei-prior.R` and
   `test-imp-prior.R` that pass unmodified against the upgraded
   dependencies.
-
 
 - `est="saem"` gained controls for the cost of the `nonMuTheta="regress"`
   refinement, which estimates population thetas that carry no random effect:
@@ -5150,7 +5161,6 @@
   allocation, or abort the R process outright (`test-matexp.R` did the last of
   these).  Each length now comes from the allocation itself, and a restore whose
   saved length does not match the current one errors instead of copying.
-
 
 - `est="saem"` no longer prints `solve(): system is singular; attempting approx
   solution` **on every iteration of the second half of the fit** when the model
@@ -5982,7 +5992,6 @@
   CWRES for any fit whose own objective function is already the focei one,
   since there is no way to add them afterwards.
 
-
 - The analytic outer Hessian no longer drops to a finite-difference Hessian the
   first time a 3rd-order probe fails to solve.  The probes run tighter than the
   fit (1e-12), which is where they fail, so the probe tolerance is now loosened
@@ -6001,7 +6010,6 @@
   from them.  On `theo_sd` at `sigdig = 4` the `covMethod = "analytic"`
   standard errors differed by 1.8e-4 relative between `fast = TRUE` and
   `fast = FALSE`; they now agree to 2.7e-12.
-
 
 - The FOCEi family (`focei`, `foce`, `focep`, `laplace`, `agq`, `posthoc`, and
   their `i`/`m` prefixed variants) now applies the M2/M3/M4 censoring
@@ -6393,7 +6401,6 @@
       `foceiControl(muModel=)` (`"lin"` or `"irls"`, default `"none"`), which is
       where it will continue to live.
 
-
 - The default `sigdig` is now `3` (was `4`) for every estimation method except
   `est="nls"`.  `sigdig` drives the ODE solver tolerances as `rtol = 10^-sigdig`
   and `atol = 10^(-sigdig-3)`, so the default solve is now `rtol = 1e-3`,
@@ -6488,7 +6495,6 @@
   outer solve, and it is tracked separately from the inner problem's
   `maxOdeRecalc`/`odeRecalcFactor`/`stickyRecalcN` -- a fit may loosen one and
   not the other, and the warning names whichever applied.
-
 
 - `est="vae"`: `vaeControl(shapes=)` list elements are now dispatched
   individually, so the covariate-named and `list(var=, covar=, shapes=)` forms
@@ -8232,7 +8238,6 @@
 - Require rxode2 5.1.2 which has the fixed M1-san issues observed
   here.
 
-
 # nlmixr2est 6.0.0
 
 - `focei`, `foce`, `fo`, `laplace`, and `agq` have all been
@@ -8329,7 +8334,6 @@
 
  - Added `$etaMat` method for `nlmixr2` fits to give the value that
    needs to be passed between each estimation method (related to iov #596)
-
 
 # nlmixr2est 4.1.0
 
@@ -8564,7 +8568,6 @@
 - Align with the possibility that linCmt sensitivities may not be
   present (like intel c++)
 
-
 ## Bug fix
 - `focei` cache needs to be based on the parameter order as well as
   the model information (#415)
@@ -8617,7 +8620,6 @@
   lag features need to translate the data differently based on
   `rxControl()` options.
 
-
 ## Bug fixes
 
 - Printing models with correlated omega values and omega values fixed
@@ -8647,7 +8649,6 @@
 
 - Values in `$parFixed` for BSV without exponential transformation are now
   correctly shown (#366)
-
 
 # nlmixr2est 2.1.6
 
@@ -8684,7 +8685,6 @@
 
 - Moved the mu reference fix for the split mu referenced model here
   (from babelmixr2)
-
 
 # nlmixr2est 2.1.4
 
@@ -8970,7 +8970,6 @@
   structures in `focei`, `nlme` and `saem`
 
 - `saemControl()` aligned between other methods.
-
 
 ## nlme changes
 
