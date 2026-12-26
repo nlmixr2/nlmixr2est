@@ -1,6 +1,45 @@
 # nlmixr2est (development version)
 
+## Bug fixes
+
+- An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
+  model returned a wrong objective).  The subject takes finite differences and the fit says so.
+
+- `ar()` with two or more endpoints: `focei`, `foce`, `laplace`, `agq` and `impmap` stopped when one endpoint had
+  `ar()` beside another, and with `ar()` on two endpoints used an eta gradient without the correlation.  This needs
+  the matching rxode2 repair, which keeps each endpoint's previous residual; with an older rxode2 a model with
+  `ar()` and several endpoints now stops and asks for an update (`saem` still fits it).
+- `ar()` on a transformed endpoint (e.g. `lnorm()`): the eta gradient used the untransformed prediction.
+- `ar()` with the FOCEi family: the eta gradient at an observation after a dose or `evid=2` record used the previous
+  record's prediction instead of the previous observation's, so the individual estimates were off (ODE models too).
+
+- A `linCmt()` parameter that a random effect moves differently from record to record, through `t`, `tad()`,
+  `dosenum()`, `tlast()` and the like, or through a random effect shared by two parameters that change with a covariate,
+  gave wrong individual estimates and a wrong objective.  Such a model is now solved as ODEs, with a message.  One rule
+  decides this, and which dose parameters need the ODEs, for every estimation method (`"foceif"` as `fast = TRUE`).
+
+- `foceiControl(fast = TRUE)`: the gradient of a typical value or covariate effect was wrong when `dosenum()`, `tlast()`
+  or a similar function stood in the parameter (ODE models too): it was taken as constant within a subject.
+
+- FOCEi family with `linCmt()`: a random effect on `rate()` or `dur()` had a sensitivity of 0, one on `f()` a wrong one
+  for infusions given by their rate, and one on `alag()` none with a steady-state infusion, so the individual estimates
+  and the objective were wrong or the fit stopped.  They now equal those of the same model written as ODEs.  This needs an
+  rxode2 and rxode2lincmt with the dose sensitivities (`linCmtB(which1 = -16)`).
+  With an rxode2lincmt that reports `"doseDirs"`, a covariate or an occasion on `alag()`, or an additive term in a
+  dose parameter, may differ between the doses.  The derivative is taken on the row where the dose acts, so such a
+  covariate must not change between a lagged dose's data time and the time it is given.
+
 ## New features
+
+- A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
+  `fit$env$declines`.
+
+- Fitting the last fitted model with a `dnorm()`, `t()` or `cauchy()` endpoint again reuses the models its
+  tables need instead of building them again.
+
+- A Laplace, `t()`, `cauchy()` or `dnorm()` fit with `adjointGrad = TRUE` no longer generates its inner
+  models a second time at the start of the fit, which also about halves the time of an `nlmixr2ObjGrad()`
+  call on such a fit.
 
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
@@ -10,7 +49,8 @@
   The gradient is unchanged to round-off, but a fit can take a slightly different optimizer
   path.  `foceiControl(outerShare = FALSE)` restores the previous text.  It needs an rxode2
   with `.rxSens(share = )` (nlmixr2/rxode2#2221); a fit using `adjointGrad = TRUE` or the
-  outer Hessian sweep keeps the unshared text.
+  outer Hessian sweep, and a `linCmt()` model (whose repeated `linCmtB()` calls only the unshared text
+  shares), keeps the unshared text.
 
 - `est = "afoceif"` is `est = "focei"` with `foceiControl(adjointGrad = TRUE)` forced, as `est = "foceif"` forces
   `fast = TRUE`.
@@ -207,6 +247,10 @@
   from before at the inner solver's tolerance.  Quadrature (`nAGQ > 1`) is unchanged.
 
 ## Bug fixes
+
+- R no longer crashes (segfault) when a fit uses a compiled model kept in the session whose library was
+  unloaded, e.g. the same `fast = TRUE` fit again after `rxode2::rxClean()`: every model is loaded before the
+  C++ set-up binds it.
 
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and

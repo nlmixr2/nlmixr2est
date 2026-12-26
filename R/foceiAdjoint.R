@@ -518,12 +518,8 @@
       }
     },
     timeDose = function(x) {
-      .re <- paste0(
-        "(^|[^A-Za-z0-9_.])(",
-        paste(c("t", "time", "tad", "tafd", "tlast", "tfirst", "dose", "podo", x$facts$tv), collapse = "|"),
-        ")($|[^A-Za-z0-9_.])"
-      )
-      if (any(grepl(.re, sub("^[^=]*=", "", x$dose)))) {
+      .rhs <- trimws(sub("^[^=]*=", "", x$dose))
+      if (any(vapply(.rhs, function(.l) .foceiVaries(str2lang(sub(";$", "", .l)), x$facts$tv), logical(1)))) {
         "a dosing modifier reading time or a time-varying covariate is not covered"
       }
     }
@@ -577,9 +573,7 @@
   }
   .neta <- sum(grepl("^ETA_[0-9]+_$", dir$dirs))
   .nth <- length(dir$thStruct)
-  .const <- rxode2::rxGetControl(ui, "foceiConstCovs", NULL)
-  .cm <- .foceiAnalyticCovDirMap(ui, dir$dirs)
-  .cm <- .cm[vapply(.cm, function(.m) all(all.vars(str2lang(.m$scale)) %in% .const), logical(1))]
+  .cm <- .foceiAnalyticCovDirMapConst(ui, dir$dirs)
   .nm <- dir$dirs[dir$dirTh]
   .type <- ifelse(dir$dirTh <= .neta, 0L, 1L)
   .src <- ifelse(.type == 0L, dir$dirTh, 0L)

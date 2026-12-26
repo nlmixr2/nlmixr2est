@@ -85,6 +85,14 @@ nmTest({
     expect_length(.extMap(.extUi(.extMod(.mat, .matIni), constCovs = "WT")), 0L)
     # d(cl)/d(tcl) = 1 is not a constant multiple of d(cl)/d(eta.cl) = exp(eta.cl)
     expect_length(.extMap(.extUi(.extMod("cl <- exp(eta.cl) + tcl"))), 0L)
+    # a function of the dose history changes within a subject, without a symbol to show it
+    for (.fn in c("dosenum()", "tlast()", "tad()")) {
+      expect_length(.extMap(.extUi(.extMod(paste0("cl <- exp(tcl) * (1 + 0.1 * ", .fn, ") + 0.3 * eta.cl")))), 0L)
+      .ui <- .extUi(.extMod(paste0("cl <- exp(tcl + eta.cl + b * WT * ", .fn, ")"), "b <- 0.01"))
+      expect_length(.foceiAnalyticCovDirMapConst(.ui, .extDirs(.ui)), 0L)
+    }
+    .ui <- .extUi(.extMod("cl <- exp(tcl + eta.cl + b * WT)", "b <- 0.01"))
+    expect_named(.foceiAnalyticCovDirMapConst(.ui, .extDirs(.ui)), "THETA_4_")
     # eta.cl shared by cl and v: d/deta.cl moves v too, d/dlhill does not
     .m <- .extMap(.extUi(.extMod(.mat, .matIni, vLine = "v <- exp(tv + eta.v + 0.5 * eta.cl)")))
     expect_false(any(c("THETA_4_", "THETA_5_") %in% names(.m)))

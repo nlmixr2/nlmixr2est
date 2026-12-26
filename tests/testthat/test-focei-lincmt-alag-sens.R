@@ -1,5 +1,9 @@
 nmTest({
-  test_that("FOCEi HdEta emits linCmtB(which1=-9) for a modeled alag() on a linCmt() compartment (#920)", {
+  # which1 of the f() and alag() reads: -16 for both, or -10 and -9 without the dose sensitivities
+  .rdF <- if (.rxFoceiLinCmtDoseDirs()) "-16" else "-10"
+  .rdLag <- if (.rxFoceiLinCmtDoseDirs()) "-16" else "-9"
+
+  test_that("FOCEi HdEta emits a dose-time read for a modeled alag() on a linCmt() compartment (#920)", {
     one.cmt.lag <- function() {
       ini({
         tka <- log(1.15)
@@ -29,7 +33,7 @@ nmTest({
     # eta.lag is ETA_4_ -- before #920 this line rendered as the literal "0"
     .lagLine <- s$..HdEta[grepl("BY_ETA_4___", s$..HdEta, fixed = TRUE)]
     expect_true(any(grepl("linCmtB(", .lagLine, fixed = TRUE)))
-    expect_true(any(grepl("-9", .lagLine, fixed = TRUE)))
+    expect_true(any(grepl(.rdLag, .lagLine, fixed = TRUE)))
     expect_false(any(grepl("^rx__sens_rx_pred__BY_ETA_4___=0$", .lagLine)))
 
     # rx_r_ (proportional error) embeds rx_pred_'s linCmtB() call directly, so
@@ -497,8 +501,8 @@ nmTest({
     .lagLine <- s$..HdEta[grepl("BY_ETA_4___", s$..HdEta, fixed = TRUE)]
     expect_false(any(grepl("^rx__sens_rx_pred__BY_ETA_3___=0$", .fLine)))
     expect_false(any(grepl("^rx__sens_rx_pred__BY_ETA_4___=0$", .lagLine)))
-    expect_true(any(grepl("-10", .fLine, fixed = TRUE)))
-    expect_true(any(grepl("-9", .lagLine, fixed = TRUE)))
+    expect_true(any(grepl(.rdF, .fLine, fixed = TRUE)))
+    expect_true(any(grepl(.rdLag, .lagLine, fixed = TRUE)))
   })
 
   test_that("the structural d(rx_pred_f_)/d(eta) rows get the alag()/f() correction", {
@@ -513,8 +517,8 @@ nmTest({
     .check <- function(r) {
       expect_length(r$f, 1L)
       expect_length(r$lag, 1L)
-      expect_true(grepl("-10", r$f, fixed = TRUE))
-      expect_true(grepl("-9", r$lag, fixed = TRUE))
+      expect_true(grepl(.rdF, r$f, fixed = TRUE))
+      expect_true(grepl(.rdLag, r$lag, fixed = TRUE))
     }
     .ar <- function() {
       ini({

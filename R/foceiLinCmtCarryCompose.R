@@ -63,11 +63,13 @@
 #'   (`.rxFoceiLinCmtIntervalCovs()`); `character(0)` otherwise
 #' @noRd
 .rxFoceiLinCmtCarryMidCovs <- function(ui) {
-  if (!.foceiUsesLinCmt(ui) || !.rxFoceiLinCmtCarryBuildEnabled(ui) || !.rxFoceiLinCmtIntervalCovs()) {
+  if (!.foceiUsesLinCmt(ui) || !.rxFoceiLinCmtCarryBuildEnabled(ui)) {
     return(character(0))
   }
   .covs <- ui$allCovs
-  .covs[.rxFoceiLinCmtCarryInterp(ui, .covs) == "midpoint"]
+  .covs <- .covs[.rxFoceiLinCmtCarryInterp(ui, .covs) == "midpoint"]
+  # (the probe last: it compiles and solves a small model)
+  if (!length(.covs) || !.rxFoceiLinCmtIntervalCovs()) character(0) else .covs
 }
 
 #' Data with the hidden copies the carry reads under midpoint
@@ -120,11 +122,9 @@
 #'   interval value)
 #' @noRd
 .rxFoceiLinCmtCarryCovInterval <- function(covs, interp) {
-  if (!.rxFoceiLinCmtIntervalCovs()) {
-    return(NULL)
-  }
   covs <- covs[interp[covs] %in% c("locf", "midpoint", "linear")]
-  if (length(covs) == 0L) {
+  # (the probe last: it compiles and solves a small model)
+  if (length(covs) == 0L || !.rxFoceiLinCmtIntervalCovs()) {
     return(NULL)
   }
   .copies <- character(0)
