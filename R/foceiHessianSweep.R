@@ -173,9 +173,10 @@
 #'   modifier that reads a direction is covered (rxode2's modifier rows of the companion): letters `m`
 #'   (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), then `;` and the
 #'   multiplied states, or `NA` (not known)
+#' @param mask `NULL`, or the masks of the outputs (`.foceiLlMaskAll()`): their `lines` and `out`, the masked f and R
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
-.foceiHessianSweepBody <- function(modTxt, st, mfDirs, fDirs, covMap, sigTh, doses = NA_character_) {
+.foceiHessianSweepBody <- function(modTxt, st, mfDirs, fDirs, covMap, sigTh, doses = NA_character_, mask = NULL) {
   # a theta-dependent extended mu-referenced scale adds (dc/dtheta) df/deta to the theta-theta block,
   # which the scaled sweep directions do not carry: the C++ sweep adds it from `curv`
   .curv <- .foceiHessianSweepCurv(covMap, fDirs)
@@ -197,6 +198,9 @@
   .zn <- .zn[.zn %in% .ode]
   .rev <- c(.lines[.ode %in% .zn], .lines[.isDose], .lines[.ic %in% .zn])
   .outRhs <- function(.nm) {
+    if (.nm %in% names(mask$out)) {
+      return(.foceiUnbracket(mask$out[[.nm]]))
+    }
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines, value = TRUE)
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
@@ -257,7 +261,7 @@
     return(NULL)
   }
   list(
-    text = .foceiUnbracket(.j$text),
+    text = .foceiMaskCompanion(.foceiUnbracket(.j$text), mask),
     row = .j$row,
     col = .j$col,
     val = .j$val,
@@ -474,6 +478,15 @@
   .w <- grepl("[", txt, fixed = TRUE)
   txt[.w] <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", txt[.w]))
   txt
+}
+
+#' Define the masks in a companion's text: its derivatives read them as constants
+#' @param text the companion's text
+#' @param mask see `.foceiHessianSweepBody()`
+#' @return `text`, after the masks' lines
+#' @noRd
+.foceiMaskCompanion <- function(text, mask) {
+  if (is.null(mask)) text else paste(c(.foceiUnbracket(mask$lines), text), collapse = "\n")
 }
 
 # compiled companions, kept for the session

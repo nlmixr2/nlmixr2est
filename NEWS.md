@@ -304,6 +304,10 @@
   zero hazard, that term alone is now a constant to the FOCEi/Laplace eta score, exact Hessian and forward
   analytic gradient; the terms beside it keep their derivatives.  This includes a `linCmt()` log-density, and the theta sensitivities the
   `impmap` and `advi` M-steps read (#2253).
+- So is the frozen part of a Gaussian prediction, e.g. `lcp <- log(center / v); lcp ~ add(add.sd)` before the
+  first dose, and of its residual variance: it no longer adds to the eta score, the analytic and adjoint outer
+  gradients, the exact outer Hessian, the analytic covariance or the `impmap`/`advi` theta sensitivities.  This
+  includes `ar()` and `lag()` models and the censored rows of `dnorm()`, `t()` and `cauchy()` endpoints (#2435).
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)

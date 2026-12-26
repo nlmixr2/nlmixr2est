@@ -3479,7 +3479,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .etaVars <- paste0("ETA_", seq_len(.neta), "_")
   .st <- rxode2::rxStateOde(.s)
   .s2 <- .nmRxSens(.s, .etaVars, .etaVars) # 2nd-order state-sensitivity ODEs (rx__sens_<st>_BY_ETA_i__BY_ETA_j__)
-  # `rx_pred_` is masked already (.foceiLlMaskInner())
+  # `rx_pred_` and `rx_r_` are masked already (.foceiLlMaskInner())
   .mask <- if (!is.null(pred)) .foceiLlMask(pred, .st, "rxh_ll")
   .pred <- if (is.null(pred)) get("rx_pred_", .s) else .mask$pred
   .Dn <- function(.e, .v) symengine::D(.e, symengine::S(.v))
@@ -4139,9 +4139,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     sum.prod <- FALSE
     optExpression <- FALSE
   }
-  .prd <- if (is.null(.s$..llPredRaw)) get("rx_pred_", envir = .s) else .s$..llPredRaw
+  .prd <- .foceiLlRaw(.s, "rx_pred_")
   .prd <- paste0("rx_pred_=", rxode2::rxFromSE(.prd))
-  .r <- get("rx_r_", envir = .s)
+  .r <- .foceiLlRaw(.s, "rx_r_")
   .r <- paste0("rx_r_=", rxode2::rxFromSE(.r))
   .yj <- paste(get("rx_yj_", envir = .s))
   .yj <- paste0("rx_yj_~", rxode2::rxFromSE(.yj))
@@ -4261,11 +4261,12 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   # rx_pred_f_, rx_nu_ and d(rx_pred_f_)/d(eta) are added -- APPENDED AFTER the
   # block (like .combTheta) because likInner0 reads predOffset+k arithmetically
   # through rx__sens_rx_r__BY_ETA_<neta>___; inner.cpp resolves these by name.
+  .foceiLlUnmaskInner(.s)
   .censCols <- c(.foceiCensLlikCols(.s), .s$..predFEtaSens, .s$..censREta)
   # a log-density row that hits rxode2's protected arithmetic is a constant (#2228); read by name
-  .foceiLlUnmaskInner(.s)
   .llFlat <- .foceiLlFlatInner(.s)
-  .prd <- c(.prd, .foceiLlMaskLines(.s$..llMask))
+  # ahead of the derivatives, the AR(1) ones included
+  .llMask <- .foceiLlMaskLines(.s$..llMask)
   .s$..inner <- paste(
     c(
       .preLhs,
@@ -4281,8 +4282,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       .low,
       .lagDefs,
       .s$..lagSens,
-      .arEtaSens,
       attr(.s$..linCmtCarryPairs, "carryCovInterval")$copies,
+      .llMask,
+      .arEtaSens,
       .prd,
       .s$..HdEta,
       .r,
@@ -4318,8 +4320,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         .low,
         .lagDefs,
         .s$..lagSens,
-        .arEtaSens,
         attr(.s$..linCmtCarryPairs, "carryCovInterval")$copies,
+        .llMask,
+        .arEtaSens,
         .prd,
         .s$..HdEta,
         .r,
@@ -4349,8 +4352,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     .low,
     .lagDefs,
     .s$..lagSens,
-    .arEtaSens,
     attr(.s$..linCmtCarryPairs, "carryCovInterval")$copies,
+    .llMask,
+    .arEtaSens,
     .prd,
     .s$..HdEta,
     .r,
@@ -5498,7 +5502,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 30: so does the inner model of a lag() or tte() model (#2256).
   ## Version 31: the derivatives of an ll() model mask its protected operands (#2253).
   ## Version 32: so do the theta sensitivities of the impmap/advi model (#2253, part 2).
-  .cacheFormat <- 32L
+  ## Version 33: the derivatives of a Gaussian or censored prediction and variance mask theirs too (#2435).
+  .cacheFormat <- 33L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.

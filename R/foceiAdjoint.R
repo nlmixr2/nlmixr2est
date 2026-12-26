@@ -731,6 +731,20 @@
   modTxt
 }
 
+#' Drop names from the `param()` lines of a model
+#' @param text model text
+#' @param nm names to drop
+#' @return `text`; a `param()` line left empty is removed
+#' @noRd
+.foceiDropParam <- function(text, nm) {
+  .l <- strsplit(text, "\n", fixed = TRUE)[[1]]
+  .w <- grep("^\\s*param\\(", .l)
+  .p <- lapply(strsplit(gsub("^\\s*param\\(|\\)\\s*;?\\s*$", "", .l[.w]), ",", fixed = TRUE), trimws)
+  .p <- vapply(.p, function(.x) paste(setdiff(.x, nm), collapse = ", "), "")
+  .l[.w] <- ifelse(nzchar(.p), sprintf("param(%s)", .p), "")
+  paste(.l[!(seq_along(.l) %in% .w[!nzchar(.p)])], collapse = "\n")
+}
+
 #' Replace the augmented model by its adjoint expansion
 #'
 #' Renames the eta-sensitivity states (`rx__sens_<x>_BY_<eta>__`) to base states `rx_as_<x>_<eta>`,
@@ -746,9 +760,10 @@
 #' @param split `.foceiAdjointSplit()`
 #' @param mtime the model's generated `mtime()` lines
 #' @param outs names of the seeded outputs (`NULL`: the kernel's f, R and their eta derivatives)
+#' @param mask `NULL`, or the masks of the outputs (`.foceiLlMaskAll()`): their `lines` and `out`, the masked f and R
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0), outs = NULL) {
+.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0), outs = NULL, mask = NULL) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
@@ -760,6 +775,9 @@
     return(.why)
   }
   modTxt <- .foceiAdjointMtimeInline(modTxt, mtime)
+  if (!is.null(mask)) {
+    mask <- lapply(mask, function(.t) vapply(.t, .foceiAdjointMtimeInline, "", mtime = mtime))
+  }
   .sens <- function(.x, .p) paste0("rx__sens_", .x, "_BY_", .p, "__")
   .ren <- character(0)
   for (.x in st) {
@@ -813,6 +831,9 @@
   }
   # kernel outputs: f, R, then df/deta_k and dR/deta_k
   .outRhs <- function(.nm) {
+    if (.nm %in% names(mask$out)) {
+      return(.foceiUnbracket(mask$out[[.nm]]))
+    }
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines[.isOut], value = TRUE)
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
@@ -850,7 +871,9 @@
     .chkTan[seq_len(.nE) + .nE * (.c - 1L)] <- ifelse(is.na(.t), -1L, .t)
   }
   .csL <- if (any(split$type == 2L)) sprintf("rx_cs_%d_=%s", which(split$type == 2L), split$scale[split$type == 2L])
-  .txt <- .foceiUnbracket(paste(c(.x$text, .lines[.isIc & !.isIcBase], .lines[.isOut], .csL), collapse = "\n"))
+  # the masks the outputs read are defined with the outputs: they are no parameters
+  .fwd <- if (is.null(mask)) .x$text else .foceiDropParam(.x$text, sub("~.*$", "", mask$lines))
+  .txt <- .foceiUnbracket(paste(c(.fwd, .lines[.isIc & !.isIcBase], .lines[.isOut], .csL), collapse = "\n"))
   # the tangent states' dose records: the event table is translated once for every model of the fit, with
   # the model's own states, so the translation adds the split of the dose directive (.foceiAdjointDoseSplit())
   .dsp <- if (length(.jump$lines)) {
@@ -878,7 +901,7 @@
     # the Jacobian companion: its entries, and its second table (the output gradients and, for a dosing
     # modifier or initial condition, their rows)
     jacComp = list(
-      text = .foceiUnbracket(.x$jacComp$text),
+      text = .foceiMaskCompanion(.foceiUnbracket(.x$jacComp$text), mask),
       row = .x$jacComp$row,
       col = .x$jacComp$col,
       val = .x$jacComp$val,

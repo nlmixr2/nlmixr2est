@@ -151,9 +151,8 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
     rxode2::.rxJacobian(.s, c(.stateVars, .thetaVars))
     .nmRxSens(.s, .thetaVars, prune = FALSE)
   }
-  # the operands rxode2's protected arithmetic freezes are constants to the derivatives (#2253); a
-  # dnorm()/t()/cauchy() endpoint is its log-density here (.impmapThetaSensLlik())
-  .foceiLlMaskInner(.s, .ui, on = .foceiLlFlatOn(.ui, FALSE))
+  # the operands rxode2's protected arithmetic freezes are constants to the derivatives (#2253, #2435)
+  .foceiLlMaskInner(.s, .ui)
   .lagLines <- character(0)
   if (.foceiUsesLagVar(.ui)) {
     .s$..lagEta <- .foceiLagSens(
@@ -165,7 +164,7 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
     )
     .lagLines <- c(.foceiLagDefs(.s), .s$..lagEta$lines)
   }
-  .pred <- if (is.null(.s$..llPredRaw)) .s$`rx_pred_` else .s$..llPredRaw
+  .pred <- .foceiLlRaw(.s, "rx_pred_")
   .prd <- paste0("rx_pred_=", rxode2::rxFromSE(.pred))
   # The endpoint's distribution and DV transform, emitted like the inner/pred models do
   # (suppressed with `~`, so no output column and no offset shift).  rx_yj_ is a CMT
@@ -188,7 +187,7 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
   )
   # Also output the residual variance V so the M-step gradient reads f and V from
   # this one solve (no separate inner solve / context interleave).
-  .rvar <- .s$`rx_r_`
+  .rvar <- .foceiLlRaw(.s, "rx_r_")
   .rr <- paste0("rx_r_=", rxode2::rxFromSE(.rvar))
   # d(f)/d(theta_j): chain rule (state sensitivities only for the structural
   # thetas; .impmapChainRule already restricts them).  A residual-error theta
