@@ -3544,10 +3544,11 @@ static inline void foceiLlikObsNA(focei_ind *fInd, int kk) {
 
 // Restore the solve the finite differences replaced.  After the model's own doses
 // the record table is that of the last leg, and the solve may have moved, so
-// solve again instead
+// solve again instead: whether the saved solve pushed doses or the last leg did
+// (a dose under a condition may fire in one and not in the other)
 static void foceiRestoreAfterFd(rx_solving_options_ind *ind, rx_solving_options *op, focei_ind *fInd, int rxId,
                                 bool predSolve, int dSlot, rxSolveF &dModel, IndSolveSnapshot &solveSave) {
-  if (getIndNallTimes(ind) <= fInd->nAllData) {
+  if (getIndNallTimes(ind) <= fInd->nAllData && solveSave.nAll <= fInd->nAllData) {
     solveSave.restore(ind);
     return;
   }

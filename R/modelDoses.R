@@ -261,7 +261,11 @@
   if (is.numeric(.d$CMT)) {
     .rec$CMT <- ifelse(is.na(.num), match(.rec$CMT, .states), .num)
   } else {
-    .rec$CMT <- ifelse(is.na(.num), .rec$CMT, .states[.num])
+    # (a negative number turns the compartment off: `-<name>`)
+    .name <- .states[match(abs(.num), seq_along(.states))]
+    .off <- which(.num < 0 & !is.na(.name))
+    .name[.off] <- paste0("-", .name[.off])
+    .rec$CMT <- ifelse(is.na(.num), .rec$CMT, .name)
   }
   for (.n in setdiff(names(.rec), names(.d))) {
     .d[[.n]] <- rep(0, nrow(.d))

@@ -126,6 +126,7 @@ struct IndSolveSnapshot {
   std::vector<int> ix;
   int ixds = 0;
   double curShift = 0.0;
+  int nAll = 0; // records at save(), the doses the model pushed included
 
   bool empty() const { return rows.empty(); }
 
@@ -133,6 +134,7 @@ struct IndSolveSnapshot {
   void save(rx_solving_options_ind *ind, size_t n) {
     const double *solve = getIndSolve(ind);
     rows.assign(solve, solve + n);
+    nAll = ind->n_all_times;
     if (!nmKeepRecordOrder) {
       ix.clear();
       return;
