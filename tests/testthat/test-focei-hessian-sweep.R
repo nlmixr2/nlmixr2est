@@ -806,6 +806,38 @@ nmTest({
     expect_lt(max(abs(.on$h - .focei$h)) / max(abs(.focei$h)), 1e-7)
   })
 
+  test_that("AGQ without interaction and a variance that moves: the sweep Hessian equals main's", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    .prop <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        prop.sd <- 0.1
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ prop(prop.sd)
+      })
+    }
+    # R frozen at eta = 0: the node, mode and eta = 0 trajectories each get their own sweep
+    for (.m in list(.prop, .sweepModel)) {
+      .on <- .sweepProbe(TRUE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE)
+      .off <- .sweepProbe(FALSE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE)
+      expect_false(any(grepl("outer Hessian sweep", .on$msg, fixed = TRUE)))
+      expect_true(any(.on$grid))
+      expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+      expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-7)
+    }
+  })
+
   test_that("what stays uncovered says why once: the conditional determinant, AGQ without interaction", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     .say <- function(est, ctl, ...) {
@@ -840,9 +872,9 @@ nmTest({
       sum(grepl("outer Hessian sweep: the conditional determinant Hessian is not covered", .m, fixed = TRUE)),
       1L
     )
-    .m <- .say("agq", agqControl, nAGQ = 2L, interaction = FALSE)
+    .m <- .say("agq", agqControl, nAGQ = 2L, interaction = FALSE, foce = "foce+")
     expect_equal(
-      sum(grepl("outer Hessian sweep: AGQ without interaction is covered only", .m, fixed = TRUE)),
+      sum(grepl("outer Hessian sweep: AGQ without interaction and foce = \"foce+\" is covered only", .m, fixed = TRUE)),
       1L
     )
   })

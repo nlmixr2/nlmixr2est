@@ -686,7 +686,7 @@ struct FoceiAgqHessianWork {
 
   // a node's -log density: its score and Hessian over the directions, and the eta rows the mode reads (with R
   // frozen these differ from the directions' eta block: R0 moves with a mu-referenced theta, not with its eta)
-  struct NodeDensity { vec score, etaScore; mat partial, etaEta, etaDir; };
+  struct NodeDensity { vec score, etaScore, rhoR; mat partial, etaEta, etaDir; };
 
   bool isDir(int p) const { return p < ndirP; }
   int dOf(int p) const { return dirP[p]-1; }
@@ -743,6 +743,7 @@ struct FoceiAgqHessianWork {
       }
     }
     out.score = e.a.t()*df+aR.t()*dr;
+    out.rhoR = dr;
     densityPartial(e, aR, AR, df, dr, dff, dfr, drr, out.partial);
     if (!frozen) {
       out.etaScore = out.score.head(neta);
@@ -825,7 +826,7 @@ struct FoceiAgqHessianWork {
   }
 
   // Node k: its (clamped) log-weight, total score and Hessian, and the eta score the mode correction reads
-  double nodeTerms(unsigned int k, vec &totalScore, mat &nodeHessian, vec &etaScore) const {
+  double nodeTerms(unsigned int k, vec &totalScore, mat &nodeHessian, vec &etaScore, vec &rhoR) const {
     vec node = quadrature->points.row(k).t(), eta = ehat+M_SQRT2*inverseChol*node;
     FoceiHessianNode e;
     if (!quadrature->evaluate(eta,e)) throw std::runtime_error("AGQ sensitivity solve failed");
@@ -837,9 +838,11 @@ struct FoceiAgqHessianWork {
       // a clamped node does not move with the mode
       clampedNode(totalScore,nodeHessian);
       etaScore.zeros(neta);
+      rhoR.zeros(nobs);
     } else {
       nodeDerivatives(node,eta,nd,totalScore,nodeHessian);
       etaScore = Oi*eta+nd.etaScore;
+      rhoR = nd.rhoR;
     }
     if (!std::isfinite(clamped) || !totalScore.is_finite() || !nodeHessian.is_finite())
       throw std::runtime_error("Non-finite AGQ curvature");
@@ -853,12 +856,12 @@ struct FoceiAgqHessianWork {
     double maxLogWeight = -datum::inf, totalWeight = 0;
     const bool modeSweep = (bool)quadrature->mode;
     std::vector<double> logWeights;
-    std::vector<vec> nodeScores;
+    std::vector<vec> nodeScores, nodeRhoR;
     for (unsigned int k = 0; k < quadrature->points.n_rows; ++k) {
-      vec totalScore, etaScore;
+      vec totalScore, etaScore, rhoR;
       mat nodeHessian;
-      double logWeight = nodeTerms(k,totalScore,nodeHessian,etaScore);
-      if (modeSweep) { logWeights.push_back(logWeight); nodeScores.push_back(etaScore); }
+      double logWeight = nodeTerms(k,totalScore,nodeHessian,etaScore,rhoR);
+      if (modeSweep) { logWeights.push_back(logWeight); nodeScores.push_back(etaScore); nodeRhoR.push_back(rhoR); }
       if (logWeight > maxLogWeight) {
         double scale = std::exp(maxLogWeight-logWeight);
         sumH *= scale; centeredGG *= scale; totalWeight *= scale; maxLogWeight = logWeight;
@@ -872,13 +875,14 @@ struct FoceiAgqHessianWork {
       totalWeight = nextWeight;
     }
     mat out = determinant+(sumH-centeredGG)/totalWeight;
-    if (modeSweep) out += modeCorrection(logWeights,nodeScores,maxLogWeight,totalWeight);
+    if (modeSweep) out += modeCorrection(logWeights,nodeScores,nodeRhoR,maxLogWeight,totalWeight);
     return out;
   }
 
   // Sweep route: see FoceiAgqHessianWork::modeCorrection below
-  mat modeCorrection(const std::vector<double> &logWeights, const std::vector<vec> &scores, double maxLogWeight,
-                     double totalWeight);
+  mat modeCorrection(const std::vector<double> &logWeights, const std::vector<vec> &scores,
+                     const std::vector<vec> &rhoR, double maxLogWeight, double totalWeight);
+  mat modeCorrectionFrozen(const mat &W, const vec &lam, const vec &nodeR) const;
 };
 
 // The (f,R) density chain shared by the observed-information kernel and the
@@ -917,15 +921,16 @@ static FoceiRhoCoefs foceiRhoCoefs(const ivec &censv, const vec &limv, const vec
   // coordinates) and of the mode eta-hat (weight c = b + <W, dHt/deta_l>, b the weighted node score); the
   // multiplier lam = Hf^-1 c turns the second into the weights of the seeded sweep (the FOCEI ones with this W).
 mat FoceiAgqHessianWork::modeCorrection(const std::vector<double> &logWeights, const std::vector<vec> &scores,
-                                         double maxLogWeight, double totalWeight) {
+                                         const std::vector<vec> &rhoR, double maxLogWeight, double totalWeight) {
     const int nn = (int)logWeights.size();
-    vec b(neta,fill::zeros);
+    vec b(neta,fill::zeros), nodeR(nobs,fill::zeros);
     mat K(neta,neta,fill::zeros);
     for (int k = 0; k < nn; ++k) {
       double pk = std::exp(logWeights[k]-maxLogWeight)/totalWeight;
       vec node = quadrature->points.row(k).t();
       b += pk*scores[k];
       K += pk*(inverseChol.t()*scores[k])*node.t();
+      nodeR += pk*rhoR[k];
     }
     // (one eta: no strict upper triangle; arma refuses trimatu(K, 1) on a 1 x 1 matrix)
     mat Q(neta,neta,fill::zeros);
@@ -936,6 +941,7 @@ mat FoceiAgqHessianWork::modeCorrection(const std::vector<double> &logWeights, c
     vec c = b;
     for (int l = 0; l < neta; ++l) c[l] += accu(W%dHtD[l]);
     vec lam = (*HiMode)*c;
+    if (frozenR != nullptr) return modeCorrectionFrozen(W,lam,nodeR);
     const int no = nobs;
     mat ae = aMode->cols(0,neta-1), aRe = aRMode->cols(0,neta-1);
     FoceiRhoCoefs rc = foceiRhoCoefs(censv,limv,*fMode,yv,*RMode,no);
@@ -956,6 +962,31 @@ mat FoceiAgqHessianWork::modeCorrection(const std::vector<double> &logWeights, c
     }
     return D.t()*T*D;
   }
+
+// FOCE-AGQ (R frozen at eta = 0): the same weights over two trajectories.  At eta-hat gam on d2f and alpha on
+// d2(df/deta) (Ht = Oi + sum a a'/R0 and the frozen-variance score read no R of that trajectory), along the total
+// directions; at eta = 0 del on d2R0, which also carries the nodes' own weight nodeR = sum_k pi_k rho_R(node k),
+// along the parameters' own directions (R0 does not move with eta).
+mat FoceiAgqHessianWork::modeCorrectionFrozen(const mat &W, const vec &lam, const vec &nodeR) const {
+  mat ae = aMode->cols(0,neta-1);
+  FoceiRhoCoefs rc = foceiRhoCoefs(censv,limv,*fMode,yv,*frozenR,nobs);
+  vec iR = 1/(*frozenR);
+  mat Wa = ae*W;
+  vec la = ae*lam;
+  vec gam = -la%rc.rff, none(nobs,fill::zeros);
+  vec del0 = nodeR-sum(Wa%ae,1)%square(iR)-la%rc.rfR;
+  mat alpha = 2*(Wa.each_col()%iR)-rc.rf*lam.t(), beta(nobs,neta,fill::zeros);
+  mat T, T0;
+  if (!quadrature->mode(gam,none,alpha,beta,T)) throw std::runtime_error("AGQ mode sweep failed");
+  if (!quadrature->population || !quadrature->population(del0,T0))
+    throw std::runtime_error("AGQ eta = 0 sweep failed");
+  mat D(ndir,np,fill::zeros), D0(ndir,np,fill::zeros);
+  for (int p = 0; p < np; ++p) {
+    if (isDir(p)) { D(dOf(p),p) = 1.0; D0(dOf(p),p) = 1.0; }
+    D.submat(0,p,neta-1,p) += etaP.col(p);
+  }
+  return D.t()*T*D+D0.t()*T0*D0;
+}
 
 // Column l of slice k of a cube, as a raw pointer to nobs contiguous doubles.
 static inline const double *foceiCubeCol(const cube &T, int l, int k) {
@@ -1509,10 +1540,12 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
   for (int p = 0; p < np; p++) { vec r(neta); for (int l = 0; l < neta; l++) r[l] = Cpe(p, l); CpeRow[p] = r; }
   if (quadrature != nullptr) {
     // FOCE-AGQ: the nodes replace the data term; every node holds R0 with its parameter sensitivities aRc/ARc
-    if (sweep != nullptr || sweep0 != nullptr || quadrature->mode) throw std::runtime_error("FOCE-AGQ has no sweep");
+    // the sweep route seeds the trajectories inside the AGQ work, not through sweep / sweep0
+    if (sweep != nullptr || sweep0 != nullptr) throw std::runtime_error("FOCE-AGQ takes no Laplace sweep");
     FoceiAgqHessianWork work{neta,ndir,ndirP,nom,nobs,np,quadrature,Ht,etaP,Oi,d2LD,Cee,
       Cen,ehat,yv,censv,dirP,limv,dOi,d2Oi,dHtE,d2HtEE,CpeRow,dHtP,d2Ht_pp,d2HtEtaP,eta2,Cpp};
     work.frozenR = &R0v; work.frozenAR = &aRc; work.frozenARR = &ARc;
+    foceiAgqModeSet(work, (bool)quadrature->mode, a, aRe, HfInv, fv, R0v);
     return work.calculate();
   }
   mat R(np, np, fill::zeros);
