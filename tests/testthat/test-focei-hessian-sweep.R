@@ -568,6 +568,8 @@ nmTest({
     expect_equal(.env$n, 1L)
   })
 
+  # (concSweep: a name no other test file's model uses, so an earlier file's cached outer model is not reused and
+  # the grid checks below see this model built)
   .sweepModel <- function() {
     ini({
       tka <- 0.45
@@ -585,8 +587,8 @@ nmTest({
       v <- exp(tv)
       d/dt(depot) <- -ka * depot
       d/dt(center) <- ka * depot - cl / v * center
-      cp <- center / v
-      cp ~ add(add.sd) + prop(prop.sd)
+      concSweep <- center / v
+      concSweep ~ add(add.sd) + prop(prop.sd)
     })
   }
   # est, the control function and its arguments; returns the Hessian at the start, the messages and which grids were built
@@ -606,11 +608,6 @@ nmTest({
         .h <<- control$hessian(par)
       }
       list(x = par, convergence = 0L, message = "probe")
-    }
-    # a fit of this model earlier in the session leaves its outer model in the session cache, and the grid
-    # is then not built again: drop the cached models so the sweep fit builds the grid it is checked for
-    if (isTRUE(sweep)) {
-      unlink(list.files(rxode2::rxTempDir(), pattern = "^focei-.*[.]rds$", full.names = TRUE))
     }
     withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
       withCallingHandlers(
