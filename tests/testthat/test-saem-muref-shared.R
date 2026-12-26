@@ -147,6 +147,23 @@ test_that("bounds of a theta without an eta skip the covariate coefficients", {
   expect_equal(.saemPhi0Bounds(.ui, 1L), list(lower = -2, upper = 3))
 })
 
+test_that("collapsed IOV declines a random effect used in more than one line", {
+  .reason <- function(line) {
+    .ui <- .murefSharedUi(line, cl = "cl <- exp(tcl + eta.cl + iov.cl)", ini = "iov.cl ~ 0.05 | OCC;")
+    .info <- .saemIovInfo(.ui, data.frame(OCC = 1:2))
+    if (is.character(.info)) .info else .saemIovCollapsedDecline(.ui, .info)
+  }
+  expect_null(.reason("x <- 1"))
+  for (.l in c(
+    "f(depot) <- exp(iov.cl)",
+    "f(depot) <- exp(tcl + eta.cl)",
+    "dev <- eta.cl",
+    "f(depot) <- exp(tcl - 1)"
+  )) {
+    expect_type(.reason(.l), "character")
+  }
+})
+
 test_that("another estimator's ui keeps rxode2's mu-references", {
   .ui <- rxode2::rxUiDecompress(.murefSharedUi("f(depot) <- exp(tcl - 1)"))
   assign("control", structure(list(), class = "monolixControl"), envir = .ui)

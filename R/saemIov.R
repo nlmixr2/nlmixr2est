@@ -621,6 +621,10 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   if (is.data.frame(.cov) && any(.cov$theta %in% info$pars$theta)) {
     return("collapsed IOV cannot do a covariate on that theta")
   }
+  # the rewrite replaces one line per parameter
+  if (anyNA(vapply(c(info$pars$eta, info$pars$iov), .saemIovLineFor, integer(1), ui = ui))) {
+    return("collapsed IOV needs each random effect on one line")
+  }
   NULL
 }
 #' The bounded per-occasion theta copies of a collapsed IOV rewrite
