@@ -678,6 +678,15 @@ struct FoceiAgqHessianWork {
   // sweep route only: the mode's first-order arrays and its exact inner Hessian's inverse
   const mat *aMode = nullptr, *aRMode = nullptr, *HiMode = nullptr;
   const vec *fMode = nullptr, *RMode = nullptr;
+  // FOCE-AGQ: every node keeps R at its eta = 0 value R0 with that solve's dR0/ddir and d2R0/ddir2 (no eta
+  // sensitivity), in place of the node's own R
+  const vec *frozenR = nullptr;
+  const mat *frozenAR = nullptr;
+  const cube *frozenARR = nullptr;
+
+  // a node's -log density: its score and Hessian over the directions, and the eta rows the mode reads (with R
+  // frozen these differ from the directions' eta block: R0 moves with a mu-referenced theta, not with its eta)
+  struct NodeDensity { vec score, etaScore; mat partial, etaEta, etaDir; };
 
   bool isDir(int p) const { return p < ndirP; }
   int dOf(int p) const { return dirP[p]-1; }
@@ -714,47 +723,78 @@ struct FoceiAgqHessianWork {
     omega = inv(Oi);
   }
 
-  double density(const vec &eta, const FoceiHessianNode &e, vec &score, mat &partial) const {
-    vec residual = yv-e.f, df = -residual/e.R, dr = 0.5*(1/e.R-square(residual)/square(e.R));
-    vec dff = 1/e.R, dfr = residual/square(e.R), drr = square(residual)/pow(e.R,3)-0.5/square(e.R);
+  double density(const vec &eta, const FoceiHessianNode &e, NodeDensity &out) const {
+    const bool frozen = frozenR != nullptr;
+    const vec &R = frozen ? *frozenR : e.R;
+    const mat &aR = frozen ? *frozenAR : e.aR;
+    const cube &AR = frozen ? *frozenARR : e.AR;
+    vec residual = yv-e.f, df = -residual/R, dr = 0.5*(1/R-square(residual)/square(R));
+    vec dff = 1/R, dfr = residual/square(R), drr = square(residual)/pow(R,3)-0.5/square(R);
     double phi = 0.5*as_scalar(eta.t()*Oi*eta);
     for (int o = 0; o < nobs; ++o) {
-      double ll = -0.5*(std::log(e.R[o])+residual[o]*residual[o]/e.R[o]);
+      double ll = -0.5*(std::log(R[o])+residual[o]*residual[o]/R[o]);
       int cens = censv.n_elem == (unsigned)nobs ? censv[o] : 0;
       double limit = limv.n_elem == (unsigned)nobs ? limv[o] : R_NegInf;
-      phi -= doCensNormal1(cens, yv[o], limit, ll, e.f[o], e.R[o]);
+      phi -= doCensNormal1(cens, yv[o], limit, ll, e.f[o], R[o]);
       if (cens != 0 || R_FINITE(limit)) {
         double cp[9] = {};
-        censNormalPartials(cens,yv[o],limit,e.f[o],e.R[o],2,cp);
+        censNormalPartials(cens,yv[o],limit,e.f[o],R[o],2,cp);
         df[o] = cp[0]; dr[o] = cp[1]; dff[o] = cp[2]; dfr[o] = cp[3]; drr[o] = cp[4];
       }
     }
-    score = e.a.t()*df+e.aR.t()*dr;
+    out.score = e.a.t()*df+aR.t()*dr;
+    densityPartial(e, aR, AR, df, dr, dff, dfr, drr, out.partial);
+    if (!frozen) {
+      out.etaScore = out.score.head(neta);
+      out.etaDir = out.partial.rows(0,neta-1);
+      out.etaEta = out.partial.submat(0,0,neta-1,neta-1);
+    } else {
+      frozenEtaBlocks(e, aR, df, dff, dfr, out);
+    }
+    return phi;
+  }
+
+  // The node's second partials over every direction pair at fixed (f, R) arrays
+  void densityPartial(const FoceiHessianNode &e, const mat &aR, const cube &AR, const vec &df, const vec &dr,
+                      const vec &dff, const vec &dfr, const vec &drr, mat &partial) const {
     partial.zeros(ndir,ndir);
     for (int p = 0; p < ndir; ++p) for (int q = p; q < ndir; ++q) {
       double v = 0;
       if (e.T.n_elem != 0) v = e.T(p,q);   // sweep route: what the node's arrays lack
       for (int o = 0; o < nobs; ++o) {
         double ap = e.a(o,p), aq = e.a(o,q);
-        double rp = e.aR(o,p), rq = e.aR(o,q);
+        double rp = aR(o,p), rq = aR(o,q);
         v += dff[o]*ap*aq+dfr[o]*(ap*rq+rp*aq)+drr[o]*rp*rq+
-          df[o]*e.A(o,p,q)+dr[o]*e.AR(o,p,q);
+          df[o]*e.A(o,p,q)+dr[o]*AR(o,p,q);
       }
       partial(p,q) = partial(q,p) = v;
     }
-    return phi;
   }
 
-  void nodeDerivatives(const vec &node, const vec &eta, const vec &score,
-                       const mat &partial, vec &totalScore, mat &nodeHessian) const {
-    vec etaScore = Oi*eta+score.head(neta);
+  // R0 does not move with eta: no R term on an eta, and d2R0/(deta d s) = 0
+  void frozenEtaBlocks(const FoceiHessianNode &e, const mat &aR, const vec &df, const vec &dff, const vec &dfr,
+                       NodeDensity &out) const {
+    const mat ae = e.a.cols(0,neta-1);
+    out.etaScore = ae.t()*df;
+    out.etaDir = ae.t()*(e.a.each_col()%dff+aR.each_col()%dfr);
+    for (int l = 0; l < neta; ++l) for (int s = 0; s < ndir; ++s)
+      for (int o = 0; o < nobs; ++o) out.etaDir(l,s) += df[o]*e.A(o,l,s);
+    out.etaEta = ae.t()*(ae.each_col()%dff);
+    for (int l = 0; l < neta; ++l) for (int m = 0; m < neta; ++m)
+      for (int o = 0; o < nobs; ++o) out.etaEta(l,m) += df[o]*e.A(o,l,m);
+  }
+
+  void nodeDerivatives(const vec &node, const vec &eta, const NodeDensity &nd,
+                       vec &totalScore, mat &nodeHessian) const {
+    const mat &partial = nd.partial;
+    vec etaScore = Oi*eta+nd.etaScore;
     totalScore.set_size(np);
-    mat etaHessian = Oi+partial.submat(0,0,neta-1,neta-1), mixed(neta,np), motion(neta,np);
+    mat etaHessian = Oi+nd.etaEta, mixed(neta,np), motion(neta,np);
     for (int p = 0; p < np; ++p) {
       double direct;
       if (isDir(p)) {
-        mixed.col(p) = partial.submat(0,dOf(p),neta-1,dOf(p));
-        direct = score[dOf(p)];
+        mixed.col(p) = nd.etaDir.col(dOf(p));
+        direct = nd.score[dOf(p)];
       } else {
         mixed.col(p) = dOi.slice(omc(p))*eta;
         direct = 0.5*as_scalar(eta.t()*dOi.slice(omc(p))*eta)-0.5*trace(omega*dOi.slice(omc(p)));
@@ -789,9 +829,8 @@ struct FoceiAgqHessianWork {
     vec node = quadrature->points.row(k).t(), eta = ehat+M_SQRT2*inverseChol*node;
     FoceiHessianNode e;
     if (!quadrature->evaluate(eta,e)) throw std::runtime_error("AGQ sensitivity solve failed");
-    vec score;
-    mat partial;
-    double phi = density(eta,e,score,partial);
+    NodeDensity nd;
+    double phi = density(eta,e,nd);
     double logWeight = accu(log(quadrature->weights.row(k)))+dot(node,node)-phi;
     const double clamped = std::min(std::max(logWeight,quadrature->low),quadrature->hi);
     if (clamped != logWeight) {
@@ -799,8 +838,8 @@ struct FoceiAgqHessianWork {
       clampedNode(totalScore,nodeHessian);
       etaScore.zeros(neta);
     } else {
-      nodeDerivatives(node,eta,score,partial,totalScore,nodeHessian);
-      etaScore = Oi*eta+score.head(neta);
+      nodeDerivatives(node,eta,nd,totalScore,nodeHessian);
+      etaScore = Oi*eta+nd.etaScore;
     }
     if (!std::isfinite(clamped) || !totalScore.is_finite() || !nodeHessian.is_finite())
       throw std::runtime_error("Non-finite AGQ curvature");
@@ -1332,7 +1371,8 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
                                const arma::vec& ehat, const arma::mat& Oi,
                                const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
                                int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
-                               const arma::mat *sweep, const arma::mat *sweep0, arma::mat *etaPOut) {
+                               const arma::mat *sweep, const arma::mat *sweep0, arma::mat *etaPOut,
+                               const FoceiHessianQuadrature *quadrature) {
   const int nobs = (int)a.n_rows;
   const int np = ndirP + nom;
   vec res = yv - fv;
@@ -1467,6 +1507,14 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
     return vec(-HfInv * b); };
   std::vector<vec> CpeRow(np);
   for (int p = 0; p < np; p++) { vec r(neta); for (int l = 0; l < neta; l++) r[l] = Cpe(p, l); CpeRow[p] = r; }
+  if (quadrature != nullptr) {
+    // FOCE-AGQ: the nodes replace the data term; every node holds R0 with its parameter sensitivities aRc/ARc
+    if (sweep != nullptr || sweep0 != nullptr || quadrature->mode) throw std::runtime_error("FOCE-AGQ has no sweep");
+    FoceiAgqHessianWork work{neta,ndir,ndirP,nom,nobs,np,quadrature,Ht,etaP,Oi,d2LD,Cee,
+      Cen,ehat,yv,censv,dirP,limv,dOi,d2Oi,dHtE,d2HtEE,CpeRow,dHtP,d2Ht_pp,d2HtEtaP,eta2,Cpp};
+    work.frozenR = &R0v; work.frozenAR = &aRc; work.frozenARR = &ARc;
+    return work.calculate();
+  }
   mat R(np, np, fill::zeros);
   for (int aa = 0; aa < np; aa++) for (int bb = aa; bb < np; bb++) {
     vec e2 = eta2(aa, bb);

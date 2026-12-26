@@ -97,6 +97,7 @@
   and an error that reads the prediction, such as `prop()` or `add() + prop()`,
   now gets the analytic outer gradient.  Every node holds R at its eta = 0 value
   with the sensitivities of the eta = 0 solve, as the objective does (#2088).
+  The exact outer Hessian of `outerOpt = "trust"` serves these fits too.
 
 - The log-likelihood clamp of the quadrature methods is now `llikLow`/`llikHi`,
   names that do not depend on the method, instead of `agqLow`/`agqHi`.  The old
