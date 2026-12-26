@@ -3346,13 +3346,52 @@ public:
     return ret;
   }
 
-  // each component's posterior mean phi; empty unless each component has its own
-  // chains (msaem has one eta per subject)
+  // each component's posterior mean phi; msaem's comes from its one trajectory,
+  // each draw weighted by its responsibilities
   List get_mpostPhiMix() {
-    const bool own = mixSampleMethod != 1 && phiM_mix.n_elem == mpost_phi_mix.n_elem;
+    if (mixSampleMethod == 1) return mpostMsaemMeans();
+    const bool own = phiM_mix.n_elem == mpost_phi_mix.n_elem;
     List ret(own ? mpost_phi_mix.n_elem : 0);
     for (int j = 0; j < ret.size(); j++) ret[j] = wrap(mpost_phi_mix(j));
     return ret;
+  }
+
+  // msaem: component j's mean, E[gamma_j phi] / E[gamma_j]; a subject with no
+  // weight on j keeps its blended mean
+  mat mpostMsaemMean(int j) {
+    mat m = mpost_phi;
+    const vec den = mpostMsaemDen.col(j);
+    const uvec ok = find(den > 0.0);
+    mat num = mpostMsaemNum(j).rows(ok);
+    num.each_col() /= den.elem(ok);
+    m.rows(ok) = num;
+    m.cols(i0) = mpost_phi.cols(i0);
+    return m;
+  }
+
+  // msaem's component means, with the averaged responsibilities as "w"
+  List mpostMsaemMeans() {
+    const bool have = mpostMsaemNum.n_elem > 0 && accu(mpostMsaemDen) > 0.0;
+    List ret(have ? mpostMsaemNum.n_elem : 0);
+    for (int j = 0; j < ret.size(); j++) ret[j] = wrap(mpostMsaemMean(j));
+    if (have) ret.attr("w") = wrap(mpostMsaemDen);
+    return ret;
+  }
+
+  // msaem: average E[gamma_j phi] and E[gamma_j] over the chains' draws, gamma
+  // being each row's responsibilities (mixPostWRow)
+  void mpostMsaemAccum(const cube &phiC) {
+    for (int j = 0; j < nMix; j++) {
+      mat num(N, nphi, fill::zeros);
+      vec den(N, fill::zeros);
+      for (int k = 0; k < nmc; k++) {
+        const vec g = mixPostWRow.col(j).subvec(k * N, (k + 1) * N - 1);
+        num += phiC.slice(k).each_col() % g;
+        den += g;
+      }
+      mpostMsaemNum(j) += gainAvg * (num / nmc - mpostMsaemNum(j));
+      mpostMsaemDen.col(j) += gainAvg * (den / nmc - mpostMsaemDen.col(j));
+    }
   }
 
   void inits(List x) {
@@ -3791,6 +3830,9 @@ public:
     }
     mpost_phi_mix.set_size(nMix > 1 ? nMix : 0);
     for (int j = 0; j < nMix && nMix > 1; j++) mpost_phi_mix(j) = zeros<mat>(N, nphi);
+    mpostMsaemNum.set_size(nMix > 1 ? nMix : 0);
+    for (int j = 0; j < nMix && nMix > 1; j++) mpostMsaemNum(j) = zeros<mat>(N, nphi);
+    mpostMsaemDen.zeros(N, nMix > 1 ? nMix : 0);
 
     //handle situation when nphi0=0
     mprior_phi0.set_size(N, nphi0);
@@ -6397,7 +6439,9 @@ public:
       mpost_phi.cols(i0)=mprior_phi0;
       // each component's own posterior mean: a component-owned eta is reported
       // conditional on its component, not blended with chains that never apply it
-      if (nMix > 1 && phiM_mix.n_elem == (unsigned int)nMix) {
+      if (nMix > 1 && mixSampleMethod == 1) {
+        if (mixPostWRow.n_rows == (unsigned int)(N * nmc)) mpostMsaemAccum(phi);
+      } else if (nMix > 1 && phiM_mix.n_elem == (unsigned int)nMix) {
         for (int j = 0; j < nMix; j++) {
           mat sj = zeros<mat>(N, nphi);
           for (int k = 0; k < nmc; k++) sj += phiM_mix(j).rows(k * N, (k + 1) * N - 1);
@@ -6741,6 +6785,10 @@ private:
   mat Ha, Hb, DDa, DDb;
   mat mpost_phi, cpost_phi;
   field<mat> mpost_phi_mix;
+  // msaem: each component's posterior mean as a ratio of averages,
+  // E[gamma_j(phi) phi] / E[gamma_j(phi)], gamma from each draw (#2286)
+  field<mat> mpostMsaemNum;
+  mat mpostMsaemDen;
 
   vec resValue;
   uvec resFixed;
