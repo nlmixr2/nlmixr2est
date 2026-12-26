@@ -1378,6 +1378,8 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
     },
     add = TRUE
   )
+  # the fit's own solve (covsInterpolation, addlKeepsCov, ...) and error form
+  .fc <- .condDistLikControl(fit)
   .ctl <- try(
     foceiControl(
       print = 0L,
@@ -1386,6 +1388,9 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
       calcTables = FALSE,
       compress = FALSE,
       interaction = .inter,
+      addProp = .fc$addProp,
+      propZero = .fc$propZero,
+      rxControl = .fc$rxControl,
       sigdig = if (is.null(.sigdig)) 4 else .sigdig
     ),
     silent = TRUE
@@ -1396,7 +1401,8 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   .f2 <- try(
     suppressMessages(suppressWarnings(
       .nlmixr2PriorGateBypass(
-        nlmixr2(.ui, data = nlme::getData(fit), est = "focei", control = .ctl)
+        .nlmixr2Nested(.ui, data = nlme::getData(fit), est = "focei", control = .ctl),
+        fit
       )
     )),
     silent = TRUE

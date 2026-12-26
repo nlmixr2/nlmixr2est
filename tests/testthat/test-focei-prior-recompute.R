@@ -1,0 +1,56 @@
+nmTest({
+  test_that("a fit evaluated again keeps the invWishart() scale of ini()", {
+    skip_on_cran()
+    mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        prior(eta.cl) ~ invWishart(4)
+        eta.v ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .fit <- function(est, covMethod) {
+      suppressMessages(suppressWarnings(
+        nlmixr2(mod, nlmixr2data::theo_sd, est, foceiControl(print = 0L, covMethod = covMethod))
+      ))
+    }
+    .se <- function(f) sqrt(diag(f$cov))
+    ref <- .fit("focei", "r")
+
+    # computed after the fit
+    later <- .fit("focei", "")
+    suppressMessages(suppressWarnings(setCov(later, "r (full)")))
+    expect_equal(.se(later), .se(ref), tolerance = 0.02)
+
+    # the post-fit recompute of a mu-referenced fit
+    mu <- .fit("ifocei", "r")
+    expect_equal(.se(mu), .se(ref), tolerance = 0.05)
+
+    # an objective added later has the prior of ini() too; with an additive error
+    # FOCE is the FOCEi objective the fit reports
+    obj <- ref$objective
+    suppressMessages(suppressWarnings(setOfv(ref, "FOCE")))
+    expect_equal(ref$objDf["FOCE", "OBJF"], obj, tolerance = 1e-5)
+    expect_equal(
+      .nlmixr2PriorUi(ref$ui, .nlmixr2IniWritten(ref))$iniDf$est[which(ref$ui$iniDf$name == "eta.cl")],
+      0.3
+    )
+  })
+  test_that("a re-run of a fit cannot leave out which fit it re-runs", {
+    # without the fit the final omega is silently the invWishart() scale
+    expect_error(.nlmixr2PriorGateBypass(NULL), "fit")
+  })
+})

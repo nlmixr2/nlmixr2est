@@ -192,15 +192,83 @@
 #' fields; it does not clear the environment).
 #'
 #' @param expr expression to evaluate
+#' @param fit completed fit (object or its env) that `expr` evaluates, so its
+#'   priors are built from the `ini()` it was written with
+#'   (`.nlmixr2PriorUi()`)
 #' @return the value of `expr`
 #' @noRd
-.nlmixr2PriorGateBypass <- function(expr) {
+.nlmixr2PriorGateBypass <- function(expr, fit) {
   .saved <- nlmixr2global$nlmixr2PriorGateBypass
   nlmixr2global$nlmixr2PriorGateBypass <- TRUE
   on.exit(assign("nlmixr2PriorGateBypass", .saved, envir = nlmixr2global))
   ## every internal re-estimation goes through here: keep it silent on the
   ## event bus (see rxEvents.R)
-  .nlmixr2EventScope(force(expr))
+  .nlmixr2EventScope(.nlmixr2PriorAsWritten(expr, fit))
+}
+
+#' Evaluate `expr`, a re-run of a completed fit, under that fit's priors
+#'
+#' The re-run sees the final estimates as its `ini()`; this hands it the `ini()`
+#' the fit was written with (`.nlmixr2BuildPriorSpec()`).  The outermost call
+#' wins, since an inner one only knows the outer run's estimates.
+#'
+#' @param expr expression to evaluate
+#' @param fit completed fit (object or its env)
+#' @return the value of `expr`
+#' @noRd
+.nlmixr2PriorAsWritten <- function(expr, fit) {
+  if (is.null(nlmixr2global$nlmixr2PriorIni)) {
+    nlmixr2global$nlmixr2PriorIni <- .nlmixr2IniWritten(fit)
+    on.exit(assign("nlmixr2PriorIni", NULL, envir = nlmixr2global))
+  }
+  force(expr)
+}
+
+#' The `ini()` a fit was written with
+#'
+#' A completed fit's ui holds the final estimates; `$iniDf0` keeps the model as
+#' estimated.
+#' @param fit completed fit (object or its env), an estimation environment, or
+#'   `NULL`
+#' @return the `iniDf`, `NULL` when the fit records none
+#' @noRd
+.nlmixr2IniWritten <- function(fit) {
+  if (rxode2::rxIs(fit, "nlmixr2FitData")) {
+    fit <- fit$env
+  }
+  if (!is.environment(fit)) {
+    return(NULL)
+  }
+  .ini <- get0("iniDf0", envir = fit, inherits = FALSE)
+  if (is.null(.ini) || is.data.frame(.ini)) {
+    return(.ini)
+  }
+  # stored as a compressed ui
+  rxode2::rxUiDecompress(.ini)$iniDf
+}
+
+#' The ui that a model's priors are built from
+#'
+#' A prior without a scale of its own (`invWishart(nu)`) takes the omega block
+#' of `ini()` as its scale.  When a completed fit is evaluated again the ui
+#' holds the final estimates, so the omega values the fit was written with are
+#' put back into a copy of it.
+#' @param ui rxode2 ui
+#' @param ini `iniDf` as written, or `NULL` when `ui` already is as written
+#' @return `ui`, or a copy of it with the omega values of `ini`
+#' @noRd
+.nlmixr2PriorUi <- function(ui, ini) {
+  .iniDf <- ui$iniDf
+  if (is.null(ini) || all(is.na(.iniDf$prior))) {
+    return(ui)
+  }
+  .omega <- which(!is.na(ini$neta1))
+  .m <- match(.iniDf$name, ini$name[.omega])
+  .w <- which(!is.na(.iniDf$neta1) & !is.na(.m))
+  .iniDf$est[.w] <- ini$est[.omega][.m[.w]]
+  .ui <- rxode2::rxUiDecompress(unserialize(serialize(ui, NULL)))
+  assign("iniDf", .iniDf, envir = .ui)
+  .ui
 }
 
 #' Refuse a prior that references an omega element
@@ -375,6 +443,9 @@
 #' express, e.g. `method="tnpri"` on a model with an `invWishart()` prior.
 #'
 #' @param ui rxode2 ui
+#' @param fit the completed fit `ui` comes from, when there is one
+#'   (`.nlmixr2IniWritten()`); a nested pass (`.nlmixr2PriorGateBypass()`)
+#'   carries its own
 #' @param method one of `"auto"` (default -- see `.nlmixr2PriorMethod()`
 #'   for how the omega convention is read off the model), `"general"`,
 #'   `"nwpri"`, `"tnpri"`, or `"none"` (build nothing; see
@@ -384,11 +455,13 @@
 #'   `foceiControl(priorSpec=)` to carry into `op_focei`, or `NULL`
 #' @noRd
 #' @author Matthew L. Fidler
-.nlmixr2BuildPriorSpec <- function(ui, method = c("auto", "general", "nwpri", "tnpri", "none")) {
+.nlmixr2BuildPriorSpec <- function(ui, method = c("auto", "general", "nwpri", "tnpri", "none"), fit = NULL) {
   method <- match.arg(method)
   if (identical(method, "none") || length(rxode2::rxUiPriors(ui)$name) == 0L) {
     return(NULL)
   }
+  .ini <- nlmixr2global$nlmixr2PriorIni
+  ui <- .nlmixr2PriorUi(ui, if (is.null(.ini)) .nlmixr2IniWritten(fit) else .ini)
   .build <- .nlmixr2RxAssert("rxPriorBuildSpec")
   if (is.null(.build)) {
     return(NULL)

@@ -57,7 +57,8 @@
       }
       .foceiControl <- do.call(foceiControl, .foceiControl)
       .newFit <- .nlmixr2KeepTiming(.nlmixr2PriorGateBypass(
-        nlmixr2(.model, nlme::getData(fit), "focei", control = .foceiControl)
+        .nlmixr2Nested(.model, nlme::getData(fit), "focei", control = .foceiControl),
+        fit
       ))
       .env <- fit$env
       .addFoceiInfoToFit(.env, .newFit, .rn)
@@ -98,17 +99,22 @@
     paste0(.type, "Lik"),
     {
       .sigdig <- fit$foceiControl$sigdig
+      .fc <- .condDistLikControl(fit)
       .ctl <- impmapControl(
         print = 0L,
         nIter = 0L,
         covMethod = "",
         calcTables = FALSE,
         compress = FALSE,
+        addProp = .fc$addProp,
+        propZero = .fc$propZero,
+        rxControl = .fc$rxControl,
         sigdig = if (is.null(.sigdig)) 3 else .sigdig
       )
       .ctl$etaMat <- fit$etaMat
       .newFit <- .nlmixr2PriorGateBypass(
-        nlmixr2(fit, nlme::getData(fit), .type, control = .ctl)
+        .nlmixr2Nested(fit, nlme::getData(fit), .type, control = .ctl),
+        fit
       )
       # impObj omits the normal constant, like an adjusted objective
       .objf <- .newFit$env$impObj

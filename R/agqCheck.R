@@ -213,13 +213,16 @@
   .ctl$etaMat <- .fitEtaMat(fit)
   .minfo(sprintf("agqRefine: re-fitting with nAGQ=%d", .next$nAGQ))
   .fit2 <- tryCatch(
-    nlmixr2(
-      fit,
-      nlme::getData(fit),
-      "agq",
-      control = .ctl,
-      table = NULL,
-      likPenalty = .likPenaltyRefitSpecs(fit)
+    .nlmixr2PriorAsWritten(
+      .nlmixr2Nested(
+        fit,
+        nlme::getData(fit),
+        "agq",
+        control = .ctl,
+        table = NULL,
+        likPenalty = .likPenaltyRefitSpecs(fit)
+      ),
+      fit
     ),
     error = function(e) NULL
   )
@@ -227,6 +230,8 @@
     .nlmixr2EstSetRunInfo(fit, c(fit$runInfo, sprintf("agqRefine failed at nAGQ=%d", .next$nAGQ)))
     return(fit)
   }
+  # the re-fit starts at the estimates; the model as written is the first one
+  assign("iniDf0", get0("iniDf0", envir = .env, inherits = FALSE), envir = .fit2$env)
   .msg <- sprintf("agqRefine: nAGQ raised from %d to %d", .from, .next$nAGQ)
   .nlmixr2EstSetRunInfo(.fit2, c(.msg, .fit2$runInfo))
   .fit2
