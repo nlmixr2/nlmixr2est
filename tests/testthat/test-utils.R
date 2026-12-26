@@ -117,9 +117,13 @@ nmTest({
     .d <- data.frame(TIME = 1:6, EVID = c(NA, NA, NA, 0, 0, 0), DV = NA, AMT = c(50, -50, 0, 50, -50, 0))
     .ev0 <- !.nmEtTransReadings()$obsAmtDose
     expect_identical(.nmObsRows(.d), c(TRUE, TRUE, FALSE, .ev0, .ev0, FALSE))
-    # that dose reading takes a NaN DV as missing, but not a NaN AMT as a dose
+    # whether a NaN DV takes part in that dose reading, and a NaN AMT is missing,
+    # follow the installed rxode2; a NaN AMT is never a dose
     .d <- data.frame(TIME = 1:3, EVID = 0, DV = c(NaN, NaN, NA), AMT = c(50, 0, NaN))
-    expect_identical(.nmObsRows(.d), c(.ev0, TRUE, TRUE))
+    expect_identical(
+      .nmObsRows(.d),
+      c(!.nmEtTransReadings()$nanDvDose, TRUE, !.nmEtTransReadings()$nanAmtNoObs)
+    )
     # DV and TIME are read as FOCEi reads them, so "." is a missing DV
     .d <- data.frame(TIME = c("0", "1", "2"), EVID = 0, DV = c(".", "3", NA))
     expect_identical(.nmObsRows(.d), c(FALSE, TRUE, FALSE))
@@ -507,13 +511,20 @@ nmTest({
     .m <- data.frame(AMT = c(0, 0, 0, 5), MDV = c(NA, NA, NA, NA), RATE = c(0, 10, 0, 0), DUR = c(0, 0, -2, 0))
     # rxode2 5.1.8: an EVID 0 record with no DV and an amount is an observation,
     # and a missing MDV is a dose
-    .nmEtTransEnv$readings <- list(obsAmtDose = FALSE, mdvNaNoDose = FALSE)
+    .nmEtTransEnv$readings <- list(obsAmtDose = FALSE, mdvNaNoDose = FALSE, nanDvDose = FALSE, nanAmtNoObs = FALSE)
     expect_identical(.nmObsRows(.d), c(TRUE, FALSE, TRUE, TRUE))
+    # a NaN DV, and no DV with a NaN AMT
+    .n <- data.frame(TIME = 1:2, EVID = 0, DV = c(NaN, NA), AMT = c(50, NaN))
+    expect_identical(.nmObsRows(.n), c(TRUE, TRUE))
     expect_identical(.nmWithEvid(.m)$EVID, c(1L, 1L, 1L, 1L))
     # later rxode2: the first is a dose; a missing MDV with a zero AMT and no
     # rate or duration is EVID 2
-    .nmEtTransEnv$readings <- list(obsAmtDose = TRUE, mdvNaNoDose = TRUE)
+    .nmEtTransEnv$readings <- list(obsAmtDose = TRUE, mdvNaNoDose = TRUE, nanDvDose = FALSE, nanAmtNoObs = TRUE)
     expect_identical(.nmObsRows(.d), c(FALSE, FALSE, TRUE, TRUE))
+    expect_identical(.nmObsRows(.n), c(TRUE, FALSE))
+    # the development readings in between take a NaN DV as missing in the dose reading
+    .nmEtTransEnv$readings$nanDvDose <- TRUE
+    expect_identical(.nmObsRows(.n), c(FALSE, FALSE))
     expect_identical(.nmWithEvid(.m)$EVID, c(2L, 1L, 1L, 1L))
   })
 
@@ -522,7 +533,10 @@ nmTest({
     withr::defer(.nmEtTransEnv$readings <- .old)
     .nmEtTransEnv$readings <- NULL
     testthat::local_mocked_bindings(.nmEtTransProbe = .utEtTransProbeError)
-    expect_identical(.nmEtTransReadings(), list(obsAmtDose = FALSE, mdvNaNoDose = FALSE))
+    expect_identical(
+      .nmEtTransReadings(),
+      list(obsAmtDose = FALSE, mdvNaNoDose = FALSE, nanDvDose = FALSE, nanAmtNoObs = FALSE)
+    )
   })
 
   test_that(".nmEtTransReadings() is the installed etTrans()'s, asked once", {
@@ -530,8 +544,8 @@ nmTest({
     withr::defer(.nmEtTransEnv$readings <- .old)
     .nmEtTransEnv$readings <- NULL
     .r <- .nmEtTransReadings()
-    expect_identical(names(.r), c("obsAmtDose", "mdvNaNoDose"))
-    expect_true(checkmate::testFlag(.r$obsAmtDose) && checkmate::testFlag(.r$mdvNaNoDose))
+    expect_identical(names(.r), c("obsAmtDose", "mdvNaNoDose", "nanDvDose", "nanAmtNoObs"))
+    expect_true(all(vapply(.r, checkmate::testFlag, logical(1))))
     expect_identical(.nmEtTransEnv$readings, .r)
   })
 
