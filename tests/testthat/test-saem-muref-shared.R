@@ -148,12 +148,13 @@ test_that("bounds of a theta without an eta skip the covariate coefficients", {
 })
 
 test_that("collapsed IOV declines a random effect used more than once", {
-  .reason <- function(line) {
-    .ui <- .murefSharedUi(line, cl = "cl <- exp(tcl + eta.cl + iov.cl)", ini = "iov.cl ~ 0.05 | OCC;")
+  .reason <- function(line, cl = "cl <- exp(tcl + eta.cl + iov.cl)") {
+    .ui <- .murefSharedUi(line, cl = cl, ini = "iov.cl ~ 0.05 | OCC;")
     .info <- .saemIovInfo(.ui, data.frame(OCC = 1:2))
     if (is.character(.info)) .info else .saemIovCollapsedDecline(.ui, .info)
   }
   expect_null(.reason("x <- 1"))
+  expect_type(.reason("", "if (WT > 70) cl <- exp(tcl + eta.cl + iov.cl) else cl <- 1"), "character")
   for (.l in c(
     "f(depot) <- exp(iov.cl)",
     "f(depot) <- exp(tcl + eta.cl)",
