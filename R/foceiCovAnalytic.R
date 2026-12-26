@@ -3253,6 +3253,21 @@
         .rvarL <- .resTok(.rvarL)
         .sigL <- .resTok(.sigL)
       }
+      # a log-density row frozen by rxode2's protected arithmetic, per model direction (#2228)
+      # (none with a linCmt() carry or a lag()ged value, like the inner model; nor for a Gaussian
+      # endpoint built without llik, whose rx_predf_ is the prediction: the (f,R) and covariance models)
+      .llFlat <- if (
+        is.null(.lcc) && !.foceiUsesLagVar(ui) && (isTRUE(llik) || .foceiLlFlatOn(ui, FALSE, c("norm", "dnorm")))
+      ) {
+        .foceiLlFlatLines(.pred, "rx_predf_", .mfDirs, .st, .sn1, .toRx)
+      }
+      # a covariate-reuse direction's columns are its eta's, scaled: so is its guard
+      if (length(.llFlat)) {
+        .cd <- .covDirs[vapply(.covDirs, function(.d) .covMap[[.d]]$etaDir %in% .mfDirs, logical(1))]
+        for (.d in .cd) {
+          .llFlat <- c(.llFlat, paste0("rx_llflat_", .d, "_=rx_llflat_", .covMap[[.d]]$etaDir, "_"))
+        }
+      }
       .modTxt <- paste(
         c(
           .baseOde,
@@ -3270,6 +3285,7 @@
           .fL2,
           .f3L,
           .lapL,
+          .llFlat,
           .rvarL,
           .sigL,
           .tvarL,

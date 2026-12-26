@@ -614,6 +614,10 @@ struct focei_options {
   // end for a censored llik-forced endpoint (#992), and R does move with eta
   // for a prop()/pow() error.
   int predREtaOffset = -1;
+  // rx_llflat_ETA_<i>__ (#2228): nonzero on a log-density row that rxode2's protected arithmetic
+  // froze along eta i, whose derivatives along it are then zero; per eta in the inner and the
+  // 2nd-order model, -1 when absent
+  std::vector<int> llFlatEta, llFlatHess2Eta;
   // fast=TRUE log-likelihood/generalized endpoint: a SEPARATE compiled model (rxHess2)
   // carries the exact second-order eta expansion rx__d2pred_i_j__ = d2(logLik)/deta_i deta_j
   // (upper triangle i<=j, j-outer/i-inner order).  This offset is the lhs index of its first
@@ -3522,6 +3526,23 @@ static inline int likInner0DensityMode() {
   }
 }
 
+// The lhs columns of a model's rx_llflat_ETA_<i>__ guards (#2228), -1 where absent; empty when none.
+static void llFlatOffsets(int slot, std::vector<int> &off) {
+  off.assign((size_t)op_focei.neta, -1);
+  bool any = false;
+  for (int i = 0; i < op_focei.neta; ++i) {
+    const std::string nm = "rx_llflat_ETA_" + std::to_string(i + 1) + "__";
+    off[(size_t)i] = odeSwapLhsIndex(slot, nm.c_str());
+    any = any || off[(size_t)i] >= 0;
+  }
+  if (!any) off.clear();
+}
+
+// Is this row's log-density frozen along eta i by rxode2's protected arithmetic (#2228)?
+static inline bool llFlatAt(const std::vector<int> &off, const double *lhs, int i) {
+  return !off.empty() && off[(size_t)i] >= 0 && lhs[off[(size_t)i]] != 0.0;
+}
+
 double likInner0(double *eta, int id) {
   rx = getRxSolve_();
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
@@ -3966,6 +3987,8 @@ double likInner0(double *eta, int id) {
           // there would return another model's values.  Such a subject scores
           // its censored rows uncensored, exactly as it did before #992.
           bool censLhsOk = !predSolve && op_focei.predFOffset >= 0;
+          // a log-density row frozen along an eta by rxode2's protected arithmetic: no score there (#2228)
+          const bool llRow = dist != rxDistributionNorm && !predSolve;
           double fCensT = 0.0, fCensJac = 1.0;
           if (censLhsOk) {
             double _fRaw = lhs[op_focei.predFOffset];
@@ -4083,7 +4106,8 @@ double likInner0(double *eta, int id) {
                     rp = etaGradR(k, i);
                   }
                 } else {
-                  fpm = a(k, i) = lhs[op_focei.predOffset + i + 1]; // Almquist uses different a (see eq #15)
+                  fpm = a(k, i) = (llRow && llFlatAt(op_focei.llFlatEta, lhs, i)) ? 0.0 :
+                    lhs[op_focei.predOffset + i + 1]; // Almquist uses different a (see eq #15)
                   rp  = (dist == rxDistributionNorm)*lhs[op_focei.predOffset + i + op_focei.neta + 2];
                 }
                 if (fFloor) {   // a floored f is flat in eta (an R reading f is too)
@@ -4117,7 +4141,7 @@ double likInner0(double *eta, int id) {
                   // chain the censoring correction through, so this eta keeps
                   // the uncensored d(logLik)/d(eta) (#992).
                   lp(i, 0) += fpm;
-                } else {
+                } else if (!(llRow && llFlatAt(op_focei.llFlatEta, lhs, i))) {
                   lp(i, 0) += focei_tCensDll(censLhsOk, dist, cens, dv, limit, fpm,
                                              fCensT, fCensJac, lhs, i);
                 }
@@ -4146,7 +4170,8 @@ double likInner0(double *eta, int id) {
                 if (predSolve || op_focei.etaFD[i]==1) {
                   a(k, i) = fpm = etaGradF(k, i);
                 } else {
-                  a(k, i) = fpm = lhs[op_focei.predOffset + i + 1];
+                  a(k, i) = fpm = (llRow && llFlatAt(op_focei.llFlatEta, lhs, i)) ? 0.0 :
+                    lhs[op_focei.predOffset + i + 1];
                 }
                 if (fFloor) a(k, i) = fpm = 0.0;
                 if (dist == rxDistributionNorm) {
@@ -4154,7 +4179,7 @@ double likInner0(double *eta, int id) {
                   lp(i, 0) += dCensNormal1((double)cens, dv, limit, lpCur, f, r, fpm, rp);
                 } else if (predSolve || op_focei.etaFD[i] == 1) {
                   lp(i, 0) += fpm;
-                } else {
+                } else if (!(llRow && llFlatAt(op_focei.llFlatEta, lhs, i))) {
                   lp(i, 0) += focei_tCensDll(censLhsOk, dist, cens, dv, limit, fpm,
                                              fCensT, fCensJac, lhs, i);
                 }
@@ -4388,8 +4413,8 @@ static inline bool hess2ObsAdd(rx_solving_options_ind *ind, int kk2, int ne, dou
         H(ic, jc) += cp[2]*fi*fj+cp[3]*(fi*rj+ri*fj)+cp[4]*ri*rj+
           cp[0]*lhs[op_focei.conditionalHess2Offset+r]+
           cp[1]*lhs[op_focei.varianceHess2Offset+r];
-      } else {
-        H(ic, jc) += -lhs[op_focei.predHess2Offset + r];
+      } else if (!llFlatAt(op_focei.llFlatHess2Eta, lhs, ic) && !llFlatAt(op_focei.llFlatHess2Eta, lhs, jc)) {
+        H(ic, jc) += -lhs[op_focei.predHess2Offset + r];   // a frozen eta has no curvature (#2228)
       }
       ++r;
     }
@@ -9602,6 +9627,7 @@ struct OuterCols {
   int nd = 0;
   bool hasR = false, hasT = false;
   int predf = -1, rvarf = -1, nsig = 0;
+  std::vector<int> llflat;      // rx_llflat_<dir>_ per direction, -1 none (#2228)
   std::vector<int> f1, f2, iiF, jjF, fDirIdx;
   std::vector<int> f3, i3, j3, k3;   // 3rd-order eta block d3 ll/(deta deta ddir), when built
   std::vector<int> rvar1, rvar2, ii, jj, rsig, rsig2, sigA, sigB, tr;
@@ -9741,6 +9767,8 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   for (size_t s = 0; s < C.rsig1.size(); ++s) {
     if (!outerColsScan(C.rsig1[s], mx)) return false;
   }
+  if (!C.llflat.empty() && (int)C.llflat.size() != C.nd) return false;
+  for (size_t d = 0; d < C.llflat.size(); ++d) mx = std::max(mx, C.llflat[d]);   // -1: no guard
   return lapColsWithin(C, nlhs, mx);
 }
 
@@ -9782,6 +9810,7 @@ static void colsFromList(List cols, OuterCols &C) {
   }
   if (C.hasT) C.tr = _ivFrom(cols["trans"]);
   if (cols.containsElementNamed("cs")) C.cs = _ivFrom(cols["cs"]);
+  if (cols.containsElementNamed("llflat")) C.llflat = _ivFrom(cols["llflat"]);
 }
 
 // The chain rule of an ll() outer model for ONE observation (`lhs` = its output row): with L = G(u),
@@ -10849,6 +10878,7 @@ static inline void foceiSetupTheta_(List mvi,
     // censoring inputs were emitted (.fixCensRNuLine, R/focei.R); -1 otherwise,
     // which leaves focei_tCensLl() inert (#992).
     op_focei.predNuOffset = odeSwapLhsIndex(odeSlotInner, "rx_nu_");
+    llFlatOffsets(odeSlotInner, op_focei.llFlatEta);
     // d(rx_pred_f_)/d(eta) block for the censored eta-gradient.  Arm it only
     // when the whole block is where contiguity says it is; the columns are
     // appended after the FOCEi eta block by .rxFinalizeInner() in eta order,
@@ -19152,6 +19182,7 @@ Environment foceiFitCpp_(Environment e){
       op_focei.predHess2Offset = -1;
       op_focei.conditionalHess2Offset = -1;
       op_focei.varianceHess2Offset = -1;
+      op_focei.llFlatHess2Eta.clear();
       op_focei.hess2AllRows = false;
       op_focei.hess2LinCmt = false;
       op_focei.hess2Neq = 0;
@@ -19164,6 +19195,7 @@ Environment foceiFitCpp_(Environment e){
           op_focei.hess2Nlhs = odeSwapNlhs(odeSlotHess2);
           op_focei.predHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__");
           op_focei.varianceHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2r_1_1__");
+          llFlatOffsets(odeSlotHess2, op_focei.llFlatHess2Eta);
           op_focei.hess2AllRows = odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
           op_focei.hess2LinCmt = odeSwapSlotNdiffHess(odeSlotHess2);
           if (op_focei.varianceHess2Offset >= 0) {
@@ -21881,6 +21913,25 @@ static bool outerETransClamped(const VaeOuterE &E, int nobs) {
   return false;
 }
 
+// A log-density row that rxode2's protected arithmetic froze along direction d has no derivative
+// involving d (#2228); its value stays.
+static void outerFlatRow(const OuterCols &C, int neta, int ko, const double *lhs, VaeOuterE &E) {
+  const int nd = (int)C.llflat.size();
+  for (int d = 0; d < nd; ++d) {
+    if (C.llflat[(size_t)d] < 0 || lhs[C.llflat[(size_t)d]] == 0.0) continue;
+    E.a(ko, d) = 0.0;
+    for (int j = 0; j < (int)E.A.n_cols; ++j) { E.A(ko, d, j) = 0.0; E.A(ko, j, d) = 0.0; }
+    if (E.A3.n_rows <= (arma::uword)ko) continue;
+    for (int c = 0; c < nd; ++c)
+      for (int b = 0; b < neta; ++b)
+        for (int a = 0; a < neta; ++a)
+          if (a == d || b == d || c == d) {
+            const arma::uword q = (arma::uword)(a + neta * (b + neta * c));
+            if (q < E.A3.n_cols) E.A3(ko, q) = 0.0;
+          }
+  }
+}
+
 // Read a solved subject's observation rows into E (sized by outerAllocE) and judge the
 // values read; `extra`, when given, also sees each observation's lhs row.  Shared by
 // outerSolveFill and the adjoint seed callback.
@@ -21914,6 +21965,7 @@ static bool outerReadE(int slot, rx_solve *rx, rx_solving_options *op, rx_solvin
       if (cens != 0 || R_FINITE(lim))
         lapCensFill(lhs, C, ko, (double)cens, getIndDv(ind, kk), lim, E.a, E.A, E.A3);
     }
+    if (!C.llflat.empty()) outerFlatRow(C, neta, ko, lhs, E);
     if (extra) (*extra)(ko, lhs);
     ko++;
   }
@@ -23306,7 +23358,11 @@ static bool llHblockFill(bool useHess2, const FoceiGradPooledSetup &G,
       if (getIndEvid(ind, kk) != 0) continue;            // dose rows: solve advanced only
       int r = 0;                                         // rx__d2pred_ order: j outer, i<=j
       for (int jc = 0; jc < neta; ++jc)
-        for (int ic = 0; ic <= jc; ++ic) { H(ic, jc) += -lhs[poff + r]; ++r; }
+        for (int ic = 0; ic <= jc; ++ic) {
+          if (!llFlatAt(op_focei.llFlatHess2Eta, lhs, ic) && !llFlatAt(op_focei.llFlatHess2Eta, lhs, jc))
+            H(ic, jc) += -lhs[poff + r];               // a frozen eta has no curvature (#2228)
+          ++r;
+        }
     }
     for (int jc = 0; jc < neta; ++jc)
       for (int ic = 0; ic < jc; ++ic) H(jc, ic) = H(ic, jc);

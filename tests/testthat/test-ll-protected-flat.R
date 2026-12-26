@@ -1,0 +1,298 @@
+nmTest({
+  # An ll() row that hits rxode2's protected arithmetic (log(0), x/0) has a constant value, so its
+  # eta score, Hessian and gradient terms are zero (#2228).
+  test_that(".foceiLlFlatLines() tests the parameter operands per endpoint, and every direction", {
+    .l <- .foceiLlFlatLines(
+      symengine::S("rxEq(CMT, 3)*log(THETA_1_*center) + rxEq(CMT, 4)*(DV - b)/ETA_1_ + log(WT) + DV/pi"),
+      "rx_pred_",
+      c("ETA_1_", "THETA_1_"),
+      "center",
+      function(st, d) symengine::S(paste0("rx__sens_", st, "_BY_", d, "__"))
+    )
+    expect_length(.l, 3L)
+    .t <- strsplit(sub("^rx_llhit_~", "", .l[1]), "+", fixed = TRUE)[[1]]
+    expect_setequal(.t, c("(CMT==3)*(center*THETA[1]<=0)", "(CMT==4)*(ETA[1]==0)"))
+    expect_match(.l[2], "^rx_llflat_ETA_1__=\\(rx_llhit_>0\\)")
+    expect_match(.l[2], "rx__sens_center_BY_ETA_1__", fixed = TRUE)
+    expect_match(.l[3], "^rx_llflat_THETA_1__=")
+    # a symbolic exponent only counts when it is negative
+    expect_match(
+      .foceiLlFlatLines(symengine::S("THETA_1_^ETA_1_"), "rx_pred_", "ETA_1_", character(0), function(...) 0)[1],
+      "(THETA[1]==0)*(ETA[1]<0)",
+      fixed = TRUE
+    )
+    expect_identical(
+      .foceiLlFlatLines(
+        symengine::S("-0.5*(DV - THETA_1_)^2 + log(WT)"),
+        "rx_pred_",
+        "ETA_1_",
+        character(0),
+        function(...) 0
+      ),
+      character(0)
+    )
+  })
+
+  test_that("a Gaussian prediction gets no guards: only a log-density does", {
+    skip_on_cran()
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        lcp <- log(center / v)
+        lcp ~ add(add.sd) + dnorm()
+      })
+    }
+    .ui <- rxode2::rxUiDecompress(rxode2::assertRxUi(.mod))
+    .lhs <- function(llik) {
+      .am <- .foceiAnalyticAugModelDirs(.ui, c("ETA_1_", "THETA_1_"), llik = llik)
+      skip_if(is.null(.am))
+      rxode2::rxModelVars(.am$augMod)$lhs
+    }
+    # the covariance build's rx_predf_ is the prediction log(center / v)
+    expect_false(any(grepl("^rx_llflat_", .lhs(FALSE))))
+    # the ll() route's rx_predf_ is the dnorm() log-density
+    expect_true(all(c("rx_llflat_ETA_1__", "rx_llflat_THETA_1__") %in% .lhs(TRUE)))
+  })
+
+  .llProp <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      prop.sd <- 0.2
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      llsd <- prop.sd * cp
+      ll(err) ~ -0.5 * log(2 * pi) - log(llsd) - 0.5 * ((DV - cp) / llsd)^2
+    })
+  }
+
+  .ctl <- function() {
+    laplaceControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      etaPolish = "none",
+      sigdig = 8,
+      maxOuterIterations = 0L,
+      maxInnerIterations = 300L,
+      rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-10, rtol = 1e-10)
+    )
+  }
+
+  # fit, with the output columns of every model it compiles (the bundle cache dropped so all are built)
+  .capFit <- function(model, dat) {
+    .ui <- rxode2::.copyUi(rxode2::rxode2(model))
+    assign("control", .ctl(), envir = .ui)
+    unlink(.ui$foceiModelCache)
+    .lhs <- list()
+    .orig <- .nlmixr2estRxode2
+    local_mocked_bindings(.nlmixr2estRxode2 = function(model, ...) {
+      .m <- .orig(model, ...)
+      .lhs[[length(.lhs) + 1L]] <<- rxode2::rxModelVars(.m)$lhs
+      .m
+    })
+    list(fit = suppressMessages(suppressWarnings(nlmixr2(model, dat, "laplace", .ctl()))), lhs = .lhs)
+  }
+
+  # the roles (inner, 2nd-order, outer) of the captured models that carry every one of `cols`
+  .guarded <- function(lhs, cols) {
+    .role <- vapply(
+      lhs,
+      function(.l) {
+        if ("rx__d2pred_1_1__" %in% .l) {
+          "hess2"
+        } else if ("rx_predf_" %in% .l) {
+          "outer"
+        } else if ("rx_pred_" %in% .l) {
+          "inner"
+        } else {
+          "other"
+        }
+      },
+      character(1)
+    )
+    sort(unique(.role[vapply(lhs, function(.l) all(cols %in% .l), logical(1))]))
+  }
+
+  test_that("an ll() row at a zero prediction is a constant of the Laplace objective", {
+    skip_on_cran()
+    .d <- nlmixr2data::theo_sd
+    .z <- .d$EVID == 0 & .d$TIME == 0
+    .d$DV[.z] <- 0 # observations right after the dose: the prediction and the ll() sd are 0
+    .d2 <- .d[!.z, ]
+    .fit <- function(dat) suppressMessages(suppressWarnings(nlmixr2(.llProp, dat, "laplace", .ctl())))
+    .f <- .fit(.d)
+    .f2 <- .fit(.d2)
+    .th <- .f2$theta * 1.02
+    .om <- .f2$omega * 1.1
+    .g <- nlmixr2ObjGrad(.f, theta = .th, omega = .om)
+    .g2 <- nlmixr2ObjGrad(.f2, theta = .th, omega = .om)
+    expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
+    # the gradient is the one without those rows, which differ from the objective by a constant
+    expect_equal(.g$gradient, .g2$gradient, tolerance = 1e-6)
+    .g1 <- nlmixr2ObjGrad(.f, theta = .th * 1.01, omega = .om)
+    .g21 <- nlmixr2ObjGrad(.f2, theta = .th * 1.01, omega = .om)
+    expect_equal(.g1$objective - .g21$objective, .g$objective - .g2$objective, tolerance = 1e-6)
+    # and the central difference of the objective itself
+    .fd <- vapply(
+      seq_along(.th),
+      function(.i) {
+        .h <- 1e-3 * max(abs(.th[.i]), 0.1)
+        .tp <- .tm <- .th
+        .tp[.i] <- .tp[.i] + .h
+        .tm[.i] <- .tm[.i] - .h
+        (nlmixr2ObjGrad(.f, theta = .tp, omega = .om)$objective -
+          nlmixr2ObjGrad(.f, theta = .tm, omega = .om)$objective) /
+          (2 * .h)
+      },
+      numeric(1)
+    )
+    expect_equal(unname(.g$gradient[names(.th)]), .fd, tolerance = 1e-3)
+  })
+
+  # The value of a row that hits the protection can still move: here the hazard is 0 once the exposure is
+  # off, so DV * log(haz) takes log(0), but the cumulative hazard keeps moving.  Its derivatives stay.
+  .tte <- function() {
+    ini({
+      tlh <- -1
+      tcl <- 1
+      tv <- 3.45
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+    })
+    model({
+      ka <- 1.5
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      haz <- exp(tlh) * cp * ON
+      d / dt(cumhaz) <- haz
+      ll(err) ~ DV * log(haz) - cumhaz
+    })
+  }
+
+  test_that("a protected row whose value still moves keeps its derivatives (time-to-event, exposure off)", {
+    skip_on_cran()
+    .d <- nlmixr2data::theo_sd
+    .d$ON <- as.integer(.d$TIME < 6)
+    .o <- .d$EVID == 0
+    .d$DV[.o] <- 0
+    .d$DV[.o & .d$TIME > 0.5 & .d$TIME < 4 & .d$ID %% 2 == 0] <- 1
+    .c <- .capFit(.tte, .d)
+    .f <- .c$fit
+    # the guards are there (inner, 2nd-order and outer models), and stay off the rows that move
+    expect_equal(.guarded(.c$lhs, c("rx_llflat_ETA_1__", "rx_llflat_ETA_2__")), c("hess2", "inner", "outer"))
+    expect_equal(.guarded(.c$lhs, "rx_llflat_THETA_1__"), "outer")
+    .th <- .f$theta * 1.02
+    .om <- .f$omega * 1.1
+    .g <- nlmixr2ObjGrad(.f, theta = .th, omega = .om)
+    expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
+    .fd <- vapply(
+      seq_along(.th),
+      function(.i) {
+        .h <- 1e-3 * max(abs(.th[.i]), 0.1)
+        .tp <- .tm <- .th
+        .tp[.i] <- .tp[.i] + .h
+        .tm[.i] <- .tm[.i] - .h
+        (nlmixr2ObjGrad(.f, theta = .tp, omega = .om)$objective -
+          nlmixr2ObjGrad(.f, theta = .tm, omega = .om)$objective) /
+          (2 * .h)
+      },
+      numeric(1)
+    )
+    expect_equal(unname(.g$gradient[names(.th)]), .fd, tolerance = 1e-3)
+  })
+
+  # Every term frozen, and the generated eta score is spurious: lam = exp(tl + eta.l) * ON is 0 once the
+  # exposure is off, so DV * log(lam) takes log(0), while symengine's d/d eta.l of it is DV.  The inner
+  # mode, its Hessian and the gradient are those without the rows.
+  .pois <- function() {
+    ini({
+      tl <- 0.5
+      eta.l ~ 0.2
+    })
+    model({
+      lam <- exp(tl + eta.l) * ON
+      ll(err) ~ DV * log(lam) - lam - lgamma(DV + 1)
+    })
+  }
+
+  test_that("an ll() row frozen along an eta has no eta score or Hessian (Poisson, exposure off)", {
+    skip_on_cran()
+    .n <- 20L
+    .t <- 1:8
+    .d <- data.frame(ID = rep(seq_len(.n), each = length(.t)), TIME = rep(.t, .n), EVID = 0L)
+    .d$ON <- as.integer(.d$TIME <= 4)
+    .d$DV <- rxode2::rxWithSeed(7, rxode2::rxpois(2, n = nrow(.d)))
+    .d$DV[.d$ON == 0] <- 1
+    .d2 <- .d[.d$ON == 1, ]
+    .fit <- function(dat) suppressMessages(suppressWarnings(nlmixr2(.pois, dat, "laplace", .ctl())))
+    .f <- .fit(.d)
+    .f2 <- .fit(.d2)
+    .th <- .f2$theta * 1.02
+    .om <- .f2$omega * 1.1
+    .g <- nlmixr2ObjGrad(.f, theta = .th, omega = .om)
+    .g2 <- nlmixr2ObjGrad(.f2, theta = .th, omega = .om)
+    expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$gradient, .g2$gradient, tolerance = 1e-6)
+    expect_equal(.f$eta$eta.l, .f2$eta$eta.l, tolerance = 1e-6)
+  })
+
+  # The same with a spurious curvature: d/d eta.l of DV * log((1 + exp(tl + eta.l)) * ON) is
+  # DV * e / (1 + e) once symengine cancels ON, so the 2nd- and 3rd-order guards are needed as well.
+  .poisCurv <- function() {
+    ini({
+      tl <- 0.5
+      eta.l ~ 0.2
+    })
+    model({
+      l <- tl + eta.l
+      lam <- (1 + exp(l)) * ON
+      ll(err) ~ DV * log(lam) - lam - lgamma(DV + 1)
+    })
+  }
+
+  test_that("an ll() row frozen along an eta has no eta curvature either", {
+    skip_on_cran()
+    .n <- 20L
+    .t <- 1:8
+    .d <- data.frame(ID = rep(seq_len(.n), each = length(.t)), TIME = rep(.t, .n), EVID = 0L)
+    .d$ON <- as.integer(.d$TIME <= 4)
+    .d$DV <- rxode2::rxWithSeed(11, rxode2::rxpois(3, n = nrow(.d)))
+    .d$DV[.d$ON == 0] <- 2
+    .d2 <- .d[.d$ON == 1, ]
+    .c <- .capFit(.poisCurv, .d)
+    expect_equal(.guarded(.c$lhs, "rx_llflat_ETA_1__"), c("hess2", "inner", "outer"))
+    .f2 <- suppressMessages(suppressWarnings(nlmixr2(.poisCurv, .d2, "laplace", .ctl())))
+    .th <- .f2$theta * 1.02
+    .om <- .f2$omega * 1.1
+    .g <- nlmixr2ObjGrad(.c$fit, theta = .th, omega = .om)
+    .g2 <- nlmixr2ObjGrad(.f2, theta = .th, omega = .om)
+    expect_gt(attr(.g, "nAnalyticGradDirect"), 0L)
+    expect_equal(.g$gradient, .g2$gradient, tolerance = 1e-6)
+    expect_equal(.c$fit$eta$eta.l, .f2$eta$eta.l, tolerance = 1e-6)
+  })
+})
