@@ -191,4 +191,110 @@ nmTest({
     .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2", "add.sd"), "SE"])
     expect_equal(.se, c(0.054, 0.055, 0.0167), tolerance = 0.1)
   })
+  test_that("linFim takes the label variance out of a mixture's information (#2280)", {
+    # two subjects: one torn evenly between components, one certain
+    .w <- rbind(c(0.5, 0.5), c(1, 0))
+    .pk <- list(
+      list(list(s = c(1, 0)), list(s = c(2, 3))),
+      list(list(s = c(0, 1)), list(s = c(9, 9)))
+    )
+    expect_equal(.saemLinFimLabelVar(.w, .pk), 0.25 * rbind(c(1, -1), c(-1, 1)))
+    # a subject without a linearized score (an ll() row) is left out; the
+    # certain one has no label variance
+    .pk[[1]][[1]]$s <- NULL
+    expect_warning(.lv <- .saemLinFimLabelVar(.w, .pk), "ll\\(\\) rows")
+    expect_equal(.lv, matrix(0, 2, 2))
+    .X <- diag(2)
+    expect_equal(.saemLinFimLabelCov(.X, diag(c(0.5, 0.5)), diag(2)), diag(c(2, 2)))
+    expect_warning(
+      .r <- .saemLinFimLabelCov(.X, diag(2), diag(2)),
+      "label variance left out"
+    )
+    expect_equal(.r, diag(2))
+    # an indefinite information is not inverted into negative variances
+    expect_warning(
+      .r <- .saemLinFimLabelCov(.X, diag(c(0.5, 1.5)), diag(2)),
+      "not positive definite"
+    )
+    expect_equal(.r, diag(2))
+    # a linear shared-eta mixture, y = tcl_k + eta + eps: the corrected
+    # information is the exact marginal mixture likelihood's observed information
+    .n <- 7
+    .y <- rbind(
+      log(2) + c(-0.21, -0.02, 0.11, -0.3, 0.05, -0.12, 0.08),
+      log(2.8) + c(0.1, 0.28, -0.05, 0.2, 0.31, 0.02, 0.15),
+      log(2.4) + c(0.03, -0.1, 0.12, 0.0, -0.06, 0.09, 0.01),
+      log(2) + c(0.4, 0.3, 0.5, 0.35, 0.42, 0.28, 0.33),
+      log(2.8) + c(-0.3, -0.42, -0.25, -0.38, -0.31, -0.29, -0.4)
+    )
+    .V <- 0.1 + diag(0.04, .n)
+    .ldens <- function(y, m) {
+      -0.5 * (drop(crossprod(y - m, solve(.V, y - m))) + determinant(.V)$modulus + .n * log(2 * pi))
+    }
+    .ll <- function(th) {
+      sum(apply(.y, 1, function(y) log(sum(0.5 * exp(vapply(th, function(t) .ldens(y, t), double(1)))))))
+    }
+    .th <- optim(log(c(2, 2.8)), function(x) -.ll(x), method = "BFGS", control = list(reltol = 1e-14))$par
+    .h <- 1e-4
+    .H <- matrix(0, 2, 2)
+    for (.a in 1:2) {
+      for (.b in 1:2) {
+        .f <- function(da, db) {
+          .t <- .th
+          .t[.a] <- .t[.a] + da
+          .t[.b] <- .t[.b] + db
+          .ll(.t)
+        }
+        .H[.a, .b] <- -(.f(.h, .h) - .f(.h, -.h) - .f(-.h, .h) + .f(-.h, -.h)) / (4 * .h^2)
+      }
+    }
+    .e <- eigen(.V, symmetric = TRUE)
+    .iV5 <- diag(1 / sqrt(.e$values)) %*% t(.e$vectors)
+    .pk <- lapply(1:2, function(k) {
+      lapply(seq_len(nrow(.y)), function(i) {
+        .x <- matrix(0, .n, 2)
+        .x[, k] <- 1
+        .x <- .iV5 %*% .x
+        list(x = .x, s = drop(crossprod(.x, .iV5 %*% (.y[i, ] - .th[k]))))
+      })
+    })
+    .w <- t(apply(.y, 1, function(y) {
+      .l <- vapply(.th, function(t) .ldens(y, t), double(1))
+      exp(.l - max(.l)) / sum(exp(.l - max(.l)))
+    }))
+    expect_gt(mean(.w[, 1] * .w[, 2]), 0.05)
+    .X <- do.call(
+      rbind,
+      lapply(1:2, function(k) {
+        do.call(rbind, lapply(seq_along(.pk[[k]]), function(i) sqrt(.w[i, k]) * .pk[[k]][[i]]$x))
+      })
+    )
+    .cov <- .saemLinFimLabelCov(.X, .saemLinFimLabelVar(.w, .pk), solve(crossprod(.X)))
+    expect_equal(.cov, solve(.H), tolerance = 1e-4)
+    skip_on_cran()
+    .d <- .msaemSharedEtaData(2, 3.5, c(0.5, 1, 2, 4, 8, 12, 24), 0.3)
+    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
+    # parallel: close to its own FIM SEs (0.136/0.134); with the weights
+    # standing in for the labels linFim gave 0.077/0.079.  msaem was 0.052/0.052
+    .ref <- list(parallel = c(0.136, 0.134), msaem = c(0.0539, 0.0548))
+    .tol <- list(parallel = 0.1, msaem = 0.03)
+    for (.m in names(.ref)) {
+      .fit <- suppressMessages(suppressWarnings(nlmixr2(
+        .mod,
+        .d,
+        "saem",
+        control = saemControl(
+          print = 0,
+          seed = 1,
+          calcTables = FALSE,
+          covMethod = "linFim",
+          mixSampleMethod = .m,
+          mixProbMethod = "regularized"
+        )
+      )))
+      expect_equal(.fit$covMethod, "linFim", label = .m)
+      .se <- unname(.fit$parFixedDf[c("tcl1", "tcl2"), "SE"])
+      expect_equal(.se, .ref[[.m]], tolerance = .tol[[.m]], label = .m)
+    }
+  })
 })

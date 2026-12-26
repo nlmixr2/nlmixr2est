@@ -1150,9 +1150,12 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' @param mcov `saem.cfg$Mcovariables`
 #' @param covEstIx estimated covariate-parameter mask
 #' @param v variance-block layout for `.saemLinFimVarPart()`, `NULL` to skip it
-#' @return list with `x` (square-root block) and `b` (variance FIM, or `NULL`)
+#' @param res per-observation residual `y - f` (transformed scale), `NULL` to
+#'   skip the score
+#' @return list with `x` (square-root block), `b` (variance FIM, or `NULL`) and
+#'   `s` (the theta score of the linearized model, or `NULL`)
 #' @noRd
-.saemGaussSubjectPart <- function(i, ix, DF, g, omega, nphi, i1, mcov, covEstIx, v) {
+.saemGaussSubjectPart <- function(i, ix, DF, g, omega, nphi, i1, mcov, covEstIx, v, res = NULL) {
   nobs <- sum(ix)
   DFi <- DF[ix, ]
   dim(DFi) <- c(nobs, nphi)
@@ -1174,8 +1177,10 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
   # drop = FALSE avoids a vector collapse (and wrong transpose) when only one covariate parameter is estimated
   DFAi <- DFi %*% t(Ai[covEstIx, , drop = FALSE])
   .b <- if (!is.null(v)) .saemLinFimVarPart(ix, DFi.i1, crossprod(invVi.5), v)
+  .x <- invVi.5 %*% DFAi
+  .s <- if (!is.null(res)) drop(crossprod(.x, invVi.5 %*% res[ix]))
   rxode2::rxTick()
-  list(x = invVi.5 %*% DFAi, b = .b)
+  list(x = .x, b = .b, s = .s)
 }
 
 #' SAEM component weights for the linearized FIM of a mixture
@@ -1228,17 +1233,79 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' @return list of parts, as `linParts()` returns them
 #' @noRd
 .saemLinFimMixParts <- function(w, cfg, linParts, phiK) {
-  unlist(
-    lapply(seq_len(ncol(w)), function(k) {
-      cfg$opt$mixest <- rep(k, nrow(w))
-      .p <- linParts(cfg, phiK[[k]])
-      lapply(seq_along(.p), function(i) {
-        .b <- .p[[i]]$b
-        list(x = sqrt(w[i, k]) * .p[[i]]$x, b = if (is.null(.b)) NULL else w[i, k] * .b)
+  .pk <- lapply(seq_len(ncol(w)), function(k) {
+    cfg$opt$mixest <- rep(k, nrow(w))
+    linParts(cfg, phiK[[k]])
+  })
+  .parts <- unlist(
+    lapply(seq_along(.pk), function(k) {
+      lapply(seq_along(.pk[[k]]), function(i) {
+        .p <- .pk[[k]][[i]]
+        list(x = sqrt(w[i, k]) * .p$x, b = if (is.null(.p$b)) NULL else w[i, k] * .p$b)
       })
     }),
     recursive = FALSE
   )
+  attr(.parts, "labelVar") <- .saemLinFimLabelVar(w, .pk)
+  .parts
+}
+
+#' Label variance of a mixture's linearized theta score
+#'
+#' Weighting each component's information by membership treats the weights as
+#' the labels; Louis' identity takes away the score's variance over the label,
+#' `sum_k w_ik (s_ik - m_i)(s_ik - m_i)'`.  Subjects with an `ll()` row have no
+#' linearized score and are left out.
+#' @param w subject x component weights
+#' @param pk per component, the per-subject parts (with their score `s`)
+#' @return the missing-information matrix, or `NULL` when no subject has one
+#' @noRd
+.saemLinFimLabelVar <- function(w, pk) {
+  .M <- NULL
+  .skip <- FALSE
+  for (i in seq_len(nrow(w))) {
+    .s <- lapply(pk, function(.p) .p[[i]]$s)
+    .wi <- w[i, ]
+    if (sum(.wi) <= 0) {
+      next
+    }
+    if (any(vapply(.s, is.null, logical(1)))) {
+      .skip <- .skip || max(.wi) < sum(.wi)
+      next
+    }
+    .wi <- .wi / sum(.wi)
+    .s <- do.call(cbind, .s)
+    .d <- .s - drop(.s %*% .wi)
+    .Mi <- .d %*% (.wi * t(.d))
+    .M <- if (is.null(.M)) .Mi else .M + .Mi
+  }
+  if (.skip) {
+    .covWarn("linFim label variance left out for subjects with ll() rows")
+  }
+  .M
+}
+
+#' Take a mixture's label variance out of the linearized information
+#'
+#' @param X stacked square-root information blocks
+#' @param labelVar `.saemLinFimLabelVar()`
+#' @param cov `.nlmixr2RobustCov(X)`, whose `NA` rows mark unidentified thetas
+#' @return the covariance of the identified thetas from `X'X - labelVar`, or
+#'   `cov` when that is not positive definite
+#' @noRd
+.saemLinFimLabelCov <- function(X, labelVar, cov) {
+  .keep <- which(!is.na(diag(cov)))
+  if (length(.keep) == 0L) {
+    return(cov)
+  }
+  .info <- crossprod(X[, .keep, drop = FALSE]) - labelVar[.keep, .keep, drop = FALSE]
+  .ch <- tryCatch(chol(.info), error = function(e) NULL)
+  if (is.null(.ch) || !all(is.finite(.ch))) {
+    .covWarn("linFim label variance left out: information not positive definite")
+    return(cov)
+  }
+  cov[.keep, .keep] <- chol2inv(.ch)
+  cov
 }
 
 ##' Covariance matrix by Fisher Information Matrix via linearization
@@ -1320,6 +1387,11 @@ calc.COV <- function(fit0) {
   # information of their own log-likelihood instead (#871).
   .anyLL <- any(.isLL)
   .iOmega <- if (.anyLL) solve(omega) else NULL
+  # a mixture's label variance needs each subject's linearized score
+  .muPhi <- fit$mprior_phi
+  .yT <- if (!is.null(.mixW)) {
+    .Call(`_nlmixr2est_powerD`, saem.cfg$y, lambda, as.integer(yj), as.double(low), as.double(hi))
+  }
 
   # covFull: also assemble the variance block (residual + Omega) of the linearized
   # FIM (saemix func_FIM.R blocB), returned as attributes on the theta cov.  The FIM
@@ -1410,6 +1482,10 @@ calc.COV <- function(fit0) {
     DF <- (f1 - f0) / dphi[id, ]
     g <- .saemResidSd(f0s, ares, bres, cfg$resW, f0, cres, addProp, propT, .propZero)
     .d2LL <- if (.anyLL) .saemLlObsHess(dopred, cfg, hat.phi, id, nphi) else NULL
+    # the linearized model's residual at eta = 0, f0 - DF (hat.phi - mu)
+    .res <- if (!is.null(.yT)) {
+      .yT - f0 + rowSums(DF[, i1, drop = FALSE] * (hat.phi - .muPhi)[id, i1, drop = FALSE])
+    }
     .base0 <- .saemPropFactor(ifelse(rep_len(propT, length(f0s)) == 1, f0, f0s), .propZero)
     .fac0 <- .base0^cres
     .logBase0 <- ifelse(.base0 > 0, log(.base0), 0) # base^c*log(base) -> 0 at a zero prediction
@@ -1456,7 +1532,7 @@ calc.COV <- function(fit0) {
           .omPairs
         ))
       }
-      .saemGaussSubjectPart(i, ix, DF, g, omega, nphi, i1, saem.cfg$Mcovariables, cov.est.ix, .v)
+      .saemGaussSubjectPart(i, ix, DF, g, omega, nphi, i1, saem.cfg$Mcovariables, cov.est.ix, .v, .res)
     })
   }
   .parts <- if (is.null(.mixW)) {
@@ -1466,6 +1542,10 @@ calc.COV <- function(fit0) {
   }
   X <- do.call("rbind", lapply(.parts, `[[`, "x"))
   ret <- .nlmixr2RobustCov(X)
+  .labelVar <- attr(.parts, "labelVar")
+  if (!is.null(.labelVar)) {
+    ret <- .saemLinFimLabelCov(X, .labelVar, ret)
+  }
   if (.doVar) {
     # the variance block is an optional add-on to the (existing) theta cov; keep it
     # silent so a near-singular block at degenerate settings never pollutes $runInfo
