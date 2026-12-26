@@ -112,12 +112,12 @@ nmTest({
     # a missing TIME is no record at all to etTrans()
     .d$TIME[2] <- NA
     expect_false(.nmObsRows(.d)[2])
-    # with no DV, a nonzero AMT, negative too, keeps a missing-EVID record, and
-    # an EVID 0 record unless the installed rxode2 reads it as a dose
+    # with no DV, a nonzero AMT, negative too, is a dose after 5.1.8, as is an
+    # EVID 0 record; up to 5.1.8 both are observations
     .d <- data.frame(TIME = 1:6, EVID = c(NA, NA, NA, 0, 0, 0), DV = NA, AMT = c(50, -50, 0, 50, -50, 0))
-    .old <- is.null(.nmRxFun("etTransEvid"))
-    expect_identical(.nmObsRows(.d), c(TRUE, TRUE, FALSE, .old, .old, FALSE))
-    # a NaN DV is a value; a NaN AMT is missing (5.1.8 keeps that observation)
+    .old <- is.null(.nmRxFun("etTransEvid")) && utils::packageVersion("rxode2") <= "5.1.8"
+    expect_identical(.nmObsRows(.d), c(.old, .old, FALSE, .old, .old, FALSE))
+    # a NaN DV is a value; a NaN AMT is a nonzero amount (a dose after 5.1.8 when DV is NA)
     .d <- data.frame(TIME = 1:3, EVID = 0, DV = c(NaN, NaN, NA), AMT = c(50, 0, NaN))
     expect_identical(.nmObsRows(.d), c(TRUE, TRUE, .old))
     # DV and TIME are read as FOCEi reads them, so "." is a missing DV
@@ -510,9 +510,10 @@ nmTest({
       expect_identical(.nmEtTransEvid(.n), c(2L, NA, 2L))
     }
     testthat::local_mocked_bindings(.nmRxFun = .utNoRxFun)
-    # an EVID 0 record with no DV and an amount is an observation, and a missing
-    # MDV is a dose
-    expect_identical(.nmObsRows(.d), c(TRUE, FALSE, TRUE, TRUE))
+    # an EVID 0 record with no DV and an amount is an observation up to 5.1.8 and a
+    # dose after it, and a missing MDV is a dose
+    .rel <- utils::packageVersion("rxode2") <= "5.1.8"
+    expect_identical(.nmObsRows(.d), c(.rel, FALSE, .rel, TRUE))
     expect_identical(.nmWithEvid(.m)$EVID, c(1L, 1L, 1L, 1L))
     expect_identical(.nmEtTransEvid(.n), c(2L, NA, 2L))
     expect_identical(.nmWithEvid(data.frame(AMT = c(0, NA, 5)))$EVID, c(0L, 0L, 1L))

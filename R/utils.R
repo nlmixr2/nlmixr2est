@@ -133,8 +133,9 @@
 
 #' rxode2 5.1.8's reading of the records, which has no `etTransEvid()`
 #'
-#' It keeps an EVID 0 record with a missing DV and a nonzero AMT as an
-#' observation, and reads a missing MDV standing in for the EVID as a dose.
+#' Up to 5.1.8 it keeps an EVID 0 record with a missing DV and a nonzero AMT as
+#' an observation; later versions read it as a dose.  It reads a missing MDV
+#' standing in for the EVID as a dose.
 #' @param d list of columns, as [.nmEtTransEvid()] makes it
 #' @param n number of records
 #' @return as [.nmEtTransEvid()]
@@ -165,6 +166,9 @@
   }
   if (!is.null(d$CMT)) {
     .noObs <- .noObs | .nmCmtOff(d$CMT)
+  }
+  if (!is.null(d$DV) && utils::packageVersion("rxode2") > "5.1.8") {
+    .evid[.evid %in% 0L & .nmIsNA(d$DV) & !.nmIsNA(.amt) & !(.amt %in% 0)] <- 1L
   }
   .evid[.noObs & .evid == 0L] <- 2L
   if (!is.null(d$TIME)) {
