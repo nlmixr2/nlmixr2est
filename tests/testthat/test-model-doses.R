@@ -238,6 +238,48 @@ nmTest({
     expect_gt(abs(.f$theta[["sd1"]] - 0.7), 1e-3)
   })
 
+  test_that("impmap differences the dose's theta with a second endpoint", {
+    skip_if_not(.resolves)
+    # the sensitivity model's read pass and the differences run in two models' CMT numbers
+    .m <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45; tdose <- 0.1
+        eta.ka ~ 0.2; eta.cl ~ 0.2; eta.v ~ 0.1
+        sd1 <- 0.7; sd2 <- 1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        if (t > 5 & t < 8) bolus(100 * tdose, depot)
+        cp <- center / v
+        eff <- 2 * center / v + 1
+        cp ~ add(sd1)
+        eff ~ add(sd2)
+      })
+    }
+    .x <- .d
+    .x$CMT <- ifelse(.x$EVID == 0, "cp", "depot")
+    .obs <- .x[.x$EVID == 0, ]
+    .obs$DV <- 2 * .obs$DV + 1
+    .obs$CMT <- "eff"
+    .x <- rbind(.x, .obs)
+    .x <- .x[order(.x$ID, .x$TIME, -.x$EVID), ]
+    .f <- suppressWarnings(suppressMessages(
+      nlmixr2(.m, .x, "impmap", impmapControl(print = 0L, nIter = 3L, covMethod = ""))
+    ))
+    expect_gt(abs(.f$theta[["tdose"]] - 0.1), 1e-3)
+  })
+
+  test_that("a compartment the model turns off keeps its sign next to named compartments", {
+    .x <- .d
+    .x$CMT <- ifelse(.x$EVID == 0, "center", "depot")
+    .ui <- rxode2::rxode2(.mk("if (t > 5 & t < 6) evid_(t, 1, 0, -2)"))
+    expect_equal(tail(nlmixr2est:::.foceiDoseData(.ui, .x)$CMT, 1), "-center")
+  })
+
   test_that("a rate() that reads a state gives the fast = FALSE objective with fast = TRUE", {
     .x <- .d
     .x$RATE <- ifelse(.x$EVID != 0, -1, 0)
