@@ -2,6 +2,11 @@
 
 ## New features
 
+- `fast = TRUE` (FOCEi, FOCE, AGQ) now uses the analytic outer gradient for an ODE model whose
+  prediction or residual error reads `lag()`, `diff()` or another history function of a calculated
+  variable, instead of finite differences (#2597).  The exact outer Hessian covers these models too.
+  Still by finite differences, with a message that gives the reason: `linCmt()` and `ll()` models, an
+  estimated `alag()`, `rate()`, `dur()` or `mtime()`, and an estimated `f()` of an infusion.
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.

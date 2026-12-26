@@ -2665,7 +2665,9 @@
           for (.j in .st) {
             .e <- .e + .Dn(.ex, .j) * .sn1(.j, .p)
           }
-          if (!is.null(.lcc)) .e <- .e + .Dn(.ex, .lcc$conc) * symengine::S(.lcc$c1[[.p]])
+          if (!is.null(.lcc)) {
+            .e <- .e + .Dn(.ex, .lcc$conc) * symengine::S(.lcc$c1[[.p]])
+          }
           if (!is.null(.lag)) .e <- .e + .foceiLagOuterTerm(.lag, .ex, .p)
         }
         .e
@@ -2677,14 +2679,18 @@
           for (.k in .st) {
             .e <- .e + .Dn(.gq, .k) * .sn1(.k, .p)
           }
-          if (!is.null(.lcc)) .e <- .e + .Dn(.gq, .lcc$conc) * symengine::S(.lcc$c1[[.p]])
+          if (!is.null(.lcc)) {
+            .e <- .e + .Dn(.gq, .lcc$conc) * symengine::S(.lcc$c1[[.p]])
+          }
           if (!is.null(.lag)) .e <- .e + .foceiLagOuterTerm(.lag, .gq, .p)
         }
         if (.p %in% .tDirs && .q %in% .tDirs) {
           for (.j in .st) {
             .e <- .e + .Dn(.ex, .j) * .sn1(.j, .p, .q)
           }
-          if (!is.null(.lcc)) .e <- .e + .Dn(.ex, .lcc$conc) * symengine::S(.lcc$c2(.p, .q))
+          if (!is.null(.lcc)) {
+            .e <- .e + .Dn(.ex, .lcc$conc) * symengine::S(.lcc$c2(.p, .q))
+          }
           if (!is.null(.lag)) {
             .pq <- if (match(.p, .fDirs) <= match(.q, .fDirs)) c(.p, .q) else c(.q, .p)
             .e <- .e + .foceiLagOuterTerm(.lag, .ex, paste(.pq, collapse = ""))
