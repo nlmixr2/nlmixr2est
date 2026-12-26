@@ -426,4 +426,188 @@ nmTest({
       expect_equal(.se[3], sqrt(.fit$cov["p1", "p1"]), label = .m)
     }
   })
+  test_that("the residual variance's second derivative matches its first (#2286)", {
+    .f <- c(0.5, 2, 7)
+    .w <- c(1, 1.3, 0.8)
+    for (.ap in 1:2) {
+      # the first derivative at parameters (a, b, c)
+      .d1 <- function(type, th) {
+        .fac <- .f^th[3]
+        .g <- .w * if (.ap == 1) th[1] + th[2] * .fac else sqrt(th[1]^2 + th[2]^2 * .fac^2)
+        .saemResidVarDeriv(type, .g, .fac, th[1], th[2], .w, .ap, log(.f))
+      }
+      .th <- c(0.3, 0.2, 0.7)
+      .fac <- .f^.th[3]
+      .g <- .w * if (.ap == 1) .th[1] + .th[2] * .fac else sqrt(.th[1]^2 + .th[2]^2 * .fac^2)
+      for (.x in 1:3) {
+        for (.y in 1:3) {
+          .h <- replace(numeric(3), .y, 1e-6)
+          .fd <- (.d1(.x, .th + .h) - .d1(.x, .th - .h)) / 2e-6
+          .an <- .saemResidVarDeriv2(.x, .y, .g, .fac, .th[1], .th[2], .w, .ap, log(.f))
+          expect_equal(.an, .fd, tolerance = 1e-6, label = paste(.ap, .x, .y))
+        }
+      }
+    }
+  })
+  test_that("a residual pair's second derivative stays on its own endpoint (#2286)", {
+    # endpoint 1: add + prop (combined2); endpoint 2: add; rows 1:2 / 3:4
+    .v <- list(
+      resNames = c("a1", "b1", "a2"),
+      resType = c(1L, 2L, 1L),
+      resEndpnt = c(1L, 1L, 2L),
+      endpnt = c(1L, 1L, 2L, 2L),
+      g = c(0.5, 0.7, 0.3, 0.3),
+      fac0 = c(1, 2, 3, 4),
+      ares = c(0.2, 0.2, 0.3, 0.3),
+      bres = c(0.25, 0.25, 0, 0),
+      resW = rep(1, 4),
+      addProp = c(2, 2, 1, 1),
+      logBase0 = rep(0, 4),
+      gZero = c(FALSE, FALSE, FALSE, TRUE)
+    )
+    .d2 <- .saemLinFimVarD2(1:4, .v)
+    expect_null(.d2[[1, 3]])
+    expect_null(.d2[[2, 3]])
+    expect_equal(.d2[[1, 1]], c(2, 2, 0, 0))
+    expect_equal(.d2[[2, 2]], c(2, 8, 0, 0))
+    expect_equal(.d2[[1, 2]], c(0, 0, 0, 0))
+    # a replaced (zero) SD row is constant
+    expect_equal(.d2[[3, 3]], c(0, 0, 2, 0))
+  })
+  test_that("linFim inverts a mixture's theta and variance blocks jointly (#2286)", {
+    # y = tcl_k + eta + eps with Omega estimated: by Louis' identity the
+    # corrected observed information is the exact marginal one
+    .n <- 7
+    .y <- rbind(
+      log(2) + c(-0.21, -0.02, 0.11, -0.3, 0.05, -0.12, 0.08),
+      log(2.8) + c(0.1, 0.28, -0.05, 0.2, 0.31, 0.02, 0.15),
+      log(2.4) + c(0.03, -0.1, 0.12, 0.0, -0.06, 0.09, 0.01),
+      log(2) + c(0.4, 0.3, 0.5, 0.35, 0.42, 0.28, 0.33),
+      log(2.8) + c(-0.3, -0.42, -0.25, -0.38, -0.31, -0.29, -0.4)
+    )
+    .one <- rep(1, .n)
+    .Vf <- function(om, sd) om * tcrossprod(.one) + diag(sd^2, .n)
+    .ldens <- function(y, m, om, sd) {
+      .V <- .Vf(om, sd)
+      -0.5 * (drop(crossprod(y - m, solve(.V, y - m))) + determinant(.V)$modulus + .n * log(2 * pi))
+    }
+    .lw <- function(th) {
+      t(apply(.y, 1, function(y) log(0.5) + vapply(th[1:2], function(t) .ldens(y, t, th[3], th[4]), double(1))))
+    }
+    .ll <- function(th) sum(log(rowSums(exp(.lw(th)))))
+    .th <- optim(
+      c(log(c(2, 2.8)), 0.01, 0.2),
+      function(x) -.ll(x),
+      method = "L-BFGS-B",
+      lower = c(-Inf, -Inf, 1e-4, 0.01),
+      control = list(factr = 1e-2, pgtol = 0)
+    )$par
+    .hs <- c(1e-4, 1e-4, 1e-6, 1e-5)
+    .H <- matrix(0, 4, 4)
+    for (.a in 1:4) {
+      for (.b in 1:4) {
+        .f <- function(da, db) {
+          .t <- .th
+          .t[.a] <- .t[.a] + da
+          .t[.b] <- .t[.b] + db
+          .ll(.t)
+        }
+        .ha <- .hs[.a]
+        .hb <- .hs[.b]
+        .H[.a, .b] <- -(.f(.ha, .hb) - .f(.ha, -.hb) - .f(-.ha, .hb) + .f(-.ha, -.hb)) / (4 * .ha * .hb)
+      }
+    }
+    .V <- .Vf(.th[3], .th[4])
+    .iV <- solve(.V)
+    .e <- eigen(.V, symmetric = TRUE)
+    .iV5 <- diag(1 / sqrt(.e$values)) %*% t(.e$vectors)
+    # the residual SD first, as .saemLinFimVarA() orders them, then Omega
+    .sd <- rep(.th[4], .n)
+    .A <- list(.iV * rep(.saemResidVarDeriv(1L, .sd, 1, .sd, 0, 1, 1), each = .n), .iV %*% tcrossprod(.one))
+    .d2 <- matrix(list(.saemResidVarDeriv2(1L, 1L, .sd, 1, .sd, 0, 1, 1)), 1, 1)
+    .pk <- lapply(1:2, function(k) {
+      lapply(seq_len(nrow(.y)), function(i) {
+        .d <- matrix(0, .n, 2)
+        .d[, k] <- 1
+        .r <- .y[i, ] - .th[k]
+        .vr <- .iV %*% .r
+        c(
+          list(
+            x = .iV5 %*% .d,
+            b = .saemLinFimVarInfo(.A),
+            s = drop(crossprod(.d, .vr)),
+            bo = .saemLinFimVarObs(.A, .vr, .V, diag(.iV), .d2)
+          ),
+          .saemLinFimVarScore(.A, .r, .vr, .d)
+        )
+      })
+    })
+    .w <- exp(.lw(.th))
+    .w <- .w / rowSums(.w)
+    expect_gt(max(.w[, 1] * .w[, 2]), 0.2)
+    .sum <- function(f) {
+      Reduce(`+`, unlist(lapply(1:2, function(k) lapply(1:5, function(i) f(k, i))), recursive = FALSE))
+    }
+    .X <- do.call(
+      rbind,
+      lapply(1:2, function(k) do.call(rbind, lapply(1:5, function(i) sqrt(.w[i, k]) * .pk[[k]][[i]]$x)))
+    )
+    .vi <- list(
+      C = .sum(function(k, i) .w[i, k] * .pk[[k]][[i]]$cr),
+      B = .sum(function(k, i) .w[i, k] * .pk[[k]][[i]]$b)
+    )
+    .bo <- .sum(function(k, i) .w[i, k] * .pk[[k]][[i]]$bo)
+    .cov <- .saemLinFimLabelCov(
+      .X,
+      .saemLinFimLabelVar(.w, .pk),
+      solve(crossprod(.X)),
+      varInfo = list(C = .vi$C, B = .bo)
+    )
+    .cr <- attr(.cov, "crossCov")
+    .info <- solve(rbind(cbind(.cov, .cr), cbind(t(.cr), attr(.cov, "varCov"))))
+    expect_equal(.info, .H[c(1, 2, 4, 3), c(1, 2, 4, 3)], tolerance = 1e-4)
+    # an indefinite joint block keeps the thetas' correction apart from it
+    .vi$B <- .vi$B / 1e4
+    expect_warning(
+      .c2 <- .saemLinFimLabelCov(.X, .saemLinFimLabelVar(.w, .pk), solve(crossprod(.X)), varInfo = .vi),
+      "not joint"
+    )
+    expect_null(attr(.c2, "varCov"))
+    expect_equal(solve(.c2), .H[1:2, 1:2], tolerance = 1e-4)
+    # the joint block needs soft labels and Gaussian (uncensored) residuals
+    expect_true(.saemLinFimMixSoft(.w))
+    expect_false(.saemLinFimMixSoft(rbind(c(1, 0), c(0, 1))))
+    .env <- new.env()
+    .env$origData <- data.frame(ID = 1, DV = 1:2, cens = c(0, 1))
+    expect_true(.saemLinFimCensored(.env))
+    .env$origData$cens <- 0
+    expect_false(.saemLinFimCensored(.env))
+    skip_on_cran()
+    # dense sampling, components the sampler keeps apart: identified, a few soft labels
+    .d <- .msaemSharedEtaData(2, 6, c(0.5, 1, 2, 4, 8, 12, 24), 0.3)
+    .mod <- rxode2::ini(.msaemSharedEtaMod, add.sd = unfix(0.3))
+    .fit <- suppressMessages(nlmixr2(
+      .mod,
+      .d,
+      "saem",
+      control = saemControl(
+        print = 0,
+        seed = 1,
+        calcTables = FALSE,
+        covMethod = "linFim",
+        mixSampleMethod = "parallel",
+        mixProbMethod = "regularized"
+      )
+    ))
+    expect_equal(.fit$covMethod, "linFim")
+    .w <- .fit$env$saem$mixWeights
+    expect_gt(mean(.w[, 1] * .w[, 2]), 0.01)
+    # merged components would leave the thetas unidentified
+    expect_gt(abs(diff(.fit$theta[c("tcl1", "tcl2")])), 0.8)
+    expect_false(any(grepl("not joint|left out", .fit$runInfo)))
+    expect_true(all(.fit$cov[c("tcl1", "tcl2"), c("add.sd", "om.eta.cl")] != 0))
+    .se <- sqrt(diag(.fit$cov))[c("tcl1", "tcl2", "add.sd", "om.eta.cl")]
+    # mean of 5 seeds; the exact marginal likelihood gives 0.0786/0.0601/0.0148/0.0187
+    expect_equal(unname(.se), c(0.0823, 0.0606, 0.0148, 0.0193), tolerance = 0.03)
+  })
 })

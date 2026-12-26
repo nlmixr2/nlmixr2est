@@ -1941,7 +1941,19 @@
   }
   .cov <- .g$cov
   dimnames(.cov) <- list(tn, tn)
-  list(cov = .cov, label = if (.rep$sqrtm) "|linFim|" else "linFim", varCov = attr(.covm, "varCov"))
+  # a mixture's covariance between the rows and the variance block
+  .cross <- attr(.covm, "crossCov")
+  if (!is.null(.cross) && !.rep$sqrtm) {
+    rownames(.cross) <- tn
+  } else {
+    .cross <- NULL
+  }
+  list(
+    cov = .cov,
+    label = if (.rep$sqrtm) "|linFim|" else "linFim",
+    varCov = attr(.covm, "varCov"),
+    crossCov = .cross
+  )
 }
 
 #' Covariance from the theta block of SAEM's estimation-phase information `Ha`
@@ -2032,6 +2044,13 @@
     .full <- matrix(0, length(.fn), length(.fn), dimnames = list(.fn, .fn))
     .full[.ini, .ini] <- env$cov
     .full[.vn, .vn] <- .vc
+    .cr <- r$crossCov
+    if (is.matrix(.cr)) {
+      .cr <- .cr[.ini, .vn, drop = FALSE]
+      .cr[!is.finite(.cr)] <- 0 # an unidentified theta's row
+      .full[.ini, .vn] <- .cr
+      .full[.vn, .ini] <- t(.cr)
+    }
     # two-level IOV: the K per-occasion columns are ONE variance, so they
     # appear K times here under their internal `om.rx.<iov>.<k>` names.
     # Contract them (no-op when the fit did not take that path).
