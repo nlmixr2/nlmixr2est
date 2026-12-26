@@ -136,6 +136,9 @@ NULL
       return(.hit)
     }
   }
+  if (.modelDoseDependence(ui)$depends) {
+    return(.foceiAnalyticNote("a dose the model gives whose amount or time depends on a parameter"))
+  }
   .foceiAnalyticNote(NULL)
   .res <- tryCatch(.foceiLapAugBuild(ui, dir, split, .key), error = function(e) {
     .foceiAnalyticNote(conditionMessage(e))

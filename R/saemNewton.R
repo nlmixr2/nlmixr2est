@@ -72,6 +72,10 @@
   }
   .phi0 <- .saemNewtonPhi0(ui, model)
   .free <- free
+  # the Newton model carries no sensitivity of a dose whose value or time depends on a parameter
+  if (.modelDoseDependence(ui)$depends) {
+    return(NULL)
+  }
   .st <- rxode2::rxModelVars(attr(model$saem_mod, "rx"))$state
   # the Newton model adds sensitivity states ahead of the analytic linCmt()
   # compartments, so it solves the linear part as ODEs, numbered as the saem model

@@ -231,6 +231,38 @@ static void odeSwapReadPars(OdeModelReg &m, const List &mv) {
   }
 }
 
+// 1: the model carries event ("jump") sensitivities; 2: an eventSens = "fd" model, whose sensitivities rxode2 still
+// resets at replace / multiply / turn-off records; 0: neither
+static int odeSwapEsActive(SEXP obj) {
+  int active = 0;
+  try {
+    RObject _o(obj);
+    SEXP _v = R_NilValue;
+    if (_o.hasAttribute("eventSensInfo")) {
+      _v = _o.attr("eventSensInfo");
+    } else if (TYPEOF(obj) == ENVSXP &&
+               R_existsVarInFrame(obj, Rf_install("eventSensInfo"))) {
+      // check the binding first: Rf_eval on a missing symbol raises an R error,
+      // i.e. a longjmp past C++ destructors that try/catch cannot catch
+      _v = Rf_eval(Rf_install("eventSensInfo"), obj);
+    }
+    if (!Rf_isNull(_v) && TYPEOF(_v) == VECSXP) {
+      List _e(_v);
+      bool _fd = _e.containsElementNamed("mode") &&
+        as<std::string>(_e["mode"]) == "fd";
+      if (!_fd && _e.containsElementNamed("map")) active = 1;
+    }
+    // an eventSens = "fd" model: rxode2 still resets its sensitivities at replace / multiply / turn-off records
+    if (active == 0 && TYPEOF(obj) == ENVSXP && R_existsVarInFrame(obj, Rf_install("eventSensReset")) &&
+        !Rf_isNull(Rf_eval(Rf_install("eventSensReset"), obj))) {
+      active = 2;
+    }
+  } catch (...) {
+    active = 0;
+  }
+  return active;
+}
+
 bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   if (!odeSlotOk(slot)) return false;
   odeSwapClear(slot);
@@ -297,27 +329,7 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   // dims from the model, so the registry does not need to duplicate them --
   // and must not try: eventSensInfo$map's fields are not all integer
   // (map2$q is character), so parsing them here throws.
-  m.esActive = 0;
-  try {
-    RObject _o(obj);
-    SEXP _v = R_NilValue;
-    if (_o.hasAttribute("eventSensInfo")) {
-      _v = _o.attr("eventSensInfo");
-    } else if (TYPEOF(obj) == ENVSXP &&
-               R_existsVarInFrame(obj, Rf_install("eventSensInfo"))) {
-      // check the binding first: Rf_eval on a missing symbol raises an R error,
-      // i.e. a longjmp past C++ destructors that try/catch cannot catch
-      _v = Rf_eval(Rf_install("eventSensInfo"), obj);
-    }
-    if (!Rf_isNull(_v) && TYPEOF(_v) == VECSXP) {
-      List _e(_v);
-      bool _fd = _e.containsElementNamed("mode") &&
-        as<std::string>(_e["mode"]) == "fd";
-      if (!_fd && _e.containsElementNamed("map")) m.esActive = 1;
-    }
-  } catch (...) {
-    m.esActive = 0;
-  }
+  m.esActive = odeSwapEsActive(obj);
   m.esDims = false;
   m.loaded = true;
   odeSwapModelsInit();
@@ -528,6 +540,11 @@ void odeSwapEsRebindInner() {
 }
 void odeSwapEsNoteInstalled(int esModel) { _odeEsSlot = esModel; _odeEsSlotIdx = -1; }
 
+// a reset-only layout (active 2) has no sensitivity parameters
+static bool odeSwapEsHasDims(const OdeModelReg &m, int active) {
+  return active != 0 && m.esNState > 0 && (m.esNParam > 0 || active == 2);
+}
+
 // Install a slot's ES shape.
 //
 // A slot's FIRST install goes through R (rxEventSensLoadModel(), which owns the
@@ -554,7 +571,7 @@ static bool odeSwapEsInstall(int slot) {
   OdeModelReg &m = _odeReg[slot];
   SEXP _t = _odeTrans == R_NilValue ? R_NilValue : VECTOR_ELT(_odeTrans, slot);
   if (m.esDims && _t != R_NilValue && rxode2EventSensLoadFull != NULL) {
-    rxode2EventSensLoadFull(_t, 1, m.esNState, m.esNParam, m.esNParam2, m.esNParam3, m.esUseCalcJac);
+    rxode2EventSensLoadFull(_t, m.esActive, m.esNState, m.esNParam, m.esNParam2, m.esNParam3, m.esUseCalcJac);
     _odeEsInstallC++;
     return true;
   }
@@ -572,7 +589,7 @@ static bool odeSwapEsInstall(int slot) {
     int active = 0;
     rxode2EventSensGetDims(&active, &m.esNState, &m.esNParam, &m.esNParam2, &m.esNParam3,
                            &m.esUseCalcJac);
-    m.esDims = active != 0 && m.esNState > 0 && m.esNParam > 0;
+    m.esDims = odeSwapEsHasDims(m, active);
   }
   return true;
 }
@@ -793,17 +810,18 @@ void OdeSwapCmtScope::shift() {
     // A missing CMT reads as NA_INTEGER (rxode2 >= 5.1.6).  It MUST be skipped: it is
     // INT_MIN, so the arithmetic below would otherwise treat it as a real compartment.
     if (v == NA_INTEGER) continue;
-    // Read the raw value the way the POOL model's _CMT macro does (up to its base states it is the compartment itself,
-    // above them the compartment plus the pool's sensitivity states), then write it the way this model's macro expects
-    // it.  The two bases differ: a model with extra base states (the sweep Hessian's rx_sg_* states) numbers the
-    // endpoints right after them, so a count of the sensitivity states alone would leave an endpoint a plain 3 or 4
-    // that a sensitivity model reads as a compartment below zero (its endpoint rows then contribute nothing).
+    // Read the raw value the way the _CMT macro of the model whose basis it is in does (the pool's, or an enclosing
+    // scope's: up to its base states it is the compartment itself, above them the compartment plus its sensitivity
+    // states), then write it the way this model's macro expects it.  The two bases differ: a model with extra base
+    // states (the sweep Hessian's rx_sg_* states) numbers the endpoints right after them, so a count of the
+    // sensitivity states alone would leave an endpoint a plain 3 or 4 that a sensitivity model reads as a compartment
+    // below zero (its endpoint rows then contribute nothing).
     const int a = v < 0 ? -v : v;
-    const int lg = (a <= _poolBase) ? a : a - _poolSens;
+    const int lg = (a <= _fromBase) ? a : a - _fromSens;
     int out = (lg <= _slotBase) ? lg : lg + _slotSens;
     if (v < 0) out = -out;
     if (out == v) continue;
-    _saved.push_back(std::make_pair(kk, v));      // remember the pool-basis value
+    _saved.push_back(std::make_pair(kk, v));      // remember the value in the basis it came from
     setIndCmt(_op, _ind, kk, out);
   }
 }
@@ -812,8 +830,8 @@ void OdeSwapCmtScope::shift() {
 //
 // Restoring the SAVED value rather than shifting again is what makes this exact.  Two
 // ways a recomputed reverse goes wrong:
-//   * re-testing the SHIFTED value against the base states: a pool-basis CMT just above them can land at or below
-//     them, so the reverse pass would take it as physical and leave it in the peer's basis for every later reader;
+//   * re-testing the SHIFTED value against the base states: a CMT of the other basis just above them can land at or
+//     below them, so the reverse pass would take it as physical and leave it in the peer's basis for later readers;
 //   * re-deriving the direction from the shifted value: a positive CMT that shifts below
 //     zero would take the negative branch and move further away instead of back.
 // Neither can arise when the original value is simply written back.
@@ -835,10 +853,13 @@ OdeSwapCmtScope::OdeSwapCmtScope(int slot, rx_solving_options *op,
   if (op == NULL || ind == NULL || !odeSwapLoaded(slot)) return;   // no cmtCov -> accessors no-op
   if (_cmtScopeInd == ind && _cmtScopeSlot == slot) return;   // already in this model's basis (nested scope)
   const OdePoolPlan &p = odeSwapPlan();
-  if (p.poolSlot < 0 || p.poolSlot == slot || !odeSwapLoaded(p.poolSlot)) return;
-  const OdeModelReg &pm = _odeReg[p.poolSlot], &sm = _odeReg[slot];
+  if (p.poolSlot < 0 || !odeSwapLoaded(p.poolSlot)) return;
+  // the basis the column is in now: an enclosing scope's model, otherwise the pool's
+  const int from = _cmtScopeInd == ind ? _cmtScopeSlot : p.poolSlot;
+  if (from == slot) return;
+  const OdeModelReg &fm = _odeReg[from], &sm = _odeReg[slot];
   // the same sensitivity count and the same base states: the two models read a row alike
-  if (pm.nSens == sm.nSens && pm.neq == sm.neq) return;
+  if (fm.nSens == sm.nSens && fm.neq == sm.neq) return;
   // physical compartments = states that are not sensitivities; identical for every
   // peer (they share one user model), so the pool's own counts define it
   int nPhys = odeSwapNeq(p.poolSlot) - odeSwapNSens(p.poolSlot) - _odeReg[p.poolSlot].nTan;
@@ -846,16 +867,17 @@ OdeSwapCmtScope::OdeSwapCmtScope(int slot, rx_solving_options *op,
   // CMT (which getIndCmt reports as 1) is skipped rather than shifted.
   if (nPhys < 1) return;
   _op = op; _ind = ind; _on = true;
-  _poolBase = pm.neq - pm.nSens; _poolSens = pm.nSens;
+  _fromBase = fm.neq - fm.nSens; _fromSens = fm.nSens;
   _slotBase = sm.neq - sm.nSens; _slotSens = sm.nSens;
-  shift();                        // pool basis -> this peer's basis
+  shift();                        // current basis -> this peer's basis
+  _prevInd = _cmtScopeInd; _prevSlot = _cmtScopeSlot;
   _cmtScopeInd = ind; _cmtScopeSlot = slot;
 }
 
 OdeSwapCmtScope::~OdeSwapCmtScope() {
   if (!_on) return;
-  unshift();                      // back to the pool basis for the next reader
-  _cmtScopeInd = NULL; _cmtScopeSlot = -1;
+  unshift();                      // back to the basis it came from for the next reader
+  _cmtScopeInd = _prevInd; _cmtScopeSlot = _prevSlot;
   _on = false;
 }
 
