@@ -1772,6 +1772,7 @@ struct focei_ind {
   double *x;
   unsigned int uzm;
   int doChol=1;
+  int hessRepaired; // the last eta Hessian was not positive definite
   int doFD=0;
   int doEtaNudge;
   int badSolve=0;
@@ -4732,6 +4733,30 @@ static void etaHessNearPd(mat &H) {
   if (how == 2) op_focei.nNearPdDiag.fetch_add(1, std::memory_order_relaxed);
 }
 
+// n1qn1's starting matrix where the exact eta Hessian H is not positive definite (usual away from the mode, often
+// at eta = 0).  The nearest positive definite matrix has eigenvalues near 0 there, so the first quasi-Newton step
+// is very long and can end in another mode or on a jump of the likelihood (a lagged dose that reaches an
+// observation).  This keeps the size of the data's curvature, |H - Omega^-1| by eigenvalue, on top of the prior's.
+static bool etaHessSeedAbs(mat &H) {
+  arma::vec d;
+  mat Q, S = H - curOmegaInv();
+  if (!eig_sym(d, Q, 0.5 * (S + S.t()))) return false;
+  S = Q * diagmat(arma::abs(d)) * Q.t() + curOmegaInv();
+  S = 0.5 * (S + S.t());
+  if (!S.is_sympd()) return false;
+  H = S;
+  return true;
+}
+
+// Makes the eta Hessian positive definite.  With n1qn1 a Hessian for the optimization is only the starting matrix.
+// Returns whether H needed the repair.
+static bool etaHessRepair(mat &H, bool forOptimization) {
+  if (H.is_sympd()) return false;
+  if (forOptimization && op_focei.innerOpt == 1 && etaHessSeedAbs(H)) return true;
+  etaHessNearPd(H);
+  return true;
+}
+
 // The conditional model serves two consumers that can be switched on
 // independently: the inner optimizer (innerHessian) and the objective's
 // log-determinant (detHessian).
@@ -4809,7 +4834,7 @@ bool calcEtaHessian(double *eta, int likId, int id,
   if (conditional && forOptimization && innerOptTrustFamily(op_focei.innerOpt)) return H.is_finite();
   // the factorizations below throw on a non-finite H, and this runs on worker threads
   if (!H.is_finite()) return false;
-  etaHessNearPd(H);
+  fInd->hessRepaired = etaHessRepair(H, forOptimization);
   if (fInd->doChol) {
     arma::mat Hout, Hin = H;
     bool success = chol_sym(Hout, Hin);
@@ -4966,9 +4991,11 @@ static inline double logAddExp(double a, double b) {
   return R_FINITE(hi) ? hi + log1p(exp(lo - hi)) : hi;
 }
 
-// the base point's (the final objective's) and the fit's own evaluations; not a derivative leg or a covariance probe
+// the base point's (the final objective's) and the fit's own evaluations; not a derivative leg or a covariance probe.
+// A repaired Hessian (eigenvalues near 0) is no seed: an empty one makes warmZm() evaluate a fresh Hessian.
 static void hSeedKeepBase(int likId, int id, const mat &H) {
-  if (_finalObfCalc || (!op_focei.calcGrad && !_covEtaStartOn)) hSeedKeep(likId, id, H);
+  if (!_finalObfCalc && (op_focei.calcGrad || _covEtaStartOn)) return;
+  hSeedKeep(likId, id, inds_focei[id].hessRepaired ? mat() : H);
 }
 
 // ---- the objective as the Lagrangian at the computed mode (options(nlmixr2est.objLagrangian)) ----
