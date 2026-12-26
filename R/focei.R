@@ -7689,10 +7689,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # (.foceiLapCensOk): the outer model then carries the prediction and variance of a
     # censored row (#1902), and adjointGrad seeds the censored density itself.
     # `.foceiLLGradInScope()` only sees the model, so the data is checked here.
+    # (adjointGrad keeps `fast` where the Laplace adjoint seeds the censored density itself; the core takes the
+    # finite-difference inner Hessian for such data either way)
+    .censAdj <- isTRUE(.control$adjointGrad) && is.null(.foceiLapAdjCensWhy(.ui))
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
-          (.nlmixrDataHasCens(env$data) && !.foceiLapCensOk(.ui)))
+          (.nlmixrDataHasCens(env$data) && !.foceiLapCensOk(.ui) && !.censAdj))
     ) {
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
       # an old rxode2 / rxode2lincmt is one way out of scope; say so here, the linCmt() branch below is not reached
