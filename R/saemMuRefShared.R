@@ -113,7 +113,10 @@
       function(i) {
         .coef <- cov$covariateParameter[i]
         .term <- paste0(cov$covariate[i], "*", .coef)
-        .together(cov$theta[i], .term) && !(.coef %in% .terms) && sum(.coefs == .coef) == sum(.terms == .term)
+        .together(cov$theta[i], .term) &&
+          !(.coef %in% .terms) &&
+          !(cov$theta[i] %in% .coefs) &&
+          sum(.coefs == .coef) == sum(.terms == .term)
       },
       logical(1)
     )

@@ -807,7 +807,7 @@ rxUiGet.saemModelPredReplaceLst <- function(x, ...) {
     .thetaValueErr <- setNames(paste0("THETA[", .thetaErrNames$ntheta, "]"), .thetaErrNames$name)
   }
   .thetaValue <- c(.thetaValue, .thetaValueErr)
-  .etaTrans <- rxUiGet.saemEtaTransPred(x, ..., all = TRUE)
+  .etaTrans <- rxUiGet.saemEtaTransPred(x, ...)
   # .etaTrans indexes the SAEM ESTIMATION parameter vector; .thetaValue is in
   # iniDf order.  The two differ by every theta saem does not estimate as its
   # own parameter -- the mixture probabilities and the mu-referenced covariate

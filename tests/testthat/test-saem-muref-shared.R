@@ -109,6 +109,13 @@ test_that("covariate coefficients follow the same rule", {
 test_that("a theta or coefficient multiplying another covariate is a use of its own", {
   .ui <- .murefSharedUi(v = "v <- exp(tv + eta.v + WT * tcl)")
   expect_equal(.murefSharedLines(.ui), c("cl <- exp(tcl + eta.cl)", "v <- exp(tv + WT * tcl)"))
+  # nor does such a theta absorb its own covariate
+  .ok <- .muRefHolds(
+    list(quote(cl <- exp(tcl + eta.cl + b * WT)), quote(v <- exp(tv + eta.v + tcl * AGE))),
+    data.frame(theta = c("tcl", "tv"), eta = c("eta.cl", "eta.v")),
+    data.frame(theta = c("tcl", "tv"), covariate = c("WT", "AGE"), covariateParameter = c("b", "tcl"))
+  )
+  expect_equal(.ok, list(mu = c(FALSE, TRUE), cov = c(FALSE, FALSE)))
   .ui <- .murefSharedUi(
     cl = "cl <- exp(tcl + eta.cl + WT * b)",
     v = "v <- exp(tv + eta.v + AGE * b)",
@@ -138,6 +145,24 @@ test_that("bounds of a theta without an eta skip the covariate coefficients", {
   expect_equal(.ui$saemParamsToEstimate, c("tka", "b", "tcl", "tv", "eta.cl"))
   # kernel columns: tka, tcl, tv, eta.cl
   expect_equal(.saemPhi0Bounds(.ui, 1L), list(lower = -2, upper = 3))
+})
+
+test_that("collapsed IOV declines a random effect used more than once", {
+  .reason <- function(line) {
+    .ui <- .murefSharedUi(line, cl = "cl <- exp(tcl + eta.cl + iov.cl)", ini = "iov.cl ~ 0.05 | OCC;")
+    .info <- .saemIovInfo(.ui, data.frame(OCC = 1:2))
+    if (is.character(.info)) .info else .saemIovCollapsedDecline(.ui, .info)
+  }
+  expect_null(.reason("x <- 1"))
+  for (.l in c(
+    "f(depot) <- exp(iov.cl)",
+    "f(depot) <- exp(tcl + eta.cl)",
+    "dev <- eta.cl",
+    "if (OCC == 1) x <- iov.cl",
+    "f(depot) <- exp(tcl - 1)"
+  )) {
+    expect_type(.reason(.l), "character")
+  }
 })
 
 test_that("another estimator's ui keeps rxode2's mu-references", {
