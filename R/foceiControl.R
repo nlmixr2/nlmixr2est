@@ -411,7 +411,9 @@
 #'     (\code{ll()}/generalized) endpoint instead differentiates the
 #'     log-density directly, giving an exact inner Hessian and analytic outer
 #'     gradient.  Out of scope are \code{linCmt()}, \code{fo}, a theta
-#'     mu-referenced by several random effects,
+#'     mu-referenced by several random effects, \code{lag()} of a calculated
+#'     variable together with an estimated dose time (\code{alag()},
+#'     \code{rate()}, \code{dur()}) or an \code{ll()} endpoint,
 #'     and (for the non-Gaussian path) multiple endpoints, censoring or
 #'     \code{nAGQ > 1}; those fall back to the finite-difference gradient with
 #'     a message (linCmt() and out-of-scope log-likelihood models downgrade to

@@ -32,6 +32,8 @@
       "a linCmt() model is not covered (the sweep reverses the steps of an ODE solve; ",
       "the fit keeps the closed-form solution)"
     )
+  } else if (.foceiUsesLagVar(ui)) {
+    "lag() of a calculated variable is not covered"
   } else if (is.null(.f)) {
     "the data could not be read"
   } else if (isTRUE(.f$ss)) {

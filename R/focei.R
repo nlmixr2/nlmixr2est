@@ -7724,8 +7724,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
   }
-  if (isTRUE(.control$fast) && .foceiUsesLagVar(.ui)) {
-    .minfo("lag() of a calculated variable: the analytic 'fast' gradient does not apply -- using fast = FALSE")
+  .lagWhy <- if (isTRUE(.control$fast)) .foceiLagOuterWhy(.ui, data = env$data)
+  if (!is.null(.lagWhy)) {
+    .minfo(paste0(
+      "lag() of a calculated variable with ",
+      .lagWhy,
+      ": the analytic 'fast' gradient does not apply -- using fast = FALSE"
+    ))
     .control <- .foceiDowngradeFast(.control)
   }
   if (isTRUE(.control$fast) && .foceiUsesAr(.ui)) {

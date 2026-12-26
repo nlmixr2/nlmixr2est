@@ -13,3 +13,5 @@
 ^R/trust\.R$ (^|-)trust(-|$)
 # the records without a DV the nlm family, nlme and augPred() solve
 ^R/(nlm|nlmShared|nlme|nls|augPred)\.R$ ^(missing-dv-covariate|record-lag-fit|mtime(-fit)?)$
+# lag() of a calculated variable: the inner chain and the outer gradient built on it
+^R/foceiLag(Sens|Ode|Outer)\.R$ ^(focei-(fast-)?lag|nlm-lag|dde-delay-lag-fit|record-lag-fit)$

@@ -432,6 +432,7 @@
       }
     },
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
+    lagVar = function(x) if (.foceiUsesLagVar(x$ui)) "lag() of a calculated variable is not covered",
     lambda = function(x) .foceiAdjointLambdaWhy(x),
     ss2 = function(x) {
       if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
