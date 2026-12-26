@@ -323,6 +323,10 @@
   per-subject finite difference, when the residual variance does not depend on the
   prediction and no lambda is estimated.  On the adjoint route these subjects no longer send the whole fit back to the
   forward gradient (#2055).
+- The conditional inner Hessian (`innerHessian`/`detHessian = "conditional"`) and the AGQ
+  node solves (`fast = TRUE`, `nAGQ > 1`) also treat such a floored observation as constant
+  in eta: the conditional etas no longer stay at 0, and AGQ keeps the analytic outer
+  gradient instead of finite differences (#2065).
 - The analytic outer gradient and the analytic covariance step take Omega^-1 and its derivatives from one
   closed-form map (`src/omegaMap.cpp`) and no longer from rxode2's `rxSymInvCholCreate()` handle.  A zero inside
   an Omega block and an IOV block (`BLOCK SAME`) now get the analytic gradient instead of finite differences or
