@@ -2,7 +2,7 @@
 # bare symbol, so its definition is substituted before the sensitivity ODEs
 # are derived.
 
-#' Put the definitions of lagged variables into the ODEs that use them
+#' Put the definitions of lagged variables into the ODEs, `f()` and initial values that use them
 #'
 #' Run before the sensitivity ODEs are derived, so they do not treat a lagged
 #' variable as a constant.  A variable defined through a history call is left
@@ -17,7 +17,8 @@
   }
   .var <- sub("=.*$", "", .defs)
   .rhs <- sub("^[^=]*=", "", .defs)
-  .ddt <- ls(s, pattern = "^rx__d_dt_.*__$", all.names = TRUE)
+  # f() and the initial values too: both are written with the ODEs
+  .ddt <- ls(s, pattern = "^(rx__d_dt_.*__|rx_f_.*_|rx_.*_ini_0__)$", all.names = TRUE)
   .ddt <- .ddt[
     !vapply(
       .ddt,
@@ -48,12 +49,18 @@
   }
   for (v in names(.def)) {
     for (d in .ddt) {
-      assign(d, symengine::subs(get(d, envir = s), symengine::S(v), .def[[v]]), envir = s)
+      assign(d, symengine::subs(symengine::S(get(d, envir = s)), symengine::S(v), .def[[v]]), envir = s)
     }
   }
   # the ODE text too: the lagged variable is defined after the ODEs
   for (d in .ddt) {
-    .pre <- paste0("d/dt(", sub("^rx__d_dt_(.*)__$", "\\1", d), ")=")
+    .pre <- if (startsWith(d, "rx__d_dt_")) {
+      paste0("d/dt(", sub("^rx__d_dt_(.*)__$", "\\1", d), ")=")
+    } else if (endsWith(d, "_ini_0__")) {
+      paste0(sub("^rx_(.*)_ini_0__$", "\\1", d), "(0)=")
+    } else {
+      paste0("f(", sub("^rx_f_(.*)_$", "\\1", d), ")=")
+    }
     .w <- which(startsWith(s$..ddt, .pre))
     if (length(.w) == 1L && .foceiLagRefs(s$..ddt[.w], .var)) {
       .e <- get(d, envir = s)

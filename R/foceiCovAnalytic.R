@@ -2480,6 +2480,7 @@
     {
       # dnorm/t/cauchy on the ll() route: rx_pred_ is the closed-form log-density
       .s <- if (isTRUE(llik)) .foceiWithLlik(ui$loadPruneSens) else ui$loadPruneSens
+      .foceiLagIntoOde(.s)
       .st <- rxode2::rxStateOde(.s)
       .dl <- .foceiDelayLagParams(.s)
       if (any(c(paste0("THETA_", .dl$theta, "_"), paste0("ETA_", .dl$eta, "_")) %in% dirs)) {
@@ -2595,6 +2596,15 @@
         .pred <- symengine::subs(symengine::S(.pred), .lcc$call, symengine::S(.lcc$conc))
         if (!is.null(.rvar)) .rvar <- symengine::subs(symengine::S(.rvar), .lcc$call, symengine::S(.lcc$conc))
       }
+      # lagged calculated variables and their history calls, chained like states (#2597)
+      .lag <- .foceiLagOuterChain(.s)
+      if (!is.null(.lag)) {
+        if (isTRUE(third) || !is.null(.lcc)) {
+          return(.foceiAnalyticNote("lag() of a calculated variable"))
+        }
+        .pred <- .lag$subs(.pred)
+        if (!is.null(.rvar)) .rvar <- .lag$subs(.rvar)
+      }
       # `symengine::S()` on the differentiand, not just the variable: a state
       # whose initial condition is a plain constant (`center(0) <- 0.03`) comes
       # back from the pruned env as an R numeric, and `D()` refuses one.  That
@@ -2656,6 +2666,7 @@
             .e <- .e + .Dn(.ex, .j) * .sn1(.j, .p)
           }
           if (!is.null(.lcc)) .e <- .e + .Dn(.ex, .lcc$conc) * symengine::S(.lcc$c1[[.p]])
+          if (!is.null(.lag)) .e <- .e + .foceiLagOuterTerm(.lag, .ex, .p)
         }
         .e
       }
@@ -2667,12 +2678,17 @@
             .e <- .e + .Dn(.gq, .k) * .sn1(.k, .p)
           }
           if (!is.null(.lcc)) .e <- .e + .Dn(.gq, .lcc$conc) * symengine::S(.lcc$c1[[.p]])
+          if (!is.null(.lag)) .e <- .e + .foceiLagOuterTerm(.lag, .gq, .p)
         }
         if (.p %in% .tDirs && .q %in% .tDirs) {
           for (.j in .st) {
             .e <- .e + .Dn(.ex, .j) * .sn1(.j, .p, .q)
           }
           if (!is.null(.lcc)) .e <- .e + .Dn(.ex, .lcc$conc) * symengine::S(.lcc$c2(.p, .q))
+          if (!is.null(.lag)) {
+            .pq <- if (match(.p, .fDirs) <= match(.q, .fDirs)) c(.p, .q) else c(.q, .p)
+            .e <- .e + .foceiLagOuterTerm(.lag, .ex, paste(.pq, collapse = ""))
+          }
         }
         .e
       }
@@ -2808,6 +2824,11 @@
         # only pairs with an eta are integrated/read; the reader zero-fills the rest
         .P2 <- .P2[startsWith(.P2$i, "ETA_") | startsWith(.P2$j, "ETA_"), , drop = FALSE]
         .P2r <- .P2r[startsWith(.P2r$i, "ETA_") | startsWith(.P2r$j, "ETA_"), , drop = FALSE]
+      }
+      .lagL <- character(0)
+      if (!is.null(.lag)) {
+        .lp <- .P2[.P2$i %in% .mfDirs & .P2$j %in% .mfDirs, , drop = FALSE]
+        .lagL <- .foceiLagOuterLines(.lag, .mfDirs, Map(c, .lp$i, .lp$j), .g1, .g2, .toRx)
       }
       # model directions first (they define the columns the covariate columns scale), covariate
       # directions after -- rxode2 evaluates assignments in order.
@@ -3264,6 +3285,7 @@
           .pastLines,
           .lcc$lines,
           .foceiLinCmtCarryPad(ui, .s),
+          .lagL,
           .fDefs,
           .predfL,
           .fL1,
@@ -3277,6 +3299,9 @@
         ),
         collapse = "\n"
       )
+      if (!is.null(.lag)) {
+        .modTxt <- .lag$txt(.modTxt)
+      }
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
       .hsWhy <- NULL
