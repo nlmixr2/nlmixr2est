@@ -55,8 +55,14 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     .m <- .decModels()
     .r <- .decFit(.m$lin, .m$data, adjointGrad = TRUE, covMethod = "")
-    expect_identical(.count(.r$msg, "adjointGrad: a linCmt\\(\\) model is not covered"), 1L)
-    expect_match(.r$declines$adjointGrad, "linCmt")
+    if (get0("nAdjSeeded", envir = .r$fit$env, ifnotfound = 0L) > 0L) {
+      # an rxode2 and rxode2lincmt with the costate sweep serve the model
+      expect_identical(.count(.r$msg, "adjointGrad"), 0L)
+      expect_null(.r$declines$adjointGrad)
+    } else {
+      expect_identical(.count(.r$msg, "adjointGrad: a linCmt\\(\\) model is not covered"), 1L)
+      expect_match(.r$declines$adjointGrad, "linCmt")
+    }
     .n <- .decFit(.m$lin, .m$data, covMethod = "")
     expect_length(.n$declines, 0L)
     expect_identical(.count(.n$msg, "adjointGrad"), 0L)
