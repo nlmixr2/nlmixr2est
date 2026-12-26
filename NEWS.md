@@ -82,7 +82,8 @@
 
 - The one-sweep outer Hessian serves every dosing record that rxode2 forms (steady states, multiply, replace and
   compartment-off records, a lag) also when `f()`, `alag()`, `rate()` or `dur()` reads an eta or theta, and equations and an `f()` that read the time,
-  with an rxode2 that reports `sweepJumpRule`.
+  with an rxode2 that reports `sweepJumpRule`.  An `mtime()` or time switch that moves with a parameter, and an equation that reads the time with
+  `rxControl(nonmem = TRUE)`, keep the exact Hessian from finite-differenced third-order sensitivities.
 - The exact outer Hessian of `outerOpt = "trust"` (main's and the one-sweep one,
   `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
   `agqLow`/`agqHi`, and with the option the covariance takes its R from the sweep

@@ -505,9 +505,86 @@ nmTest({
     expect_lt(.both(.rec(.d, 8.2, 2, 0, -1), mod = lagF()), 1e-6)
     # a dosing modifier that reads the time
     expect_lt(.both(.d, mod = lagF(quote(f(depot) <- exp(0.2 * eta.cl) * (1 + 0.01 * t)))), 1e-6)
-    # ... or the dose history; equations that read the time
-    expect_lt(.both(.d, mod = lagF(quote(f(depot) <- exp(0.2 * eta.cl) * (1 + 0.01 * tad())))), 1e-6)
+    # ... or the dose history (a second dose, so that tad() is not zero); equations that read the time
+    .two <- .rec(.d, 8.2, 1, 150, 1)
+    expect_lt(.both(.two, mod = lagF(quote(f(depot) <- exp(0.2 * eta.cl) * (1 + 0.01 * tad())))), 1e-6)
     expect_lt(.both(.d, mod = lagF(ka = quote((ka * (1 + 0.2 * cos(t / 4)))))), 1e-6)
+    # additional doses and a replace record on the compartment whose f() and lag read an eta
+    .addl <- .d
+    .addl$II <- ifelse(.dose, 6, 0)
+    .addl$ADDL <- ifelse(.dose, 2, 0)
+    expect_lt(.both(.rec(.addl, 8.2, 5, 60, 1), mod = lagF()), 1e-6)
+    # a fixed switch in time and a fixed mtime() are only stops
+    expect_lt(.both(.d, mod = lagF(ka = quote(ka * ifelse(t < 5, 1, 2)))), 1e-6)
+    .fix <- lagF(
+      ka = quote(ka * ifelse(t < ts5, 1, 2)),
+      f = quote({
+      mtime(ts5) <- 5
+      f(depot) <- exp(0.2 * eta.cl)
+    })
+    )
+    expect_lt(.both(.d, mod = .fix), 1e-6)
+  })
+
+  test_that("a switch that moves with a parameter, and time in an equation with nonmem = TRUE, keep main's Hessian", {
+    .skip()
+    skip_if_not(.foceiHessianSweepJump())
+    .why <- function(mod, ...) {
+      .msg <- character(0)
+      .h <- withCallingHandlers(
+        hess(list(nlmixr2est.outerHessianSweep = TRUE), .theo(), mod = mod, ...),
+        message = function(m) .msg <<- c(.msg, conditionMessage(m))
+      )
+      expect_true(.h$refused)
+      expect_true(is.matrix(.h$h) && all(is.finite(.h$h)))
+    }
+    .sw <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tsw <- 1.6
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.sw ~ 0.02
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        km <- ifelse(t < exp(tsw + eta.sw), 1, 2)
+        d/dt(depot) <- -ka * km * depot
+        d/dt(center) <- ka * km * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .why(.sw)
+    .why(.sw |> model(km <- ifelse(t < mtime_sw, 1, 2)) |> model(mtime(mtime_sw) <- exp(tsw + eta.sw), append = NA))
+    .time <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        k <- exp(tcl + eta.cl - tv) * (1 + 0.05 * time)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - k * center
+        cp <- center / exp(tv)
+        cp ~ add(add.sd)
+      })
+    }
+    .nm <- function(...) foceiControl(...)
+    .why(.time, ctl = function(..., rxControl) {
+      rxControl$nonmem <- TRUE
+      .nm(..., rxControl = rxControl)
+    })
   })
 
   test_that("records the sweep does not cover keep main's Hessian with the message", {
