@@ -4567,7 +4567,7 @@ rxUiGet.foceiEnv <- function(x, ...) {
   .sumProd <- rxode2::rxGetControl(x[[1]], "sumProd", FALSE)
   .optExpression <- rxode2::rxGetControl(x[[1]], "optExpression", TRUE)
   .cores <- .optExprCores(x[[1]])
-  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]]) && !.foceiUsesLagVar(x[[1]])
+  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]])
   .rxFinalizeInner(.s, .sumProd, .optExpression, .cores)
   .rxFinalizePred(.s, .sumProd, .optExpression, .cores)
   .s$..outer <- NULL
@@ -4600,7 +4600,7 @@ rxUiGet.foceEnv <- function(x, ...) {
   .sumProd <- rxode2::rxGetControl(x[[1]], "sumProd", FALSE)
   .optExpression <- rxode2::rxGetControl(x[[1]], "optExpression", TRUE)
   .cores <- .optExprCores(x[[1]])
-  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]]) && !.foceiUsesLagVar(x[[1]])
+  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]])
   .rxFinalizeInner(.s, .sumProd, .optExpression, .cores)
   .rxFinalizePred(.s, .sumProd, .optExpression, .cores)
   .s$..outer <- NULL
@@ -5489,7 +5489,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
   ## Version 29: ll() inner, 2nd-order and outer models carry the rx_llflat_<dir>_ guards (#2228).
-  .cacheFormat <- 29L
+  ## Version 30: so does the inner model of a lag() or tte() model (#2256).
+  .cacheFormat <- 30L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
