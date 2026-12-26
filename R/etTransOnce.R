@@ -28,17 +28,18 @@
       return(.m$et)
     }
   }
-  .warn <- character(0)
+  .acc <- new.env(parent = emptyenv())
+  .acc$warn <- character(0)
   .et <- withCallingHandlers(
     rxode2::etTrans(inData, obj, ...),
     warning = function(w) {
-      .warn <<- c(.warn, conditionMessage(w))
+      .acc$warn <- c(.acc$warn, conditionMessage(w))
     }
   )
   if (is.null(nlmixr2global$etTransMemo)) {
     return(.et) # not in a fit, which would clear the memo
   }
-  .new <- list(key = .key, inData = inData, et = .et, warn = .warn)
+  .new <- list(key = .key, inData = inData, et = .et, warn = .acc$warn)
   nlmixr2global$etTransMemo <- utils::head(c(list(.new), nlmixr2global$etTransMemo), 4L)
   .et
 }
