@@ -590,7 +590,17 @@ nmTest({
     })
   }
   # est, the control function and its arguments; returns the Hessian at the start, the messages and which grids were built
-  .sweepProbe <- function(sweep, est, ctl, tol = 1e-11, sigdig = 8L, cores = 1L, model = .sweepModel, ...) {
+  .sweepProbe <- function(
+    sweep,
+    est,
+    ctl,
+    tol = 1e-11,
+    sigdig = 8L,
+    cores = 1L,
+    model = .sweepModel,
+    data = nlmixr2data::theo_sd,
+    ...
+  ) {
     .h <- NULL
     .m <- character(0)
     .grid <- logical(0)
@@ -611,7 +621,7 @@ nmTest({
       withCallingHandlers(
         suppressWarnings(nlmixr2(
           model,
-          nlmixr2data::theo_sd,
+          data,
           est,
           ctl(
             print = 0L,
@@ -850,17 +860,52 @@ nmTest({
       })
     }
     # R frozen at eta = 0: the node, mode and eta = 0 trajectories each get their own sweep
-    for (.m in list(.prop, .sweepModel, .etaSd)) {
-      .on <- .sweepProbe(TRUE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE)
-      .off <- .sweepProbe(FALSE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE)
+    # foce+: R live at the mode and at every node, one node sweep each and the mode's (#2240)
+    .cases <- expand.grid(m = 1:3, foce = c("nonmem", "foce+"), stringsAsFactors = FALSE)
+    for (.i in seq_len(nrow(.cases))) {
+      .m <- list(.prop, .sweepModel, .etaSd)[[.cases$m[.i]]]
+      .foce <- .cases$foce[.i]
+      .on <- .sweepProbe(TRUE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE, foce = .foce)
+      .off <- .sweepProbe(FALSE, "agq", agqControl, model = .m, nAGQ = 3L, interaction = FALSE, foce = .foce)
       expect_false(any(grepl("outer Hessian sweep", .on$msg, fixed = TRUE)))
+      expect_true(any(.on$grid))
+      expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+      expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-7)
+    }
+    # M3-censored rows: the censored score coefficients in the node and mode seeds
+    .d <- nlmixr2data::theo_sd
+    .d$CENS <- 0L
+    .bql <- .d$EVID == 0 & .d$DV < 3
+    .d$CENS[.bql] <- 1L
+    .d$DV[.bql] <- 3
+    for (.foce in c("nonmem", "foce+")) {
+      .on <- .sweepProbe(
+        TRUE,
+        "agq",
+        agqControl,
+        model = .prop,
+        data = .d,
+        nAGQ = 3L,
+        interaction = FALSE,
+        foce = .foce
+      )
+      .off <- .sweepProbe(
+        FALSE,
+        "agq",
+        agqControl,
+        model = .prop,
+        data = .d,
+        nAGQ = 3L,
+        interaction = FALSE,
+        foce = .foce
+      )
       expect_true(any(.on$grid))
       expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
       expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-7)
     }
   })
 
-  test_that("what stays uncovered says why once: the conditional determinant, AGQ without interaction", {
+  test_that("what stays uncovered says why once: the conditional determinant", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     .say <- function(est, ctl, ...) {
       .m <- character(0)
@@ -894,11 +939,9 @@ nmTest({
       sum(grepl("outer Hessian sweep: the conditional determinant Hessian is not covered", .m, fixed = TRUE)),
       1L
     )
+    # foce+ with an error that moves is covered (#2240)
     .m <- .say("agq", agqControl, nAGQ = 2L, interaction = FALSE, foce = "foce+")
-    expect_equal(
-      sum(grepl("outer Hessian sweep: AGQ without interaction and foce = \"foce+\" is covered only", .m, fixed = TRUE)),
-      1L
-    )
+    expect_false(any(grepl("outer Hessian sweep", .m, fixed = TRUE)))
   })
   test_that("a linCmt() model says that it is a linCmt() model, once, and keeps main's Hessian", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))

@@ -33874,7 +33874,7 @@ struct FoceiHessianSubjects {
       arma::mat at = d.eta; at.row(id) = eta.t();
       d.probes->reset();
       if (sweepAgq) {
-        const bool frozen = g.interaction == 0;
+        const bool frozen = g.interaction == 0 && g.foceType == 0;
         if (!foceiHessianSweepSubject(g,theta,at,id,frozen ? 3 : 1,nullptr,frozen ? &population[id].R : nullptr,
                                       nullptr,nullptr,node[0],out.T)) return false;
       } else {
@@ -33894,8 +33894,8 @@ struct FoceiHessianSubjects {
         d.probes->reset();
         return foceiHessianSweepSubject(g,theta,d.eta,id,2,&gam,&del,&alpha,&beta,e,T);
       };
-      // FOCE-AGQ: R0's second derivatives, on the trajectory at eta = 0
-      if (g.interaction == 0) quadrature.population = [this,id](const arma::vec &del, arma::mat &T) {
+      // FOCE-AGQ ("nonmem"): R0's second derivatives, on the trajectory at eta = 0
+      if (g.interaction == 0 && g.foceType == 0) quadrature.population = [this,id](const arma::vec &del, arma::mat &T) {
         VaeOuterE e;
         arma::mat at = d.eta;
         at.row(id).zeros();
@@ -34093,7 +34093,7 @@ static int hsCb(int cSub, int pass, int nPrev, const double *, const double *pai
 }
 static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g) {
   return g.hsFn != nullptr && (g.interaction != 0 || g.foceType == 0 || g.foceType == 1) &&
-    (g.nAGQ <= 1 || g.interaction != 0 || (g.foceType == 0 && g.dependsF0)) && g.hsNz > 0 &&
+    (g.nAGQ <= 1 || g.interaction != 0 || g.foceType == 1 || g.dependsF0) && g.hsNz > 0 &&
     (int)g.hsDirSrc.size() == g.nd && odeSwapNeq(odeSlotOuter) == g.hsNeq;
 }
 // direction s of the layout = scale x sweep direction: a covariate direction is its eta's times the covariate
