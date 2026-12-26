@@ -607,6 +607,11 @@ nmTest({
       }
       list(x = par, convergence = 0L, message = "probe")
     }
+    # a fit of this model earlier in the session leaves its outer model in the session cache, and the grid
+    # is then not built again: drop the cached models so the sweep fit builds the grid it is checked for
+    if (isTRUE(sweep)) {
+      unlink(list.files(rxode2::rxTempDir(), pattern = "^focei-.*[.]rds$", full.names = TRUE))
+    }
     withr::with_options(list(nlmixr2est.outerHessianSweep = sweep), {
       withCallingHandlers(
         suppressWarnings(nlmixr2(
