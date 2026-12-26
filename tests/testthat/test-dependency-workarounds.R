@@ -440,6 +440,40 @@ test_that("slot-146 work-around: rxode2's rxPeerSolvable()", {
   succeed()
 })
 
+.depEtTransEvidRemove <- paste(
+  "rxode2's etTransEvid(): remove .nmEtTransEvid518() and .nmCmtOff(), and call",
+  "rxode2::etTransEvid() without the NULL check in .nmEtTransEvid() (R/utils.R);",
+  "the fallback test and the etTransEvid checks in test-utils.R; and this block"
+)
+
+# The etTransEvid() block's warning for the installed rxode2
+.depEtTransEvidWarning <- function(present = !is.null(.nmRxFun("etTransEvid"))) {
+  .depWorkaroundWarning(.rxode2Version(), "5.1.8.9000", .depEtTransEvidRemove, present = present)
+}
+
+.depBlocks$etTransEvid <- list(
+  remove = .depEtTransEvidRemove,
+  anchor = "utils.R",
+  symbols = c("etTransEvid", "nmEtTransEvid518", "nmCmtOff")
+)
+
+test_that("etTransEvid() work-around: warns only for a release with it", {
+  local_mocked_bindings(.rxode2Version = .depVersion519)
+  expect_null(.depEtTransEvidWarning(present = FALSE))
+  expect_match(.depEtTransEvidWarning(present = TRUE), "rxode2 5.1.9 is a release after 5.1.8.9000", fixed = TRUE)
+  local_mocked_bindings(.rxode2Version = .depVersionDev)
+  expect_null(.depEtTransEvidWarning(present = TRUE))
+})
+
+test_that("etTransEvid() work-around: rxode2's etTransEvid()", {
+  skip_on_cran()
+  .w <- .depEtTransEvidWarning()
+  if (!is.null(.w)) {
+    warning(.w, call. = FALSE)
+  }
+  succeed()
+})
+
 # after every block has added its row
 test_that("each work-around names every file that uses its probe, skips and fallbacks", {
   # an installed package (R CMD check, covr) has an R/ of .rdb files, not the
