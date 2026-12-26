@@ -13,3 +13,5 @@
 ^R/trust\.R$ (^|-)trust(-|$)
 # sensitivities through lagged variables, the previous ar() residual included
 ^R/foceiLag(Sens|Ode)\.R$ (^|-)(lag|nlm-ar)(-|$)
+# the records without a DV the nlm family, nlme and augPred() solve
+^R/(nlm|nlmShared|nlme|nls|augPred)\.R$ ^(missing-dv-covariate|record-lag-fit|mtime(-fit)?)$
