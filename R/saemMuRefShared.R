@@ -1,11 +1,12 @@
 #' Does this ui belong to saem (or to no estimation method yet)?
 #'
 #' @param ui rxode2 ui
+#' @param control control classes that count as saem's
 #' @return `FALSE` when another estimator's control is attached
 #' @noRd
-.saemOwnsUi <- function(ui) {
+.saemOwnsUi <- function(ui, control = "saemControl") {
   .ctl <- get0("control", envir = rxode2::rxUiDecompress(ui), inherits = FALSE)
-  is.null(oldClass(.ctl)) || inherits(.ctl, "saemControl")
+  is.null(oldClass(.ctl)) || inherits(.ctl, control)
 }
 
 #' Terms of an additive expression
@@ -132,7 +133,7 @@
   )
 }
 
-#' Mu-references saem uses
+#' Mu-references saem and nlme use
 #'
 #' A theta, eta or covariate coefficient with a use outside its mu-referenced
 #' expression is not mu-referenced (#2596): its eta becomes a parameter of its
@@ -150,7 +151,7 @@
   .cov <- ui$muRefCovariateDataFrame
   .lines <- ui$lstExpr
   .ret <- list(mu = .mu, nonMuEtas = ui$nonMuEtas, covDrop = character(0), report = rep(FALSE, length(.lines)))
-  if (length(.mu$theta) + length(.cov$theta) == 0L || !.saemOwnsUi(ui)) {
+  if (length(.mu$theta) + length(.cov$theta) == 0L || !.saemOwnsUi(ui, c("saemControl", "nlmeControl"))) {
     return(.ret)
   }
   .ok <- .muRefHolds(.lines, .mu, .cov)

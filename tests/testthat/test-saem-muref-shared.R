@@ -112,6 +112,31 @@ test_that("another estimator's ui keeps rxode2's mu-references", {
   expect_equal(.saemMuRef(.ui)$nonMuEtas, "eta.cl")
 })
 
+test_that("nlme pairs only the mu-references that hold everywhere", {
+  .ui <- rxode2::rxUiDecompress(.murefSharedUi("f(depot) <- exp(tcl - 1)"))
+  assign("control", nlmeControl(), envir = .ui)
+  expect_equal(
+    deparse1(.ui$nlmeModel),
+    "DV ~ .nlmixrNlmeFun(pars = list(tka = tka + eta.ka, tv = tv + eta.v, tcl = tcl, eta.cl = eta.cl), id = ID)"
+  )
+  expect_equal(.murefSharedLines(.ui, noCovs = TRUE)[1], "cl <- exp(tcl + eta.cl)")
+})
+
+test_that("removing an eta leaves the other parameters where they are", {
+  .rm <- function(f, eta) {
+    .new <- suppressMessages(.downgradeEtas(.murefSharedUi(paste("f(depot) <-", f)), eta))
+    vapply(.new$lstExpr, deparse1, character(1))[c(1:3, 6)]
+  }
+  expect_equal(
+    .rm("exp(tcl - 1)", "eta.ka"),
+    c("ka <- exp(tka)", "cl <- exp(tcl + eta.cl)", "v <- exp(tv + eta.v)", "f(depot) <- exp(tcl - 1)")
+  )
+  expect_equal(.rm("exp(tcl - 1)", "eta.cl")[c(2, 4)], c("cl <- exp(tcl)", "f(depot) <- exp(tcl - 1)"))
+  expect_equal(.rm("exp(eta.v + eta.cl)", "eta.ka")[4], "f(depot) <- exp(eta.v + eta.cl)")
+  expect_equal(.rm("exp(eta.v + eta.cl)", "eta.cl")[c(2, 4)], c("cl <- exp(tcl)", "f(depot) <- exp(eta.v)"))
+  expect_equal(.rm("exp(eta.cl)", "eta.cl")[4], "f(depot) <- exp(0)")
+})
+
 nmTest({
   test_that("saem fits the model as written (#2596)", {
     skip_on_cran()
@@ -136,5 +161,22 @@ nmTest({
       # and the kernel solved with the eta as a parameter
       expect_true("eta.cl" %in% rxode2::rxParam(attr(.fit$saem, "saem.cfg")$opt$.rx))
     }
+  })
+
+  test_that("nlme fits the model as written (#2596)", {
+    skip_on_cran()
+    .ui <- .murefSharedUi("base <- exp(tcl - 4)")
+    .ui <- suppressMessages(rxode2::model(.ui, cp <- center / v + base))
+    .fit <- suppressWarnings(suppressMessages(nlmixr2(
+      .ui,
+      nlmixr2data::theo_sd,
+      "nlme",
+      nlmeControl(verbose = FALSE, returnObject = TRUE)
+    )))
+    .df <- as.data.frame(.fit)
+    expect_equal(.df$IPRED, .df$center / .df$v + exp(.fit$theta[["tcl"]] - 4), tolerance = 1e-6)
+    expect_equal(.df$cl, exp(.fit$theta[["tcl"]] + .df$eta.cl), tolerance = 1e-6)
+    # nlme's own predictions, not only the tables
+    expect_equal(as.numeric(stats::fitted(.fit$nlme)), .df$IPRED, tolerance = 1e-4)
   })
 })

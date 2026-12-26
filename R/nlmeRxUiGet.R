@@ -188,13 +188,10 @@ rxUiGet.nlmeModel <- function(x, ...) {
   .ui <- x[[1]]
   # This includes both fixed effects and non-mu-referenced random effects
   saem.par <- .nlmeParamsToEstimate(x, ...)
-  muRef.par <-
-    setNames(
-      paste(x[[1]]$muRefDataFrame$theta, x[[1]]$muRefDataFrame$eta, sep = "+"),
-      x[[1]]$muRefDataFrame$theta
-    )
+  .mu <- .saemMuRef(.ui)$mu
+  muRef.par <- setNames(paste(.mu$theta, .mu$eta, sep = "+"), .mu$theta)
   nonMuRef.par <-
-    setNames(nm = setdiff(saem.par, x[[1]]$muRefDataFrame$theta))
+    setNames(nm = setdiff(saem.par, .mu$theta))
   all.par <- c(muRef.par, nonMuRef.par)
   as.formula(
     sprintf(
