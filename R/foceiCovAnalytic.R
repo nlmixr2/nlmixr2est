@@ -2800,7 +2800,8 @@
       } else if (.symL) {
         .nmRxSens(.s, .tDirs, .e3t, symmetric = TRUE, share = .foceiOuterShare(ui))
       } else if (.rectL) {
-        .nmRxSens(.s, .tDirs, .e3t, share = .foceiOuterShare(ui))
+        # rxode2 refuses a third-order call on a second order pruned for a dose modifier or mtime()
+        .nmRxSens(.s, .tDirs, .e3t, prune = FALSE, share = .foceiOuterShare(ui))
       } else if (minimal) {
         # minimal grid: the gradient kernel reads only S_eta,dir, so integrate the eta x dir pairs
         # (eta-eta once, theta-eta once) instead of the full ordered d x d grid
@@ -2881,7 +2882,7 @@
         } else if (.symL) {
           .nmRxSens(.s, .tDirs, .e3t, .e3t, symmetric = TRUE, share = .foceiOuterShare(ui))
         } else if (.rectL) {
-          .nmRxSens(.s, .tDirs, .e3t, .e3t, share = .foceiOuterShare(ui))
+          .nmRxSens(.s, .tDirs, .e3t, .e3t, prune = FALSE, share = .foceiOuterShare(ui))
         } else {
           .nmRxSens(.s, .e3t, .e3t, c(.e3t, setdiff(.tDirs, .e3t)), share = .foceiOuterShare(ui))
         }
