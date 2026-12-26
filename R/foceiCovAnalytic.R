@@ -1725,6 +1725,18 @@
   list(nom = nom, dOi = dOi, d2Oi = d2Oi, d2LD = d2LD, dLD = dLD)
 }
 
+#' Does an endpoint take a residual parameter from the model block?
+#'
+#' `sd <- exp(tsd + eta.sd); cp ~ prop(sd)`: such a parameter has no error row in `iniDf`, so the error rows alone
+#' do not tell what the variance reads.
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.foceiSdComputed <- function(ui) {
+  .p <- as.data.frame(ui$predDf)
+  any(!is.na(unlist(.p[intersect(c("a", "b", "c", "d", "e", "f"), names(.p))])))
+}
+
 #' Symbolic error machinery (rho/p f-derivatives + sigma partials) for one
 #' Gaussian add/prop endpoint; `NULL` for anything else (multi-endpoint, lnorm,
 #' propT/propF, a DV transform, combined1, or pure proportional) -> FD fallback.
@@ -1804,7 +1816,7 @@
       focePlus = NULL,
       foceiOnly = TRUE,
       canVanish = !.hasAddFloor,
-      dependsF0 = !all(.tok == "add"),
+      dependsF0 = !all(.tok == "add") || .foceiSdComputed(ui),
       estLam = .estLam,
       ev = function(e, f, y, f0 = f) NULL
     ))
@@ -1835,8 +1847,9 @@
     all(er$err %in% c("add", "prop")) &&
     !identical(addPr, "combined1")
   # R0 (FOCE nonmem frozen variance) needs the eta=0 population solve only when R depends
-  # on the prediction (any non-additive error term); pure additive R is constant.
-  .dependsF0 <- !all(er$err == "add")
+  # on the prediction (any non-additive error term) or its sd is computed in the model, where it can read an
+  # eta; pure additive R is constant.
+  .dependsF0 <- !all(er$err == "add") || .foceiSdComputed(ui)
   if (!.isAddProp) {
     return(list(
       sgVar = character(0),
@@ -2424,8 +2437,14 @@
   third = FALSE,
   llik = .foceiOuterLlik(ui),
   minimal = FALSE,
-  adj = NULL
+  adj = NULL,
+  lcSlots = FALSE
 ) {
+  # the forward second derivatives of a modeled f() read 0; only the costate sweep (lcSlots) has them
+  if (!isTRUE(lcSlots) && .foceiUsesLinCmt(ui) && .foceiLinCmtDoseModeled(ui, "f")) {
+    .foceiAnalyticWhy$detail <- "a linCmt() model with a modeled f() has no forward second-order sensitivities"
+    return(NULL)
+  }
   order <- as.integer(order)
   # the ll() route (third) has its own symmetric layout (.symL below): the minimal grid is for FOCEI / FOCE
   minimal <- isTRUE(minimal) && !isTRUE(third) && order >= 2L && "symmetric" %in% names(formals(rxode2::.rxSens))
@@ -2447,6 +2466,7 @@
       "|lcn",
       rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L),
       if (isTRUE(third) && order >= 2L) "|f3",
+      if (isTRUE(lcSlots)) "|lcs",
       if (isTRUE(llik)) "|llk",
       if (.foceiOuterShare(ui)) "|shr",
       if (minimal) "|min",
@@ -2635,7 +2655,7 @@
       # Shared text (see .foceiOuterShare()): the heavy expressions (prediction / variance derivatives) are
       # collected as symengine expressions, each right-hand side stays a token until all are written at once
       # from one expression graph, every distinct sub-expression once.
-      .shr <- .foceiOuterShare(ui)
+      .shr <- !lcSlots && .foceiOuterShare(ui)
       .shBox <- new.env(parent = emptyenv())
       .shBox$expr <- list()
       .toRxS <- function(.l) {
@@ -3070,6 +3090,7 @@
       # from here, so every parameter contracts through the same rho(f,R) machinery.
       .sigTh <- integer(0)
       .sigL <- character(0)
+      .rOnly <- character(0)
       if (!is.null(.rvar)) {
         .rvarStr <- as.character(.rvar)
         .erTh <- ui$iniDf$ntheta[!is.na(ui$iniDf$err)]
@@ -3232,6 +3253,21 @@
       if (is.null(.pastLines)) {
         .pastLines <- character(0)
       }
+      # the linCmt() costate sweep's slot derivatives, as extra lhs columns
+      .lcs <- NULL
+      if (isTRUE(lcSlots)) {
+        .lcs <- if (is.null(.lcc)) {
+          .foceiLinCmtSlotLines(ui, .s, dirs[startsWith(dirs, "ETA_")], .sigTh, .rOnly)
+        } else {
+          "a time-varying linCmt() parameter"
+        }
+        if (is.character(.lcs)) {
+          return(.foceiAnalyticNote(.lcs))
+        }
+        .fL1 <- .foceiLinCmtZeroFirst(.fL1)
+        .rvarL <- .foceiLinCmtZeroFirst(.rvarL)
+        .sigL <- .foceiLinCmtZeroFirst(.sigL)
+      }
       .predfL <- paste0("rx_predf_=", .toRxS(.pred))
       .fDefs <- character(0)
       if (.shr && length(.shBox$expr) > 0L) {
@@ -3264,6 +3300,7 @@
           .pastLines,
           .lcc$lines,
           .foceiLinCmtCarryPad(ui, .s),
+          .lcs$lines,
           .fDefs,
           .predfL,
           .fL1,
@@ -3358,7 +3395,7 @@
       })
       # a layout rxode2's dose jumps refuse: use the full grid instead
       if (minimal && .dosed && !.foceiSymGuardOk(.augMod)) {
-        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj))
+        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj, lcSlots = lcSlots))
       }
       list(
         augMod = .augMod,
@@ -3384,7 +3421,21 @@
               list(i3 = match(.P3$i, dirs), j3 = match(.P3$j, dirs), k3 = match(.P3$k, dirs))
             )
           },
-          if (!is.null(.lapCols)) list(lap = .lapCols)
+          if (!is.null(.lapCols)) list(lap = .lapCols),
+          if (!is.null(.lcs)) {
+            list(
+              lc = c(
+                .lcs$cols,
+                list(
+                  used = .lcs$used,
+                  nEta = .lcs$nEta,
+                  ncmt = .lcs$ncmt,
+                  oral = .lcs$oral,
+                  rEta = .lcs$rEta
+                )
+              )
+            )
+          }
         ),
         cores = .cores,
         key = .key,

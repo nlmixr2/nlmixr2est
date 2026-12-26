@@ -98,14 +98,16 @@ struct FoceiAdj {
   arma::vec rf, rR, rff, rfR, rRR, mu, R0bar;
   // seeds: nobs x (2 + 2 neta) on (f, R, df/deta, dR/deta): seedA the objective's and log-determinant's,
   // seedS (one slice per inner-score row) the Hessian's, seedLd / seedB the closed-form pieces
-  arma::mat Hti, seedLd, seedA, seedB;
+  arma::mat Hti, Hi, seedLd, seedA, seedB;   // Hi: the inverse of the exact Hessian
   arma::cube seedS;
 };
 bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::ivec& censv,
                 const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
-                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live = false);
+                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live = false,
+                bool rows = true);   // rows: fill seedS
 bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR, const arma::mat& H,
-                const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live = false);
+                const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live = false,
+                arma::vec *extra = nullptr);   // extra: a second right-hand side, replaced by H^-1 extra
 void foceiAdjGrad(const FoceiAdj& K, const arma::vec& ehat, const arma::mat& Oi,
                   const arma::cube& dOiEst, const arma::vec& tr28, const arma::mat& Rsig,
                   const arma::cube& RsigDir, const arma::ivec& sigCol, int nth, int nsg, int nom,
