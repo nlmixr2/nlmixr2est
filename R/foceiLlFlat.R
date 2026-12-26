@@ -69,21 +69,55 @@
     isTRUE(tryCatch(any(!(as.character(ui$predDfFocei$distribution) %in% gauss)), error = function(e) FALSE))
 }
 
-#' The inner (and 2nd-order) model's guard lines: one per eta
+#' The inner (and 2nd-order) model's guard lines: one per eta, and per theta of a combined
+#' eta+theta sensitivity build
 #' @param s symengine environment of the inner model
 #' @return character vector of lines
 #' @noRd
 .foceiLlFlatInner <- function(s) {
+  .eta <- if (is.null(s$..maxEta)) character(0) else paste0("ETA_", seq_len(s$..maxEta), "_")
+  .th <- if (is.null(s$..combThetaIdx)) character(0) else paste0("THETA_", s$..combThetaIdx, "_")
   # the probe cannot step a lag()ged value, so a model with one gets no guards
-  if (!isTRUE(s$..llFlatOn) || is.null(s$..maxEta) || s$..maxEta < 1L || length(s$..laggedVars) > 0L) {
+  if (!isTRUE(s$..llFlatOn) || !length(c(.eta, .th)) || length(s$..laggedVars) > 0L) {
     return(character(0))
   }
+  .struct <- paste0("THETA_", s$..combThetaStruct, "_")
   .foceiLlFlatLines(
     get("rx_pred_", envir = s),
     "rx_pred_",
-    paste0("ETA_", seq_len(s$..maxEta), "_"),
+    c(.eta, .th),
     .rxode2stateOdeNoOutput(s),
-    function(.st, .d) .nmSensSym(s, paste0("rx__sens_", .st, "_BY_", .d, "__"))
+    function(.st, .d) {
+      if (startsWith(.d, "THETA_") && !(.d %in% .struct)) {
+        return(0)
+      }
+      .nmSensSym(s, paste0("rx__sens_", .st, "_BY_", .d, "__"))
+    }
+  )
+}
+
+#' The theta-sensitivity model's guard lines: one per theta
+#' @param ui model UI
+#' @param pred symengine log-density
+#' @param idx `.impmapEstTheta()` of the model
+#' @param states names of the model's states
+#' @return character vector of lines
+#' @noRd
+.foceiLlFlatThetaSens <- function(ui, pred, idx, states) {
+  if (!.foceiLlFlatOn(ui, FALSE)) {
+    return(character(0))
+  }
+  .foceiLlFlatLines(
+    pred,
+    "rx_pred_",
+    paste0("THETA_", idx$all, "_"),
+    states,
+    function(.st, .d) {
+      if (!(as.integer(gsub("\\D", "", .d)) %in% idx$struct)) {
+        return(0)
+      }
+      symengine::S(paste0("rx__sens_", .st, "_BY_", .d, "__"))
+    }
   )
 }
 

@@ -618,6 +618,8 @@ struct focei_options {
   // froze along eta i, whose derivatives along it are then zero; per eta in the inner and the
   // 2nd-order model, -1 when absent
   std::vector<int> llFlatEta, llFlatHess2Eta;
+  // rx_llflat_THETA_<j>__ of the theta-sensitivity columns, per impThetaSensIdx; empty when none
+  std::vector<int> thetaSensFlat;
   // fast=TRUE log-likelihood/generalized endpoint: a SEPARATE compiled model (rxHess2)
   // carries the exact second-order eta expansion rx__d2pred_i_j__ = d2(logLik)/deta_i deta_j
   // (upper triangle i<=j, j-outer/i-inner order).  This offset is the lhs index of its first
@@ -18135,6 +18137,16 @@ static void thetaSensCheckCols(int slot) {
       }
     }
   }
+  // the protected-arithmetic guards of the same thetas (#2228)
+  const int ns = (int)op_focei.impThetaSensIdx.size();
+  op_focei.thetaSensFlat.assign((size_t)ns, -1);
+  bool any = false;
+  for (int s = 0; s < ns; ++s) {
+    std::string nm = "rx_llflat_THETA_" + std::to_string(op_focei.impThetaSensIdx[s] + 1) + "__";
+    op_focei.thetaSensFlat[(size_t)s] = odeSwapLhsIndex(slot, nm.c_str());
+    any = any || op_focei.thetaSensFlat[(size_t)s] >= 0;
+  }
+  if (!any) op_focei.thetaSensFlat.clear();
 }
 
 // Event-sensitivity slot of the theta-sens columns: with #958's combined build
@@ -18610,7 +18622,10 @@ void impThetaSensCollect(int id, const arma::mat& S, impThetaSensData& out,
           fvec[ko] = lhs[op_focei.thetaSensPredOffset];
           Vvec[ko] = lhs[op_focei.thetaSensROffset];
           for (int s = 0; s < nSens; ++s) {
-            dfmat(ko, s) = lhs[op_focei.thetaSensOffset + s];
+            // a log-density frozen along this theta by rxode2's protected arithmetic (#2228)
+            const bool flat = s < (int)op_focei.thetaSensFlat.size() && op_focei.thetaSensFlat[(size_t)s] >= 0 &&
+              lhs[op_focei.thetaSensFlat[(size_t)s]] != 0.0;
+            dfmat(ko, s) = flat ? 0.0 : lhs[op_focei.thetaSensOffset + s];
             dVmat(ko, s) = lhs[op_focei.thetaSensDvOffset + s];
           }
           ko++;
@@ -19113,6 +19128,7 @@ Environment foceiFitCpp_(Environment e){
       op_focei.thetaSensPredOffset = -1;
       op_focei.thetaSensROffset = -1;
       op_focei.thetaSensLambdaOffset = -1;
+      op_focei.thetaSensFlat.clear();
       op_focei.thetaSensNlhs = 0;
       op_focei.thetaSensNeq = 0;
       if (op_focei.combSens) {
@@ -19819,6 +19835,7 @@ RObject vaeInnerSetup_(Environment e) {
   op_focei.thetaSensPredOffset = -1;
   op_focei.thetaSensROffset = -1;
   op_focei.thetaSensLambdaOffset = -1;
+  op_focei.thetaSensFlat.clear();
   op_focei.thetaSensNlhs = 0;
   op_focei.thetaSensNeq = 0;
   if (op_focei.combSens) {

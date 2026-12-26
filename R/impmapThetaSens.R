@@ -232,7 +232,12 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
   if (is.null(.sens)) {
     .sens <- character(0)
   }
-  .s$..thetaSens <- paste(c(.ddt, .sens, .tbs, .lagLines, .prd, .rr, .dfOut, .dvOut, .dlOut, ""), collapse = "\n")
+  # a log-density row frozen along a theta by rxode2's protected arithmetic (#2228); none through lag()
+  .llFlat <- if (length(.lagLines)) character(0) else .foceiLlFlatThetaSens(.ui, .pred, .idx, .stateVars)
+  .s$..thetaSens <- paste(
+    c(.ddt, .sens, .tbs, .lagLines, .prd, .rr, .dfOut, .dvOut, .dlOut, .llFlat, ""),
+    collapse = "\n"
+  )
   .s$..thetaSensIdx <- .idx$all
   ## Return ONLY the lightweight result -- NEVER the symengine environment `.s`.
   ##
