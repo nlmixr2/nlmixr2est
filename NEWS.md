@@ -300,6 +300,10 @@
   through the regression M-step that sets them (#2251).  The irls forms (`ifoce`, ...) hold
   their per-eta weights in that derivative.  `mfoce` estimates change, and
   `nlminb` and `outerOpt = "trust"` now reach the same objective.
+- The finite-difference outer gradient of the mu-referenced FOCE family (`fast = FALSE` with a
+  gradient-based `outerOpt`, or a `fast = TRUE` evaluation the analytic gradient declines) now
+  carries the mu thetas' score through the regression M-step too (#2265), so it matches the
+  analytic gradient instead of holding the mu thetas fixed.
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
