@@ -208,6 +208,13 @@
 
 ## Bug fixes
 
+- rxode2 after 5.1.8 is required: its `etTrans()` accepts its own output (`mtime()` records, and censored data without a
+  `DV` column), so the work-arounds that changed the data first are gone.
+
+- Translated data is translated again only for a different model.  `saem` did so when it set up its kernel and for every
+  prediction after the fit, `nlme` at every objective evaluation, and several methods to look for time-varying
+  covariates.
+
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
@@ -1496,9 +1503,9 @@
   that smoothed derivative silently.  Models built
   without sensitivities (saem, nlme) keep the comparison as written.
 
-- `saem` fits a model with `mtime()` again: the modeled-time records
-  (EVID 10-99) are no longer handed to the SAEM kernel, whose own event
-  translation refused them ("'amt' value NA for dose event").
+- `saem` fits a model with `mtime()` again: rxode2's event translation
+  accepts the modeled-time records (EVID 10-99) it added itself, which it
+  refused with "'amt' value NA for dose event".
 
 - `focei` and related methods stop with an error when the ODE solve fails
   for every subject at the initial estimates (for example a fixed-step

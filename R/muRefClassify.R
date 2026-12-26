@@ -495,6 +495,11 @@
   if (length(covNames) == 0L) {
     return(matrix(numeric(0), nrow = 0, ncol = 0))
   }
+  # the mtime() records rxode2 adds at time 0 have no covariates
+  .mt <- which(dataSav$EVID %in% 10:99)
+  if (length(.mt) > 0L) {
+    dataSav <- dataSav[-.mt, , drop = FALSE]
+  }
   .byId <- dataSav[!duplicated(dataSav$ID), , drop = FALSE]
   .byId <- .byId[order(.byId$ID), , drop = FALSE]
   # a name can be a covariate expression (e.g. log(WT/70)) rather than a

@@ -17,6 +17,18 @@
 ## You should have received a copy of the GNU General Public License
 ## along with nlmixr2.  If not, see <http://www.gnu.org/licenses/>.
 
+#' The model the saem kernel's solve pool is set up with
+#'
+#' @param opt saem kernel `opt` list
+#' @return rxode2 model, as `setupRx()` (`src/saem.cpp`) chooses it
+#' @noRd
+.saemSolveModel <- function(opt) {
+  if (is.null(opt$saemPhi1Pred)) {
+    return(opt$.rx)
+  }
+  if (is.null(opt$saemPhi1Hess2)) opt$saemPhi1Pred else opt$saemPhi1Hess2
+}
+
 #' Lay a subject's time-restarting reset episodes end to end
 #'
 #' Offsets each overlapping-time reset episode (started by `evid==3`) as a block
@@ -444,16 +456,14 @@
   }
   ## CHECKME
   .nobs <- 0
-  dat <- rxode2::etTrans(
+  dat <- .nmEtTransSolve(
     data$nmdat,
     attr(model$saem_mod, "rx"),
-    addCmt = TRUE,
+    rxControl,
     dropUnits = TRUE,
-    allTimeVar = TRUE,
-    addlKeepsCov = rxControl$addlKeepsCov,
-    addlDropSs = rxControl$addlDropSs,
-    ssAtDoseTime = rxControl$ssAtDoseTime
+    allTimeVar = TRUE
   )
+  .etSolve <- dat
   .nobs <- attr(class(dat), ".rxode2.lst")$nobs
   nmc <- .saemNmc(
     mcmc$nmc,
@@ -468,13 +478,6 @@
     nmcEm <- nmc
   }
   dat <- as.data.frame(dat) # convert back evid=3 oddness...
-  # mtime() records (EVID 10-99, AMT NA): the kernel translates this data
-  # again and regenerates them, and etTrans() refuses them as input
-  .mt <- dat$EVID >= 10 & dat$EVID <= 99
-  if (any(.mt)) {
-    dat <- dat[!.mt, , drop = FALSE]
-    rownames(dat) <- NULL
-  }
   ## if(length(dat) !=7) stop("SAEM doesn't support time varying covariates yet.");
   .rx <- attr(model$saem_mod, "rx")
   # saemControl(nonMuThetaOpt="newton"): solve the variant carrying exact
@@ -508,6 +511,11 @@
     opt$saemPhi1DvColHess2 <- model$saemPhi1DvColHess2
     opt$saemGenCensIx <- model$saemGenCensIx
   }
+  # the model setupRx() (src/saem.cpp) solves; a different one needs its own table
+  .solveRx <- .saemSolveModel(opt)
+  if (!identical(.nmLibName(.solveRx), .nmLibName(attr(model$saem_mod, "rx")))) {
+    .etSolve <- .nmEtTransSolve(data$nmdat, .solveRx, rxControl, dropUnits = TRUE)
+  }
   ## opt$.dat <- dat;
   # normally drop 'dv' by name (the kernel gets observations separately as 'y').
   # A general log-likelihood model, though, references DV in its rx_pred_ (the ll
@@ -519,10 +527,7 @@
     stop("internal error: unexpected etTrans column layout in .configsaem (expected 'dv' as column 6)", call. = FALSE)
   }
   .dvIsInput <- any(toupper(inPars) == "DV")
-  # The kernel translates this data again: a censored row with a finite LIMIT needs its DV
-  # there, or etTrans() reads DV = 0 and swaps it with the limit (or stops when they are equal).
-  .dvKeep <- .dvIsInput || "limit" %in% tolower(names(dat))
-  .dvVals <- if (.dvKeep) dat[[.dvCol]] else NULL
+  .dvVals <- if (.dvIsInput) dat[[.dvCol]] else NULL
   dat <- as.data.frame(dat[, -.dvCol])
   names(dat) <- vapply(
     names(dat),
@@ -538,7 +543,7 @@
   # general-likelihood models reference DV in the solve; append it as a named
   # input at the END so the fixed ID/TIME/EVID/... column layout the kernel reads
   # positionally is unchanged, while rxode2 still supplies DV to the model by name.
-  if (.dvKeep) {
+  if (.dvIsInput) {
     dat[["DV"]] <- .dvVals
   }
 
@@ -815,7 +820,8 @@
     ntotal = ntotal,
     y = y,
     phiM = phiM,
-    evt = as.matrix(evt),
+    # the kernel reads the matrix; the solves use the table it came from
+    evt = structure(as.matrix(evt), etTran = .etSolve),
     mlen = mlen,
     indio = indio,
 

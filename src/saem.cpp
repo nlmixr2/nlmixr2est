@@ -8749,46 +8749,14 @@ mat user_function(const mat &_phi, const mat &_evt, const List &_opt) {
 // rxode2 only keeps time-restarting reset episodes apart (and its model t,
 // tlast() and dosenum() equal rxSolve()'s) for a data.frame event table; a
 // matrix is time-sorted, merging the episodes (#455, #1638).
-// rxode2 also drops CENS/LIMIT from a data.frame without DV; the kernel scores
-// its own y, so a DV of 0 (what the matrix read as) only keeps the censoring.
-static void saemEvtScanCols(const CharacterVector &nm, bool &hasDv,
-                            bool &hasCens) {
-  hasDv = false;
-  hasCens = false;
-  for (int i = 0; i < nm.size(); ++i) {
-    std::string n = as<std::string>(nm[i]);
-    std::transform(n.begin(), n.end(), n.begin(), ::toupper);
-    if (n == "DV") hasDv = true;
-    if (n == "CENS" || n == "LIMIT") hasCens = true;
-  }
-}
-
-static List saemEvtAddDv(const List &df, const CharacterVector &nm,
-                         int nrow) {
-  int n = df.size();
-  List out(n + 1);
-  CharacterVector nm2(n + 1);
-  for (int i = 0; i < n; ++i) {
-    out[i] = df[i];
-    nm2[i] = nm[i];
-  }
-  out[n] = NumericVector(nrow, 0.0);
-  nm2[n] = "DV";
-  out.attr("names") = nm2;
-  out.attr("row.names") = df.attr("row.names");
-  out.attr("class") = "data.frame";
-  return out;
-}
-
+// .configsaem() attaches the translated table the matrix came from, which
+// rxode2 solves without translating again; a fit saved before that has none.
 static RObject saemEvtDataFrame(SEXP evt) {
   if (!Rf_isMatrix(evt)) return RObject(evt);
+  SEXP et = Rf_getAttrib(evt, Rf_install("etTran"));
+  if (!Rf_isNull(et)) return RObject(et);
   Function asDataFrame("as.data.frame", R_BaseEnv);
-  List df = asDataFrame(evt);
-  CharacterVector nm = df.names();
-  bool hasDv, hasCens;
-  saemEvtScanCols(nm, hasDv, hasCens);
-  if (hasDv || !hasCens) return df;
-  return saemEvtAddDv(df, nm, Rf_nrows(evt));
+  return asDataFrame(evt);
 }
 
 static bool saemOptHas(List &opt, const char *name) {
