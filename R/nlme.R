@@ -491,7 +491,7 @@ nlmeControl <- nlmixr2NlmeControl
 #' @export
 #' @keywords internal
 .nlmeGetNonMuRefNames <- function(names, ui) {
-  .muRef <- ui$muRefDataFrame
+  .muRef <- .saemMuRef(ui)$mu
   vapply(
     names,
     function(n) {
