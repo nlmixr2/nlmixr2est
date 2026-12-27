@@ -40,20 +40,19 @@
   squared = .lcPredModel("add(add.sd)", cp = "sqrt(1 + linCmt()^2)")
 )
 
-test_that("adjointGrad serves a function of linCmt(): the gradient equals the forward one", {
-  skip_on_cran()
-  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
-  .d <- .lcPredDat()
-  for (.est in c("focei", "foce", "focep")) {
-    for (.n in names(.lcPredModels)) {
-      .lab <- paste(.est, .n)
+for (.n in names(.lcPredModels)) {
+  test_that(paste("adjointGrad serves a function of linCmt(): the gradient equals the forward one:", .n), {
+    skip_on_cran()
+    skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
+    .d <- .lcPredDat()
+    for (.est in c("focei", "foce", "focep")) {
       .a <- .lcAdjFit(.lcPredModels[[.n]], .d, TRUE, est = .est, shift = 0.01)
       .f <- .lcAdjFit(.lcPredModels[[.n]], .d, FALSE, est = .est, shift = 0.01)
-      expect_gt(.a$n, 0L, label = .lab)
-      expect_lt(.lcAdjRel(.a, .f), 1e-7, label = .lab)
+      expect_gt(.a$n, 0L, label = .est)
+      expect_lt(.lcAdjRel(.a, .f), 1e-7, label = .est)
     }
-  }
-})
+  })
+}
 
 test_that("the gradient of a transformed linCmt() prediction equals central differences", {
   skip_on_cran()
