@@ -37,7 +37,7 @@ nmTest({
   }
   # rxode2 without the fix of nlmixr2/rxode2#3087
   .oldRxode2 <- function() {
-    inherits(try(.simModelAssertAr(.getSimModel(rxode2::rxode2(.ar))), silent = TRUE), "try-error")
+    !("rx__isObs__" %in% all.names(rxode2::getBaseSimModel(rxode2::rxode2(.ar))))
   }
 
   test_that("ar() simulation models are refused when doses advance the residual", {
@@ -48,6 +48,12 @@ nmTest({
       rx.arRes.cp <- rx.arRes.cp + rx__isObs__ * (rx.arNew.cp - rx.arRes.cp)
     })))
     expect_no_error(.simModelAssertAr(quote(sim <- rx_pred_ + rxerr.cp)))
+  })
+
+  test_that("vpcSim() is refused when doses advance the residual", {
+    skip_if_not(.oldRxode2(), "rxode2 with nlmixr2/rxode2#3087")
+    .fit <- .posthoc(.ar, .arData(3))
+    expect_error(vpcSim(.fit, n = 2), "newer 'rxode2'")
   })
 
   test_that("augPred() works with an ar() residual error", {
@@ -62,6 +68,7 @@ nmTest({
     .sim <- vpcSim(.fit, n = 200, pred = TRUE)
     # the state of the residual is not an output
     expect_false(any(grepl("^rx[._]", names(.sim))))
+    expect_length(.sim$pred, 40 * 5 * 200)
     expect_false(anyNA(.sim$pred))
     .t <- c(1, 2, 3, 4, 5)
     .w <- matrix(.sim$sim - .sim$ipred, ncol = length(.t), byrow = TRUE)
@@ -125,6 +132,7 @@ nmTest({
   test_that("npde works with an ar() residual error", {
     skip_if(.oldRxode2(), "rxode2 without nlmixr2/rxode2#3087")
     .fit <- .posthoc(.ar, .arData(6), table = tableControl(npde = TRUE, nsim = 100))
+    expect_length(.fit$NPDE, 6 * 5)
     expect_true(all(is.finite(.fit$NPDE)))
   })
 })
