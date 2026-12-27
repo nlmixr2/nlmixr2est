@@ -208,6 +208,16 @@
 
 ## Bug fixes
 
+- `vpcSim()`, and so the VPC and `npde`, now respects the `LIMIT` of censored data (M4 and M2): the residual
+  error of an endpoint is drawn from the normal distribution truncated at the bound.  Before,
+  `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
+  `LIMIT` (M3) are unchanged (#2613).
+
+- `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
+  missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
+  `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
+  covariates FOCEi and `rxSolve()` read.
+- `augPred()` of a model with `mtime()` no longer stops with "'amt' value NA for dose event".
 - The warning that a mixed `linCmt()` + ODE model is solved as ODEs no longer says this is slower: in timed
   FOCEi and Laplace fits the ODE form was the faster one.  Estimates and objective are unchanged.
 
@@ -253,8 +263,10 @@
   models now define it before an ODE that reads it (#2284).
 - The inner-mode Newton polish of an `ll()`/Laplace subject is skipped when its eta Hessian is singular to
   its own finite-difference noise (`lambda_min <= 1e-6 lambda_max`), instead of running for every subject (#2235).
-- The outer Hessian sweep's message for a theta-dependent extended mu-referenced scale now names that reason
+- The outer Hessian sweep's message for an extended mu-referenced scale it cannot carry now names that reason
   instead of blaming dosing modifiers or unclosed tangent states (#2237).
+- `options(nlmixr2est.outerHessianSweep = TRUE)` works again: the sweep's model build called a removed
+  internal function, so every fit that asked for the sweep lost its exact outer Hessian (#1824).
 - `foceiControl(adjointGrad = TRUE)` no longer serves a wrong gradient for an eta in
   `rate()` or `dur()` that the doses do not use: a fixed rate or duration in the
   data, or `RATE = -1` with the eta in `dur()` (`RATE = -2` with it in `rate()`);
@@ -905,8 +917,8 @@
   or with the base computed in the model, is now fit by every mu-referenced
   method (except with `fast = TRUE`) as the equivalent
   `exp(tcl + eta.cl + clWt*log(WT/70))`, so `clWt` is mu-referenced ("mu6",
-  noted as `mu6 item:` in the fit).  The fit reports the model as written
-  (#1724).
+  noted with the fitted term in the fit, as in `mu6 item: clWt * log(WT/70)`).
+  The fit reports the model as written (#1724, #2611).
 - A natural-scale typical value, as in `v <- tv * exp(eta.v)`, is now fit by
   every mu-referenced method (except with `fast = TRUE`) as the equivalent
   `exp(log(tv) + eta.v)`, or `-exp(log(-tv) + eta.v)` for a negative one, with

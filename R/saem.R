@@ -30,7 +30,6 @@
   .ret$value <- .ret$fval
   return(.ret)
 }
-
 .saemCheckCfg <- function(cfg) {
   checkmate::assertIntegerish(cfg$itmax, lower = 1, len = 1, .var.name = "saem.cfg$itmax")
   checkmate::assertNumeric(cfg$tol, lower = 0, len = 1, .var.name = "saem.cfg$tol")
@@ -163,12 +162,6 @@
   checkmate::assertIntegerish(cfg$resFixed, lower = 0, upper = 1, .var.name = "cfg$resFixed")
 }
 
-#' Is the saem data censored?
-#'
-#' @param data saem data
-#' @return 0 uncensored, 1 censored (`CENS != 0`), 2 a finite `LIMIT` too
-#'   (M2/M4, which also need the transformed limit)
-#' @noRd
 #' Multiplier on the ODE tolerances during the SAEM burn-in
 #'
 #' @param burnRtol burn-in relative tolerance (`NULL` for none)
