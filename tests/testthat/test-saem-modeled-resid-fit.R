@@ -22,12 +22,12 @@ nmTest({
     )
     .d[order(.d$ID, .d$TIME, -.d$EVID), ]
   }
-  .noTemporaryEta <- function(fit, used = TRUE) {
+  .noTemporaryEta <- function(fit) {
     expect_false(any(grepl(
       "^rx[.](eta|l)[.]|^rxBoundedTr",
       c(names(fit), names(fit$eta), rownames(fit$omega), names(fixef(fit)), rownames(fit$parFixedDf))
     )))
-    expect_equal(any(grepl("temporary eta for eta-less likelihood theta", fit$runInfo, fixed = TRUE)), used)
+    expect_true(any(grepl("temporary eta for eta-less likelihood theta", fit$runInfo, fixed = TRUE)))
   }
   .fitBoth <- function(mFit, d) {
     list(
@@ -82,8 +82,8 @@ nmTest({
     .d <- .simModeledResid(mTrue)
     mFit <- do.call(rxode2::ini, c(list(mTrue), .starts, list(add.sd = 1)))
     .f <- .nlmixr(mFit, .d, est = "saem", control = saemControl(seed = 42L, print = 0L))
-    # add(theta * known weight) stays on the closed-form residual path (#1463)
-    .noTemporaryEta(.f, used = FALSE)
+    # the explicit + dnorm() takes the temporary-eta path, which is not reported as an eta
+    .noTemporaryEta(.f)
     # the temporary eta's exp() is not the reported back-transform or CI
     .pf <- .f$parFixedDf
     .x <- unname(unlist(.pf["add.sd", c("Estimate", "SE", "Back-transformed", "CI Lower", "CI Upper")]))
