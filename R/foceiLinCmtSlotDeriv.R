@@ -59,7 +59,7 @@
   }
   # the driver builds its kernel with clearances and volumes (trans = 1)
   .trans <- as.integer(suppressWarnings(as.numeric(.txt[8L])))
-  .raw <- .a[9:15]
+  .raw <- lapply(9:15, function(k) .a[[k]])
   if (!.foceiLinCmtTransOk(as.integer(.txt[4]), .trans)) {
     return("an unknown linCmt() parameterization")
   }

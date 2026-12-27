@@ -98,24 +98,21 @@ test_that("a theta without its eta declines, also where the clearances and volum
   expect_match(attr(.foceiLinCmtAdjOk(rxode2::rxode2(.f)), "reason"), "not mu-referenced", fixed = TRUE)
 })
 
-test_that("adjointGrad serves every linCmt() parameterization: the gradient equals the forward one", {
-  skip_on_cran()
-  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
-  for (.n in names(.lcTrans)) {
+for (.n in names(.lcTrans)) {
+  test_that(paste("adjointGrad serves the linCmt() parameterization: the gradient equals the forward one:", .n), {
+    skip_on_cran()
+    skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
     .oral <- .n %in% c("k1", "vss2", "k3")
-    .f <- .lcTransModel(
-      .lcTrans[[.n]]$par,
-      .oral,
-      if (.n %in% c("k2", "a1")) "add(add.sd) + prop(prop.sd)" else "add(add.sd)"
-    )
-    expect_identical(.lcTransOf(rxode2::rxode2(.f)), .lcTrans[[.n]]$trans, label = .n)
+    .err <- if (.n %in% c("k2", "a1")) "add(add.sd) + prop(prop.sd)" else "add(add.sd)"
+    .f <- .lcTransModel(.lcTrans[[.n]]$par, .oral, .err)
+    expect_identical(.lcTransOf(rxode2::rxode2(.f)), .lcTrans[[.n]]$trans)
     .d <- .lcTransDat(.oral, if (.n %in% c("aob", "a3")) 50 else 0)
     .a <- .lcAdjFit(.f, .d, TRUE, shift = 0.01)
     .r <- .lcAdjFit(.f, .d, FALSE, shift = 0.01)
-    expect_gt(.a$n, 0L, label = .n)
-    expect_lt(.lcAdjRel(.a, .r), 1e-7, label = .n)
-  }
-})
+    expect_gt(.a$n, 0L)
+    expect_lt(.lcAdjRel(.a, .r), 1e-7)
+  })
+}
 
 test_that("the gradient of a rate-constant linCmt() model equals central differences, for FOCEI and FOCE", {
   skip_on_cran()
