@@ -1012,9 +1012,10 @@
 #' counts) to the same call without the flag: the flag leaves no trace.  The control of that call is rebuilt from the
 #' arguments as they were passed (`control$adjointPassed`).
 #' @param ui decompressed model UI holding the control
+#' @param data the fit's data, to resolve a given-back fast="auto" (NULL: leave it)
 #' @return invisibly NULL
 #' @noRd
-.foceiAdjointUndo <- function(ui) {
+.foceiAdjointUndo <- function(ui, data = NULL) {
   .ctl <- tryCatch(get("control", envir = ui), error = function(e) NULL)
   rxode2::rxAssignControlValue(ui, "adjointGrad", FALSE)
   .pass <- .ctl$adjointPassed
@@ -1033,6 +1034,16 @@
     }
   }
   rxode2::rxAssignControlValue(ui, "adjointPassed", NULL)
+  # the restart does not re-run the family's fast="auto" resolution, so resolve the given-back auto here
+  .ctlU <- tryCatch(get("control", envir = ui), error = function(e) NULL)
+  if (!is.null(data) && identical(.ctlU$fast, "auto")) {
+    .new <- .foceiResolveFastAuto(.ctlU, ui, list(data = data), "foceiControl")
+    for (.n in names(.new)) {
+      if (!is.null(.new[[.n]]) && !identical(.new[[.n]], .ctlU[[.n]])) {
+        rxode2::rxAssignControlValue(ui, .n, .new[[.n]])
+      }
+    }
+  }
   invisible(NULL)
 }
 
@@ -1050,7 +1061,7 @@
   .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) NULL)
   if (is.null(.foceiAdjointSplit(ui, .dir))) {
     .foceiAdjointSay(.foceiAdjointWhy$split, ui)
-    .foceiAdjointUndo(ui)
+    .foceiAdjointUndo(ui, data)
   }
   invisible(NULL)
 }

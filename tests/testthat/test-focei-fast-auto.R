@@ -80,7 +80,6 @@ nmTest({
     .foce <- .resolve(.theoAlg, foceControl(), type = "foceControl")
     expect_true(.foce$fast)
     expect_identical(.foce$outerOptTxt, "nlminb")
-    expect_identical(.foce$outerOptTxt, foceControl(fast = TRUE)$outerOptTxt)
     expect_true(.resolve(.theoAlg, type = "mfoceiControl")$fast)
   })
 

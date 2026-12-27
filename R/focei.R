@@ -3883,6 +3883,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     control$outerOpt <- -1L
     control$outerOptFun <- if (.trust) .trustOuter else .nlminb
     control$outerOptTxt <- if (.trust) "trust" else "nlminb"
+    # both are gradient-based; a stale FALSE (from the bobyqa default) would downgrade fast on a round trip
+    control$outerOptGradient <- TRUE
   }
   control
 }
@@ -8329,7 +8331,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       if (is.null(.env$model$outerMeta$adjWhy)) "the adjoint model did not build" else .env$model$outerMeta$adjWhy,
       ui
     )
-    .foceiAdjointUndo(ui)
+    .foceiAdjointUndo(ui, env$data)
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
   }
   .probeSnap <- .foceiCollapseProbeSnapshot(.env, .control)
@@ -8353,7 +8355,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (inherits(.ret0, "try-error") && .foceiAdjointRefused(.ret0)) {
     # rxode2 declined a subject of the adjoint solve at run time: the whole fit runs on the forward gradient
     .foceiAdjointSay(paste0(sub("^adjointGrad: ", "", attr(.ret0, "condition")$message), ", the fit starts again"), ui)
-    .foceiAdjointUndo(ui)
+    .foceiAdjointUndo(ui, env$data)
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
   }
   if (inherits(.ret0, "try-error")) {
