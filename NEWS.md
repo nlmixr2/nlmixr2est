@@ -36,6 +36,9 @@
   records are covered: bolus and infusion doses into any compartment, several doses at one time, reset, replace and
   multiply records, `EVID = 2` / missing `DV` / `MDV = 1` records and steady-state doses (`SS = 1` and `2`, also
   with a lag).  It needs an rxode2 and an rxode2lincmt with the costate sweep.
+- `adjointGrad = TRUE` now serves every `linCmt()` parameterization (rate constants, `vss`, `alpha`/`beta` with `k21`,
+  `aob` or the coefficients `a`/`b`/`c`), not only clearances and volumes, which fell back to the forward gradient (#2609).
+
 - `adjointGrad = TRUE` on a `linCmt()` model now serves an estimated `f()` and `alag()`, also beside steady-state
   doses.  An eta in `rate()` or `dur()`, or in the `f()` of an infusion given by its rate, needs an inner problem with
   the right sensitivity to it; until then such a model is solved as ODEs or declined with a message.

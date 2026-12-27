@@ -6,7 +6,8 @@
 #' ([.foceiLinCmtZeroFirst()]).  Only a model whose swept thetas are all mu-referenced (`cs = etas`) is served: the
 #' slot's theta derivative then is its eta derivative.
 #'
-#' Slot k is the kernel's order (p1, v1, p2, p3, p4, p5, ka); a slot that is the constant 0 is left out.
+#' Slot k is the kernel's order (cl, v, q, vp, q2, vp2, ka); a slot that is the constant 0 is left out.  Any other
+#' parameterization is written as these ([.foceiLinCmtClV()]).
 #' An `f()`, `alag()`, `rate()` or `dur()` is a slot like these, with k = 8 + 4 * compartment (depot first) + 0, 1, 2
 #' or 3 ([.foceiLinCmtDoseSlots()]).
 #' Columns: `rx_lcSl<k>_` (value), `rx_lcD<k>_<i>_` (d/deta_i), `rx_lcDD<k>_<i>_<j>_` (i <= j), `rx_lcRf_`, `rx_lcRff_`
@@ -56,24 +57,26 @@
   ) {
     return("a time-varying linCmt() parameter (an mtime() or time switch)")
   }
-  # only the clearance/volume parameterization (trans = 1) has v1 as the central volume; the driver builds its kernel
-  # with trans = 1
-  if (!identical(as.integer(suppressWarnings(as.numeric(.txt[8L]))), 1L)) {
-    return("only the clearance/volume linCmt() parameterization (trans = 1) is covered")
+  # the driver builds its kernel with clearances and volumes (trans = 1)
+  .trans <- as.integer(suppressWarnings(as.numeric(.txt[8L])))
+  .clV <- .foceiLinCmtClV(.a[9:15], as.integer(.txt[4]), .trans)
+  if (is.null(.clV)) {
+    return("an unknown linCmt() parameterization")
   }
   # initial amounts of the linCmt() compartments (cmt(0)): their eta derivatives are not in the request
   if (any(grepl("^rx_.+_ini_0__$", ls(envir = s, all.names = TRUE)))) {
     return("an initial amount of a linCmt() compartment is not covered")
   }
-  .used <- which(!vapply(9:15, function(k) .rxFoceiCarryIsZero(.a[[k]]), logical(1)))
+  .used <- which(!vapply(.clV, .rxFoceiCarryIsZero, logical(1)))
   if (length(.used) == 0L || length(eta) == 0L) {
     return("no eta on a linCmt() parameter")
   }
   # the slots' expressions, then the dose parameters'
-  .sl <- c(lapply(.used, function(k) .a[[8L + k]]), .dose$expr)
-  .slTxt <- c(.txt[8L + .used], vapply(.dose$expr, .foceiEcSe, character(1)))
+  .sl <- c(.clV[.used], .dose$expr)
+  .slTxt <- vapply(.sl, .foceiEcSe, character(1))
+  # (asked of the model's own parameters: the clearances and volumes are functions of these)
+  .why <- .foceiLinCmtSlotMuRef(ui, c(lapply(8L + .used, function(k) .a[[k]]), .dose$expr), eta)
   .used <- c(.used, .dose$used)
-  .why <- .foceiLinCmtSlotMuRef(ui, .sl, eta)
   if (!is.null(.why)) {
     return(.why)
   }
@@ -128,6 +131,98 @@
     list(lines = .lines, cols = .cols),
     list(used = .used, nEta = length(eta), ncmt = .ncmt, oral = as.integer(.txt[5]))
   )
+}
+
+#' The clearances and volumes of a `linCmt()` call in another parameterization
+#'
+#' The algebra of rxode2lincmt's `macros2micros()`, then `cl = k v`, `q = k12 v`, `vp = q / k21` (and the same for the
+#' second peripheral compartment).
+#' @param p list of the call's symengine arguments p1, v1, p2, p3, p4, p5, ka
+#' @param ncmt number of compartments
+#' @param trans the call's parameterization
+#' @return `p` for clearances and volumes, else the list with `trans = 1` meaning; `NULL` for an unknown `trans`
+#' @noRd
+.foceiLinCmtClV <- function(p, ncmt, trans) {
+  if (identical(trans, 1L)) {
+    return(p)
+  }
+  .m <- if (trans %in% c(2L, 10L, 11L) || (ncmt == 2L && trans %in% 3:5)) {
+    switch(ncmt, .foceiLinCmtMicro1, .foceiLinCmtMicro2, .foceiLinCmtMicro3)(p, trans)
+  }
+  if (is.null(.m)) {
+    return(NULL)
+  }
+  p[[1L]] <- .m$k * .m$v
+  p[[2L]] <- .m$v
+  if (ncmt >= 2L) {
+    p[[3L]] <- .m$k12 * .m$v
+    p[[4L]] <- p[[3L]] / .m$k21
+  }
+  if (ncmt == 3L) {
+    p[[5L]] <- .m$k13 * .m$v
+    p[[6L]] <- p[[5L]] / .m$k31
+  }
+  p
+}
+
+#' Micro constants of a one-, two- or three-compartment `linCmt()` call
+#' @inheritParams .foceiLinCmtClV
+#' @return named list of symengine expressions (`k`, `v`, `k12`, `k21`, `k13`, `k31`)
+#' @noRd
+.foceiLinCmtMicro1 <- function(p, trans) {
+  list(k = p[[1L]], v = if (trans == 10L) 1 / p[[2L]] else p[[2L]])
+}
+
+#' @inherit .foceiLinCmtMicro1
+#' @noRd
+.foceiLinCmtMicro2 <- function(p, trans) {
+  .p1 <- p[[1L]]
+  .v <- p[[2L]]
+  .p2 <- p[[3L]]
+  .p3 <- p[[4L]]
+  if (trans == 2L) {
+    return(list(k = .p1, v = .v, k12 = .p2, k21 = .p3))
+  }
+  if (trans == 3L) {
+    # cl, v, q, vss
+    return(list(k = .p1 / .v, v = .v, k12 = .p2 / .v, k21 = .p2 / (.p3 - .v)))
+  }
+  # alpha and beta with k21 (4), A/B (5) or the coefficients A, B (10; 11 has 1/A)
+  if (trans == 4L) {
+    .k21 <- .p3
+  } else if (trans == 5L) {
+    .k21 <- (.p3 * .p2 + .p1) / (.p3 + 1)
+  } else {
+    .A <- if (trans == 10L) .v else 1 / .v
+    .v <- 1 / (.A + .p3)
+    .k21 <- (.A * .p2 + .p3 * .p1) * .v
+  }
+  .k <- .p1 * .p2 / .k21
+  list(k = .k, v = .v, k12 = .p1 + .p2 - .k21 - .k, k21 = .k21)
+}
+
+#' @inherit .foceiLinCmtMicro1
+#' @noRd
+.foceiLinCmtMicro3 <- function(p, trans) {
+  if (trans == 2L) {
+    return(list(k = p[[1L]], v = p[[2L]], k12 = p[[3L]], k21 = p[[4L]], k13 = p[[5L]], k31 = p[[6L]]))
+  }
+  .al <- p[[1L]]
+  .be <- p[[3L]]
+  .ga <- p[[5L]]
+  .A <- if (trans == 10L) p[[2L]] else 1 / p[[2L]]
+  .B <- p[[4L]]
+  .C <- p[[6L]]
+  .v <- 1 / (.A + .B + .C)
+  .b <- (.al * (.B + .C) + .be * (.A + .C) + .ga * (.A + .B)) * .v
+  .c <- (.al * .be * .C + .al * .ga * .B + .be * .ga * .A) * .v
+  .d <- sqrt(.b * .b - 4 * .c)
+  .k21 <- (.b + .d) / 2
+  .k31 <- (.b - .d) / 2
+  .k <- .al * .be * .ga / (.k21 * .k31)
+  .s <- .al + .be + .ga
+  .k12 <- (.be * .ga + .al * .be + .al * .ga - .k21 * .s - .k * .k31 + .k21 * .k21) / (.k31 - .k21)
+  list(k = .k, v = .v, k12 = .k12, k21 = .k21, k13 = .s - (.k + .k12 + .k21 + .k31), k31 = .k31)
 }
 
 #' The dose parameters of a `linCmt()` model as slots of the costate sweep

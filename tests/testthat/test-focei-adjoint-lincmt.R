@@ -174,7 +174,7 @@ test_that("adjointGrad declines visibly, without a crash, when rxode2lincmt lack
 })
 
 # the model-side declines (review of #2225): each of these was served with a silently wrong gradient
-test_that("the linCmt() sweep declines the parameterizations and models it does not differentiate", {
+test_that("the linCmt() sweep declines the models it does not differentiate", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), .lcSkip())
   .why <- function(f) {
@@ -182,15 +182,6 @@ test_that("the linCmt() sweep declines the parameterizations and models it does 
     expect_false(isTRUE(.r))
     attr(.r, "reason")
   }
-  # trans = 2 (k, v): v1 is the central volume only for clearance/volume
-  expect_match(
-    .why(function() {
-      ini({ tk <- -2; tv <- 3.45; eta.k ~ 0.3; eta.v ~ 0.1; add.sd <- 0.7 })
-      model({ k <- exp(tk + eta.k); v <- exp(tv + eta.v); cp <- linCmt(); cp ~ add(add.sd) })
-    }),
-    "trans = 1",
-    fixed = TRUE
-  )
   # time in a slot: `t`, a time switch, a time function
   .tv <- "time-varying linCmt\\(\\) parameter"
   expect_match(

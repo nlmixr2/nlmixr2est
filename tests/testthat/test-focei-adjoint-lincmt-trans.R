@@ -1,0 +1,115 @@
+# adjointGrad = TRUE on linCmt() models in another parameterization than clearances and volumes: the slots of the
+# costate sweep are the clearances and volumes written in the model's own parameters (.foceiLinCmtClV()).
+
+# every parameterization rxode2lincmt has: typical values, and the `trans` it is translated to
+.lcTrans <- list(
+  k1 = list(trans = 2L, par = c(k = 0.086, v = 31.5)),
+  alpha1 = list(trans = 11L, par = c(alpha = 0.086, v = 31.5)),
+  a1 = list(trans = 10L, par = c(alpha = 0.086, a = 0.032)),
+  k2 = list(trans = 2L, par = c(k = 0.086, v = 31.5, k12 = 0.052, k21 = 0.034)),
+  vss2 = list(trans = 3L, par = c(cl = 2.7, v = 31.5, q = 1.65, vss = 80)),
+  k21 = list(trans = 4L, par = c(alpha = 0.153, beta = 0.019, k21 = 0.034, v = 31.5)),
+  aob = list(trans = 5L, par = c(alpha = 0.153, beta = 0.019, aob = 8, v = 31.5)),
+  alpha2 = list(trans = 11L, par = c(alpha = 0.153, v = 35, beta = 0.019, b = 0.0035)),
+  a2 = list(trans = 10L, par = c(alpha = 0.153, a = 0.028, beta = 0.019, b = 0.0035)),
+  k3 = list(trans = 2L, par = c(k = 0.086, v = 31.5, k12 = 0.052, k21 = 0.034, k13 = 0.04, k31 = 0.2)),
+  alpha3 = list(trans = 11L, par = c(alpha = 0.5, v = 50, beta = 0.1, b = 0.008, gamma = 0.01, c = 0.002)),
+  a3 = list(trans = 10L, par = c(alpha = 0.5, a = 0.02, beta = 0.1, b = 0.008, gamma = 0.01, c = 0.002))
+)
+
+# the model of one entry, with an eta on every parameter
+.lcTransModel <- function(par, oral = FALSE, err = "add(add.sd)") {
+  if (oral) {
+    par <- c(par, ka = 1.1)
+  }
+  .n <- names(par)
+  eval(str2lang(paste0(
+    "function() {\n ini({\n",
+    paste0("t", .n, " <- ", signif(log(par), 5), "\n", "eta.", .n, " ~ 0.04", collapse = "\n"),
+    "\nadd.sd <- 0.3",
+    if (grepl("prop.sd", err, fixed = TRUE)) "\nprop.sd <- 0.2",
+    "\n })\n model({\n",
+    paste0(.n, " <- exp(t", .n, " + eta.", .n, ")", collapse = "\n"),
+    "\ncp <- linCmt()\ncp ~ ",
+    err,
+    "\n })\n }"
+  )))
+}
+
+.lcTransDat <- function(oral = FALSE, rate = 0, n = 6L) {
+  .t <- c(0.5, 1, 2, 4, 7, 12, 24, 36)
+  do.call(
+    rbind,
+    lapply(seq_len(n), function(i) {
+      .dv <- 3 * exp(-0.12 * .t) * (1 + 0.25 * sin(i + seq_along(.t))) + 0.2
+      rbind(
+        data.frame(ID = i, TIME = c(0, 10), DV = NA, AMT = 100, EVID = 1, CMT = 1, RATE = rate),
+        data.frame(ID = i, TIME = .t, DV = .dv, AMT = 0, EVID = 0, CMT = if (oral) 2 else 1, RATE = 0)
+      )
+    })
+  ) |>
+    (\(d) d[order(d$ID, d$TIME, -d$EVID), ])()
+}
+
+# the parameterization a model is translated to
+.lcTransOf <- function(ui) {
+  .s <- ui$loadPruneSens
+  as.integer(as.numeric(paste(.rxFoceiCarryPredArgs(ui, .s)[[8L]])))
+}
+
+test_that("the clearances and volumes of every linCmt() parameterization give the same concentrations", {
+  .ev <- rxode2::et(amt = 100, cmt = 1) |> rxode2::et(c(0.5, 2, 8, 24, 48))
+  .cp <- function(par) {
+    .m <- rxode2::rxode2(paste0("cp <- linCmt(", paste(names(par), collapse = ", "), ")"))
+    rxode2::rxSolve(.m, par, .ev, returnType = "data.frame")$cp
+  }
+  for (.n in names(.lcTrans)) {
+    .par <- .lcTrans[[.n]]$par
+    .ncmt <- length(.par) %/% 2L
+    # the kernel's argument order: p1, v1, p2, ...; k21 and aob models are written alpha, beta, <p3>, v
+    .ord <- if (.n %in% c("k21", "aob")) c(1L, 4L, 2L, 3L) else seq_along(.par)
+    .p <- as.list(c(unname(.par[.ord]), numeric(7L - length(.par))))
+    .clv <- unlist(.foceiLinCmtClV(.p, .ncmt, .lcTrans[[.n]]$trans))[seq_len(2L * .ncmt)]
+    names(.clv) <- c("cl", "v", "q", "vp", "q2", "vp2")[seq_along(.clv)]
+    expect_equal(.cp(.clv), .cp(.par), tolerance = 1e-10, label = .n)
+  }
+})
+
+test_that("an unknown linCmt() parameterization has no clearances and volumes", {
+  .p <- as.list(c(1, 2, 3, 4, 5, 6, 0))
+  expect_null(.foceiLinCmtClV(.p, 3L, 4L))
+  expect_null(.foceiLinCmtClV(.p, 1L, 3L))
+  expect_null(.foceiLinCmtClV(.p, 2L, 7L))
+  expect_identical(.foceiLinCmtClV(.p, 2L, 1L), .p)
+})
+
+test_that("adjointGrad serves every linCmt() parameterization: the gradient equals the forward one", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
+  for (.n in names(.lcTrans)) {
+    .oral <- .n %in% c("k1", "vss2", "k3")
+    .f <- .lcTransModel(
+      .lcTrans[[.n]]$par,
+      .oral,
+      if (.n %in% c("k2", "a1")) "add(add.sd) + prop(prop.sd)" else "add(add.sd)"
+    )
+    expect_identical(.lcTransOf(rxode2::rxode2(.f)), .lcTrans[[.n]]$trans, label = .n)
+    .d <- .lcTransDat(.oral, if (.n %in% c("aob", "a3")) 50 else 0)
+    .a <- .lcAdjFit(.f, .d, TRUE, shift = 0.01)
+    .r <- .lcAdjFit(.f, .d, FALSE, shift = 0.01)
+    expect_gt(.a$n, 0L, label = .n)
+    expect_lt(.lcAdjRel(.a, .r), 1e-7, label = .n)
+  }
+})
+
+test_that("the gradient of a rate-constant linCmt() model equals central differences, for FOCEI and FOCE", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
+  .f <- .lcTransModel(.lcTrans$alpha2$par, FALSE, "add(add.sd) + prop(prop.sd)")
+  .d <- .lcTransDat()
+  for (.est in c("focei", "foce")) {
+    .a <- .lcAdjFit(.f, .d, TRUE, est = .est, shift = 0.01, fd = TRUE)
+    expect_gt(.a$n, 0L, label = .est)
+    expect_lt(max(abs(.a$g - .a$fd) / (abs(.a$fd) + 1)), 1e-4, label = .est)
+  }
+})
