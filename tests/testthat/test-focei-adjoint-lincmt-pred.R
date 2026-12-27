@@ -44,7 +44,7 @@ test_that("adjointGrad serves a function of linCmt(): the gradient equals the fo
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
   .d <- .lcPredDat()
-  for (.est in c("focei", "foce")) {
+  for (.est in c("focei", "foce", "focep")) {
     for (.n in names(.lcPredModels)) {
       .lab <- paste(.est, .n)
       .a <- .lcAdjFit(.lcPredModels[[.n]], .d, TRUE, est = .est, shift = 0.01)
