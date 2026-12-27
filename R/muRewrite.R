@@ -212,10 +212,12 @@
   if (length(.val) == 0L || !all(is.finite(.val) & .val > 0)) {
     return(NULL)
   }
+  .term <- bquote(.(as.name(.th)) * log(.(.base)))
+  # the fitted term, not the power as written (#2611)
   list(
     theta = .th,
-    term = bquote(.(as.name(.th)) * log(.(.base))),
-    note = paste0(.muLabel(6), " item: ", deparse1(.muNoteText(if (f$inv) bquote(1 / .(.e)) else .e)))
+    term = .term,
+    note = paste0(.muLabel(6), " item: ", deparse1(.muNoteText(.term)))
   )
 }
 
