@@ -208,6 +208,11 @@
 
 ## Bug fixes
 
+- `vpcSim()`, and so the VPC and `npde`, now respects the `LIMIT` of censored data (M4 and M2): the residual
+  error of an endpoint is drawn from the normal distribution truncated at the bound.  Before,
+  `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
+  `LIMIT` (M3) are unchanged (#2613).
+
 - A bounded optimizer step with exactly one parameter searched its whole range without looking at the start, and
   could end far away at a worse value.  `est = "vae"` with one theta without an eta and the default
   `nonMuTheta = "regress"` could give a wrong estimate of that theta.  The search now also starts from the current value and
@@ -915,8 +920,8 @@
   or with the base computed in the model, is now fit by every mu-referenced
   method (except with `fast = TRUE`) as the equivalent
   `exp(tcl + eta.cl + clWt*log(WT/70))`, so `clWt` is mu-referenced ("mu6",
-  noted as `mu6 item:` in the fit).  The fit reports the model as written
-  (#1724).
+  noted with the fitted term in the fit, as in `mu6 item: clWt * log(WT/70)`).
+  The fit reports the model as written (#1724, #2611).
 - A natural-scale typical value, as in `v <- tv * exp(eta.v)`, is now fit by
   every mu-referenced method (except with `fast = TRUE`) as the equivalent
   `exp(log(tv) + eta.v)`, or `-exp(log(-tv) + eta.v)` for a negative one, with
