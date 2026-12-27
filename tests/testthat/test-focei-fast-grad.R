@@ -797,8 +797,9 @@ nmTest({
     )
     # Etas and residuals come from threefry draws (rxnorm), not an rxSolve() simulation:
     # rxSolve's per-subject seeding moved between rxode2 versions and changed the data
-    # under the cached reference (#1690).
-    .draw <- rxode2::rxWithSeed(7001, {
+    # under the cached reference (#1690).  rxseed = -1: an rxSetSeed() left by an earlier test
+    # file would otherwise replace the seed here and change the data.
+    .draw <- rxode2::rxWithSeed(7001, rxseed = -1L, {
       list(eta = rxode2::rxnorm(n = 40 * 3, sd = 0.3), eps = rxode2::rxnorm(n = nrow(d)))
     })
     eta <- matrix(.draw$eta, 40, 3)
