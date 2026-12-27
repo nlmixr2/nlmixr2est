@@ -353,7 +353,7 @@ mlaplaceControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x561e229371d8>
+#> <bytecode: 0x55678f61cb58>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
