@@ -63,6 +63,10 @@
   if (!.foceiLinCmtTransOk(as.integer(.txt[4]), .trans)) {
     return("an unknown linCmt() parameterization")
   }
+  # (a rate constant or coefficient that is 0 leaves a volume of 0: the kernel in clearances has no such model)
+  if (.trans != 1L && any(vapply(.raw[seq_len(2L * as.integer(.txt[4]))], .rxFoceiCarryIsZero, logical(1)))) {
+    return("a linCmt() parameter that is always 0")
+  }
   # initial amounts of the linCmt() compartments (cmt(0)): their eta derivatives are not in the request
   if (any(grepl("^rx_.+_ini_0__$", ls(envir = s, all.names = TRUE)))) {
     return("an initial amount of a linCmt() compartment is not covered")

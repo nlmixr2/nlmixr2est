@@ -114,14 +114,29 @@ for (.n in names(.lcTrans)) {
   })
 }
 
-test_that("the gradient of a rate-constant linCmt() model equals central differences, for FOCEI and FOCE", {
+for (.n in c("k2", "alpha2")) {
+  test_that(paste("the gradient equals central differences, for FOCEI and FOCE:", .n), {
+    skip_on_cran()
+    skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
+    .f <- .lcTransModel(.lcTrans[[.n]]$par, FALSE, "add(add.sd) + prop(prop.sd)")
+    .d <- .lcTransDat()
+    for (.est in c("focei", "foce")) {
+      .a <- .lcAdjFit(.f, .d, TRUE, est = .est, shift = 0.01, fd = TRUE)
+      expect_gt(.a$n, 0L, label = .est)
+      expect_lt(max(abs(.a$g - .a$fd) / (abs(.a$fd) + 1)), 1e-4, label = .est)
+    }
+  })
+}
+
+test_that("a rate constant that is always 0 declines with its reason", {
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
-  .f <- .lcTransModel(.lcTrans$alpha2$par, FALSE, "add(add.sd) + prop(prop.sd)")
-  .d <- .lcTransDat()
-  for (.est in c("focei", "foce")) {
-    .a <- .lcAdjFit(.f, .d, TRUE, est = .est, shift = 0.01, fd = TRUE)
-    expect_gt(.a$n, 0L, label = .est)
-    expect_lt(max(abs(.a$g - .a$fd) / (abs(.a$fd) + 1)), 1e-4, label = .est)
+  .f <- function() {
+    ini({ tk <- -2; tv <- 3.45; tk21 <- -3; eta.k ~ 0.1; eta.v ~ 0.1; eta.k21 ~ 0.1; add.sd <- 0.3 })
+    model({
+      k <- exp(tk + eta.k); v <- exp(tv + eta.v); k12 <- 0; k21 <- exp(tk21 + eta.k21)
+      cp <- linCmt(); cp ~ add(add.sd)
+    })
   }
+  expect_match(attr(.foceiLinCmtAdjOk(rxode2::rxode2(.f)), "reason"), "always 0", fixed = TRUE)
 })

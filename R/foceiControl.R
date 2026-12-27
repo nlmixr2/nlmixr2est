@@ -1522,7 +1522,7 @@
 #'   start.  \code{options(nlmixr2est.adjointCheck = FALSE)} leaves such
 #'   subjects declined.
 #'   A `linCmt()` model is covered too, by a backward sweep over its closed-form
-#'   solution: one `linCmt()` call in clearances and volumes, every estimated theta in it
+#'   solution: one `linCmt()` call in any parameterization, every estimated theta in it
 #'   with its own eta, and any dosing record, also `SS = 1` and `SS = 2`, reset,
 #'   replace and multiply records.  `f()`, `alag()`, `rate()` and `dur()` can be
 #'   fixed; an estimated `f()` or `alag()`, with its own eta, is covered as well.
