@@ -98,12 +98,13 @@
       }
     })
   }
-  # without (new) residual error the draw is not used
+  # without (new) residual error the draw is not used; an infinite prediction
+  # (log(0) at a dose) would make the ar() state NaN for the later records
   list(
     bquote(rx.vpcMean ~ .(mean)),
     bquote(rx.vpcSd ~ .(sd)),
     bquote(rx.vpcEps ~ .(eps)),
-    bquote(if (rx.vpcSd > 0) .(.lines))
+    bquote(if (rx.vpcSd > 0 && abs(rx.vpcMean) < 1e300) .(.lines))
   )
 }
 
