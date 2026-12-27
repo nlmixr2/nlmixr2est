@@ -2,9 +2,12 @@
 nmTest({
   # simulate, then censor below `lloq`; `limit` is the M4 bound (NA for M3)
   .censData <- function(mod, lloq, limit = NA_real_) {
-    .d <- do.call(rbind, lapply(1:12, function(i) {
-      data.frame(ID = i, TIME = c(0, 1, 4, 8, 12, 24), EVID = c(1, 0, 0, 0, 0, 0), AMT = c(100, 0, 0, 0, 0, 0))
-    }))
+    .d <- do.call(
+      rbind,
+      lapply(1:12, function(i) {
+        data.frame(ID = i, TIME = c(0, 1, 4, 8, 12, 24), EVID = c(1, 0, 0, 0, 0, 0), AMT = c(100, 0, 0, 0, 0, 0))
+      })
+    )
     .s <- rxode2::rxSolve(mod, .d, returnType = "data.frame", seed = 42)
     .d$DV <- NA_real_
     .d$DV[.d$EVID == 0] <- .s$sim
@@ -129,5 +132,30 @@ nmTest({
     .sim <- vpcSim(.posthoc(.two, .d), n = 100)
     expect_true(all(.sim$sim[.sim$CMT == "cp"] > 0))
     expect_lt(min(.sim$sim[.sim$CMT == "eff"]), 0)
+  })
+
+  test_that("t residuals are truncated by the simulation model of rxode2", {
+    skip_if_not(.rxHasSimBounds())
+    .t <- .add |> model(cp ~ add(add.sd) + t(nu)) |> ini(nu = 5)
+    .fit <- .posthoc(.t, .censData(.add, 0.5, 0))
+    .sim <- vpcSim(.fit, n = 50)$sim
+    expect_true(all(is.finite(.sim) & .sim > 0))
+    expect_lt(min(vpcSim(.fit, n = 50, simBounds = FALSE)$sim), 0)
+  })
+
+  test_that("rxSolve() of a fit simulates inside the bounds", {
+    skip_if_not(.rxHasSimBounds())
+    .fit <- .posthoc(.add, .censData(.add, 0.5, 0))
+    .sim <- function(...) suppressMessages(rxode2::rxSolve(.fit, nStud = 50, seed = 1, returnType = "data.frame", ...))
+    expect_true(all(.sim()$sim > 0))
+    expect_lt(min(.sim(simBounds = FALSE)$sim), 0)
+  })
+
+  test_that("the bounds are the same with and without rxSimBounds()", {
+    skip_if_not(.rxHasSimBounds())
+    .fit <- .posthoc(.add, .censData(.add, 0.5, 0))
+    .new <- vpcSim(.fit, n = 20)
+    .old <- with_mocked_bindings(vpcSim(.fit, n = 20), .rxHasSimBounds = function() FALSE)
+    expect_equal(.new$sim, .old$sim, tolerance = 1e-6)
   })
 })

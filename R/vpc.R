@@ -29,11 +29,11 @@
 #' @details
 #'
 #' When the censored observations of an endpoint have a `LIMIT` (the M4 method),
-#' its residual error is drawn from the normal distribution truncated at that
-#' bound.  With `CENS = 1` and `LIMIT = 0`, for example, no simulated
+#' its residual error is drawn from its distribution truncated at that bound.  With `CENS = 1` and `LIMIT = 0`, for example, no simulated
 #' concentration is below 0.  Without `LIMIT` (the M3 method) the simulations
 #' are not bounded.  When every observation has `CENS = 0` and a `LIMIT` (the M2
-#' method), the simulations stay on the observed side of it.
+#' method), the simulations stay on the observed side of it.  With an rxode2 that
+#' has `rxSimBounds()`, `simBounds = FALSE` simulates without the bounds.
 #'
 #' @return data frame of the VPC simulation
 #' @author Matthew L. Fidler
@@ -116,11 +116,14 @@ vpcSim <- function(
   .env$data <- object$origData
   suppressMessages(.preProcessHooksRun(.env, "rxSolve"))
   .simModel <- .getSimModel(.env$ui, hideIpred = FALSE)
-  .bounds <- .vpcSimBounds(object$dataSav, rxode2::rxUiDecompress(.env$ui)$predDf)
   .predObject <- .si$object <- eval(.simModel)
-  if (!is.null(.bounds)) {
-    # M4: the simulated observations respect the data's LIMIT
-    .si$object <- eval(.vpcSimTruncate(.simModel, .bounds))
+  # M4: the simulated observations respect the data's LIMIT
+  .hasSimBounds <- .rxHasSimBounds()
+  if (!.hasSimBounds) {
+    .bounds <- .vpcSimBounds(object$dataSav, rxode2::rxUiDecompress(.env$ui)$predDf)
+    if (!is.null(.bounds)) {
+      .si$object <- eval(.vpcSimTruncate(.simModel, .bounds))
+    }
   }
   .w <- which(names(.si) == "rx")
   .si <- .si[-.w]
@@ -133,6 +136,9 @@ vpcSim <- function(
   .named <- if (is.null(names(.dots))) logical(length(.dots)) else nzchar(names(.dots))
   .si[names(.dots)[.named]] <- .dots[.named]
   .si <- c(.si, .dots[!.named])
+  if (.hasSimBounds) {
+    .si$params <- .vpcSimBoundParams(.si$params, .env$ui, .env$data)
+  }
   .pt <- proc.time()
   .si$keep <- unique(c(keep, "nlmixrRowNums"))
   .drop <- setdiff(attr(.simModel, "lagged"), .si$keep)
@@ -222,7 +228,11 @@ vpcSim <- function(
   if (pred) {
     .si$nsim <- n # restore for pred
     .si2 <- .si
-    .si2$object <- .predObject # the prediction is not truncated
+    # the prediction is not truncated
+    .si2$object <- .predObject
+    if (.hasSimBounds) {
+      .si2$simBounds <- FALSE
+    }
     # For pred, zero out every random effect.  With IOV the omega is a
     # list of matrices (e.g. id + occ), so collect names across all of them.
     .si2$params <- c(

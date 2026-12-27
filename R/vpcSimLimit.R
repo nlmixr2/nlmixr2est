@@ -1,3 +1,34 @@
+#' Does the simulation model of the installed rxode2 have the bounds itself?
+#'
+#' Without them (rxode2 before `rxSimBounds()`), `vpcSim()` truncates the model
+#' with `.vpcSimTruncate()`.
+#'
+#' @return logical
+#' @noRd
+.rxHasSimBounds <- function() {
+  "rxSimBounds" %in% getNamespaceExports("rxode2")
+}
+
+#' Add the bounds of the censored data to the parameters of a simulation
+#'
+#' @param params parameters of the simulation, a named vector or data frame
+#' @param ui rxode2 ui of the fit
+#' @param data data of the fit
+#' @return `params`, with the bounds it does not already have
+#' @noRd
+.vpcSimBoundParams <- function(params, ui, data) {
+  .bounds <- utils::getFromNamespace("rxSimBounds", "rxode2")(ui, data)
+  .bounds <- .bounds[!(names(.bounds) %in% names(params))]
+  if (length(.bounds) == 0L) {
+    return(params)
+  }
+  if (is.data.frame(params)) {
+    params[names(.bounds)] <- as.list(.bounds)
+    return(params)
+  }
+  c(params, .bounds)
+}
+
 #' Bounds that the censored data put on each endpoint
 #'
 #' With `CENS = 1`, a finite `LIMIT` is the lowest value an observation can
@@ -40,7 +71,9 @@
       .upper <- .bound(.cur, -1, max, Inf)
       # a bounded transformation already keeps the simulations inside its range
       if (grepl("logit|probit", as.character(predDf$transform[i]))) {
-        if (.lower <= predDf$trLow[i]) .lower <- -Inf
+        if (.lower <= predDf$trLow[i]) {
+          .lower <- -Inf
+        }
         if (.upper >= predDf$trHi[i]) .upper <- Inf
       }
       data.frame(var = predDf$var[i], lower = .lower, upper = .upper)

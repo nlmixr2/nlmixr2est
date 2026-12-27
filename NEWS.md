@@ -2,6 +2,10 @@
 
 ## New features
 
+- With an rxode2 that has `rxSimBounds()`, `vpcSim()` (and npde) uses the simulation model of rxode2 for censored data
+  with a `LIMIT` instead of a second truncated model.  The bounds then also apply to t and Cauchy residuals,
+  and `vpcSim(simBounds = FALSE)` ignores them.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
