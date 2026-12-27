@@ -34,7 +34,9 @@
 #' concentration is below 0.  Without `LIMIT` (the M3 method) the simulations
 #' are not bounded.  When every observation has `CENS = 0` and a `LIMIT` (the M2
 #' method), the simulations stay on the observed side of it.  With an rxode2 that
-#' has `rxSimBounds()`, `simBounds = FALSE` simulates without the bounds.
+#' has `rxSimBounds()`, `simBounds = FALSE` simulates without the bounds, and the
+#' normal residuals of an `ar()` endpoint are drawn jointly inside them.
+#' Otherwise each `ar()` residual is truncated given the previous one.
 #'
 #' @return data frame of the VPC simulation
 #' @author Matthew L. Fidler
@@ -117,6 +119,7 @@ vpcSim <- function(
   .env$data <- object$origData
   suppressMessages(.preProcessHooksRun(.env, "rxSolve"))
   .simModel <- .getSimModel(.env$ui, hideIpred = FALSE)
+  .simModelAssertAr(.simModel)
   .predObject <- .si$object <- eval(.simModel)
   # M4: the simulated observations respect the data's LIMIT
   .hasSimBounds <- .rxHasSimBounds()
