@@ -346,6 +346,9 @@ nmTest({
     innerEnv <- .vaeInnerSetup(ui, nlmixr2data::theo_sd, matrix(0, N, zDim), ctl)
     on.exit(.vaeInnerFree(), add = TRUE)
     .testSeed(7)
+    ## the encoder weights come from rxode2's own generator: take its seed from R's again, as in a fresh
+    ## session, whatever an earlier test set (restored with R's by .testSeed())
+    rxode2::rxSetSeed(-1)
     ## the encoder is conditioned on the component, so the head carries nMix
     ## extra one-hot inputs alongside the covariates
     params <- .vaeEncoderInitParams(zDim, 12L, ncol(prep$covIn) + nMix, prep$zPop, rep(0.1, zDim))
