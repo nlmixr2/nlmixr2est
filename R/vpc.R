@@ -116,6 +116,7 @@ vpcSim <- function(
   .env$data <- object$origData
   suppressMessages(.preProcessHooksRun(.env, "rxSolve"))
   .simModel <- .getSimModel(.env$ui, hideIpred = FALSE)
+  .simModelAssertAr(.simModel)
   .bounds <- .vpcSimBounds(object$dataSav, rxode2::rxUiDecompress(.env$ui)$predDf)
   .predObject <- .si$object <- eval(.simModel)
   if (!is.null(.bounds)) {
