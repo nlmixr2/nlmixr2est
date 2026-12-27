@@ -215,7 +215,7 @@ test_that("mu7 combines with mu6 and mu5 on one line", {
   .r <- .mu7Run("v <- tv * exp(eta.v) * (WT/70)^b", "tv <- c(0, 30)", "b <- 0.5")
   expect_identical(.r$mu[["rxBoundedTr.tv"]], "eta.v")
   expect_true("b" %in% .r$cov)
-  expect_setequal(.r$notes, c(.mu7Item("log(tv)"), paste0(.muLabel(6), " item: (WT/70)^b")))
+  expect_setequal(.r$notes, c(.mu7Item("log(tv)"), paste0(.muLabel(6), " item: b * log(WT/70)")))
   expect_true(.r$restored)
   .r <- .mu7Run("v <- tv * (WT/70)^b * exp(eta.v)", "tv <- c(0, 30)", "b <- 0.5")
   expect_true("b" %in% .r$cov)
