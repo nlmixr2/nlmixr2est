@@ -346,6 +346,8 @@ nmTest({
     innerEnv <- .vaeInnerSetup(ui, nlmixr2data::theo_sd, matrix(0, N, zDim), ctl)
     on.exit(.vaeInnerFree(), add = TRUE)
     .testSeed(7)
+    ## an rxode2 seed left by an earlier test file would change the encoder's draws
+    rxode2::rxSetSeed(-1)
     ## the encoder is conditioned on the component, so the head carries nMix
     ## extra one-hot inputs alongside the covariates
     params <- .vaeEncoderInitParams(zDim, 12L, ncol(prep$covIn) + nMix, prep$zPop, rep(0.1, zDim))

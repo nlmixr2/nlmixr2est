@@ -31,6 +31,10 @@ nmTest({
   }
 
   .mcetaData <- function() {
+    # unseeded rxode2 draws from R's seed; one left by an earlier test file would change the data
+    .rxSeed <- rxode2::rxGetSeed()
+    on.exit(rxode2::rxSetSeed(.rxSeed), add = TRUE)
+    rxode2::rxSetSeed(-1)
     withr::with_seed(42, {
       .ev <- rxode2::et(amt = 200, ii = 24, addl = 2)
       .ev <- rxode2::et(.ev, seq(0.5, 96, length.out = 12))
