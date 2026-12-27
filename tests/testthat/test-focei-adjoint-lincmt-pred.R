@@ -1,13 +1,13 @@
 # adjointGrad = TRUE on linCmt() models whose prediction is a function of the concentration: a transformed endpoint or an
 # expression in linCmt().
 
-# a one-compartment model with `cp` as the prediction, `err` its residual error and `sg` the error parameters
-.lcPredModel <- function(err, sg = "add.sd <- 0.3", cp = "linCmt()", extra = character(0)) {
+# a one-compartment model with `cp`, a function of the concentration c0, as the prediction, `err` its residual error and `sg` the error parameters
+.lcPredModel <- function(err, sg = "add.sd <- 0.3", cp = "c0", extra = character(0)) {
   eval(str2lang(paste0(
     "function() {\n ini({\ntka <- 0.1\ntcl <- 1\ntv <- 3.45\neta.ka ~ 0.09\neta.cl ~ 0.09\neta.v ~ 0.05\n",
     paste(sg, collapse = "\n"),
     "\n })\n model({\nka <- exp(tka + eta.ka)\ncl <- exp(tcl + eta.cl)\nv <- exp(tv + eta.v)\n",
-    paste(c(extra, paste("cp <-", cp), paste("cp ~", err)), collapse = "\n"),
+    paste(c(extra, "c0 <- linCmt()", paste("cp <-", cp), paste("cp ~", err)), collapse = "\n"),
     "\n })\n }"
   )))
 }
@@ -36,8 +36,8 @@
     c("add.sd <- 0.3", "prop.sd <- 0.2", "lam <- fix(0.4)")
   ),
   yeoJohnson = .lcPredModel("add(add.sd) + yeoJohnson(lam)", c("add.sd <- 0.3", "lam <- fix(0.6)")),
-  scaled = .lcPredModel("add(add.sd) + prop(prop.sd)", c("add.sd <- 0.3", "prop.sd <- 0.2"), cp = "70 * linCmt() / WT"),
-  squared = .lcPredModel("add(add.sd)", cp = "sqrt(1 + linCmt()^2)")
+  scaled = .lcPredModel("add(add.sd) + prop(prop.sd)", c("add.sd <- 0.3", "prop.sd <- 0.2"), cp = "70 * c0 / WT"),
+  squared = .lcPredModel("add(add.sd)", cp = "sqrt(1 + c0^2)")
 )
 
 for (.n in names(.lcPredModels)) {
@@ -69,11 +69,15 @@ test_that("a prediction that moves with a parameter besides linCmt() declines wi
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
   .why <- function(...) attr(.foceiLinCmtAdjOk(rxode2::rxode2(.lcPredModel("add(add.sd)", ...))), "reason")
-  expect_match(.why(cp = "linCmt() * exp(eta.cl)"), "an eta in the prediction", fixed = TRUE)
   expect_match(
-    .why(sg = c("add.sd <- 0.3", "tb <- 0.1"), cp = "linCmt() + tb"),
+    .why(sg = c("add.sd <- 0.3", "eta.b ~ 0.1"), cp = "c0 * exp(eta.b)"),
+    "an eta in the prediction",
+    fixed = TRUE
+  )
+  expect_match(
+    .why(sg = c("add.sd <- 0.3", "tb <- 0.1"), cp = "c0 + tb"),
     "an estimated theta in the prediction",
     fixed = TRUE
   )
-  expect_match(.why(cp = "linCmt() + central"), "amount", fixed = TRUE)
+  expect_match(.why(cp = "c0 + central"), "not a pure linCmt() model", fixed = TRUE)
 })
