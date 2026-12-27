@@ -9667,7 +9667,7 @@ struct FoceiGradPooledSetup : OuterCols {
   bool hsOwn = false;
   OuterCols hsCols;
   std::vector<int> hsSigCol;
-  std::vector<int> hsRow, hsCol, hsVal, hsH2, hsDim, hsTan, hsDirSrc, hsDirOwn;
+  std::vector<int> hsRow, hsCol, hsVal, hsH2, hsDim, hsTan, hsBlk, hsDirSrc, hsDirOwn;
   Rcpp::RObject hsCurv;   // theta -> matrix dc_s/dtheta_t of the covariate directions' scales (R function), or NULL
 
   // adjointGrad = TRUE: the outer model is an adjoint expansion over the base states (x, S_eta).  Per
@@ -10066,6 +10066,7 @@ static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
   G.hsN = as<int>(st["hsN"]); G.hsNz = as<int>(st["hsNz"]); G.hsNeq = as<int>(st["hsNeq"]);
   G.hsRow = _ivFrom(st["hsRow"]); G.hsCol = _ivFrom(st["hsCol"]); G.hsVal = _ivFrom(st["hsVal"]);
   G.hsH2 = _ivFrom(st["hsH2"]); G.hsDim = _ivFrom(st["hsDim"]); G.hsTan = _ivFrom(st["hsTan"]);
+  if (st.containsElementNamed("hsBlk")) G.hsBlk = _ivFrom(st["hsBlk"]);
   G.hsDirSrc = _ivFrom(st["hsDirSrc"]);
   G.hsDirOwn = st.containsElementNamed("hsDirOwn") ? _ivFrom(st["hsDirOwn"]) : std::vector<int>();
   if (st.containsElementNamed("hsCurv")) G.hsCurv = st["hsCurv"];
@@ -34167,6 +34168,9 @@ struct HsSweepArm {
     nmAdjJacSet(g.hsFn, g.hsN, (int)g.hsRow.size(), g.hsRow.data(), g.hsCol.data());
     nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
     nmAdjPairSet(g.hsTan.data(), par.data(), NULL, (int)par.size(), g.hsNz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
+    // the blocks of the base states (on top of the pairs): one inverse of the model states' size per step
+    if (!g.hsBlk.empty()) nmAdjPairSet(g.hsBlk.data(), NULL, NULL, (int)(g.hsBlk.size() / (size_t)g.hsNz), g.hsNz, g.hsNz,
+                                       0, g.hsDim[2], 3);
     nmAdjLayoutSwap(op, lay);
   }
   ~HsSweepArm() {

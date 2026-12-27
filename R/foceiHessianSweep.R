@@ -366,6 +366,15 @@
       }
     }
   }
+  # the blocks of the base states that repeat the model states' layout (each eta's tangents; the contracted states
+  # sigma), for the engine's sweep on adjoints of the model states alone: entry = the base state (0-based) that is the
+  # block's copy of model state c, else -1.  None when z has sigma's eta tangents (`zdum`): their equations are zero,
+  # not the model states'
+  .x <- sub("^rx_sg_", "", .h$zx)
+  .b <- ifelse(startsWith(.h$zx, "rx_sg_"), "sigma", .h$ze)
+  .blk <- lapply(if (!any(.h$zdum)) setdiff(.b, ""), function(.k) {
+    ifelse(nzchar(.b), 0L, match(.x, ifelse(.b == .k, .x, NA), nomatch = 0L)) - 1L
+  })
   list(
     hsTrans = .comp$trans,
     hsN = .comp$n,
@@ -375,6 +384,7 @@
     hsH2 = .h$h2,
     hsDim = .h$dim,
     hsTan = as.integer(t(.tan)),
+    hsBlk = as.integer(unlist(.blk)),
     hsNz = .nz,
     hsNeq = length(.fst),
     hsDirSrc = .h$dirSrc,

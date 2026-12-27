@@ -174,6 +174,27 @@ nmTest({
     expect_null(.off$n)
   })
 
+  test_that("Laplace sweep Hessian: the blocks of the etas' tangents and of sigma are declared and do not change the matrix", {
+    .skip()
+    .on <- .lapSweepProbe(.gaussOne, nlmixr2data::theo_sd, ref = "none")
+    .setup <- .foceiHessianSweepSetup
+    .hs <- NULL
+    local_mocked_bindings(
+      .foceiHessianSweepSetup = function(am) {
+        .hs <<- .setup(am)
+        .hs[names(.hs) != "hsBlk"]
+      }
+    )
+    .off <- .lapSweepProbe(.gaussOne, nlmixr2data::theo_sd, ref = "none")
+    # one row per block over the base states: two etas, sigma; only the model states (the first two) have copies
+    .blk <- matrix(.hs$hsBlk, ncol = .hs$hsNz, byrow = TRUE)
+    expect_equal(nrow(.blk), 3L)
+    expect_true(all(.blk[3, 1:2] > 0L) && all(.blk[, -(1:2)] == -1L))
+    expect_gte(.on$n, 1L)
+    expect_gte(.off$n, 1L)
+    expect_lt(.rel(.on$h, .off$h), 1e-11)
+  })
+
   test_that("Laplace sweep Hessian: an estimated f(), rate() or dur() on a bolus is served exactly, an eta in them is declined", {
     .skip()
     mk <- function(dose, ini) {
