@@ -34169,8 +34169,8 @@ struct HsSweepArm {
     nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
     nmAdjPairSet(g.hsTan.data(), par.data(), NULL, (int)par.size(), g.hsNz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
     // the blocks of the base states (on top of the pairs): one inverse of the model states' size per step
-    if (!g.hsBlk.empty()) nmAdjPairSet(g.hsBlk.data(), NULL, NULL, (int)(g.hsBlk.size() / (size_t)g.hsNz), g.hsNz, g.hsNz,
-                                       0, g.hsDim[2], 3);
+    if (!g.hsBlk.empty())
+      nmAdjPairSet(g.hsBlk.data(), NULL, NULL, (int)g.hsBlk.size() / g.hsNz, g.hsNz, g.hsNz, 0, g.hsDim[2], 3);
     nmAdjLayoutSwap(op, lay);
   }
   ~HsSweepArm() {
