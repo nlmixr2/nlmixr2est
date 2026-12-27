@@ -69,6 +69,59 @@ nmTest({
     expect_equal(cor(.w), 0.9^abs(outer(.t, .t, "-")), tolerance = 0.03)
   })
 
+  # censored at 7.5 with the M4 bound 7; small later doses keep it in reach
+  .arCens <- function(n) {
+    .d <- .arData(n)
+    .d$AMT[.d$AMT == 100] <- 10
+    .d$CENS <- as.integer(.d$EVID == 0 & .d$TIME == 3)
+    .d$DV[.d$CENS == 1] <- 7.5
+    .d$LIMIT <- ifelse(.d$CENS == 1, 7, NA_real_)
+    .d
+  }
+
+  test_that("the ar() residual is truncated at LIMIT given the previous one", {
+    skip_if(.oldRxode2(), "rxode2 without nlmixr2/rxode2#3087")
+    .sim <- vpcSim(.posthoc(.ar, .arCens(40)), n = 100)
+    expect_gt(min(.sim$sim), 7)
+    # each draw is uniform on its conditional truncated normal distribution
+    .e <- matrix(.sim$sim - .sim$ipred, ncol = 5, byrow = TRUE)
+    .ip <- matrix(.sim$ipred, ncol = 5, byrow = TRUE)
+    for (i in 1:5) {
+      .m <- if (i == 1) 0 else 0.9 * .e[, i - 1]
+      .s <- if (i == 1) 0.5 else 0.5 * sqrt(1 - 0.9^2)
+      .p0 <- pnorm(7 - .ip[, i], .m, .s)
+      if (i > 1) {
+        expect_gt(mean(.p0), 0.01)
+      }
+      .u <- (pnorm(.e[, i], .m, .s) - .p0) / (1 - .p0)
+      expect_gt(suppressWarnings(stats::ks.test(.u, "punif")$p.value), 0.001)
+    }
+  })
+
+  test_that("a transformed ar() endpoint is truncated and the other one is not", {
+    skip_if(.oldRxode2(), "rxode2 without nlmixr2/rxode2#3087")
+    .two <- .ar |>
+      rxode2::model({
+        eff <- 10 + cp
+        eff ~ add(b.sd)
+      }, append = TRUE) |>
+      rxode2::model(cp ~ add(add.sd) + ar(rho) + yeoJohnson(lam)) |>
+      rxode2::ini(lam = 0.5, b.sd = 20)
+    .d <- .arCens(10)
+    .d$DVID <- "cp"
+    .e <- .d[.d$EVID == 0, ]
+    .e$DVID <- "eff"
+    .e$DV <- 10
+    .e$CENS <- 0L
+    .e$LIMIT <- NA_real_
+    .d <- rbind(.d, .e)
+    .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+    .sim <- vpcSim(.posthoc(.two, .d), n = 100)
+    expect_false(anyNA(.sim$sim))
+    expect_gte(min(.sim$sim[.sim$CMT == "cp"]), 7 - 1e-6)
+    expect_lt(min(.sim$sim[.sim$CMT == "eff"]), 0)
+  })
+
   test_that("npde works with an ar() residual error", {
     skip_if(.oldRxode2(), "rxode2 without nlmixr2/rxode2#3087")
     .fit <- .posthoc(.ar, .arData(6), table = tableControl(npde = TRUE, nsim = 100))
