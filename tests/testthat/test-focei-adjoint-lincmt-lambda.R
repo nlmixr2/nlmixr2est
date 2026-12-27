@@ -40,17 +40,20 @@
 )
 
 for (.n in names(.lcLamModels)) {
-  test_that(paste("adjointGrad serves an estimated lambda of a linCmt() model: the gradient equals the forward one:", .n), {
-    skip_on_cran()
-    skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
-    .d <- .lcLamDat()
-    for (.est in c("focei", "foce", "focep")) {
-      .a <- .lcAdjFit(.lcLamModels[[.n]], .d, TRUE, est = .est, shift = 0.01)
-      .f <- .lcAdjFit(.lcLamModels[[.n]], .d, FALSE, est = .est, shift = 0.01)
-      expect_gt(.a$n, 0L, label = .est)
-      expect_lt(.lcAdjRel(.a, .f), 1e-7, label = .est)
+  test_that(
+    paste("adjointGrad serves an estimated lambda of a linCmt() model: the gradient equals the forward one:", .n),
+    {
+      skip_on_cran()
+      skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
+      .d <- .lcLamDat()
+      for (.est in c("focei", "foce", "focep")) {
+        .a <- .lcAdjFit(.lcLamModels[[.n]], .d, TRUE, est = .est, shift = 0.01)
+        .f <- .lcAdjFit(.lcLamModels[[.n]], .d, FALSE, est = .est, shift = 0.01)
+        expect_gt(.a$n, 0L, label = .est)
+        expect_lt(.lcAdjRel(.a, .f), 1e-7, label = .est)
+      }
     }
-  })
+  )
 }
 
 test_that("the gradient of an estimated lambda of a linCmt() model equals central differences", {
