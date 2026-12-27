@@ -43,7 +43,7 @@ test_that("adjointGrad serves an estimated lambda of a linCmt() model: the gradi
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
   .d <- .lcLamDat()
-  for (.est in c("focei", "foce", "foce+")) {
+  for (.est in c("focei", "foce", "focep")) {
     for (.n in names(.lcLamModels)) {
       .lab <- paste(.est, .n)
       .a <- .lcAdjFit(.lcLamModels[[.n]], .d, TRUE, est = .est, shift = 0.01)
