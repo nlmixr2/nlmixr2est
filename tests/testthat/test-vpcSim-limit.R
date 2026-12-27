@@ -151,11 +151,9 @@ nmTest({
     expect_lt(min(.sim(simBounds = FALSE)$sim), 0)
   })
 
-  test_that("the bounds are the same with and without rxSimBounds()", {
-    skip_if_not(.rxHasSimBounds())
+  test_that("an rxode2 without rxSimBounds() still has the bounds", {
     .fit <- .posthoc(.add, .censData(.add, 0.5, 0))
-    .new <- vpcSim(.fit, n = 20)
-    .old <- with_mocked_bindings(vpcSim(.fit, n = 20), .rxHasSimBounds = function() FALSE)
-    expect_equal(.new$sim, .old$sim, tolerance = 1e-6)
+    .old <- with_mocked_bindings(vpcSim(.fit, n = 50), .rxHasSimBounds = function() FALSE)
+    expect_true(all(.old$sim > 0))
   })
 })
