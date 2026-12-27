@@ -396,6 +396,9 @@
 - Translated data is translated again only for a different model.  `saem` did so when it set up its kernel and for every
   prediction after the fit, `nlme` at every objective evaluation, and several methods to look for time-varying
   covariates.
+- `vpcSim()`, the VPC, `npde` and `augPred()` no longer stop with a syntax error for a model with an `ar()` residual
+  error.  The simulations need an rxode2 with nlmixr2/rxode2#3087 fixed; with an older one `vpcSim()` says so, because
+  the residual variability after a dose would be too large (#2615).
 - `vpcSim()`, and so the VPC and `npde`, now respects the `LIMIT` of censored data (M4 and M2): the residual
   error of an endpoint is drawn from the normal distribution truncated at the bound.  Before,
   `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
