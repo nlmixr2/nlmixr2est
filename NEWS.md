@@ -208,6 +208,11 @@
 
 ## Bug fixes
 
+- `vpcSim()`, and so the VPC and `npde`, now respects the `LIMIT` of censored data (M4 and M2): the residual
+  error of an endpoint is drawn from the normal distribution truncated at the bound.  Before,
+  `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
+  `LIMIT` (M3) are unchanged (#2613).
+
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
