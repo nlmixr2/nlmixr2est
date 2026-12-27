@@ -11,20 +11,25 @@
 
 #' Add the bounds of the censored data to the parameters of a simulation
 #'
-#' @param params parameters of the simulation, a named vector or data frame
+#' @param params parameters of the simulation, a named vector, data frame or
+#'   matrix with column names
 #' @param ui rxode2 ui of the fit
 #' @param data data of the fit
 #' @return `params`, with the bounds it does not already have
 #' @noRd
 .vpcSimBoundParams <- function(params, ui, data) {
   .bounds <- utils::getFromNamespace("rxSimBounds", "rxode2")(ui, data)
-  .bounds <- .bounds[!(names(.bounds) %in% names(params))]
+  .bounds <- .bounds[!(names(.bounds) %in% c(names(params), colnames(params)))]
   if (length(.bounds) == 0L) {
     return(params)
   }
   if (is.data.frame(params)) {
     params[names(.bounds)] <- as.list(.bounds)
     return(params)
+  }
+  if (is.matrix(params)) {
+    .new <- matrix(.bounds, nrow(params), length(.bounds), byrow = TRUE, dimnames = list(NULL, names(.bounds)))
+    return(cbind(params, .new))
   }
   c(params, .bounds)
 }
