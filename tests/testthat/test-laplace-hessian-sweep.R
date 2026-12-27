@@ -208,7 +208,8 @@ nmTest({
     # event-sensitivity shape when it was the last model loaded (a heap corruption, or another objective)
     .on <- .lapSweepProbe(one, .d)
     .off <- .lapSweepProbe(one, .d, opt = list(nlmixr2est.outerHessianSweep = FALSE), ref = "none")
-    expect_identical(.on$f, .off$f)
+    # (equal to rounding: the two fits do not solve the same set of models)
+    expect_equal(.on$f, .off$f, tolerance = 1e-10)
     expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
     expect_gte(.on$n, 1L)
     expect_lt(.rel(.on$h, .on$fd), 1e-6)
@@ -243,12 +244,10 @@ nmTest({
     expect_lt(.rel(.on$h, .on$fd), 1e-5)
   })
 
-  test_that("Laplace sweep Hessian: penalized subjects of a poorly started two-endpoint model are named, the matrix is the rest's", {
+  test_that("Laplace sweep Hessian: penalized subjects of a two-endpoint model are named, the matrix is the rest's", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
-    # at these start values the inner Hessian of subject 1 is not positive definite (the saturating effect is far from
-    # its data): the objective takes the constant penalty for it, and the matrix is the second derivative of the
-    # objective, so it is the matrix of the other subject alone.  The fit says so.  (The forward analytic gradient adds
-    # the penalized subject's terms, which is why a difference of that gradient is no reference for this case.)
+    # one record of subject 1 has a likelihood of 0 (bad = 1): the objective takes the constant penalty for the
+    # subject, so the matrix is that of the other subject alone.  The fit says so.
     one <- function() {
       ini({
         tka <- 0.5
@@ -270,11 +269,13 @@ nmTest({
         d/dt(center) <- ka * depot - cl / v * center
         cp <- center / v
         pca <- emax * cp / (ec50 + cp)
-        ll(cp) ~ -0.5 * log(2 * pi) - log(add.pk) - 0.5 * ((DV - cp) / add.pk)^2
+        ll(cp) ~ -0.5 * log(2 * pi) - log(add.pk) - 0.5 * ((DV - cp) / add.pk)^2 + log(1 - bad)
         ll(pca) ~ -0.5 * log(2 * pi) - log(add.pd) - 0.5 * ((DV - pca) / add.pd)^2
       })
     }
     .w <- nlmixr2data::warfarin
+    .w$bad <- 0
+    .w$bad[which(.w$id == 1 & .w$evid == 0 & .w$dvid == "cp")[3]] <- 1
     .two <- .lapSweepProbe(one, .w[.w$id %in% c(1, 4), ])
     .rest <- .lapSweepProbe(one, .w[.w$id == 4, ])
     expect_gte(.two$n, 1L)
@@ -359,15 +360,17 @@ nmTest({
     # (M4 for the subjects with an even number, M3 for the others)
     .d$LIMIT <- ifelse(.d$CENS == 1L & as.integer(.d$ID) %% 2L == 0L, 0, NA_real_)
     # the censored density's second derivatives in (f, r) are part of the matrix; the reference is the adjoint
-    # gradient (a censored ll() fit has its analytic kernel only with it), whose differences are good to 1e-6
+    # gradient, whose differences are good to 1e-6
     .on <- .lapSweepProbe(one, .d, adj = TRUE)
     expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
     expect_gte(.on$n, 1L)
     expect_lt(.rel(.on$h, .on$fd), 2e-5)
-    # without the adjoint gradient the fit says at set-up that the sweep does not serve it
-    .off <- .lapSweepProbe(one, .d, ref = "none")
-    expect_null(.off$n)
-    expect_true(any(grepl("outer Hessian sweep: censored observations .* adjointGrad = TRUE only", .off$msg)))
+    # the forward gradient has a censored kernel too (#1902), so the sweep serves the fit without adjointGrad
+    .fwd <- .lapSweepProbe(one, .d)
+    expect_true(is.matrix(.fwd$h) && all(is.finite(.fwd$h)))
+    expect_gte(.fwd$n, 1L)
+    expect_lt(.rel(.fwd$h, .fwd$fd), 2e-5)
+    expect_lt(.rel(.fwd$h, .on$h), 1e-6)
   })
 
   test_that("Laplace sweep Hessian: a model it does not cover declines at set-up and says so", {
