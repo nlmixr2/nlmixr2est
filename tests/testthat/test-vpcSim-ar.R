@@ -57,9 +57,17 @@ nmTest({
   })
 
   test_that("augPred() works with an ar() residual error", {
-    .ap <- augPred(.posthoc(.ar, .arData(3)))
-    expect_true(all(c("Individual", "Population") %in% levels(.ap$ind)))
-    expect_false(anyNA(.ap$values))
+    .fit <- .posthoc(.ar, .arData(3))
+    .ap <- augPred(.fit)
+    .ap <- .ap[.ap$time > 0 & .ap$time <= 3, ]
+    .cl <- exp(log(4) + .fit$eta$eta.cl)
+    # the predictions have no residual
+    .ind <- .ap[.ap$ind == "Individual", ]
+    expect_gt(nrow(.ind), 9)
+    expect_equal(.ind$values, 10 * exp(-.cl[as.integer(as.character(.ind$id))] / 30 * .ind$time), tolerance = 1e-4)
+    .pop <- .ap[.ap$ind == "Population", ]
+    expect_gt(nrow(.pop), 9)
+    expect_equal(.pop$values, 10 * exp(-4 / 30 * .pop$time), tolerance = 1e-4)
   })
 
   test_that("vpcSim() keeps the ar() standard deviation and correlation", {
@@ -69,7 +77,8 @@ nmTest({
     # the state of the residual is not an output
     expect_false(any(grepl("^rx[._]", names(.sim))))
     expect_length(.sim$pred, 40 * 5 * 200)
-    expect_false(anyNA(.sim$pred))
+    .pred <- matrix(.sim$pred, ncol = 5, byrow = TRUE)
+    expect_equal(.pred[, 1:3], outer(rep(10, nrow(.pred)), exp(-4 / 30 * 1:3)), tolerance = 1e-4)
     .t <- c(1, 2, 3, 4, 5)
     .w <- matrix(.sim$sim - .sim$ipred, ncol = length(.t), byrow = TRUE)
     expect_equal(apply(.w, 2, sd), rep(0.5, length(.t)), tolerance = 0.04)
