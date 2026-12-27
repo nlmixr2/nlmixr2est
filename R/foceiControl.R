@@ -1528,7 +1528,7 @@
 #'   fixed; an estimated `f()` or `alag()`, with its own eta, is covered as well.
 #'   The prediction may be a function of
 #'   `linCmt()` (a transformed endpoint, a scaled concentration) that moves with no
-#'   other eta or estimated theta.
+#'   other eta or estimated theta than a boxCox/yeoJohnson lambda.
 #'   An eta in `rate()`, in `dur()` or in the `f()` of an infusion given by its
 #'   rate is not covered.  A `linCmt()` parameter that changes within a subject, an initial
 #'   amount and a mix with ODEs are not covered.
