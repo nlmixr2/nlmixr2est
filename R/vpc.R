@@ -26,6 +26,15 @@
 #'   related variables only
 #' @param minN With retries, the minimum number of studies to
 #'   restimulate (by default 10)
+#' @details
+#'
+#' When the censored observations of an endpoint have a `LIMIT` (the M4 method),
+#' its residual error is drawn from the normal distribution truncated at that
+#' bound.  With `CENS = 1` and `LIMIT = 0`, for example, no simulated
+#' concentration is below 0.  Without `LIMIT` (the M3 method) the simulations
+#' are not bounded.  When every observation has `CENS = 0` and a `LIMIT` (the M2
+#' method), the simulations stay on the observed side of it.
+#'
 #' @return data frame of the VPC simulation
 #' @author Matthew L. Fidler
 #' @export
@@ -107,7 +116,12 @@ vpcSim <- function(
   .env$data <- object$origData
   suppressMessages(.preProcessHooksRun(.env, "rxSolve"))
   .simModel <- .getSimModel(.env$ui, hideIpred = FALSE)
-  .si$object <- eval(.simModel)
+  .bounds <- .vpcSimBounds(object$dataSav, rxode2::rxUiDecompress(.env$ui)$predDf)
+  .predObject <- .si$object <- eval(.simModel)
+  if (!is.null(.bounds)) {
+    # M4: the simulated observations respect the data's LIMIT
+    .si$object <- eval(.vpcSimTruncate(.simModel, .bounds))
+  }
   .w <- which(names(.si) == "rx")
   .si <- .si[-.w]
   .si$nsim <- n
@@ -208,6 +222,7 @@ vpcSim <- function(
   if (pred) {
     .si$nsim <- n # restore for pred
     .si2 <- .si
+    .si2$object <- .predObject # the prediction is not truncated
     # For pred, zero out every random effect.  With IOV the omega is a
     # list of matrices (e.g. id + occ), so collect names across all of them.
     .si2$params <- c(
