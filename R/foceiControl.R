@@ -1526,6 +1526,9 @@
 #'   with its own eta, and any dosing record, also `SS = 1` and `SS = 2`, reset,
 #'   replace and multiply records.  `f()`, `alag()`, `rate()` and `dur()` can be
 #'   fixed; an estimated `f()` or `alag()`, with its own eta, is covered as well.
+#'   The prediction may be a function of
+#'   `linCmt()` (a transformed endpoint, a scaled concentration) that moves with no
+#'   other eta or estimated theta.
 #'   An eta in `rate()`, in `dur()` or in the `f()` of an infusion given by its
 #'   rate is not covered.  A `linCmt()` parameter that changes within a subject, an initial
 #'   amount and a mix with ODEs are not covered.
