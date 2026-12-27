@@ -4959,10 +4959,11 @@ public:
         // Not while the average cannot tell the components apart: there only the
         // noise separates them.  Nor while eta-less thetas are sampled: the noise
         // also ties a draw's weight to its phi0 columns, and averaging biased those
-        // thetas more.  The covariance phase keeps what the estimates used.
+        // thetas more.  The covariance phase keeps what the estimates used.  MSAEM
+        // keeps its own weights (#1924 genlik test), so only the parallel sampler averages.
         mat L_avg = L_ji;
-        mixSmoothLoss(L_avg, nphi1 + mphi0.nphi);
-        if (gainSa > 0.0) mixLossUse = mphi0.nphi == 0 && mixLabelInfo(L_avg) >= mixLabelInfoMin;
+        if (mixSampleMethod == 0) mixSmoothLoss(L_avg, nphi1 + mphi0.nphi);
+        if (gainSa > 0.0) mixLossUse = mixSampleMethod == 0 && mphi0.nphi == 0 && mixLabelInfo(L_avg) >= mixLabelInfoMin;
         if (mixLossUse) L_ji = L_avg;
 
         for (int i = 0; i < N; i++) {
