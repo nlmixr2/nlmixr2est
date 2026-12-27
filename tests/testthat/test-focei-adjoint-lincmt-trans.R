@@ -75,12 +75,27 @@ test_that("the clearances and volumes of every linCmt() parameterization give th
   }
 })
 
-test_that("an unknown linCmt() parameterization has no clearances and volumes", {
-  .p <- as.list(c(1, 2, 3, 4, 5, 6, 0))
-  expect_null(.foceiLinCmtClV(.p, 3L, 4L))
-  expect_null(.foceiLinCmtClV(.p, 1L, 3L))
-  expect_null(.foceiLinCmtClV(.p, 2L, 7L))
-  expect_identical(.foceiLinCmtClV(.p, 2L, 1L), .p)
+test_that("only the parameterizations rxode2lincmt has are converted", {
+  for (.e in .lcTrans) {
+    expect_true(.foceiLinCmtTransOk(length(.e$par) %/% 2L, .e$trans))
+  }
+  expect_false(.foceiLinCmtTransOk(3L, 4L))
+  expect_false(.foceiLinCmtTransOk(1L, 3L))
+  expect_false(.foceiLinCmtTransOk(2L, 7L))
+})
+
+test_that("a theta without its eta declines, also where the clearances and volumes cancel it", {
+  skip_on_cran()
+  skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "no linCmt() costate sweep")
+  # k12 is 0 when alpha and beta are equal, but cl and v still read b
+  .f <- function() {
+    ini({ tal <- -2; ta <- -4; tb <- -5; eta.al ~ 0.1; eta.a ~ 0.1; add.sd <- 0.3 })
+    model({
+      alpha <- exp(tal + eta.al); a <- exp(ta + eta.a); beta <- alpha; b <- exp(tb)
+      cp <- linCmt(); cp ~ add(add.sd)
+    })
+  }
+  expect_match(attr(.foceiLinCmtAdjOk(rxode2::rxode2(.f)), "reason"), "not mu-referenced", fixed = TRUE)
 })
 
 test_that("adjointGrad serves every linCmt() parameterization: the gradient equals the forward one", {

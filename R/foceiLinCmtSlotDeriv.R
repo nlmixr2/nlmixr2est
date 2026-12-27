@@ -59,24 +59,21 @@
   }
   # the driver builds its kernel with clearances and volumes (trans = 1)
   .trans <- as.integer(suppressWarnings(as.numeric(.txt[8L])))
-  .clV <- .foceiLinCmtClV(.a[9:15], as.integer(.txt[4]), .trans)
-  if (is.null(.clV)) {
+  .raw <- .a[9:15]
+  if (!.foceiLinCmtTransOk(as.integer(.txt[4]), .trans)) {
     return("an unknown linCmt() parameterization")
   }
   # initial amounts of the linCmt() compartments (cmt(0)): their eta derivatives are not in the request
   if (any(grepl("^rx_.+_ini_0__$", ls(envir = s, all.names = TRUE)))) {
     return("an initial amount of a linCmt() compartment is not covered")
   }
-  .used <- which(!vapply(.clV, .rxFoceiCarryIsZero, logical(1)))
+  .used <- which(!vapply(.raw, .rxFoceiCarryIsZero, logical(1)))
   if (length(.used) == 0L || length(eta) == 0L) {
     return("no eta on a linCmt() parameter")
   }
   # the slots' expressions, then the dose parameters'
-  .sl <- c(.clV[.used], .dose$expr)
-  .slTxt <- vapply(.sl, .foceiEcSe, character(1))
   # (asked of the model's own parameters: the clearances and volumes are functions of these)
-  .why <- .foceiLinCmtSlotMuRef(ui, c(lapply(8L + .used, function(k) .a[[k]]), .dose$expr), eta)
-  .used <- c(.used, .dose$used)
+  .why <- .foceiLinCmtSlotMuRef(ui, c(.raw[.used], .dose$expr), eta)
   if (!is.null(.why)) {
     return(.why)
   }
@@ -98,22 +95,21 @@
   .rf <- symengine::D(.rF, .F)
   .rff <- symengine::D(.rf, .F)
   .ncmt <- as.integer(.txt[4])
-  .lines <- character(0)
   .cols <- list(slot = character(0), d = character(0), d2 = character(0))
   .pairs <- do.call(rbind, lapply(seq_along(eta), function(j) cbind(i = seq_len(j), j = j)))
+  .par <- .foceiLinCmtParJets(.raw, .used, as.integer(.txt[4]), .trans, eta, .pairs)
+  .lines <- .par$lines
+  .jets <- c(.par$jets, lapply(.dose$expr, .foceiLinCmtJet, eta = eta, pairs = .pairs))
+  .used <- c(.used, .dose$used)
   for (.n in seq_along(.used)) {
     .k <- .used[.n]
-    .d <- lapply(eta, function(.v) symengine::D(.sl[[.n]], symengine::S(.v)))
-    .d2 <- lapply(seq_len(nrow(.pairs)), function(.p) {
-      symengine::D(.d[[.pairs[.p, 1L]]], symengine::S(eta[.pairs[.p, 2L]]))
-    })
     .new <- list(
       slot = paste0("rx_lcSl", .k, "_"),
       d = paste0("rx_lcD", .k, "_", seq_along(eta), "_"),
       d2 = paste0("rx_lcDD", .k, "_", .pairs[, 1L], "_", .pairs[, 2L], "_")
     )
     .cols <- Map(c, .cols, .new)
-    .lines <- c(.lines, paste0(unlist(.new), "=", c(.slTxt[.n], vapply(c(.d, .d2), .foceiEcSe, character(1)))))
+    .lines <- c(.lines, paste0(unlist(.new), "=", vapply(unlist(.jets[[.n]]), .foceiEcSe, character(1))))
   }
   .conc <- .foceiEcCall(.txt, "-1", -1L)
   .sub <- function(.x) gsub("rx_lcF_", .conc, .foceiEcSe(.x), fixed = TRUE)
@@ -133,6 +129,101 @@
   )
 }
 
+#' Value, first and second eta derivatives of an expression
+#' @param e symengine expression
+#' @param eta eta symbol names (`ETA_<i>_`)
+#' @param pairs matrix of the pairs (i <= j) of the second derivatives
+#' @return list(v, d, d2) of symengine expressions, `d` over the etas and `d2` over the pairs
+#' @noRd
+.foceiLinCmtJet <- function(e, eta, pairs) {
+  .d <- lapply(eta, function(.v) symengine::D(e, symengine::S(.v)))
+  .d2 <- lapply(seq_len(nrow(pairs)), function(.p) symengine::D(.d[[pairs[.p, 1L]]], symengine::S(eta[pairs[.p, 2L]])))
+  list(v = e, d = .d, d2 = .d2)
+}
+
+#' [.foceiLinCmtJet()] of an expression in named intermediates
+#' @param e symengine expression
+#' @param nodes named list of the intermediates' jets, whose entries are symbols or constants
+#' @param pairs matrix of the pairs (i <= j) of the second derivatives
+#' @return list(v, d, d2)
+#' @noRd
+.foceiLinCmtJetChain <- function(e, nodes, pairs) {
+  .sum <- function(x) Reduce(`+`, x, symengine::S("0"))
+  .nodes <- nodes[intersect(all.vars(str2lang(paste(e))), names(nodes))]
+  .g <- lapply(names(.nodes), function(.u) symengine::D(e, symengine::S(.u)))
+  .gg <- lapply(.g, function(.x) lapply(names(.nodes), function(.u) symengine::D(.x, symengine::S(.u))))
+  .ix <- seq_along(.nodes)
+  .d <- lapply(seq_len(max(pairs)), function(.i) .sum(lapply(.ix, function(.u) .g[[.u]] * .nodes[[.u]]$d[[.i]])))
+  .d2 <- lapply(seq_len(nrow(pairs)), function(.p) {
+    .i <- pairs[.p, 1L]
+    .j <- pairs[.p, 2L]
+    .sum(lapply(.ix, function(.u) {
+      .g[[.u]] *
+        .nodes[[.u]]$d2[[.p]] +
+        .nodes[[.u]]$d[[.i]] * .sum(lapply(.ix, function(.w) .gg[[.u]][[.w]] * .nodes[[.w]]$d[[.j]]))
+    }))
+  })
+  list(v = e, d = .d, d2 = .d2)
+}
+
+#' The jets of the clearances, volumes and `ka` of a `linCmt()` call
+#'
+#' In another parameterization the derivatives go through named intermediates (suppressed `rx_lcN<n>_` lines): written
+#' out, the second derivatives of the three-compartment `alpha`/`beta`/`gamma` form are megabytes of text.
+#' @param raw list of the call's symengine arguments p1, v1, p2, p3, p4, p5, ka
+#' @param used the kernel slots in use
+#' @param ncmt,trans the call's compartments and parameterization
+#' @param eta eta symbol names (`ETA_<i>_`)
+#' @param pairs matrix of the pairs (i <= j) of the second derivatives
+#' @return list(lines, jets): the intermediates' model lines and one jet per used slot
+#' @noRd
+.foceiLinCmtParJets <- function(raw, used, ncmt, trans, eta, pairs) {
+  if (identical(trans, 1L)) {
+    return(list(lines = character(0), jets = lapply(raw[used], .foceiLinCmtJet, eta = eta, pairs = pairs)))
+  }
+  .st <- new.env(parent = emptyenv())
+  .st$lines <- character(0)
+  .st$nodes <- list()
+  # an intermediate's lines; its jet then holds the names, a constant stays itself
+  .name <- function(jet) {
+    .n <- length(.st$nodes) + 1L
+    .put <- function(e, nm) {
+      if (length(all.vars(str2lang(paste(e)))) == 0L) {
+        return(e)
+      }
+      .st$lines <- c(.st$lines, paste0(nm, "~", .foceiEcSe(e)))
+      symengine::S(nm)
+    }
+    .v <- paste0("rx_lcN", .n, "_")
+    .st$lines <- c(.st$lines, paste0(.v, "~", .foceiEcSe(jet$v)))
+    .st$nodes[[.v]] <- list(
+      d = Map(.put, jet$d, paste0("rx_lcN", .n, "d", seq_along(jet$d), "_")),
+      d2 = Map(.put, jet$d2, paste0("rx_lcN", .n, "dd", pairs[, 1L], "_", pairs[, 2L], "_"))
+    )
+    symengine::S(.v)
+  }
+  .p <- raw
+  .own <- seq_len(2L * ncmt)
+  .p[.own] <- lapply(raw[.own], function(.e) .name(.foceiLinCmtJet(.e, eta, pairs)))
+  .chain <- function(.e) .foceiLinCmtJetChain(.e, .st$nodes, pairs)
+  # (an intermediate that is one already keeps its name)
+  .let <- function(.e) if (paste(.e) %in% names(.st$nodes)) .e else .name(.chain(.e))
+  .clv <- .foceiLinCmtClV(.p, ncmt, trans, .let)
+  list(
+    jets = lapply(used, function(.k) if (.k %in% .own) .chain(.clv[[.k]]) else .foceiLinCmtJet(raw[[.k]], eta, pairs)),
+    lines = .st$lines
+  )
+}
+
+#' Is it a parameterization [.foceiLinCmtClV()] knows?
+#' @param ncmt number of compartments
+#' @param trans the call's parameterization
+#' @return logical
+#' @noRd
+.foceiLinCmtTransOk <- function(ncmt, trans) {
+  trans %in% c(1L, 2L, 10L, 11L) || (ncmt == 2L && trans %in% 3:5)
+}
+
 #' The clearances and volumes of a `linCmt()` call in another parameterization
 #'
 #' The algebra of rxode2lincmt's `macros2micros()`, then `cl = k v`, `q = k12 v`, `vp = q / k21` (and the same for the
@@ -140,18 +231,14 @@
 #' @param p list of the call's symengine arguments p1, v1, p2, p3, p4, p5, ka
 #' @param ncmt number of compartments
 #' @param trans the call's parameterization
-#' @return `p` for clearances and volumes, else the list with `trans = 1` meaning; `NULL` for an unknown `trans`
+#' @param let function an intermediate expression is passed through (a name for it keeps its derivatives short)
+#' @return `p` for clearances and volumes, else the list with `trans = 1` meaning
 #' @noRd
-.foceiLinCmtClV <- function(p, ncmt, trans) {
+.foceiLinCmtClV <- function(p, ncmt, trans, let = identity) {
   if (identical(trans, 1L)) {
     return(p)
   }
-  .m <- if (trans %in% c(2L, 10L, 11L) || (ncmt == 2L && trans %in% 3:5)) {
-    switch(ncmt, .foceiLinCmtMicro1, .foceiLinCmtMicro2, .foceiLinCmtMicro3)(p, trans)
-  }
-  if (is.null(.m)) {
-    return(NULL)
-  }
+  .m <- lapply(switch(ncmt, .foceiLinCmtMicro1, .foceiLinCmtMicro2, .foceiLinCmtMicro3)(p, trans, let), let)
   p[[1L]] <- .m$k * .m$v
   p[[2L]] <- .m$v
   if (ncmt >= 2L) {
@@ -169,13 +256,13 @@
 #' @inheritParams .foceiLinCmtClV
 #' @return named list of symengine expressions (`k`, `v`, `k12`, `k21`, `k13`, `k31`)
 #' @noRd
-.foceiLinCmtMicro1 <- function(p, trans) {
+.foceiLinCmtMicro1 <- function(p, trans, let) {
   list(k = p[[1L]], v = if (trans == 10L) 1 / p[[2L]] else p[[2L]])
 }
 
 #' @inherit .foceiLinCmtMicro1
 #' @noRd
-.foceiLinCmtMicro2 <- function(p, trans) {
+.foceiLinCmtMicro2 <- function(p, trans, let) {
   .p1 <- p[[1L]]
   .v <- p[[2L]]
   .p2 <- p[[3L]]
@@ -194,34 +281,35 @@
     .k21 <- (.p3 * .p2 + .p1) / (.p3 + 1)
   } else {
     .A <- if (trans == 10L) .v else 1 / .v
-    .v <- 1 / (.A + .p3)
+    .v <- let(1 / (.A + .p3))
     .k21 <- (.A * .p2 + .p3 * .p1) * .v
   }
-  .k <- .p1 * .p2 / .k21
+  .k21 <- let(.k21)
+  .k <- let(.p1 * .p2 / .k21)
   list(k = .k, v = .v, k12 = .p1 + .p2 - .k21 - .k, k21 = .k21)
 }
 
 #' @inherit .foceiLinCmtMicro1
 #' @noRd
-.foceiLinCmtMicro3 <- function(p, trans) {
+.foceiLinCmtMicro3 <- function(p, trans, let) {
   if (trans == 2L) {
     return(list(k = p[[1L]], v = p[[2L]], k12 = p[[3L]], k21 = p[[4L]], k13 = p[[5L]], k31 = p[[6L]]))
   }
   .al <- p[[1L]]
   .be <- p[[3L]]
   .ga <- p[[5L]]
-  .A <- if (trans == 10L) p[[2L]] else 1 / p[[2L]]
+  .A <- if (trans == 10L) p[[2L]] else let(1 / p[[2L]])
   .B <- p[[4L]]
   .C <- p[[6L]]
-  .v <- 1 / (.A + .B + .C)
-  .b <- (.al * (.B + .C) + .be * (.A + .C) + .ga * (.A + .B)) * .v
-  .c <- (.al * .be * .C + .al * .ga * .B + .be * .ga * .A) * .v
-  .d <- sqrt(.b * .b - 4 * .c)
-  .k21 <- (.b + .d) / 2
-  .k31 <- (.b - .d) / 2
-  .k <- .al * .be * .ga / (.k21 * .k31)
-  .s <- .al + .be + .ga
-  .k12 <- (.be * .ga + .al * .be + .al * .ga - .k21 * .s - .k * .k31 + .k21 * .k21) / (.k31 - .k21)
+  .v <- let(1 / (.A + .B + .C))
+  .b <- let((.al * (.B + .C) + .be * (.A + .C) + .ga * (.A + .B)) * .v)
+  .c <- let((.al * .be * .C + .al * .ga * .B + .be * .ga * .A) * .v)
+  .d <- let(sqrt(.b * .b - 4 * .c))
+  .k21 <- let((.b + .d) / 2)
+  .k31 <- let((.b - .d) / 2)
+  .k <- let(.al * .be * .ga / (.k21 * .k31))
+  .s <- let(.al + .be + .ga)
+  .k12 <- let((.be * .ga + .al * .be + .al * .ga - .k21 * .s - .k * .k31 + .k21 * .k21) / (.k31 - .k21))
   list(k = .k, v = .v, k12 = .k12, k21 = .k21, k13 = .s - (.k + .k12 + .k21 + .k31), k31 = .k31)
 }
 
