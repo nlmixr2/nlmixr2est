@@ -1294,7 +1294,10 @@ nmTest({
     rxode2::rxAssignControlValue(.ui, "outerOptTxt", "bobyqa")
     expect_named(.foceiMuRefCovScale(.ui), "THETA_4_")
     rxode2::rxAssignControlValue(.ui, "outerOptTxt", "trust")
-    expect_length(.foceiMuRefCovScale(.ui), 0L)
+    # trust takes the exact Hessian (no direction of its own) only with the sweep option on
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
+      expect_length(.foceiMuRefCovScale(.ui), 0L)
+    })
     fit <- function(adj, interaction, opt = NULL, cov = "") {
       .h <- NULL
       .msg <- character(0)
