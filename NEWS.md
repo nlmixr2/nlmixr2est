@@ -214,6 +214,10 @@
   convergence.  Such a subject now takes line-searched Newton steps until its decrement is at most
   `foceiControl(etaDecrementTol=)` (default `10^(-2*sigdig)`) divided by the number of subjects; `fit$env$nEtaDecrement`
   counts them (#2110).
+- `vpcSim()`, and so the VPC and `npde`, now respects the `LIMIT` of censored data (M4 and M2): the residual
+  error of an endpoint is drawn from the normal distribution truncated at the bound.  Before,
+  `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
+  `LIMIT` (M3) are unchanged (#2613).
 
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
