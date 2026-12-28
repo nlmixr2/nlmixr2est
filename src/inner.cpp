@@ -9670,7 +9670,7 @@ struct FoceiGradPooledSetup : OuterCols {
   OuterCols hsCols;
   std::vector<int> hsSigCol;
   std::vector<int> hsRow, hsCol, hsVal, hsH2, hsDim, hsTan, hsBlk, hsDirSrc, hsDirOwn;
-  std::vector<int> hsCon;   // the directions of its contracted second-order set (0: none), its outputs without pair rows
+  std::vector<int> hsCon;   // the directions of its contracted second-order set (0: none), its outputs without pairs
   int hsNout() const { return hsDim[2] + (hsCon.size() == 2 ? hsCon[1] : 0); }
   Rcpp::RObject hsCurv;   // theta -> matrix dc_s/dtheta_t of the covariate directions' scales (R function), or NULL
 

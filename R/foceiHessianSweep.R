@@ -369,8 +369,8 @@
     }
   }
   # the blocks of the base states that repeat the model states' layout (each direction's tangents; the contracted
-  # states sigma), for the engine's sweep on adjoints of the model states alone: entry = the base state (0-based) that is the
-  # block's copy of model state c, else -1
+  # states sigma), for the engine's sweep on adjoints of the model states alone: entry = the base state (0-based) that
+  # is the block's copy of model state c, else -1
   .x <- sub("^rx_sg_", "", .h$zx)
   .b <- ifelse(startsWith(.h$zx, "rx_sg_"), "sigma", .h$ze)
   .blk <- lapply(.h$blocks, function(.k) {
