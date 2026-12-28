@@ -568,6 +568,8 @@ nmTest({
     expect_equal(.env$n, 1L)
   })
 
+  # (concSweep: a name no other test file's model uses, so an earlier file's cached outer model is not reused and
+  # the grid checks below see this model built)
   .sweepModel <- function() {
     ini({
       tka <- 0.45
@@ -585,8 +587,8 @@ nmTest({
       v <- exp(tv)
       d/dt(depot) <- -ka * depot
       d/dt(center) <- ka * depot - cl / v * center
-      cp <- center / v
-      cp ~ add(add.sd) + prop(prop.sd)
+      concSweep <- center / v
+      concSweep ~ add(add.sd) + prop(prop.sd)
     })
   }
   # est, the control function and its arguments; returns the Hessian at the start, the messages and which grids were built

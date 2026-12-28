@@ -942,7 +942,7 @@ nmObjGet.innerModelForce <- function(x, ...) {
   if (is.null(.inner)) {
     .obj <- x[[1]]
     .env <- .obj$env
-    .env$model <- .obj$ui$focei
+    .env$model <- .linCmtDoseTableUi(.obj)$focei
     .inner <- .env$model$inner
     nmObjHandleModelObject(.env$model, .env)
   }

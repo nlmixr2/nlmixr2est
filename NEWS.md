@@ -212,11 +212,40 @@
 
 ## Bug fixes
 
+- `vpcSim()`, and so the VPC and `npde`, now respects the `LIMIT` of censored data (M4 and M2): the residual
+  error of an endpoint is drawn from the normal distribution truncated at the bound.  Before,
+  `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
+  `LIMIT` (M3) are unchanged (#2613).
+
+- `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
+  missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
+  `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
+  covariates FOCEi and `rxSolve()` read.
+- `augPred()` of a model with `mtime()` no longer stops with "'amt' value NA for dose event".
+- The warning that a mixed `linCmt()` + ODE model is solved as ODEs no longer says this is slower: in timed
+  FOCEi and Laplace fits the ODE form was the faster one.  Estimates and objective are unchanged.
+
+- `est = "vae"`, `"emvi"` and `"fbvi"` fits of an ODE model with an eta in `f()`, `alag()`, `rate()` or
+  `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
+  the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
   objective is fixed in rxode2 (nlmixr2/rxode2#2637).  When the first analytic outer gradient declines, the
   message now names the site and the reason.
+- `est = "saem"` with default settings did not estimate a parameter without an eta that enters only `alag()`,
+  `f()`, `rate()` or `dur()` of a `linCmt()` model: it stayed at its initial value and the other estimates were
+  wrong.  Fits of such models should be repeated.  The Newton step now solves such a model as ODEs; the fit keeps
+  `linCmt()`.  The same held for `est = "impmap"`, `"imp"`, `"its"`, `"qrpem"`, `"npag"`, `"npb"`, `"emvi"`,
+  `"fbvi"` and the gradient-based `nlm` family (#1334), and in the FOCEi family an eta on `rate()` or `dur()`, on `f()` with
+  infusions, or on an `alag()` that changes between doses gave wrong etas, objectives and estimates.  These models
+  are now solved as ODEs (`rxode2::linToOde()`), with a warning that gives the reason.
+- `addCwres()` of a `saem` fit gave wrong `CPRED` and `CWRES` for a `linCmt()` model with an eta on `rate()` or
+  `dur()`, or on `f()` with infusions.
+- A parameter that enters only `f()`, `alag()`, `rate()` or `dur()` of a `linCmt()` compartment is no longer
+  reported as "does not affect the objective function".
+- `est = "bfgs"`, `"cg"`, `"lbfgsb"`, `"neldermead"`, `"sann"` and `"brent"` translate a combined
+  `linCmt()`/ODE model as `est = "optim"` does.
 - `est = "saem"` with the default `nonMuTheta = "regress"` estimated a
   covariate effect on a theta without an eta as 0: in
   `f <- exp(tf + f.cov * COV)` with no eta on `tf`, `f.cov` went to about
@@ -888,8 +917,8 @@
   or with the base computed in the model, is now fit by every mu-referenced
   method (except with `fast = TRUE`) as the equivalent
   `exp(tcl + eta.cl + clWt*log(WT/70))`, so `clWt` is mu-referenced ("mu6",
-  noted as `mu6 item:` in the fit).  The fit reports the model as written
-  (#1724).
+  noted with the fitted term in the fit, as in `mu6 item: clWt * log(WT/70)`).
+  The fit reports the model as written (#1724, #2611).
 - A natural-scale typical value, as in `v <- tv * exp(eta.v)`, is now fit by
   every mu-referenced method (except with `fast = TRUE`) as the equivalent
   `exp(log(tv) + eta.v)`, or `-exp(log(-tv) + eta.v)` for a negative one, with
