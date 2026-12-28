@@ -320,6 +320,10 @@ nmTest({
     expect_equal(.m2[, 1], log(c(60, 80) / 70))
     expect_equal(.m2[, 2], .m2[, 1])
     expect_equal(.m2[, 3], c(60, 80))
+    # an mtime() record ahead of a subject's own has no covariates
+    .mt <- data.frame(ID = 1:2, WT = NA_real_, logWT = NA_real_, EVID = 10)
+    dataSav$EVID <- 0
+    expect_equal(.muRefCppCovData(c("logWT", "WT"), rbind(.mt, dataSav)), .m)
   })
 
   test_that("a mu group used in another line has no closed-form update", {
