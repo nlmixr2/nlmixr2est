@@ -174,25 +174,33 @@ nmTest({
     expect_null(.off$n)
   })
 
-  test_that("Laplace sweep Hessian: the blocks of the etas' tangents and of sigma are declared and do not change the matrix", {
+  test_that("Laplace sweep Hessian: its solve is the FOCEI sweep's and sigma, whose tangents it does not carry", {
     .skip()
-    .on <- .lapSweepProbe(.gaussOne, nlmixr2data::theo_sd, ref = "none")
     .setup <- .foceiHessianSweepSetup
-    .hs <- NULL
+    .hs <- .fst <- NULL
+    .keep <- TRUE
     local_mocked_bindings(
       .foceiHessianSweepSetup = function(am) {
         .hs <<- .setup(am)
-        .hs[names(.hs) != "hsBlk"]
+        .fst <<- rxode2::rxModelVars(am$augMod)$state
+        .hs[c(names(.hs) != "hsBlk" | .keep)]
       }
     )
-    .off <- .lapSweepProbe(.gaussOne, nlmixr2data::theo_sd, ref = "none")
-    # one row per block over the base states: two etas, sigma; only the model states (the first two) have copies
-    .blk <- matrix(.hs$hsBlk, ncol = .hs$hsNz, byrow = TRUE)
-    expect_equal(nrow(.blk), 3L)
-    expect_true(all(.blk[3, 1:2] > 0L) && all(.blk[, -(1:2)] == -1L))
+    .on <- .lapSweepProbe(.gaussOne, nlmixr2data::theo_sd, ref = "none")
     expect_gte(.on$n, 1L)
-    expect_gte(.off$n, 1L)
-    expect_lt(.rel(.on$h, .off$h), 1e-11)
+    # directions: two etas, tka and the residual sd (no state has a tangent along that).  One block of the base states
+    # per direction and sigma's, and only the model states (the first two) have copies
+    .blk <- matrix(.hs$hsBlk, ncol = .hs$hsNz, byrow = TRUE)
+    expect_equal(nrow(.blk), 5L)
+    expect_true(all(.blk[5, 1:2] > 0L) && all(.blk[, -(1:2)] == -1L))
+    expect_equal(.hs$hsCon, c(2L, 2L))
+    # sigma is a state without tangents: its rate is the weighted sum of the second-order states' rates
+    expect_equal(sum(startsWith(.fst, "rx_sg_")), 2L)
+    expect_false(any(grepl("^rx__sens_rx_sg_", .fst)))
+    # a set-up without the blocks is refused, never answered with a wrong matrix
+    .keep <- FALSE
+    .off <- .lapSweepProbe(.gaussOne, nlmixr2data::theo_sd, ref = "none")
+    expect_true(is.character(.off$h))
   })
 
   test_that("Laplace sweep Hessian: an estimated f(), rate() or dur() on a bolus is served exactly, an eta in them is declined", {

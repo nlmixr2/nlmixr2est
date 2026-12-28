@@ -591,9 +591,12 @@ NULL
       extra = .sg,
       outs = names(outs),
       # dL/dtheta; a censored fit: also df/dtheta, then dr/dtheta
-      outs1 = as.character(unlist(lapply(c(list(pred), cSe[c("rx_cf_", "rx_cr_")[seq_len(2L * (length(cSe) > 0L))]]), function(.g) {
-        vapply(split$adjTheta, function(.d) .tan(.g, .d), "")
-      })))
+      outs1 = as.character(unlist(lapply(
+        c(list(pred), cSe[c("rx_cf_", "rx_cr_")[seq_len(2L * (length(cSe) > 0L))]]),
+        function(.g) {
+          vapply(split$adjTheta, function(.d) .tan(.g, .d), "")
+        }
+      )))
     ),
     error = function(e) NULL
   )

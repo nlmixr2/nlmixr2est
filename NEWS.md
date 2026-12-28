@@ -107,6 +107,12 @@
 
 ## Performance
 
+- The exact outer Hessian of `est = "laplace"` and `ll()` fits (`options(nlmixr2est.outerHessianSweep = TRUE)`) runs on
+  the forward model of the FOCEI one: the solve no longer carries the tangents of the contracted second-order state, nor
+  their third-order equations.  A call takes about half the time for 4 and 8 state models with 4 etas, and the set-up
+  of these models a fraction of what it took.  The matrix is unchanged to the tolerance of the solve.  Needs an rxode2
+  with `.rxAdjointExpand(contract = )`; with another one the fit keeps the quasi-Newton approximation and says so.
+
 - The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
   models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
   term `(dc/dtheta) df/deta` of the moving scale is added from the weights of the sweep.  The Hessian of a
