@@ -34746,8 +34746,7 @@ static bool lapInfoCollect(const arma::mat &eta, const arma::mat &Oi, const arma
   for (int id = 0; id < (int)eta.n_rows; ++id) {
     if (lapPenalized(id)) continue;
     if (!w.ok[(size_t)id] || !w.pre[(size_t)id] || !w.Es[(size_t)id].ok) {
-      foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) +
-        " in the backward sweep of the contracted model (the solve failed, an output or a quadrature was not finite)";
+      hsRefused(id, " of the contracted model");
       return false;
     }
     if (!lapInfoSubject(w.G, id, w.T[(size_t)id], w.S[(size_t)id], w.Es[(size_t)id], w.cs[(size_t)id], eta.row(id).t(),

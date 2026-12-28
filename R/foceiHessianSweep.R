@@ -17,7 +17,9 @@
 #' @return logical
 #' @noRd
 .foceiLapSweepOk <- function() {
-  "contract" %in% names(formals(rxode2::.rxAdjointExpand)) && isTRUE(.rxode2Optional()[["adjXComb"]])
+  "contract" %in% names(formals(rxode2::.rxAdjointExpand)) &&
+    isTRUE(.rxode2Optional()[["adjXComb"]]) &&
+    .foceiHessianSweepJump()
 }
 
 #' Why a trust fit asked for the sweep Hessian keeps main's exact Hessian (finite-differenced third-order
@@ -103,6 +105,11 @@
   .foceiAdjointDoseCaps()[["sweepJumpRule"]]
 }
 
+#' Why the companion did not build with an rxode2 that forms every pair row
+#' @noRd
+.foceiHessianSweepOpen <-
+  "its model did not build (a dosing modifier that reads a state, delay(), or tangent states that are not closed)"
+
 #' Is the outer optimizer one the sweep Hessian serves: `"trust"`, or a function (`outerOpt = <function>`)
 #' that reads `control$hessian`?
 #' @param ui model UI holding the fit's control
@@ -143,7 +150,7 @@
     # (`dirLL = TRUE` is a caller's flag for "an ll() fit", as #2207's .foceiHessianSweepServes() passes it: the
     # table reads the direction set itself)
     .dir <- if (isTRUE(dirLL)) .foceiOuterDirsLL(ui) else dirLL
-    .foceiLapAdjDecline(list(ui = ui, dir = .dir, facts = .facts), skip = c("trustHessian", "etaPolish"))
+    .foceiLapAdjDecline(list(ui = ui, dir = .dir, facts = .facts), skip = .foceiLapSweepSkip)
   } else if (
     as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
       as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 0L

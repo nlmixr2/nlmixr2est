@@ -206,7 +206,7 @@ nmTest({
     expect_true(is.character(.off$h))
   })
 
-  test_that("Laplace sweep Hessian: an estimated f(), rate() or dur() on a bolus is served exactly, an eta in them is declined", {
+  test_that("Laplace sweep Hessian: an estimated f(), rate() or dur() on a bolus is served exactly, with steady-state doses too", {
     .skip()
     mk <- function(dose, ini) {
       eval(parse(
@@ -236,8 +236,7 @@ nmTest({
       }
       .d
     }
-    # (the Hessian solves the contracted model whose states carry the dose-modifier tangents: x, sigma, then each
-    # direction's tangents of both; the tf / tr / tl row is a dose-jump term, never a zero row)
+    # (the Hessian solves the contracted model whose states carry the dose-modifier tangents; the tf / tr / tl row is a dose-jump term, never a zero row)
     for (.c in list(
       list("f(depot) <- 1 / (1 + exp(-tf))", "tf <- 0.5;", NA_real_, 4L, TRUE),
       list("rate(depot) <- exp(tr)", "tr <- 3;", -1, 4L, FALSE),
@@ -283,18 +282,21 @@ nmTest({
     .r <- .lapSweepProbe(mk("f(depot) <- exp(tf) * WT / 70", "tf <- -0.2;"), .d, adj = TRUE, ref = "none")
     expect_true(is.character(.r$h))
     expect_null(.r$n)
-    # steady-state infusions: declined with the reason
+    # steady-state infusions of a modeled duration, and an estimated f() on a steady-state bolus
     .d <- nlmixr2data::theo_sd[nlmixr2data::theo_sd$ID %in% 1:2, ]
-    .ss <- transform(.d, EVID = ifelse(EVID > 0, 1L, 0L), RATE = ifelse(EVID > 0, -2, 0))
-    .ss$SS <- ifelse(.ss$EVID > 0, 1L, 0L)
-    .ss$II <- ifelse(.ss$EVID > 0, 24, 0)
-    .r <- .lapSweepProbe(mk("dur(depot) <- exp(tl)", "tl <- -1;"), .ss, ref = "none")
-    expect_true(is.character(.r$h))
-    expect_match(.r$why, "steady-state")
-    # an estimated f() on a steady-state bolus: declined at set-up (the backward sweep refuses these subjects)
-    .ss <- transform(.d, SS = ifelse(EVID > 0, 1L, 0L), II = ifelse(EVID > 0, 24, 0))
-    .r <- .lapSweepProbe(mk("f(depot) <- exp(tf)", "tf <- 0.1;"), .ss, adj = TRUE, ref = "none")
-    expect_match(.r$why, "bioavailability .* steady-state")
+    .ss <- transform(.d, EVID = ifelse(EVID > 0, 1L, 0L), SS = ifelse(EVID > 0, 1L, 0L), II = ifelse(EVID > 0, 24, 0))
+    .r <- .lapSweepProbe(
+      mk("dur(depot) <- exp(tl)", "tl <- -1;"),
+      transform(.ss, RATE = ifelse(EVID > 0, -2, 0)),
+      adj = TRUE
+    )
+    expect_gte(.r$n, 1L)
+    expect_lt(.rel(.r$h, .r$fd), 1e-5)
+    expect_gt(max(abs(.r$h[4L, ])), 1)
+    .r <- .lapSweepProbe(mk("f(depot) <- exp(tf)", "tf <- 0.1;"), .ss, adj = TRUE)
+    expect_gte(.r$n, 1L)
+    expect_lt(.rel(.r$h, .r$fd), 1e-5)
+    expect_gt(max(abs(.r$h[4L, ])), 1)
     # a theta in f() / dur() without adjointGrad: the forward gradient's model does not build, and the sweep says so
     for (.c in list(list("f(depot) <- exp(tf)", NA_real_), list("dur(depot) <- exp(tf)", -2))) {
       .r <- .lapSweepProbe(mk(.c[[1]], "tf <- 0.1;"), .dat(.c[[2]]), ref = "none")
@@ -324,12 +326,91 @@ nmTest({
       expect_match(.r$why, "estimated boxCox/yeoJohnson lambda or t degrees of freedom", info = .err[2L])
       expect_true(any(grepl("outer Hessian sweep: an estimated", .r$msg)), info = .err[2L])
     }
-    # an eta in the dose modifier stays declined, never answered with a wrong matrix
-    for (.adj in c(FALSE, TRUE)) {
-      .r <- .lapSweepProbe(mk("f(depot) <- exp(tf + 0.2 * eta.cl)", "tf <- 0.1;"), nlmixr2data::theo_sd, adj = .adj)
-      expect_true(is.character(.r$h))
-      expect_null(.r$n)
+  })
+
+  test_that("Laplace sweep Hessian: every dosing record, with etas and a theta in f(), alag(), rate() and dur()", {
+    .skip()
+    mk <- function(dose) {
+      eval(parse(
+        text = sprintf(
+          "function() {
+            ini({ tka <- 0.4; tvm <- 1.8; tv <- 3.4; tm <- -0.2; eka ~ 0.2; ev ~ 0.1; em ~ 0.05; add.sd <- 0.4 })
+            model({
+              ka <- exp(tka + eka)
+              v <- exp(tv + ev)
+              md <- exp(tm + em - 0.3 * ev)
+              d/dt(depot) <- -ka * depot
+              %s
+              d/dt(cent) <- ka * depot - exp(tvm) * cent / v / (3.3 + cent / v)
+              cp <- cent / v
+              cp ~ add(add.sd)
+            })
+          }",
+          dose
+        )
+      ))
     }
+    # one kind of record per subject
+    .rec <- function(...) {
+      .x <- data.frame(..., stringsAsFactors = FALSE)
+      for (.n in setdiff(c("RATE", "II", "SS"), names(.x))) {
+        .x[[.n]] <- 0
+      }
+      .x[c("TIME", "EVID", "AMT", "RATE", "II", "SS", "CMT")]
+    }
+    .data <- function(recs) {
+      .d <- do.call(
+        rbind,
+        lapply(seq_along(recs), function(.i) {
+          .o <- .rec(TIME = c(0.7, 1.6, 3.1, 7.1, 11.3, 15.2, 23.4), EVID = 0, AMT = 0, CMT = "cent")
+          .x <- cbind(ID = .i, rbind(recs[[.i]], .o))
+          .x[order(.x$TIME, -.x$EVID), ]
+        })
+      )
+      .d$DV <- ifelse(.d$EVID == 0, 1.5 + sin(1.7 * seq_len(nrow(.d))), 0)
+      .d
+    }
+    .chk <- function(dose, recs, lim = 2e-6) {
+      .r <- .lapSweepProbe(mk(dose), .data(recs))
+      expect_true(is.matrix(.r$h), info = paste(dose, .r$why, .r$h))
+      expect_gte(.r$n, 1L)
+      expect_lt(.rel(.r$h, .r$fd), lim)
+      # (tm, which only the modifiers read)
+      expect_gt(max(abs(.r$h[4L, ])), 1)
+    }
+    .c <- "cent"
+    .chk(
+      "f(cent) <- md; alag(cent) <- 0.4 * md",
+      list(
+        .rec(TIME = c(0, 5.5), EVID = 1, AMT = c(100, 60), CMT = .c),
+        .rec(TIME = c(0, 9), EVID = 1, AMT = c(100, 60), RATE = c(25, 30), CMT = .c),
+        .rec(TIME = c(0, 6), EVID = c(1, 6), AMT = c(100, 0.5), CMT = c("depot", .c)),
+        .rec(TIME = c(0, 6), EVID = c(1, 5), AMT = c(100, 40), CMT = c("depot", .c)),
+        .rec(TIME = c(0, 1.2, 5.3, 7.4), EVID = c(1, 1, 2, 1), AMT = c(60, 100, 0, 50), CMT = c("depot", .c, "-cent", .c))
+      )
+    )
+    .chk(
+      "f(cent) <- md; alag(cent) <- 0.4 * md",
+      list(
+        .rec(TIME = c(0, 9), EVID = 1, AMT = 60, II = c(12, 0), SS = c(1, 0), CMT = .c),
+        .rec(TIME = c(0, 5.5), EVID = 1, AMT = 60, II = c(0, 12), SS = c(0, 2), CMT = .c),
+        .rec(TIME = 0, EVID = 1, AMT = 60, RATE = 24, II = 12, SS = 1, CMT = .c)
+      )
+    )
+    .chk(
+      "rate(cent) <- 20 * md",
+      list(
+        .rec(TIME = c(0, 9), EVID = 1, AMT = c(100, 60), RATE = -1, CMT = .c),
+        .rec(TIME = 0, EVID = 1, AMT = 60, RATE = -1, II = 12, SS = 1, CMT = .c)
+      )
+    )
+    .chk(
+      "f(cent) <- md; dur(cent) <- 3 * md",
+      list(
+        .rec(TIME = c(0, 9), EVID = 1, AMT = c(100, 60), RATE = -2, CMT = .c),
+        .rec(TIME = 0, EVID = 1, AMT = 60, RATE = -2, II = 12, SS = 1, CMT = .c)
+      )
+    )
   })
 
   test_that("Laplace sweep Hessian: saturable elimination, count endpoint, a later bolus and an infusion", {
@@ -608,7 +689,7 @@ nmTest({
         tka <- 0.45
         tcl <- 1
         tv <- 3.45
-        tlag <- -2
+        tf <- -2
         eta.cl ~ 0.3
         eta.v ~ 0.1
         add.sd <- 0.7
@@ -618,7 +699,7 @@ nmTest({
         cl <- exp(tcl + eta.cl)
         v <- exp(tv + eta.v)
         d/dt(depot) <- -ka * depot
-        alag(depot) <- exp(tlag)
+        f(depot) <- exp(tf) + 0.001 * center
         d/dt(center) <- ka * depot - cl / v * center
         cp <- center / v
         cp ~ add(add.sd)
@@ -629,8 +710,8 @@ nmTest({
       .r <- .lapSweepProbe(one, nlmixr2data::theo_sd, ref = "none")
       expect_true(is.character(.r$h))
       expect_null(.r$n)
-      expect_identical(sum(grepl("outer Hessian sweep: .*not covered; keeping", .r$msg)), 1L)
-      expect_match(.r$why, "not covered")
+      expect_identical(sum(grepl("outer Hessian sweep: .*; keeping", .r$msg)), 1L)
+      expect_match(.r$why, "a dosing modifier that reads a state")
     }
   })
 
