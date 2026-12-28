@@ -106,4 +106,108 @@ nmTest({
     ))
     expect_equal(.fit$objf, .ref$objf, tolerance = 1e-4)
   })
+
+  test_that(".optimReflect keeps parameters inside their bounds", {
+    .lower <- c(0, -Inf, 0, 0, -Inf)
+    .upper <- c(Inf, 2, 1, 1, Inf)
+    .r <- .optimReflect(c(-0.5, 3, 1.25, -2.25, -7), .lower, .upper)
+    expect_equal(.r$par, c(0.5, 1, 0.75, 0.25, -7))
+    expect_equal(.r$sign, c(-1, -1, -1, 1, 1))
+    .in <- c(0.5, 1, 0.5, 1, 3)
+    expect_equal(.optimReflect(.in, .lower, .upper), list(par = .in, sign = rep(1, 5)))
+  })
+
+  test_that("optim runs the requested method on a model with bounds (#2645)", {
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl)
+        v <- exp(tv)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .fit <- function(est, ...) {
+      suppressMessages(nlmixr2(.mod, nlmixr2data::theo_sd, est = est, control = optimControl(print = 0L, ...)))
+    }
+    .run <- function(est, ...) {
+      .warn <- character(0)
+      .f <- withCallingHandlers(.fit(est, ...), warning = function(w) {
+        .warn <<- c(.warn, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      })
+      expect_false(any(grepl("L-BFGS-B", c(.warn, .f$runInfo, .f$optim$message))), info = est)
+      .f
+    }
+    .nm <- .run("neldermead")
+    # Nelder-Mead and SANN never count a gradient, and SANN always uses `maxit`
+    expect_true(is.na(.nm$optim$counts[[2]]))
+    expect_equal(.nm$objf, 216.15, tolerance = 0.01)
+    .sann <- .run("sann", maxit = 50L)
+    expect_equal(.sann$optim$counts[[1]], 50)
+    expect_true(is.na(.sann$optim$counts[[2]]))
+    .bfgs <- .run("bfgs")
+    .cg <- .run("cg")
+    expect_equal(.cg$objf, 216.15, tolerance = 1e-3)
+    expect_false(identical(.bfgs$optim$counts, .cg$optim$counts))
+    # the bounds still reach L-BFGS-B
+    expect_match(suppressWarnings(.fit("lbfgsb"))$optim$message, "CONVERGENCE")
+  })
+
+  test_that("optim keeps a residual error inside its bounds without L-BFGS-B (#2645)", {
+    skip_on_cran()
+    .mod <- function() {
+      ini({
+        a <- 5
+        add.sd <- 1
+        prop.sd <- 0.1
+      })
+      model({
+        cp <- a * exp(-0.2 * time)
+        cp ~ add(add.sd) + prop(prop.sd) + combined1()
+      })
+    }
+    .time <- rep(seq(0, 12, by = 0.5), 8)
+    # the sd grows as the prediction falls, so a free prop.sd is negative
+    .dat <- data.frame(
+      ID = 1,
+      TIME = .time,
+      DV = rxode2::rxWithSeed(42, {
+        .pred <- 5 * exp(-0.2 * .time)
+        .pred + (1 - 0.15 * .pred) * rxode2::rxnorm(n = length(.time))
+      })
+    )
+    .dat <- .dat[order(.dat$TIME), ]
+    for (.m in c("Nelder-Mead", "BFGS", "CG")) {
+      for (.cov in c("r", "optim")) {
+        .f <- suppressWarnings(suppressMessages(
+          nlmixr2(.mod, .dat, est = "optim", control = optimControl(method = .m, print = 0L, covMethod = .cov))
+        ))
+        expect_gte(.f$theta[["add.sd"]], 0)
+        expect_gte(.f$theta[["prop.sd"]], 0)
+      }
+    }
+  })
+
+  test_that("optim warns only about the bounds it ignores", {
+    .mod <- function() {
+      ini({
+        a <- c(0, 5, 10)
+        add.sd <- c(0, 1, 3)
+      })
+      model({
+        cp <- a * exp(-0.2 * time)
+        cp ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2::rxode2(.mod)
+    expect_warning(.optimWarnBounded(.ui, "BFGS"), "boundaries: a which are ignored in 'optim' with method='BFGS'")
+    expect_silent(.optimWarnBounded(.ui, "L-BFGS-B"))
+    expect_silent(.optimWarnBounded(rxode2::rxode2(.mod) |> rxode2::ini(a = c(-Inf, 5, Inf)), "BFGS"))
+  })
 })

@@ -7,6 +7,11 @@
 #' @inheritParams saemControl
 #' @inheritParams nlmControl
 #'
+#' @param method The method `stats::optim()` uses.  Only "L-BFGS-B" and
+#'   "Brent" take bounds; for the other methods bounded parameters are
+#'   transformed (see `boundedTransform`) and residual error parameters
+#'   are reflected at their bounds
+#'
 #' @param solveType controls whether `optim` uses nlmixr2's analytical
 #'   gradients (event-related parameters like lag time/duration/rate/F use
 #'   Shi2021 finite differences instead). `"gradient"` supplies the gradient
@@ -400,14 +405,73 @@ rxUiDeparse.optimControl <- function(object, var) .deparseControl(object, var, o
 #' @noRd
 .optimFamilyControl <- function(env, ...) {
   .nlmFamilyControlGeneric(env, nlmixr2est::optimControl, "optimControl")
-  # optim additionally warns that bounds are ignored for methods that do not
-  # support them
-  .ui <- env$ui
-  .control <- .ui$control
-  if (.control$method %in% c("L-BFGS-B", "Brent")) {} else {
-    .methodWarn <- paste0(" which are ignored in 'optim' with method='", .control$method, "'")
-    rxode2::warnRxBounded(.ui, .methodWarn, .var.name = .ui$modelName)
+  .optimWarnBounded(env$ui, env$ui$control$method)
+}
+
+#' Does this `optim()` method take bounds?
+#'
+#' `stats::optim()` replaces any other method by "L-BFGS-B" when it is given a finite bound.
+#' @param method `optim()` method
+#' @return logical
+#' @noRd
+.optimMethodBounded <- function(method) {
+  method %in% c("L-BFGS-B", "Brent")
+}
+
+#' Warn about the bounds an unbounded `optim()` method ignores
+#'
+#' Residual error parameters are kept inside their bounds (`.optimReflect()`), so they are left out.
+#' @param ui rxode2 ui object
+#' @param method `optim()` method
+#' @return Nothing, called for side effects
+#' @noRd
+.optimWarnBounded <- function(ui, method) {
+  if (.optimMethodBounded(method)) {
+    return(invisible())
   }
+  .iniDf <- ui$iniDf
+  .w <- which(
+    !is.na(.iniDf$ntheta) & is.na(.iniDf$err) & (is.finite(.iniDf$lower) | is.finite(.iniDf$upper))
+  )
+  if (length(.w) > 0L) {
+    warning(
+      "'",
+      ui$modelName,
+      "' has the following user-defined boundaries: ",
+      paste(.iniDf$name[.w], collapse = ", "),
+      " which are ignored in 'optim' with method='",
+      method,
+      "'",
+      call. = FALSE
+    )
+  }
+  invisible()
+}
+
+#' Reflect parameters at their bounds
+#'
+#' @param par parameters
+#' @param lower lower bounds, `-Inf` for none
+#' @param upper upper bounds, `Inf` for none
+#' @return list(par = the parameters inside the bounds, sign = d(reflected)/d(par), 1 or -1)
+#' @noRd
+.optimReflect <- function(par, lower, upper) {
+  .sign <- rep(1, length(par))
+  .lo <- is.finite(lower)
+  .hi <- is.finite(upper)
+  .w <- which(.lo & !.hi & par < lower)
+  par[.w] <- 2 * lower[.w] - par[.w]
+  .sign[.w] <- -1
+  .w <- which(.hi & !.lo & par > upper)
+  par[.w] <- 2 * upper[.w] - par[.w]
+  .sign[.w] <- -1
+  .w <- which(.lo & .hi & upper > lower & (par < lower | par > upper))
+  .width <- upper[.w] - lower[.w]
+  .z <- (par[.w] - lower[.w]) %% (2 * .width)
+  .back <- .z > .width
+  par[.w] <- lower[.w] + ifelse(.back, 2 * .width - .z, .z)
+  .sign[.w] <- ifelse(.back, -1, 1)
+  list(par = par, sign = .sign)
 }
 
 #' @rdname nmObjHandleControlObject
@@ -435,6 +499,45 @@ rxUiGet.optimParUpper <- function(x, ...) {
   .ui$iniDf$upper[!.ui$iniDf$fix]
 }
 attr(rxUiGet.optimParUpper, "rstudio") <- 0.1
+
+#' Run `stats::optim()` with the requested method
+#'
+#' Only "L-BFGS-B" and "Brent" are given the bounds.  The other methods search without bounds, over
+#' residual error parameters reflected at theirs.
+#' @param env environment from `.nlmSetupEnv()`
+#' @param ctl optim control
+#' @param optimCtl `control` list for `stats::optim()`
+#' @param resid logical, which parameters are residual error parameters
+#' @return `stats::optim()` list, with the parameters and Hessian inside the residual bounds
+#' @noRd
+.optimRun <- function(env, ctl, optimCtl, resid) {
+  .fn <- nlmixr2est::.nlmixrOptimFunC
+  .gr <- NULL
+  if (ctl$method %in% c("BFGS", "CG", "L-BFGS-B") && ctl$solveType == 2L) {
+    .gr <- nlmixr2est::.nlmixrOptimGradC
+  }
+  .args <- list(par = env$par.ini, method = ctl$method, control = optimCtl, hessian = ctl$covMethod == "optim")
+  if (.optimMethodBounded(ctl$method)) {
+    .args <- c(.args, list(fn = .fn, gr = .gr, lower = env$lower, upper = env$upper))
+    return(.nlmStopOpt(do.call(stats::optim, .args), "par", "value"))
+  }
+  .lower <- ifelse(resid, env$lower, -Inf)
+  .upper <- ifelse(resid, env$upper, Inf)
+  .args$fn <- function(par) .fn(.optimReflect(par, .lower, .upper)$par)
+  if (!is.null(.gr)) {
+    .args$gr <- function(par) {
+      .r <- .optimReflect(par, .lower, .upper)
+      .gr(.r$par) * .r$sign
+    }
+  }
+  .ret <- .nlmStopOpt(do.call(stats::optim, .args), "par", "value")
+  .r <- .optimReflect(.ret$par, .lower, .upper)
+  .ret$par <- .r$par
+  if (!is.null(.ret$hessian)) {
+    .ret$hessian <- .ret$hessian * tcrossprod(.r$sign)
+  }
+  .ret
+}
 
 .optimFitModel <- function(ui, dataSav) {
   # Use nlmEnv and function for DRY principle
@@ -509,31 +612,8 @@ attr(rxUiGet.optimParUpper, "rstudio") <- 0.1
   on.exit({
     .nlmFreeEnv()
   })
-  if (.ctl$method %in% c("BFGS", "CG", "L-BFGS-B") && .ctl$solveType == 2L) {
-    # support gradient
-    .ret <- bquote(stats::optim(
-      par = .(.env$par.ini),
-      fn = .(nlmixr2est::.nlmixrOptimFunC),
-      gr = .(nlmixr2est::.nlmixrOptimGradC),
-      method = .(.ctl$method),
-      control = .(.oCtl),
-      lower = .(.env$lower),
-      upper = .(.env$upper),
-      hessian = .(.ctl$covMethod == "optim")
-    ))
-  } else {
-    # don't support gradient
-    .ret <- bquote(stats::optim(
-      par = .(.env$par.ini),
-      fn = .(nlmixr2est::.nlmixrOptimFunC),
-      method = .(.ctl$method),
-      control = .(.oCtl),
-      lower = .(.env$lower),
-      upper = .(.env$upper),
-      hessian = .(.ctl$covMethod == "optim")
-    ))
-  }
-  .ret <- .nlmStopOpt(eval(.ret), "par", "value")
+  .resid <- !is.na(ui$iniDf$err[match(names(.p), ui$iniDf$name)])
+  .ret <- .optimRun(.env, .ctl, .oCtl, .resid)
   .nlmFinalizeList(.env, .ret, par = "par", printLine = TRUE, hessianCov = TRUE)
 }
 
@@ -577,7 +657,7 @@ attr(nlmixr2Est.optim, "unbounded") <- function(control) {
   if (is.null(control) || is.null(control$method)) {
     return(TRUE)
   }
-  !(control$method %in% c("L-BFGS-B", "Brent"))
+  !.optimMethodBounded(control$method)
 }
 
 #' Force `optim()`'s method for a sugar-alias estimation method
