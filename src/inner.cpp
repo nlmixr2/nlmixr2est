@@ -285,6 +285,7 @@ extern "C" {
   nmAdjJacSet_t nmAdjJacSet = NULL;
   nmAdjJac2Set_t nmAdjJac2Set = NULL;
   nmAdjPairSet_t nmAdjPairSet = NULL;
+  nmAdjXComb_t nmAdjXComb = NULL;
   nmAdjSeedKSet_t nmAdjSeedKSet = NULL;
   nmAdjCheckSet_t nmAdjCheckSet = NULL;
   nmAdjCheckStat_t nmAdjCheckStat = NULL;
@@ -325,6 +326,7 @@ extern "C" {
     {"adjJac2Set", 136, "rxode2AdjJac2Set", (DL_FUNC *) &nmAdjJac2Set},
     {"adjCheckSet", 138, "rxode2AdjCheckSet", (DL_FUNC *) &nmAdjCheckSet},
     {"adjCheckStat", 139, "rxode2AdjCheckStat", (DL_FUNC *) &nmAdjCheckStat},
+    {"adjXComb", 143, "rxode2AdjXComb", (DL_FUNC *) &nmAdjXComb},
     // remove with test-dependency-workarounds.R's slot-146 block
     {"peerSolvable", 146, "rxPeerSolvable", (DL_FUNC *) &nmPeerSolvable},
   };
@@ -9668,6 +9670,8 @@ struct FoceiGradPooledSetup : OuterCols {
   OuterCols hsCols;
   std::vector<int> hsSigCol;
   std::vector<int> hsRow, hsCol, hsVal, hsH2, hsDim, hsTan, hsBlk, hsDirSrc, hsDirOwn;
+  std::vector<int> hsCon;   // the directions of its contracted second-order set (0: none), its outputs without pair rows
+  int hsNout() const { return hsDim[2] + (hsCon.size() == 2 ? hsCon[1] : 0); }
   Rcpp::RObject hsCurv;   // theta -> matrix dc_s/dtheta_t of the covariate directions' scales (R function), or NULL
 
   // adjointGrad = TRUE: the outer model is an adjoint expansion over the base states (x, S_eta).  Per
@@ -10056,7 +10060,8 @@ static void loadGradPooledSetupOwn(List st, FoceiGradPooledSetup &G) {
   }
   G.lsKap = as<int>(st["lsKap"]); G.lsCens = as<int>(st["lsCens"]); G.lsCt = as<int>(st["lsCt"]);
   G.lsType = _ivFrom(st["lsType"]); G.lsSrc = _ivFrom(st["lsSrc"]); G.lsScale = _ivFrom(st["lsScale"]);
-  G.hsOwn = G.lsKap >= 0 && (int)G.lsType.size() == G.nth &&
+  G.hsOwn = nmAdjXComb != NULL && G.hsCon.size() == 2 && G.hsCon[0] == G.neta && G.lsKap >= 0 &&
+    (int)G.lsType.size() == G.nth &&
     G.hsDim[2] == (G.lsCens >= 0 && G.lsCt >= 0 ? 3 * G.neta + 6 : G.neta + 2);
 }
 // The sweep Hessian's companion model (hsTrans), when rxode2 has the engine entry points
@@ -10067,6 +10072,7 @@ static void loadGradPooledSetupSweep(List st, FoceiGradPooledSetup &G) {
   G.hsRow = _ivFrom(st["hsRow"]); G.hsCol = _ivFrom(st["hsCol"]); G.hsVal = _ivFrom(st["hsVal"]);
   G.hsH2 = _ivFrom(st["hsH2"]); G.hsDim = _ivFrom(st["hsDim"]); G.hsTan = _ivFrom(st["hsTan"]);
   if (st.containsElementNamed("hsBlk")) G.hsBlk = _ivFrom(st["hsBlk"]);
+  if (st.containsElementNamed("hsCon")) G.hsCon = _ivFrom(st["hsCon"]);
   G.hsDirSrc = _ivFrom(st["hsDirSrc"]);
   G.hsDirOwn = st.containsElementNamed("hsDirOwn") ? _ivFrom(st["hsDirOwn"]) : std::vector<int>();
   if (st.containsElementNamed("hsCurv")) G.hsCurv = st["hsCurv"];
@@ -34167,10 +34173,11 @@ struct HsSweepArm {
     nmAdjSeedKSet(cb, ctx, K);
     nmAdjJacSet(g.hsFn, g.hsN, (int)g.hsRow.size(), g.hsRow.data(), g.hsCol.data());
     nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
-    nmAdjPairSet(g.hsTan.data(), par.data(), NULL, (int)par.size(), g.hsNz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
+    nmAdjPairSet(g.hsTan.data(), par.data(), NULL, (int)par.size(), g.hsNz, g.hsNeq, g.hsDim[1], g.hsNout(), 2);
     // the blocks of the base states (on top of the pairs): one inverse of the model states' size per step
     if (!g.hsBlk.empty())
-      nmAdjPairSet(g.hsBlk.data(), NULL, NULL, (int)g.hsBlk.size() / g.hsNz, g.hsNz, g.hsNz, 0, g.hsDim[2], 3);
+      nmAdjPairSet(g.hsBlk.data(), NULL, NULL, (int)g.hsBlk.size() / g.hsNz, g.hsNz, g.hsNz, 0, g.hsNout(), 3);
+    if (g.hsCon.size() == 2 && g.hsCon[0] > 0) nmAdjPairSet(NULL, NULL, NULL, g.hsCon[0], g.hsNz, 0, 0, 0, 4);
     nmAdjLayoutSwap(op, lay);
   }
   ~HsSweepArm() {
@@ -34383,9 +34390,10 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
 // The exact Hessian of the full Laplacian objective (manuscript eq. info) from ONE forward solve and ONE seeded
 // sweep per subject of the contracted model E = (x, S = dx/deta, sigma = sum_kl W_kl d2x/deta_k deta_l) of the
 // Laplace adjoint gradient (W = Hn^-1 / 2 from the exact inner Hessian the objective left in _lapH, per-subject
-// parameters), whose tangents along every direction (the etas and the thetas without a random effect) are states of
-// the same solve.  Outputs (L, a_k = dL/deta_k, kappa = tr(W d2L/deta2)); q + 2 seed sets of numbers, each with its
-// pair row over the directions (a, b):
+// parameters), whose model states have their tangents along every direction (the etas and the p thetas without a random
+// effect) and the second-order states of the FOCEI sweep in the same solve.  Outputs (L, a_k = dL/deta_k,
+// kappa = tr(W d2L/deta2)); q + 2 seed sets of numbers, each with its pair row over the directions (a, b), then p sets
+// 1 on dL/dtheta_j without one (their costates stand for the tangents of sigma, which the solve does not carry):
 //   set l < q: 1 on a_l      T3_l(a, b) = sum_obs d2 a_l / da db   (d Hn / d direction, d pi / d eta, the lambda term)
 //   set q:     1 on L        T2(a, b)   = sum_obs d2 L / da db     (eta-eta block: the objective's Hn, checked)
 //   set q + 1: 1 on kappa    T4(a, b)   = sum_obs d2 kappa / da db at fixed W
@@ -34507,6 +34515,17 @@ static bool lsNextObsCens(rx_solving_options_ind *ind, int &q, int &kk, int &cen
   if (hasRxLimit(rx) && !ISNA(getIndLimit(ind, kk))) lim = getIndLimit(ind, kk);
   return true;
 }
+// The seeds of a censored observation on (df/dtheta_j, dr/dtheta_j, f, r) for dL/dtheta_j = -(D1[0] f_j + D1[1] r_j),
+// the outputs from n1 on: dL/dtheta (nth), df/dtheta, dr/dtheta.  gt: the outputs' tangents (lsCensObs)
+static void lsCensTheta(int ne, int nth, int n1, const arma::mat &gt, const double *D, double *seed, size_t stride) {
+  for (int j = 0; j < nth; ++j) {
+    double *s = seed + (size_t)(ne + 2 + j) * stride;
+    for (int i = 0; i < 2; ++i) {
+      s[n1 + (1 + i) * nth + j] = -D[i];
+      s[ne + 2 + i] = -(D[2 + i] * gt(0, ne + j) + D[3 + i] * gt(1, ne + j));
+    }
+  }
+}
 // The seeds of every observation of a subject (a censored one's output-space part goes to T); false: refused
 static bool lsSeedObs(int cSub, int nobs, int ng, int nDir, int nOut, const arma::mat &cz,
                       const std::vector<char> &flat, LapInfoWork &X, double *outSeed, arma::cube &T) {
@@ -34528,25 +34547,27 @@ static bool lsSeedObs(int cSub, int nobs, int ng, int nDir, int nOut, const arma
       // (gt: output major, direction minor in the lhs)
       const arma::mat gt = arma::mat(const_cast<double *>(cz.colptr(oo)) + ng, nDir, ng, false, true).t();
       lsCensObs(ne, cz.colptr(oo), gt, D, X.S[(size_t)cSub].Hi, outSeed + (size_t)oo * nOut, (size_t)nobs * nOut, T);
+      lsCensTheta(ne, nDir - ne, X.G.hsDim[2], gt, D, outSeed + (size_t)oo * nOut, (size_t)nobs * nOut);
       continue;
     }
     for (int l = 0; l < ne; ++l) outSeed[((size_t)l * nobs + oo) * nOut + 1 + l] = 1.0;
     outSeed[((size_t)ne * nobs + oo) * nOut] = 1.0;
     outSeed[((size_t)(ne + 1) * nobs + oo) * nOut + 1 + ne] = 1.0;
+    for (int j = 0; j < nDir - ne; ++j) outSeed[((size_t)(ne + 2 + j) * nobs + oo) * nOut + X.G.hsDim[2] + j] = 1.0;
   }
   return true;
 }
 // lsCb0's pass 0: read the subject back and seed its K sets
 static int lsCb0Seed(int cSub, int nobs, double *outSeed, int *pairSet, LapInfoWork &X) {
   const FoceiGradPooledSetup &G = X.G;
-  const int ne = G.neta, K = ne + 2, nOut = G.hsDim[2], nDir = (int)G.hsTan.size() / G.hsNz;
+  const int ne = G.neta, nOut = G.hsNout(), nDir = (int)G.hsTan.size() / G.hsNz, K = nDir + 2;
   X.ok[(size_t)cSub] = 0; X.pre[(size_t)cSub] = 0;
   if (lapPenalized(cSub)) return -1;
   arma::vec kap(nobs, arma::fill::zeros);
   const int ng = G.lsCens >= 0 ? 2 * ne + 4 : 0;
   arma::mat cz(ng * (1 + nDir), nobs, arma::fill::zeros);   // per observation: g, then its tangents
   arma::cube &T = X.T[(size_t)cSub];
-  T.zeros(nDir, nDir, K);
+  T.zeros(nDir, nDir, ne + 2);
   if (!lsReadBack(cSub, nobs, ng, nDir, X, kap, cz)) return -1;
   // the observations that are constants of the objective (lapFlatObs) get no seed, as in the gradient (lapCb0)
   static const std::vector<char> none;
@@ -34557,19 +34578,23 @@ static int lsCb0Seed(int cSub, int nobs, double *outSeed, int *pairSet, LapInfoW
   std::fill(outSeed, outSeed + (size_t)K * nobs * nOut, 0.0);
   if (!lsSeedObs(cSub, nobs, ng, nDir, nOut, cz, flat, X, outSeed, T)) return -1;
   if (!T.is_finite()) return -1;
+  // (the weights, as the inner Hessian that they are half the inverse of; without one they are 0)
+  const arma::mat &C = X.S[(size_t)cSub].C;
+  const bool w = (int)X.S[(size_t)cSub].Hi.n_rows == ne;
+  nmAdjXComb(w ? ne : 0, ne + 1, ne, w ? C.memptr() : NULL);
   *pairSet = -2;   // a pair row for every set
   return K;
 }
 static int lsCb0(int cSub, int pass, int nPrev, const double *pair, int nobs, double *outSeed, int *pairSet,
                  LapInfoWork &X) {
   const FoceiGradPooledSetup &G = X.G;
-  const int ne = G.neta, K = ne + 2, nDir = (int)G.hsTan.size() / G.hsNz, npr = nDir * (nDir + 1) / 2;
+  const int ne = G.neta, nDir = (int)G.hsTan.size() / G.hsNz, npr = nDir * (nDir + 1) / 2;
   int &ok = X.ok[(size_t)cSub];
   if (pass == 0) return lsCb0Seed(cSub, nobs, outSeed, pairSet, X);
   X.hold[(size_t)cSub].reset();
-  if (nPrev != K || pair == NULL) return 0;
+  if (nPrev != nDir + 2 || pair == NULL) return 0;
   arma::cube &T = X.T[(size_t)cSub];   // (holds the censored observations' output-space part)
-  for (int k = 0; k < K; ++k)
+  for (int k = 0; k < ne + 2; ++k)
     for (int a = 0, i = 0; a < nDir; ++a) for (int b = a; b < nDir; ++b, ++i) {
       T(a, b, k) += pair[(size_t)k * npr + i];
       T(b, a, k) = T(a, b, k);
@@ -34668,7 +34693,7 @@ static bool lapInfoSweep(const std::vector<double> &theta, const arma::mat &eta,
   const FoceiGradPooledSetup &g = w.G;
   const int ns = (int)eta.n_rows;
   const int site = lapFlatSolve(g, w.op, ns, w.Es, w.S, [&]() {
-    HsSweepArm arm(g, w.op, lsCb, &w, g.neta + 2);
+    HsSweepArm arm(g, w.op, lsCb, &w, (int)g.hsTan.size() / g.hsNz + 2);
     w.Es.assign((size_t)ns, VaeOuterE());
     outerSolveFill(hsSlotOf(g), hsFnsOf(g), theta, eta, g, cores, w.op, ns, g.neta, w.Es, -1, &w.pre, nullptr, &w.W);
     for (auto &h : w.hold) h.reset();

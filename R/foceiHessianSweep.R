@@ -84,6 +84,8 @@
     NULL
   } else if (!.foceiHessianSweep()) {
     "the installed rxode2 does not provide the sweep (pair quadratures)"
+  } else if (.ll && !.foceiLapSweepOk()) {
+    "the installed rxode2 does not provide the contracted second-order set"
   } else if (.ll) {
     .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
     # (`dirLL = TRUE` is a caller's flag for "an ll() fit", as #2207's .foceiHessianSweepServes() passes it: the
@@ -185,10 +187,11 @@
 #'   modifier that reads a direction is covered (rxode2's modifier rows of the companion): letters `m`
 #'   (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), then `;` and the
 #'   multiplied states, or `NA` (not known)
-#' @param extra further base states after z (the Laplace sweep's contracted states sigma)
+#' @param tans the directions whose tangents are z states (the etas; the Laplace sweep: every model direction)
+#' @param extra further z states after the tangents (the Laplace sweep's contracted states sigma, which rxode2
+#'   contracts: `.rxAdjointExpand(contract = )`)
 #' @param outs the seeded outputs (`NULL`: f, R and their eta derivatives)
-#' @param extraTan the tangents of the further states along the etas are z members too (zero equations: nothing
-#'   in z or the outputs reads them), laid out after each eta's tangents of the base states
+#' @param outs1 further seeded outputs (expressions) that have no pair rows
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
 .foceiHessianSweepBody <- function(
@@ -199,9 +202,10 @@
   covMap,
   sigTh,
   doses = NA_character_,
+  tans = grep("^ETA_", mfDirs, value = TRUE),
   extra = character(0),
   outs = NULL,
-  extraTan = FALSE
+  outs1 = character(0)
 ) {
   # a theta-dependent extended mu-referenced scale adds (dc/dtheta) df/deta to the theta-theta block,
   # which the scaled sweep directions do not carry: the C++ sweep adds it from `curv`
@@ -211,11 +215,9 @@
   }
   .lines <- strsplit(.foceiUnbracket(modTxt), "\n", fixed = TRUE)[[1]]
   .eta <- mfDirs[startsWith(mfDirs, "ETA_")]
-  # z in the solve's order: the base states, their tangents eta by eta, and the further states without tangents
-  .base <- c(st, if (extraTan) extra)
-  .last <- if (extraTan) character(0) else extra
-  .zx <- c(rep(.base, 1L + length(.eta)), .last)
-  .ze <- c(rep(c("", .eta), each = length(.base)), rep("", length(.last)))
+  # z in the solve's order: the base states, their tangents direction by direction, and the further states
+  .zx <- c(rep(st, 1L + length(tans)), extra)
+  .ze <- c(rep(c("", tans), each = length(st)), rep("", length(extra)))
   .zn <- ifelse(nzchar(.ze), paste0("rx__sens_", .zx, "_BY_", .ze, "__"), .zx)
   .ren <- stats::setNames(ifelse(nzchar(.ze), paste0("rx_as_", .zx, "_", .ze), .zx), .zn)
   .state <- function(.re) ifelse(grepl(.re, .lines), sub(.re, "\\1", .lines), "")
@@ -227,10 +229,7 @@
   .zx <- .zx[.on]
   .ze <- .ze[.on]
   .zn <- .zn[.on]
-  # the eta tangents of the further states: zero equations (kept as z members so the layout is dense)
-  .dum <- .zn[nzchar(.ze) & .zx %in% extra]
-  .lines[.ode %in% .dum] <- sprintf("d/dt(%s)=0", .ode[.ode %in% .dum])
-  .rev <- c(.lines[.ode %in% .zn], .lines[.isDose], .lines[.ic %in% setdiff(.zn, .dum)])
+  .rev <- c(.lines[.ode %in% .zn], .lines[.isDose], .lines[.ic %in% .zn])
   .outRhs <- function(.nm) {
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines, value = TRUE)
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
@@ -245,8 +244,9 @@
   }
   .rev <- .fix(.rev)
   .outE <- .fix(.outE)
+  .out1 <- .fix(.foceiUnbracket(outs1))
   # the z equations and the outputs must be closed over z
-  if (any(grepl("rx__sens_", c(.rev, .outE), fixed = TRUE)) || any(grepl("rx_time_pk|delay\\(", .rev))) {
+  if (any(grepl("rx__sens_", c(.rev, .outE, .out1), fixed = TRUE)) || any(grepl("rx_time_pk|delay\\(", .rev))) {
     return(NULL)
   }
   .hvp <- c(mfDirs, sprintf("THETA_%d_", sigTh))
@@ -254,7 +254,7 @@
   if (any(!.in)) {
     .rev <- c(sprintf("param(%s)", paste(.hvp[!.in], collapse = ", ")), .rev)
   }
-  .x <- rxode2::.rxAdjointExpand(
+  .arg <- list(
     rxode2::rxModelVars(paste(.rev, collapse = "\n")),
     character(0),
     slots = FALSE,
@@ -263,6 +263,12 @@
     outputs = .outE,
     hess = TRUE
   )
+  if (length(extra)) {
+    # sigma's rows over (x, directions) alone; none of the tangents along the thetas: their sets have no pair rows
+    .arg$outputs1 <- .out1
+    .arg$contract <- list(sum = extra, skip = unname(.ren[.zn[nzchar(.ze) & !(.ze %in% .eta)]]), over = st)
+  }
+  .x <- do.call(rxode2::.rxAdjointExpand, .arg)
   .j <- .x$jacComp
   # a dosing modifier that reads a direction has second-order event terms.  The engine forms them for
   # boluses when only bioavailabilities read one (`depBolus`), and for boluses and infusions when no modifier
@@ -310,13 +316,13 @@
       }
     )),
     z = .zn,
-    # the zero equations (the further states' eta tangents): the tangent of such a state along any direction is the
-    # state itself, so a modeled dose time that moves with a theta finds every tangent it reads.  (In the solve the
-    # state holds sigma's eta tangent, not zero; nothing reads it here, its costate is zero.)
-    zdum = .zn %in% .dum,
     zx = .zx,
     ze = .ze,
     mfDirs = mfDirs,
+    # the declared blocks (sigma last), the contracted directions (0: none) and the outputs without pair rows
+    blocks = c(tans, if (length(extra)) "sigma")[length(extra) > 0L | tans %in% .ze],
+    ncon = if (length(extra)) length(.eta) else 0L,
+    nout1 = length(outs1),
     nsig = length(sigTh),
     dirSrc = as.integer(.src - 1L),
     # the direction that is its source's own (a covariate direction scales it; it need not come first)
@@ -359,20 +365,15 @@
         .m <- match(c(.sens(.x, .dn, .e), .sens(.x, .e, .dn)), .fst)
         .m[!is.na(.m)][1]
       }
-      if (!is.na(.t)) {
-        .tan[.d, .c] <- .t - 1L
-      } else if (isTRUE(.h$zdum[.c])) {
-        .tan[.d, .c] <- .c - 1L
-      }
+      if (!is.na(.t)) .tan[.d, .c] <- .t - 1L
     }
   }
-  # the blocks of the base states that repeat the model states' layout (each eta's tangents; the contracted states
-  # sigma), for the engine's sweep on adjoints of the model states alone: entry = the base state (0-based) that is the
-  # block's copy of model state c, else -1.  None when z has sigma's eta tangents (`zdum`): their equations are zero,
-  # not the model states'
+  # the blocks of the base states that repeat the model states' layout (each direction's tangents; the contracted
+  # states sigma), for the engine's sweep on adjoints of the model states alone: entry = the base state (0-based) that is the
+  # block's copy of model state c, else -1
   .x <- sub("^rx_sg_", "", .h$zx)
   .b <- ifelse(startsWith(.h$zx, "rx_sg_"), "sigma", .h$ze)
-  .blk <- lapply(if (!any(.h$zdum)) setdiff(.b, ""), function(.k) {
+  .blk <- lapply(.h$blocks, function(.k) {
     ifelse(nzchar(.b), 0L, match(.x, ifelse(.b == .k, .x, NA), nomatch = 0L)) - 1L
   })
   list(
@@ -385,6 +386,7 @@
     hsDim = .h$dim,
     hsTan = as.integer(t(.tan)),
     hsBlk = as.integer(unlist(.blk)),
+    hsCon = as.integer(c(.h$ncon, .h$nout1)),
     hsNz = .nz,
     hsNeq = length(.fst),
     hsDirSrc = .h$dirSrc,
