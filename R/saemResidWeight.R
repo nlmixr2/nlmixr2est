@@ -284,7 +284,7 @@
 #' @param specs `.saemResidWeightSpecs()`
 #' @param nendpnt number of endpoints in the model
 #' @return list with the scaled `data`, `logW` (the sum of `log(w)` over the
-#'   scaled observations) and `resW` (the residual SD multiplier of each
+#'   scaled observations that are not M3/M4 censored) and `resW` (the residual SD multiplier of each
 #'   observation, `NULL` without a proportional weight)
 #' @noRd
 .saemResidWeightData <- function(data, specs, nendpnt) {
@@ -299,6 +299,7 @@
   .cmtCol <- which(toupper(.names) == "CMT")
   .dv <- which(toupper(.names) == "DV")[1]
   .lim <- which(toupper(.names) == "LIMIT")
+  .cens <- .saemObsCens(data)$cens
   .env <- c(as.list(data), list(time = .time, t = .time))
   for (.s in specs) {
     .rows <- .evid == 0
@@ -324,7 +325,8 @@
       .l[.fin] <- .l[.fin] / .w[.fin]
       data[[.lim]][.rows] <- .l
     }
-    .logW <- .logW + sum(log(.w))
+    # the scaling's log-Jacobian; a censored row is a probability and has none
+    .logW <- .logW + sum(log(.w)[.cens[.rows[.evid == 0]] == 0])
   }
   list(data = data, logW = .logW, resW = .resW)
 }
