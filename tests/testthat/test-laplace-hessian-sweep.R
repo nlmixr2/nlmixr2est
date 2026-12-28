@@ -81,8 +81,12 @@ nmTest({
         outerOpt = .probe,
         rxControl = rxode2::rxControl(method = "liblsoda", atol = tol, rtol = tol, atolSens = tol, rtolSens = tol)
       ),
-      ctl
+      ctl[setdiff(names(ctl), "rxControl")]
     )
+    # (whole: modifyList() would merge the two solver controls)
+    if (!is.null(ctl$rxControl)) {
+      .args$rxControl <- ctl$rxControl
+    }
     .fit <- withr::with_options(opt, {
       withCallingHandlers(
         suppressWarnings(nlmixr2(
