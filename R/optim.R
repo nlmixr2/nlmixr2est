@@ -467,7 +467,7 @@ rxUiDeparse.optimControl <- function(object, var) .deparseControl(object, var, o
   .width <- upper - lower
   # the maps have no value at a bound
   .in <- pmin(0.1, .width / 4)
-  .near <- pmin(1e-3, .width / 100)
+  .near <- pmin(1, .width) * 1e-6
   .w <- which(par - lower < .near)
   par[.w] <- lower[.w] + .in[.w]
   .w <- which(upper - par < .near)

@@ -115,6 +115,7 @@ nmTest({
     # the start is kept, except on a bound
     expect_equal(.t$par, c(0.7, 1, 0.3, -7, 1.1, 0.002))
     expect_equal(.t$natural(.t$par), .t$par)
+    expect_equal(.optimUnbound(5e-4, 0, Inf)$par, 5e-4)
     expect_equal(.t$deriv(.t$par)[1:4], rep(1, 4))
     for (.s in seq(-3, 3, by = 0.25)) {
       .u <- .t$par + .s
