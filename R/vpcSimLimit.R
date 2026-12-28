@@ -40,7 +40,9 @@
       .upper <- .bound(.cur, -1, max, Inf)
       # a bounded transformation already keeps the simulations inside its range
       if (grepl("logit|probit", as.character(predDf$transform[i]))) {
-        if (.lower <= predDf$trLow[i]) .lower <- -Inf
+        if (.lower <= predDf$trLow[i]) {
+          .lower <- -Inf
+        }
         if (.upper >= predDf$trHi[i]) .upper <- Inf
       }
       data.frame(var = predDf$var[i], lower = .lower, upper = .upper)
