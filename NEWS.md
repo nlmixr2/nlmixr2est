@@ -244,6 +244,7 @@
   `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
   `LIMIT` (M3) are unchanged (#2613).
 
+
 - `adjointGrad = TRUE`: the eta tangents of a state whose `x(0)` is an expression are set
   again at a steady-state dose, as the state is.  With `ssReset = FALSE` they kept the value
   of the preceding doses, and the gradient could be wrong without a message.
@@ -4183,6 +4184,7 @@
   Diagnostics only: they accumulate counters and read the sampled parameters,
   and change no fitted value.  Asserted against pinned estimates.
 
+
 - `setCov()` is now an S3 generic dispatched on the covariance method, so
   other packages (for example SIR or bootstrap) can add a method with
   `setCov.<method>()`; `setCovAllMethods()` lists them.  A method's own
@@ -4381,6 +4383,7 @@
   for their own implementation (-8.7%/-10.9%/-5.4%), and leaves the residual
   error 2.9% high.  `iovMethod = "theta"` restores the old behavior.
 
+
 - Inter-occasion variability can now be **correlated**.  `iov.cl + iov.v ~
   c(0.1, 0.03, 0.2) | occ` estimates the occasion covariance instead of
   erroring with "correlated inter-occasion random effects are not
@@ -4429,6 +4432,7 @@
   the occasion standard deviation, which is 1 in this mode, and would have
   overwritten the estimated per-occasion variances rather than merely
   being conservative.
+
 
 - `foceiControl(innerOpt=)` adds a trust-region Newton inner (per-subject eta)
   optimizer backed by the `RcppTrust` package, `"trust"`. Unlike `n1qn1`, which
@@ -4715,6 +4719,7 @@
   changes at all, confirmed by new tests in `test-focei-prior.R` and
   `test-imp-prior.R` that pass unmodified against the upgraded
   dependencies.
+
 
 - `est="saem"` gained controls for the cost of the `nonMuTheta="regress"`
   refinement, which estimates population thetas that carry no random effect:
@@ -5211,6 +5216,7 @@
   allocation, or abort the R process outright (`test-matexp.R` did the last of
   these).  Each length now comes from the allocation itself, and a restore whose
   saved length does not match the current one errors instead of copying.
+
 
 - `est="saem"` no longer prints `solve(): system is singular; attempting approx
   solution` **on every iteration of the second half of the fit** when the model
@@ -6042,6 +6048,7 @@
   CWRES for any fit whose own objective function is already the focei one,
   since there is no way to add them afterwards.
 
+
 - The analytic outer Hessian no longer drops to a finite-difference Hessian the
   first time a 3rd-order probe fails to solve.  The probes run tighter than the
   fit (1e-12), which is where they fail, so the probe tolerance is now loosened
@@ -6060,6 +6067,7 @@
   from them.  On `theo_sd` at `sigdig = 4` the `covMethod = "analytic"`
   standard errors differed by 1.8e-4 relative between `fast = TRUE` and
   `fast = FALSE`; they now agree to 2.7e-12.
+
 
 - The FOCEi family (`focei`, `foce`, `focep`, `laplace`, `agq`, `posthoc`, and
   their `i`/`m` prefixed variants) now applies the M2/M3/M4 censoring
@@ -6451,6 +6459,7 @@
       `foceiControl(muModel=)` (`"lin"` or `"irls"`, default `"none"`), which is
       where it will continue to live.
 
+
 - The default `sigdig` is now `3` (was `4`) for every estimation method except
   `est="nls"`.  `sigdig` drives the ODE solver tolerances as `rtol = 10^-sigdig`
   and `atol = 10^(-sigdig-3)`, so the default solve is now `rtol = 1e-3`,
@@ -6545,6 +6554,7 @@
   outer solve, and it is tracked separately from the inner problem's
   `maxOdeRecalc`/`odeRecalcFactor`/`stickyRecalcN` -- a fit may loosen one and
   not the other, and the warning names whichever applied.
+
 
 - `est="vae"`: `vaeControl(shapes=)` list elements are now dispatched
   individually, so the covariate-named and `list(var=, covar=, shapes=)` forms
