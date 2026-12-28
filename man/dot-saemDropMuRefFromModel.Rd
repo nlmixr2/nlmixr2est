@@ -4,7 +4,13 @@
 \alias{.saemDropMuRefFromModel}
 \title{Drop mu referenced etas and covariates}
 \usage{
-.saemDropMuRefFromModel(ui, noCovs = FALSE, keepEtas = FALSE)
+.saemDropMuRefFromModel(
+  ui,
+  noCovs = FALSE,
+  keepEtas = FALSE,
+  all = FALSE,
+  muRefDataFrame = NULL
+)
 }
 \arguments{
 \item{ui}{rxode2 ui}
@@ -12,6 +18,12 @@
 \item{noCovs}{Do not look for covariates}
 
 \item{keepEtas}{Keep the mu-referenced etas}
+
+\item{all}{Keep the lines that only report a value, and count their uses of
+a parameter when deciding whether it is mu-referenced}
+
+\item{muRefDataFrame}{Mu-referenced data frame to use as is; \code{NULL} uses the
+mu-references that hold everywhere in the model}
 }
 \value{
 model line expression with mu referenced information dropped.

@@ -24280,8 +24280,7 @@ static inline bool lapIsFlat(const std::vector<char> &flat, int o) {
 }
 // Can every observation of the subject be seeded?  A refusal is a kink (lapKink): a constant of the objective whose
 // generated derivatives are not zero, or a log-density or derivative that is not finite or beyond 1e10.
-static bool lapObsSeedable(int cSub, int nobs, const VaeOuterE &E, const AdjSub &S, const std::vector<char> &flat,
-                           bool dbg) {
+static bool lapObsSeedable(int nobs, const VaeOuterE &E, const AdjSub &S, const std::vector<char> &flat) {
   for (int o = 0; o < nobs; ++o) {
     if (lapIsFlat(flat, o)) {
       // a constant of the objective has no derivatives; where the generated ones are not zero under the protected
@@ -24289,16 +24288,10 @@ static bool lapObsSeedable(int cSub, int nobs, const VaeOuterE &E, const AdjSub 
       // density's and has no gradient to give
       if (arma::abs(E.a.row(o)).max() == 0.0 && S.kap[o] == 0.0) continue;
       lapSetKink();
-      if (dbg)
-        std::fprintf(stderr, "[lapAdj] subject %d: a constant observation with derivatives that are not zero\n",
-                     cSub);
       return false;
     }
     if (!(std::max(std::max(std::fabs(E.f[o]), arma::abs(E.a.row(o)).max()), std::fabs(S.kap[o])) <= 1e10)) {
       lapSetKink();
-      if (dbg)
-        std::fprintf(stderr, "[lapAdj] subject %d: the log-density or its derivatives are not finite or beyond 1e10\n",
-                     cSub);
       return false;
     }
   }
@@ -24356,42 +24349,37 @@ static void lapSeedAll(const AdjSub &S, const std::vector<char> &flat, int neta,
 // objective's own at every observation (what the objective evaluation left in llikObs at this eta): where it is not --
 // an observation the objective scores by another rule, a zero prediction with a non-zero observation under a
 // proportional error for one -- the gradient would be that of another function
-static bool lapSeedRead(int cSub, int nobs, int nBase, int np, const AdjCtx &X, bool plain, bool dbg) {
+static bool lapSeedRead(int cSub, int nobs, int nBase, int np, const AdjCtx &X, bool plain) {
   const FoceiGradPooledSetup &G = *X.G;
   AdjSub &S = (*X.S)[(size_t)cSub];
   if (np != G.adjNp || nBase != G.adjNbase || (plain && (int)S.Hi.n_rows != G.neta) ||
-      !lapReadBack(cSub, nobs, X, S)) {
-    if (dbg)
-      std::fprintf(stderr, "[lapAdj] subject %d: no positive definite inner Hessian, or its read-back failed\n", cSub);
+      !lapReadBack(cSub, nobs, X, S))
     return false;
-  }
   if (plain && !lapLlikIsObjective(cSub, nobs, (*X.Es)[(size_t)cSub], S.isCens)) {
     lapSetKink();
-    if (dbg)
-      std::fprintf(stderr, "[lapAdj] subject %d: the log-density of an observation is not the objective's\n", cSub);
     return false;
   }
   return true;
 }
 // Pass 0 of lapCb0: read the subject back, check that its observations can be seeded, and seed the output sets.
 // The number of sets, or -1 when the subject gets no gradient from the adjoint.
-static int lapCb0Seed(int cSub, int nobs, int nBase, int np, double *outSeed, const AdjCtx &X, bool plain, bool dbg) {
+static int lapCb0Seed(int cSub, int nobs, int nBase, int np, double *outSeed, const AdjCtx &X, bool plain) {
   const FoceiGradPooledSetup &G = *X.G;
   const int neta = G.neta, sets = X.mode.lapSets;
   const int nRow = (sets & 1) ? neta : 0, nSet = nRow + ((sets & 6) ? 1 : 0);
   AdjSub &S = (*X.S)[(size_t)cSub];
   if (plain && lapPenalized(cSub)) return -1;   // no gradient to form: lapAdjGrad gives it zero
-  if (!lapSeedRead(cSub, nobs, nBase, np, X, plain, dbg)) return -1;
+  if (!lapSeedRead(cSub, nobs, nBase, np, X, plain)) return -1;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
   const std::vector<char> &flat = lapFlatOf(cSub);
-  if (!lapObsSeedable(cSub, nobs, E, S, flat, dbg)) return -1;
+  if (!lapObsSeedable(nobs, E, S, flat)) return -1;
   lapSeedAll(S, flat, neta, nRow, nSet, sets, nobs, G.adjNout, outSeed);
   return nSet;
 }
 // The sweep's rows of sum A (eta quadratures of the a_l sets) must be the objective's: they are not at an
 // observation at a zero prediction under a prediction-dependent variance (derivatives of log f), and not when
 // the reversal does not follow the solve
-static bool lapSweepMatches(int cSub, const AdjCtx &X, const AdjSub &S, int neta, int nAdj, bool dbg) {
+static bool lapSweepMatches(const AdjCtx &X, const AdjSub &S, int neta, int nAdj) {
   const arma::mat Afwd = *X.Oi - S.C;
   arma::mat Aq = S.Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
   Aq = 0.5 * (Aq + Aq.t());
@@ -24400,9 +24388,6 @@ static bool lapSweepMatches(int cSub, const AdjCtx &X, const AdjSub &S, int neta
   const double tol = std::max(1e-6, 1e3 * (R_FINITE(r0) ? r0 : 0.0)) * (1.0 + arma::norm(Afwd, "inf"));
   if (!(arma::norm(Aq - Afwd, "inf") <= tol) || arma::abs(S.Q).max() > 1e10) {
     lapSetKink();
-    if (dbg)
-      std::fprintf(stderr, "[lapAdj] subject %d: sweep sum A differs from the objective's by %g (limit %g)\n", cSub,
-                   arma::norm(Aq - Afwd, "inf"), tol);
     return false;
   }
   return true;
@@ -24417,10 +24402,9 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   const bool plain = X.mode.lapW == nullptr && sets == 7;   // the Laplace gradient itself
   AdjSub &S = (*X.S)[(size_t)cSub];
   int &ok = (*X.ok)[(size_t)cSub];
-  const bool dbg = getenv("NLMIXR2EST_GRAD_DECLINE") != NULL;
   if (pass == 0) {
     ok = 0;
-    return lapCb0Seed(cSub, nobs, nBase, np, outSeed, X, plain, dbg);
+    return lapCb0Seed(cSub, nobs, nBase, np, outSeed, X, plain);
   }
   S.cmtHold.reset();
   if (nPrev != nSet || grad == nullptr) return 0;
@@ -24432,7 +24416,7 @@ static int lapCb0(int cSub, int pass, int nPrev, const double *grad, int nobs, i
   // the eta quadratures of the last set less the forward sum a are d pi / d eta
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
   for (int l = 0; l < neta; ++l) S.Q(neta + 1, nAdj + l) = S.Q(neta, nAdj + l) - arma::accu(E.a.col(l));
-  ok = lapSweepMatches(cSub, X, S, neta, nAdj, dbg) ? 1 : 0;
+  ok = lapSweepMatches(X, S, neta, nAdj) ? 1 : 0;
   return 0;
 }
 // The observations whose log-density depends on rxode2's protected arithmetic (a division by zero, log(0), a negative
