@@ -131,6 +131,8 @@
   "covGradDefault",
   # TRUE when sensPrune was defaulted, so it follows fast
   "sensPruneDefault",
+  # the compartments the data doses (.scaleSensDosed())
+  "sensScaleDosed",
   # the routes that declined, route to reason (.foceiDecline(), R/foceiDecline.R): kept on the ui during
   # set-up, so a control rebuilt from it (the refits) must accept it
   "declines",

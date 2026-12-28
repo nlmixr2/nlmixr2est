@@ -341,8 +341,14 @@
   if (!isTRUE(s$..nmSensPrune) || !isTRUE(rxode2::rxGetControl(ui, "sensScale", FALSE))) {
     return(NULL)
   }
-  # the sensitivities of a delay() carry their own histories, a moving mtime() its own jumps
-  if (length(s$..delayedStates) || length(s$..mtimeOrd) || length(s$..mtimeVars)) {
+  # the sensitivities of a delay() carry their own histories, a moving mtime() its own jumps; evid_() doses from the
+  # model
+  if (
+    length(s$..delayedStates) ||
+      length(s$..mtimeOrd) ||
+      length(s$..mtimeVars) ||
+      any(grepl("\\bevid_\\(", vapply(ui$lstExpr, function(.e) paste(deparse(.e), collapse = ""), "")))
+  ) {
     return(NULL)
   }
   .st <- rxode2::rxStateOde(s)

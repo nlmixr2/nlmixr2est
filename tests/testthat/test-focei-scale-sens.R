@@ -29,7 +29,7 @@ nmTest({
     )
   }
   # every sensitivity of the given orders, integrated or restored, at tight tolerances
-  sens <- function(m, dirs, on, ev, par, dosed) {
+  sens <- function(m, dirs, on, ev, par, dosed, order) {
     ui <- uiCtl(m, on, dosed)
     s <- suppressMessages(ui$loadPruneSens)
     st <- rxode2::rxStateOde(s)
@@ -40,7 +40,7 @@ nmTest({
       l <- c(
         .nmRxSens(s, dirs),
         .nmRxSens(s, dirs, e, symmetric = TRUE),
-        .nmRxSens(s, dirs, e, e, symmetric = TRUE)
+        if (order > 2L) .nmRxSens(s, dirs, e, e, symmetric = TRUE)
       )
     })))
     l <- grep("^rx__sensEvFp__", l, value = TRUE, invert = TRUE)
@@ -70,9 +70,10 @@ nmTest({
     r <- suppressWarnings(rxode2::rxSolve(mod, par, ev, atol = 1e-12, rtol = 1e-12, returnType = "data.frame"))
     list(o = as.matrix(r[, out]), n = length(rxode2::rxModelVars(mod)$state))
   }
-  same <- function(m, dirs, ev, par, dosed, fewer = TRUE) {
-    a <- sens(m, dirs, FALSE, ev, par, dosed)
-    b <- sens(m, dirs, TRUE, ev, par, dosed)
+  # (the third order of a model with f() has no symmetric layout)
+  same <- function(m, dirs, ev, par, dosed, order = 3L) {
+    a <- sens(m, dirs, FALSE, ev, par, dosed, order)
+    b <- sens(m, dirs, TRUE, ev, par, dosed, order)
     if (fewer) {
       expect_lt(b$n, a$n)
     }
@@ -136,7 +137,7 @@ nmTest({
     par <- c(THETA_1_ = 3, THETA_2_ = 30, THETA_3_ = 1.5, THETA_4_ = 50, ETA_1_ = 0.1, ETA_2_ = -0.2)
     d <- c("ETA_1_", "ETA_2_", "THETA_3_", "THETA_4_")
     expect_length(rel(m, d, list(cmt = "cp", rate = FALSE)), 1L)
-    same(m, d, ev, par, list(cmt = "cp", rate = FALSE))
+    same(m, d, ev, par, list(cmt = "cp", rate = FALSE), 2L)
     # f() cannot scale with an infusion of a given rate: it changes the duration
     expect_length(rel(m, d, list(cmt = "cp", rate = TRUE)), 0L)
     # a theta that could be 0 is not divided by
@@ -170,7 +171,7 @@ nmTest({
       ETA_4_ = 0.05,
       WT = 58
     )
-    same(m, etas(4), ev, par, onCen)
+    same(m, etas(4), ev, par, onCen, 2L)
   })
 
   test_that("no relation where the model has none", {
