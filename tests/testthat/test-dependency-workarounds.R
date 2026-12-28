@@ -408,7 +408,7 @@ test_that("slot-123 work-around: warns only for a release with the adjoint entri
 
 .depSlot143Remove <- paste(
   "rxode2's rxode2AdjXComb() (slot 143): remove nmAdjXComb and nmSlotAdjXComb from src/rxode2Optional.h,",
-  "its row of rxode2OptionalSlots and the NULL checks (the block seeds of the adjoint and of the one-sweep Hessian)",
+  "its row of rxode2OptionalSlots and the NULL checks (adjPairSetBlocks())",
   "in src/inner.cpp, the blk / adjBlk fields of the adjoint set-up (R/foceiAdjoint.R), test-focei-adjoint-blocks.R, and this block"
 )
 
