@@ -104,14 +104,26 @@ test_that("collapseProbe re-fits a collapsed random-slope omega (#1394)", {
   # the default optimizer finds the interior maximum even without the bound; nlminb without
   # the bound stops at a collapsed point
   # fast = FALSE: the collapse is the finite-difference nlminb's, not the analytic gradient's
-  .collapsed <- suppressMessages(nlmixr2(.mod, .d, "focei", .ctl(diagOmegaBoundLower = 1e8, outerOpt = "nlminb", fast = FALSE)))
+  .collapsed <- suppressMessages(nlmixr2(
+    .mod,
+    .d,
+    "focei",
+    .ctl(diagOmegaBoundLower = 1e8, outerOpt = "nlminb", fast = FALSE)
+  ))
   expect_lt(.collapsed$omega["eta.sl", "eta.sl"], 0.3)
   expect_gt(.collapsed$objective, .ref$objective + 50)
   .probed <- suppressMessages(nlmixr2(
     .mod,
     .d,
     "focei",
-    foceiControl(print = 0, covMethod = "", diagOmegaBoundLower = 1e8, collapseProbe = TRUE, outerOpt = "nlminb", fast = FALSE)
+    foceiControl(
+      print = 0,
+      covMethod = "",
+      diagOmegaBoundLower = 1e8,
+      collapseProbe = TRUE,
+      outerOpt = "nlminb",
+      fast = FALSE
+    )
   ))
   expect_lt(abs(.probed$objective - .ref$objective), 1)
   expect_gt(.probed$omega["eta.sl", "eta.sl"], 10)
