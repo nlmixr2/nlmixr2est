@@ -22,7 +22,17 @@ nmTest({
       cp ~ add(add.sd) + prop(prop.sd)
     })
   }
-  hess <- function(opt, data, tol = 1e-11, mod = one, meth = "focei", ctl = foceiControl, cores = 1L, ...) {
+  hess <- function(
+    opt,
+    data,
+    tol = 1e-11,
+    mod = one,
+    meth = "focei",
+    ctl = foceiControl,
+    solver = "liblsoda",
+    cores = 1L,
+    ...
+  ) {
     .h <- NULL
     # the plan of each fit: the sweep serves the Hessian when it was asked for and gives no reason
     .plan <- list()
@@ -61,7 +71,7 @@ nmTest({
             fast = TRUE,
             outerOpt = .probe,
             rxControl = rxode2::rxControl(
-              method = "liblsoda",
+              method = solver,
               cores = cores,
               atol = tol,
               rtol = tol,
@@ -140,6 +150,8 @@ nmTest({
     .d$SS <- as.integer(.d$EVID == 1)
     .d$II <- ifelse(.d$EVID == 1, 24, 0)
     expect_lt(.both(.d), 1e-7)
+    expect_lt(.both(.d, solver = "dop853"), 1e-7)
+    expect_lt(.both(.d, solver = "dop853+ros4"), 1e-7)
     # an infusion into the central compartment at steady state, after a first oral dose
     .d2 <- .theo()
     .d2$SS <- 0L
@@ -206,6 +218,7 @@ nmTest({
     }
     .d <- .theo()
     expect_lt(.both(.d, mod = oneM), 1e-7)
+    expect_lt(.both(.d, mod = oneM, solver = "dop853"), 1e-7)
     .d$RATE <- ifelse(.d$EVID == 1, -2, 0)
     expect_lt(.both(.d, mod = oneM), 1e-7)
     # the data facts that decide it
