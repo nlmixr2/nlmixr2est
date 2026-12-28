@@ -112,7 +112,7 @@ nmTest({
     .upper <- c(Inf, 2, 1, 1, Inf)
     .r <- .optimReflect(c(-0.5, 3, 1.25, -2.25, -7), .lower, .upper)
     expect_equal(.r$par, c(0.5, 1, 0.75, 0.25, -7))
-    expect_equal(.r$sign, c(-1, -1, -1, 1, 1))
+    expect_equal(.r$sign, c(-1, -1, -1, -1, 1))
     .in <- c(0.5, 1, 0.5, 1, 3)
     expect_equal(.optimReflect(.in, .lower, .upper), list(par = .in, sign = rep(1, 5)))
   })
@@ -192,6 +192,34 @@ nmTest({
         expect_gte(.f$theta[["prop.sd"]], 0)
       }
     }
+
+    # a start on the bound: a numeric gradient across the reflection is 0 there
+    .one <- function() {
+      ini({
+        a <- 5
+        add.sd <- c(0.2, 0.2, 10)
+      })
+      model({
+        cp <- a * exp(-0.2 * time)
+        cp ~ add(add.sd)
+      })
+    }
+    .f <- function(method, ...) {
+      suppressWarnings(suppressMessages(
+        nlmixr2(.one, .dat, est = "optim", control = optimControl(method = method, print = 0L, ...))
+      ))
+    }
+    .ref <- .f("L-BFGS-B")
+    expect_equal(.f("BFGS", solveType = "fun")$objf, .ref$objf, tolerance = 0.01)
+
+    # the covariance on an active bound is that of the objective, not of its reflection
+    .low <- .one |> rxode2::ini(add.sd = c(2, 3, 10)) |> suppressMessages()
+    .hess <- function(method) {
+      suppressWarnings(suppressMessages(
+        nlmixr2(.low, .dat, est = "optim", control = optimControl(method = method, print = 0L, covMethod = "optim"))
+      ))$optim$hessian
+    }
+    expect_equal(diag(.hess("CG")), diag(.hess("L-BFGS-B")), tolerance = 0.05)
   })
 
   test_that("optim warns only about the bounds it ignores", {
@@ -208,6 +236,7 @@ nmTest({
     .ui <- rxode2::rxode2(.mod)
     expect_warning(.optimWarnBounded(.ui, "BFGS"), "boundaries: a which are ignored in 'optim' with method='BFGS'")
     expect_silent(.optimWarnBounded(.ui, "L-BFGS-B"))
-    expect_silent(.optimWarnBounded(rxode2::rxode2(.mod) |> rxode2::ini(a = c(-Inf, 5, Inf)), "BFGS"))
+    .free <- suppressMessages(rxode2::ini(rxode2::rxode2(.mod), a = c(-Inf, 5, Inf)))
+    expect_silent(.optimWarnBounded(.free, "BFGS"))
   })
 })

@@ -500,6 +500,18 @@ rxUiGet.optimParUpper <- function(x, ...) {
 }
 attr(rxUiGet.optimParUpper, "rstudio") <- 0.1
 
+#' Move a start off its bound
+#'
+#' A central difference across a reflection is 0, which would end the search at the start.
+#' @param par,lower,upper see `.optimReflect()`
+#' @param step finite-difference step of each parameter
+#' @return the start, at least two steps (or a quarter of the range) inside the bounds
+#' @noRd
+.optimStartInside <- function(par, lower, upper, step) {
+  .step <- pmin(2 * step, (upper - lower) / 4)
+  pmin(pmax(par, lower + .step), upper - .step)
+}
+
 #' Run `stats::optim()` with the requested method
 #'
 #' Only "L-BFGS-B" and "Brent" are given the bounds.  The other methods search without bounds, over
@@ -508,7 +520,7 @@ attr(rxUiGet.optimParUpper, "rstudio") <- 0.1
 #' @param ctl optim control
 #' @param optimCtl `control` list for `stats::optim()`
 #' @param resid logical, which parameters are residual error parameters
-#' @return `stats::optim()` list, with the parameters and Hessian inside the residual bounds
+#' @return `stats::optim()` list, with the parameters inside the residual bounds
 #' @noRd
 .optimRun <- function(env, ctl, optimCtl, resid) {
   .fn <- nlmixr2est::.nlmixrOptimFunC
@@ -516,9 +528,10 @@ attr(rxUiGet.optimParUpper, "rstudio") <- 0.1
   if (ctl$method %in% c("BFGS", "CG", "L-BFGS-B") && ctl$solveType == 2L) {
     .gr <- nlmixr2est::.nlmixrOptimGradC
   }
-  .args <- list(par = env$par.ini, method = ctl$method, control = optimCtl, hessian = ctl$covMethod == "optim")
+  .hessian <- ctl$covMethod == "optim"
+  .args <- list(par = env$par.ini, method = ctl$method, control = optimCtl)
   if (.optimMethodBounded(ctl$method)) {
-    .args <- c(.args, list(fn = .fn, gr = .gr, lower = env$lower, upper = env$upper))
+    .args <- c(.args, list(fn = .fn, gr = .gr, hessian = .hessian, lower = env$lower, upper = env$upper))
     return(.nlmStopOpt(do.call(stats::optim, .args), "par", "value"))
   }
   .lower <- ifelse(resid, env$lower, -Inf)
@@ -530,13 +543,23 @@ attr(rxUiGet.optimParUpper, "rstudio") <- 0.1
       .gr(.r$par) * .r$sign
     }
   }
-  .ret <- .nlmStopOpt(do.call(stats::optim, .args), "par", "value")
-  .r <- .optimReflect(.ret$par, .lower, .upper)
-  .ret$par <- .r$par
-  if (!is.null(.ret$hessian)) {
-    .ret$hessian <- .ret$hessian * tcrossprod(.r$sign)
+  if (is.null(.gr) && ctl$method %in% c("BFGS", "CG")) {
+    .args$par <- .optimStartInside(env$par.ini, .lower, .upper, optimCtl$ndeps * optimCtl$parscale)
   }
-  .ret
+  .nlmStopOpt(
+    {
+      .ret <- do.call(stats::optim, .args)
+      .ret$par <- .optimReflect(.ret$par, .lower, .upper)$par
+      if (.hessian) {
+        # a difference across a reflection would measure the fold, not the curvature
+        .hessCtl <- optimCtl[c("fnscale", "parscale", "ndeps")]
+        .ret$hessian <- stats::optimHess(.ret$par, .fn, .gr, control = .hessCtl)
+      }
+      .ret
+    },
+    "par",
+    "value"
+  )
 }
 
 .optimFitModel <- function(ui, dataSav) {
