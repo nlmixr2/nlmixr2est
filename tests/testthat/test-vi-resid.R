@@ -3,6 +3,9 @@
 nmTest({
   .viResidData <- function(errSd, nsub = 40L) {
     .testSeed(42)
+    # the simulated etas come from rxode2's own generator: take its seed from R's again, as in a fresh session,
+    # whatever an earlier test set (restored with R's by .testSeed())
+    rxode2::rxSetSeed(-1)
     times <- c(0.25, 0.5, 1, 2, 4, 6, 8, 12, 16, 24)
     sim <- rxode2::rxode2({
       ka <- exp(tka + eta.ka)
