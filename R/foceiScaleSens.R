@@ -63,16 +63,15 @@
     if (length(l) > 0L) l[[1L]]
   }
   .isPar <- function(e) symengine::get_type(e) == "Symbol" && grepl("^(THETA|ETA)_[0-9]+_$", as.character(e))
+  # value of a constant; NA for anything else, and for a constant without one (rxode2 writes dosenum() as dosenum(NaN))
+  .const <- function(e) length(symengine::free_symbols(e)) == 0L && length(symengine::function_symbols(e)) == 0L
   .num <- function(e) {
-    if (length(symengine::free_symbols(e)) > 0L || length(symengine::function_symbols(e)) > 0L) {
-      return(NA_real_)
-    }
-    suppressWarnings(as.numeric(symengine::evalf(e)))
+    if (.const(e)) tryCatch(as.numeric(symengine::evalf(e)), error = function(e) NA_real_) else NA_real_
   }
   .inv <- function(e) .zero(.deg(e))
   # degree of exp(e)
   .expo <- function(e) {
-    if (!is.na(.num(e))) {
+    if (.const(e)) {
       return(.none)
     }
     .a <- as.list(symengine::get_args(e))
@@ -117,9 +116,8 @@
   }
   .deg <- function(e) {
     e <- symengine::S(e)
-    .v <- .num(e)
-    if (!is.na(.v)) {
-      return(if (.v == 0) NULL else .none)
+    if (.const(e)) {
+      return(if (identical(.num(e), 0)) NULL else .none)
     }
     .a <- as.list(symengine::get_args(e))
     .ty <- symengine::get_type(e)
@@ -343,13 +341,17 @@
   }
   # the sensitivities of a delay() carry their own histories, a moving mtime() its own jumps; evid_() doses from the
   # model
+  .no <- function(why) {
+    .foceiDecline(ui, "sensScale", why, paste0("sensScale: ", why, "; integrating every sensitivity"))
+    NULL
+  }
   if (
     length(s$..delayedStates) ||
       length(s$..mtimeOrd) ||
       length(s$..mtimeVars) ||
       any(grepl("\\bevid_\\(", vapply(ui$lstExpr, function(.e) paste(deparse(.e), collapse = ""), "")))
   ) {
-    return(NULL)
+    return(.no("a model with delay(), mtime() or evid_() is not covered"))
   }
   .st <- rxode2::rxStateOde(s)
   if (length(.st) == 0L) {
@@ -361,8 +363,15 @@
   }
   .ini <- ui$iniDf
   .pos <- .ini$ntheta[!is.na(.ini$ntheta) & .ini$lower >= 0]
+  .eqs <- tryCatch(
+    .scaleEquations(s, .st, intersect(.st, .dosed$cmt), .dosed$rate),
+    error = function(e) conditionMessage(e)
+  )
+  if (is.character(.eqs)) {
+    return(.no(.eqs))
+  }
   list(
-    eqs = .scaleEquations(s, .st, intersect(.st, .dosed$cmt), .dosed$rate),
+    eqs = .eqs,
     state = .st,
     positive = paste0("THETA_", .pos, "_")
   )

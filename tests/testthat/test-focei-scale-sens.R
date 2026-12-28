@@ -74,9 +74,7 @@ nmTest({
   same <- function(m, dirs, ev, par, dosed, order = 3L) {
     a <- sens(m, dirs, FALSE, ev, par, dosed, order)
     b <- sens(m, dirs, TRUE, ev, par, dosed, order)
-    if (fewer) {
-      expect_lt(b$n, a$n)
-    }
+    expect_lt(b$n, a$n)
     # a structurally zero sensitivity has no column when it is integrated
     b0 <- setdiff(colnames(b$o), colnames(a$o))
     if (length(b0) > 0L) {
@@ -223,6 +221,15 @@ nmTest({
     # a lag time or an infusion duration does not scale
     expect_length(one("cl<-exp(tcl+e.cl);v<-exp(tv+e.v);d/dt(cen)<- -cl/v*cen;alag(cen)<-1/v"), 0L)
     expect_length(one("cl<-exp(tcl+e.cl);v<-exp(tv+e.v);d/dt(cen)<- -cl/v*cen;dur(cen)<-1/cl"), 0L)
+  })
+
+  test_that("functions of the dose record are constants; a model that is not covered says so", {
+    f <- function(body) mk(oneIni, paste0("cl<-exp(tcl+e.cl);v<-exp(tv+e.v);", body, ";cp<-cen/v;cp~add(add.sd)"))
+    expect_equal(rel(f("d/dt(cen)<- -cl/v*(1+0.1*dosenum())*cen"), etas(2), onCen), "ETA1 +1*ETA2 = ")
+    ui <- uiCtl(f("mtime(t1)<-3;d/dt(cen)<- -cl/v*cen*(1+(t>t1))"))
+    expect_message(s <- ui$loadPruneSens, "mtime")
+    expect_null(s$..scaleSens)
+    expect_match(rxode2::rxGetControl(ui, "declines", list())$sensScale, "mtime")
   })
 
   test_that("the dosed compartments are read from the data", {

@@ -48,8 +48,8 @@ foceiControl(
   covFull = TRUE,
   fast = FALSE,
   sensPrune = getOption("nlmixr2est.sensPrune", fast),
-  sensScale = getOption("nlmixr2est.sensScale", FALSE),
   outerShare = TRUE,
+  sensScale = getOption("nlmixr2est.sensScale", FALSE),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"),
   fdOutlierZ = 3.5,
   fdOutlierScale = TRUE,
@@ -533,6 +533,12 @@ states), for example the depot's sensitivity to clearance.  The default is
 data with replace/multiply events or a compartment turned off, and fits with a
 registered estimation interceptor, stay unpruned.}
 
+\item{outerShare}{When \code{TRUE} (default), the outer model of the
+\code{fast=TRUE} gradient writes each repeated sub-expression once, which
+shortens the set-up of large models; the gradient is the same to round-off.
+It needs an rxode2 whose \code{.rxSens()} has \code{share=}, and has no
+effect with \code{adjointGrad=TRUE} or for a \code{linCmt()} model.}
+
 \item{sensScale}{When \code{TRUE}, a sensitivity direction that follows from
 the others by a scale symmetry of the model is computed from them instead
 of being integrated.  Example: with random effects on both clearance and
@@ -544,12 +550,6 @@ without one is not changed.  It needs \code{sensPrune} (which is off for the
 models and data listed there); the adjoint gradient and the outer Hessian
 sweep keep every direction.  The default is
 \code{getOption("nlmixr2est.sensScale", FALSE)}.}
-
-\item{outerShare}{When \code{TRUE} (default), the outer model of the
-\code{fast=TRUE} gradient writes each repeated sub-expression once, which
-shortens the set-up of large models; the gradient is the same to round-off.
-It needs an rxode2 whose \code{.rxSens()} has \code{share=}, and has no
-effect with \code{adjointGrad=TRUE} or for a \code{linCmt()} model.}
 
 \item{priorMethod}{Which of the shared prior kernel's three omega
     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}

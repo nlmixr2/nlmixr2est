@@ -5591,10 +5591,6 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .fast,
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
-    if (isTRUE(rxode2::rxGetControl(.ui, "sensScale", FALSE))) {
-      # (the dosed compartments decide which states may scale)
-      c("sensScale", unlist(rxode2::rxGetControl(.ui, "sensScaleDosed", NULL)))
-    },
     # the forward outer model text is written shared, and every model's pi as M_PI (different compiled models)
     if (.foceiOuterShare(.ui)) "outerShare",
     # a fit that reads the analytic outer Hessian needs the full second-order grid, a
@@ -5606,6 +5602,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     # censored data adds the censoring arguments to the ll() outer model
     if (.fast && .foceiLapCensOn(.ui)) "lapCens",
     .foceiSigmaSkip(.ui),
+    if (isTRUE(rxode2::rxGetControl(.ui, "sensScale", FALSE))) {
+      # (the dosed compartments decide which states may scale)
+      c("sensScale", unlist(rxode2::rxGetControl(.ui, "sensScaleDosed", NULL)))
+    },
     # extended mu-referencing: the toggle and which thetas are fixed decide the reuse
     .foceiMuRefExt(.ui),
     # the sweep Hessian's decision (whether it was asked for, and why it cannot serve the fit): it
