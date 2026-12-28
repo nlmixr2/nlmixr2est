@@ -39,8 +39,12 @@
   if (!.isPred && !is.null(nlmixr2global$nlmixr2SimInfo)) {
     .thetaMat <- nlmixr2global$nlmixr2SimInfo$thetaMat
     if (is.null(.rxControl$thetaMat) && !.isPred) {
-      .minfo("using population uncertainty from fitted model (`thetaMat`)")
-      .rxControl$thetaMat <- .thetaMat
+      if (is.null(.thetaMat)) {
+        warning("fit has no covariance matrix, so thetas are fixed across studies", call. = FALSE)
+      } else {
+        .minfo("using population uncertainty from fitted model (`thetaMat`)")
+        .rxControl$thetaMat <- .thetaMat
+      }
     }
     if (.rxControl$dfObs == 0L && !.isPred) {
       .minfo(paste0(

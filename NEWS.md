@@ -223,6 +223,8 @@
 
 ## Bug fixes
 
+- `rxSolve()` of a fit with no covariance matrix no longer says it uses the fit's `thetaMat`.  It warns that the
+  thetas are fixed across studies (`nStud > 1`).
 - `rxSolve(fit, nStud = , sigma = NA)` with `nStud` above 1 put the model's residual error back, so `sim` did not equal
   `ipredSim` (#2583).
 - rxode2 after 5.1.8 is required: its `etTrans()` accepts its own output (`mtime()` records, and censored data without a
