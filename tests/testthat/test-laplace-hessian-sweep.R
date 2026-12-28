@@ -401,6 +401,50 @@ nmTest({
     expect_lt(.rel(.on$h, .on$fd), 1e-6)
   })
 
+  test_that("Laplace sweep Hessian: no second-order state at all, and curvature from the initial value alone", {
+    .skip()
+    # every second-order state is structurally zero and pruned
+    one <- function() {
+      ini({
+        th <- 0.5
+        add.sd <- 1
+        eta ~ 0.1
+      })
+      model({
+        d/dt(x) <- th + eta - 0.1 * x
+        x ~ add(add.sd)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .d <- .d[.d$ID %in% 1:4, ]
+    .d$AMT <- .d$AMT / 100
+    .d$CMT <- 1
+    for (.p in c(TRUE, FALSE)) {
+      .on <- .lapSweepProbe(one, .d, ctl = list(sensPrune = .p))
+      expect_gte(.on$n, 1L)
+      expect_lt(.rel(.on$h, .on$fd), 1e-7)
+    }
+    # linear equations: all second derivatives are those of x(0)
+    two <- function() {
+      ini({
+        th <- log(2)
+        eta ~ 0.2
+      })
+      model({
+        x(0) <- exp(th) + eta^4 + 0.1 * eta + eta^2
+        d/dt(x) <- -x
+        ll(err) ~ -DV * x
+      })
+    }
+    .d <- expand.grid(TIME = c(0, 1), ID = 1:3)
+    .d$EVID <- 0
+    .d$AMT <- 0
+    .d$DV <- 1
+    .on <- .lapSweepProbe(two, .d)
+    expect_gte(.on$n, 1L)
+    expect_lt(.rel(.on$h, .on$fd), 1e-7)
+  })
+
   test_that("Laplace sweep Hessian: a subject the objective penalizes has no part in the matrix", {
     .skip()
     # non-zero observations at a zero prediction (time 0) under a proportional error: the objective replaces the

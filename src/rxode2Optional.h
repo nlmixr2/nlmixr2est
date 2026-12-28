@@ -70,7 +70,8 @@ extern "C" {
   typedef void (*nmAdjPairSet_t)(const int *tan, const int *par, const int *kind, int nDir, int nBase,
                                  int nRec, int nh, int nOut, int hess);
   extern nmAdjPairSet_t nmAdjPairSet;
-  // from the seeding callback: the weights of a contracted second-order set (slot 143)
+  // from the seeding callback, slot 143: the matrix (nRow x nBlk) that a contracted second-order set's weights are half
+  // the inverse of (the inner Hessian); the vectors of the sets 0 .. nRow - 1 are its combinations of set src's
   typedef void (*nmAdjXComb_t)(int nRow, int src, int nBlk, const double *coef);
   extern nmAdjXComb_t nmAdjXComb;
   // The a-posteriori check of the liblsodaadj reversal (slots 138, 139): a subject whose reversal passed through steps

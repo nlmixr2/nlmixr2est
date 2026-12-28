@@ -451,7 +451,8 @@ NULL
   .i <- grep(.re, t2)
   .nm <- sub(.re, "\\1", t2[.i])
   .v <- sprintf("rx_d2_%d_", seq_along(.i))
-  .def <- paste0(.v, "~", sub(.re, "\\2", t2[.i]))
+  # (no second-order state at all, when every one of them is structurally zero)
+  .def <- paste0(.v, rep("~", length(.i)), sub(.re, "\\2", t2[.i]))
   t2[.i] <- sprintf("d/dt(%s)=%s", .nm, .v)
   .q <- length(eta)
   .k <- eta[sequence(seq_len(.q))]

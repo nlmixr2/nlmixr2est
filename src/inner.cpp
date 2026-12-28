@@ -34578,10 +34578,10 @@ static int lsCb0Seed(int cSub, int nobs, double *outSeed, int *pairSet, LapInfoW
   std::fill(outSeed, outSeed + (size_t)K * nobs * nOut, 0.0);
   if (!lsSeedObs(cSub, nobs, ng, nDir, nOut, cz, flat, X, outSeed, T)) return -1;
   if (!T.is_finite()) return -1;
-  // (the weights, as the inner Hessian that they are half the inverse of; without one they are 0)
-  const arma::mat &C = X.S[(size_t)cSub].C;
+  // (the weights, as the inner Hessian that they are half the inverse of; lapInfoCensH() has the identity's)
   const bool w = (int)X.S[(size_t)cSub].Hi.n_rows == ne;
-  nmAdjXComb(w ? ne : 0, ne + 1, ne, w ? C.memptr() : NULL);
+  const arma::mat C = w ? X.S[(size_t)cSub].C : arma::mat(ne, ne, arma::fill::eye);
+  nmAdjXComb(ne, ne + 1, ne, C.memptr());
   *pairSet = -2;   // a pair row for every set
   return K;
 }
@@ -34703,10 +34703,11 @@ static bool lapInfoSweep(const std::vector<double> &theta, const arma::mat &eta,
   return site == 0;
 }
 // A censored fit: the objective takes a finite difference for its inner Hessian and leaves none.  One sweep
-// without weights first: the L set's eta-eta pair rows are sum d2L/deta2
+// with the weights of an identity first: the L set's eta-eta pair rows, which read none, are sum d2L/deta2
 static bool lapInfoCensH(const std::vector<double> &theta, const arma::mat &eta, int cores, LapInfoWork &w) {
   const int ns = (int)eta.n_rows, ne = w.G.neta;
   w.W.zeros(ns, ne * (ne + 1) / 2);
+  for (int l = 0; l < ne; ++l) w.W.col(l * (l + 3) / 2).fill(0.5);
   if (!lapInfoSweep(theta, eta, cores, w)) return false;
   _lapH.size(ns, ne, (int)op_focei.ntheta);
   for (int id = 0; id < ns; ++id) {
