@@ -36,14 +36,21 @@ nmTest({
     d
   }
 
-  .pgCtl <- function(fast = TRUE, ...) {
+  .pgCtl <- function(fast = TRUE, propZero = "legacy", ...) {
     laplaceControl(
       print = 0L,
       covMethod = "",
       calcTables = FALSE,
       fast = fast,
       sigdig = 4,
-      rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L, atol = 1e-12, rtol = 1e-12),
+      rxControl = rxode2::rxControl(
+        method = "liblsoda",
+        cores = 1L,
+        atol = 1e-12,
+        rtol = 1e-12,
+        safeZero = propZero != "legacy",
+        safeLog = propZero != "legacy"
+      ),
       ...
     )
   }
@@ -158,6 +165,7 @@ nmTest({
       "laplace",
       .pgCtl(FALSE)
     )))
+    expect_equal(which(is.na(fFast$etaObf$OBJI)), c(1L, 7L, 10L))
     expect_lt(abs(fFast$objf - fFd$objf), 0.01)
   })
 
