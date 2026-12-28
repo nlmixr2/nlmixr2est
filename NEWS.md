@@ -223,6 +223,19 @@
 
 ## Bug fixes
 
+- FOCEI, FOCE and Laplace fits with a censored record (M2/M3/M4) whose prediction is more than about 8 standard
+  deviations past its limit no longer use a wrong gradient.  The empirical Bayes search could stop at its start, and
+  the outer gradient and analytic covariance were wrong for that subject.  With a proportional error of 12% or less this
+  is any prediction well above the quantification limit.
+- The M4 likelihood of a prediction far beyond `LIMIT` is no longer replaced by a constant.
+- The nlm family (`nlm`, `nlminb`, `bobyqa`, `optim`, ...) scored a censored record of a transformed endpoint
+  (`lnorm()`, `boxCox()`, `yeoJohnson()`, `logitNorm()`, `probitNorm()`) with the untransformed prediction and limit but
+  the transformed standard deviation.  Estimates from such fits change.
+- `nlmixr2ObjGrad()` of a fit with inter-occasion variability says that it is not supported instead of failing with
+  "missing value where TRUE/FALSE needed".
+- `nlmObjectiveSetup(gradient = TRUE)` returned a zero gradient for the `alag()` and `f()` parameters of a `linCmt()`
+  model; it now solves the model as ODEs, as a fit does.
+
 - `fit$fitMergeLeft` now keeps the columns of the fit when the original data have a column of the same name
   (like a `v` that the model also calculates), as documented.  It kept those of the original data, like
   `fit$dataMergeLeft`.  In `fit$fitMergeLeft` and `fit$fitMergeFull`, a dosing record keeps its time, dose

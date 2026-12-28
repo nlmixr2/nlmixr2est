@@ -59,6 +59,22 @@ static inline double finite_log_prob(double logp) {
   return log(DBL_MIN);
 }
 
+// log(1 - exp(-d)) for d >= 0
+static inline double censLog1mExp(double d) {
+  return d < M_LN2 ? log(-expm1(-d)) : log1p(-exp(-d));
+}
+
+// log|P(hi) - P(lo)| - log(1 - P(b)) for hi >= lo and b one of them, from the
+// log lower/upper tails of the three points; taken in the tail the interval is
+// in, so a probability near 1 does not cancel.
+static inline double censLogInterval(bool upperTail, bool bIsLo,
+                                     double loHi, double loLo, double upHi, double upLo) {
+  if (upperTail) {
+    return censLog1mExp(upLo - upHi) + (bIsLo ? 0.0 : upLo - upHi);
+  }
+  return loHi + censLog1mExp(loHi - loLo) - (bIsLo ? upLo : upHi);
+}
+
 // This is the core censoring likelihood function for nlmixr2
 //
 // @param cens Censoring input value, can be -1, 0, or 1, based on the CENS column
@@ -89,12 +105,12 @@ static inline double doCensNormal1(double cens, double limDv, double lim, double
     if (hasFiniteLimit(lim)) {
       // M4 method
       double sd = sqrt(r);
-      double logCum1 = R::pnorm5(cens*(limDv-f)/sd, 0.0, 1.0, 1, 1);
-      double logCum2 = R::pnorm5(cens*(lim - f)/sd, 0.0, 1.0, 1, 1);
-      double logTail = R::pnorm5(cens*(lim - f)/sd, 0.0, 1.0, 0, 1);
+      double a = cens*(limDv - f)/sd, b = cens*(lim - f)/sd;
+      double hi = a >= b ? a : b, lo = a >= b ? b : a;
       updateCensFlag(censFlagM4);
-      return finite_log_prob(logspace_sub(logCum1, logCum2)) -
-        finite_log_prob(logTail);
+      return finite_log_prob(censLogInterval(hi + lo > 0, a >= b,
+                                             R::pnorm5(hi, 0.0, 1.0, 1, 1), R::pnorm5(lo, 0.0, 1.0, 1, 1),
+                                             R::pnorm5(hi, 0.0, 1.0, 0, 1), R::pnorm5(lo, 0.0, 1.0, 0, 1)));
     } else {
       // M3 method
       updateCensFlag(censFlagM3);
@@ -103,6 +119,142 @@ static inline double doCensNormal1(double cens, double limDv, double lim, double
   }
   return ll;
 }
+// log(Phi(z)) and its first three derivatives in out[0..3].  Below -5 the
+// inverse Mills ratio comes from its continued fraction, so nothing underflows
+// or cancels however far in the tail z is.
+static inline void censLogPhi(double z, double *out) {
+  out[0] = Rf_pnorm5(z, 0.0, 1.0, 1, 1);
+  if (z < -5.0) {
+    // phi/Phi = u + d, d = 1/(u + e), e = 2/(u + g), g = 3/(u + 4/(u + ...))
+    double u = -z, g = 0.0;
+    for (int k = (z < -20.0 ? 20 : 80); k >= 3; k--) g = k/(u + g);
+    double e = 2.0/(u + g), d = 1.0/(u + e);
+    out[1] = u + d;
+    out[2] = -out[1]*d;
+    out[3] = 2.0*out[1]*d*(g - e)/((u + e)*(u + g));
+  } else {
+    double h = exp(-0.5*z*z - M_LN_SQRT_2PI - out[0]);
+    out[1] = h;
+    out[2] = -h*(z + h);
+    out[3] = -out[2]*(z + h) - h*(1.0 + out[2]);
+  }
+}
+
+// value and f, r, ff, fr, rr, fff, ffr, frr, rrr derivatives of a function of (f, r)
+typedef struct {
+  double v[10];
+} censJet;
+
+// z = s*(x - f)/sqrt(r)
+static inline censJet censJetZ(double s, double x, double f, double r) {
+  double q = s/sqrt(r), z = q*(x - f);
+  return {{z, -q, -0.5*z/r, 0.0, 0.5*q/r, 0.75*z/(r*r),
+           0.0, 0.0, -0.75*q/(r*r), -1.875*z/(r*r*r)}};
+}
+
+// g(z) for the derivatives g[0..3] of g at z
+static inline censJet censJetOf(const double *g, const censJet &z) {
+  const double *a = z.v;
+  double g1 = g[1], g2 = g[2], g3 = g[3];
+  return {{g[0], g1*a[1], g1*a[2],
+           g2*a[1]*a[1] + g1*a[3], g2*a[1]*a[2] + g1*a[4], g2*a[2]*a[2] + g1*a[5],
+           g3*a[1]*a[1]*a[1] + 3.0*g2*a[1]*a[3] + g1*a[6],
+           g3*a[1]*a[1]*a[2] + g2*(a[3]*a[2] + 2.0*a[4]*a[1]) + g1*a[7],
+           g3*a[1]*a[2]*a[2] + g2*(a[5]*a[1] + 2.0*a[4]*a[2]) + g1*a[8],
+           g3*a[2]*a[2]*a[2] + 3.0*g2*a[2]*a[5] + g1*a[9]}};
+}
+
+static inline censJet censJetAdd(const censJet &a, double w, const censJet &b) {
+  censJet o;
+  for (int i = 0; i < 10; i++) o.v[i] = a.v[i] + w*b.v[i];
+  return o;
+}
+
+// product, through second order
+static inline censJet censJetMul(const censJet &x, const censJet &y) {
+  const double *a = x.v, *b = y.v;
+  return {{a[0]*b[0], a[1]*b[0] + a[0]*b[1], a[2]*b[0] + a[0]*b[2],
+           a[3]*b[0] + 2.0*a[1]*b[1] + a[0]*b[3],
+           a[4]*b[0] + a[1]*b[2] + a[2]*b[1] + a[0]*b[4],
+           a[5]*b[0] + 2.0*a[2]*b[2] + a[0]*b[5], 0.0, 0.0, 0.0, 0.0}};
+}
+
+// The log-likelihood of an M3/M4 row, or the correction of an M2 row, as a
+// function of (f, r); dLim (may be NULL) takes d/d(limit) through second order.
+//
+//  M2:  -log(Phi(-z))
+//  M3:   log(Phi(a))
+//  M4:   log|Phi(a) - Phi(b)| - log(Phi(-b)), formed in the tail the interval is in
+static inline censJet censNormalJet(double cens, double limDv, double lim,
+                                    double f, double r, censJet *dLim) {
+  double g[4], k[4];
+  if (r <= 0) r = DBL_EPSILON;
+  if (dLim != NULL) *dLim = {{0.0}};
+  // d/d(limit) of s*(lim - f)/sqrt(r)
+  double q = 1.0/sqrt(r);
+  censJet zL = {{q, 0.0, -0.5*q/r, 0.0, 0.0, 0.75*q/(r*r), 0.0, 0.0, 0.0, 0.0}};
+  if (isM2(cens, lim)) {
+    double s = m2Sign(limDv, lim);
+    censJet z = censJetZ(-s, lim, f, r);
+    censLogPhi(z.v[0], g);
+    if (dLim != NULL) {
+      double g1[4] = {s*g[1], s*g[2], s*g[3], 0.0};
+      *dLim = censJetMul(censJetOf(g1, z), zL);
+    }
+    for (int i = 0; i < 4; i++) g[i] = -g[i];
+    return censJetOf(g, z);
+  }
+  if (!hasFiniteLimit(lim)) {
+    censJet z = censJetZ(cens, limDv, f, r);
+    censLogPhi(z.v[0], g);
+    return censJetOf(g, z);
+  }
+  // side = 1: lower tails of a and b; side = -1: upper tails
+  double za = cens*(limDv - f), zb = cens*(lim - f);
+  double side = za + zb > 0 ? -1.0 : 1.0;
+  bool aFar = (za >= zb) == (side < 0); // a is the smaller of the two tails
+  censJet ja = censJetZ(side*cens, limDv, f, r), jb = censJetZ(side*cens, lim, f, r);
+  double ga[4], gb[4];
+  censLogPhi(ja.v[0], ga);
+  censLogPhi(jb.v[0], gb);
+  censJet la = censJetOf(ga, ja), lb = censJetOf(gb, jb);
+  const censJet &big = aFar ? lb : la, &small = aFar ? la : lb;
+  // log(1 - exp(l)), l = log(small tail) - log(big tail) <= 0
+  censJet l = censJetAdd(small, -1.0, big);
+  double w = 1.0/expm1(-l.v[0]);
+  if (!R_FINITE(w)) w = 0.0;
+  k[0] = censLog1mExp(-l.v[0]);
+  k[1] = -w;
+  k[2] = -w*(1.0 + w);
+  k[3] = k[2]*(1.0 + 2.0*w);
+  censJet ret = censJetOf(k, l);
+  // the upper tail of b: cancels the big tail exactly when that is what it is
+  bool cancels = side < 0 && aFar;
+  censJet jt = {{0.0}};
+  double gt[4] = {0.0, 0.0, 0.0, 0.0};
+  if (!cancels) {
+    jt = censJetZ(-cens, lim, f, r);
+    censLogPhi(jt.v[0], gt);
+    ret = censJetAdd(censJetAdd(ret, 1.0, big), -1.0, censJetOf(gt, jt));
+  }
+  if (dLim != NULL) {
+    // d(l)/d(limit) = -/+ d(log tail of b), and the same of `big` and the upper tail of b
+    double kd[4] = {k[1], k[2], k[3], 0.0};
+    double bd[4] = {side*cens*gb[1], side*cens*gb[2], side*cens*gb[3], 0.0};
+    censJet lbL = censJetMul(censJetOf(bd, jb), zL);
+    *dLim = censJetMul(censJetOf(kd, l), lbL);
+    if (aFar) {
+      for (int i = 0; i < 10; i++) dLim->v[i] = -dLim->v[i];
+    }
+    if (!cancels) {
+      if (aFar) *dLim = censJetAdd(*dLim, 1.0, lbL);
+      double td[4] = {-cens*gt[1], -cens*gt[2], -cens*gt[3], 0.0};
+      *dLim = censJetAdd(*dLim, -1.0, censJetMul(censJetOf(td, jt), zL));
+    }
+  }
+  return ret;
+}
+
 // Calculate the censoring derivative
 //
 // @param cens Censoring input value, can be -1, 0, or 1, based on the CENS column
@@ -120,120 +272,11 @@ static inline double dCensNormal1(double cens, double limDv, double lim,
                                   double dll,
                                   double f, double r,
                                   double df, double dr) {
-  // M2 has the contribution of the dll as well as the censoring
-  if (isM2(cens, lim)) { /*
-  #log(1.0 - PHI(m2Sign(limDv, lim)*(lim - f)/sqrt(r))) - adj;
-# Case 1 lim <= limDv
-# > rxToSE("log(1.0 - phi((lim - f)/sqrt(r)))")
-# Then changed to 
-# D(S("log(1-0.5*(1+erf(((lim-f(x))/sqrt(r(x)))/sqrt(2))))"),"x")
-(Mul)	-1.0*exp((-1/2)*(lim - f(x))^2/r(x))*((-1/2)*sqrt(2)*Derivative(f(x), x)/sqrt(r(x)) + (-1/4)*sqrt(2)*Derivative(r(x), x)*(lim - f(x))/r(x)^(3/2))/(sqrt(pi)*(1 - 0.5*(1 + erf((1/2)*sqrt(2)*(lim - f(x))/sqrt(r(x))))))
-
-ll=-1.0*exp((-1/2)*(lim - f)^2/r)*((-1/2)*sqrt(2)*fpm/sqrt(r) + (-1/4)*sqrt(2)*dr*(lim - f)/r^(3/2))/(sqrt(pi)*(1 - 0.5*(1 + erf((1/2)*sqrt(2)*(lim - f)/sqrt(r)))))
-
-tmp <- rxode2(rxOptExpr("ll=-1.0*exp((-1/2)*(lim - f)^2/r)*((-1/2)*sqrt(2)*fpm/sqrt(r) + (-1/4)*sqrt(2)*dr*(lim - f)/r^(3/2))/(sqrt(pi)*(1 - 0.5*(1 + erf((1/2)*sqrt(2)*(lim - f)/sqrt(r)))))"))
- */
-    if (lim <= limDv) {
-      double rx_expr_0 =lim-f;
-      double rx_expr_1 = M_SQRT2;
-      double rx_expr_2 =_safe_sqrt(r);
- return dll +exp((-0.5)*((rx_expr_0)*(rx_expr_0))/_safe_zero(r))*((-0.5)*rx_expr_1*df/_safe_zero(rx_expr_2)+(-0.25)*rx_expr_1*dr*(rx_expr_0)/_safe_zero(R_pow(r,(1.5))))/_safe_zero((M_SQRT_PI*(1-0.5*(1+erf((0.5)*rx_expr_1*(rx_expr_0)/_safe_zero(rx_expr_2))))));
-    } else {
-      /*
-Case 2:
-
-D(S("log(1-0.5*(1+erf(((f(x)-lim)/sqrt(r(x)))/sqrt(2))))"),"x")
-(Mul)	-1.0*exp((-1/2)*(-lim + f)^2/r)*((1/2)*sqrt(2)*fpm/sqrt(r) + (-1/4)*sqrt(2)*dr*(-lim + f)/r^(3/2))/(sqrt(pi)*(1 - 0.5*(1 + erf((1/2)*sqrt(2)*(-lim + f)/sqrt(r)))))
-*/
-      double rx_expr_0 =M_SQRT2;
-      double rx_expr_1 =_safe_sqrt(r);
-      double rx_expr_2 =(0.5)*rx_expr_0;
-  return dll +exp((-0.5)*((-lim+f)*(-lim+f))/_safe_zero(r))*(rx_expr_2*df/_safe_zero(rx_expr_1)+(-0.25)*rx_expr_0*dr*(-lim+f)/_safe_zero(R_pow(r,(1.5))))/_safe_zero((M_SQRT_PI*(1-0.5*(1+erf(rx_expr_2*(-lim+f)/_safe_zero(rx_expr_1))))));
-    }
-  } else if (isM3orM4(cens)) {
-    // M3 and M4 has no contribution based on the "normal" likelihood slope
-    if (hasFiniteLimit(lim)) {                          /*
-> rxToSE("log(phi(cens*(dv-f)/sqrt(g))-phi(cens*(lim-f)/sqrt(g)))-log(1-phi(cens*(lim-f)/sqrt(g))")
-
-Then changed to
-
-D(S("log(0.5*(1+erf((cens*(dv-f(x))/sqrt(g(x)))/sqrt(2)))-0.5*(1+erf((cens*(lim-f(x))/sqrt(g(x)))/sqrt(2))))-log(1-0.5*(1+erf((cens*(lim-f(x))/sqrt(g(x)))/sqrt(2))))"),"x")
-(Add)	(-1.0*exp((-1/2)*cens^2*(lim - f(x))^2/g(x))*((-1/2)*sqrt(2)*Derivative(f(x), x)*cens/sqrt(g(x)) + (-1/4)*sqrt(2)*Derivative(g(x), x)*cens*(lim - f(x))/g(x)^(3/2))/sqrt(pi) + 1.0*exp((-1/2)*(dv - f(x))^2*cens^2/g(x))*((-1/2)*sqrt(2)*Derivative(f(x), x)*cens/sqrt(g(x)) + (-1/4)*sqrt(2)*Derivative(g(x), x)*(dv - f(x))*cens/g(x)^(3/2))/sqrt(pi))/(-0.5*(1 + erf((1/2)*sqrt(2)*cens*(lim - f(x))/sqrt(g(x)))) + 0.5*(1 + erf((1/2)*sqrt(2)*(dv - f(x))*cens/sqrt(g(x))))) + 1.0*exp((-1/2)*cens^2*(lim - f(x))^2/g(x))*((-1/2)*sqrt(2)*Derivative(f(x), x)*cens/sqrt(g(x)) + (-1/4)*sqrt(2)*Derivative(g(x), x)*cens*(lim - f(x))/g(x)^(3/2))/(sqrt(pi)*(1 - 0.5*(1 + erf((1/2)*sqrt(2)*cens*(lim - f(x))/sqrt(g(x))))))
-
-
-# Note that:
-#  - Derivative(g(x), x) = dr
-#  - Derivative(f(x), x) = df
-#  - f(x)                = f
-#  - g(x)                = r
-#  - cens^2 = 1 (removed)
-
-	(-1.0*exp((-1/2)*(lim - f)^2/r)*((-1/2)*sqrt(2)*df*cens/sqrt(r) + (-1/4)*sqrt(2)*dr*cens*(lim - f)/r^(3/2))/sqrt(pi) + 1.0*exp((-1/2)*(dv - f)^2/r)*((-1/2)*sqrt(2)*df*cens/sqrt(r) + (-1/4)*sqrt(2)*dr*(dv - f)*cens/r^(3/2))/sqrt(pi))/(-0.5*(1 + erf((1/2)*sqrt(2)*cens*(lim - f)/sqrt(r))) + 0.5*(1 + erf((1/2)*sqrt(2)*(dv - f)*cens/sqrt(r)))) + 1.0*exp((-1/2)*(lim - f)^2/r)*((-1/2)*sqrt(2)*df*cens/sqrt(r) + (-1/4)*sqrt(2)*dr*cens*(lim - f)/r^(3/2))/(sqrt(pi)*(1 - 0.5*(1 + erf((1/2)*sqrt(2)*cens*(lim - f)/sqrt(r)))))
-
-rxOptExpr(
-rxode2({ll = (-1.0*exp((-1/2)*(lim - f)^2/r)*((-1/2)*sqrt(2)*df*cens/sqrt(r) + (-1/4)*sqrt(2)*dr*cens*(lim - f)/r^(3/2))/sqrt(pi) + 1.0*exp((-1/2)*(dv - f)^2/r)*((-1/2)*sqrt(2)*df*cens/sqrt(r) + (-1/4)*sqrt(2)*dr*(dv - f)*cens/r^(3/2))/sqrt(pi))/(-0.5*(1 + erf((1/2)*sqrt(2)*cens*(lim - f)/sqrt(r))) + 0.5*(1 + erf((1/2)*sqrt(2)*(dv - f)*cens/sqrt(r)))) + 1.0*exp((-1/2)*(lim - f)^2/r)*((-1/2)*sqrt(2)*df*cens/sqrt(r) + (-1/4)*sqrt(2)*dr*cens*(lim - f)/r^(3/2))/(sqrt(pi)*(1 - 0.5*(1 + erf((1/2)*sqrt(2)*cens*(lim - f)/sqrt(r)))))}))
-
-rx_expr_0~dv-f
-rx_expr_1~lim-f
-rx_expr_2~sqrt(2)
-rx_expr_3~sqrt(r)
-rx_expr_4~r^(1.5)
-rx_expr_5~sqrt(pi)
-rx_expr_6~(0.5)*rx_expr_2
-rx_expr_7~(-0.5)*rx_expr_2
-rx_expr_8~(-0.25)*rx_expr_2
-rx_expr_9~rx_expr_8*dr
-rx_expr_10~rx_expr_7*df
-rx_expr_11~rx_expr_6*cens
-rx_expr_12~rx_expr_9*cens
-rx_expr_13~rx_expr_10*cens
-rx_expr_15~rx_expr_11*(rx_expr_1)
-rx_expr_16~rx_expr_13/rx_expr_3
-rx_expr_18~rx_expr_12*(rx_expr_1)
-rx_expr_20~rx_expr_15/rx_expr_3
-rx_expr_22~rx_expr_18/rx_expr_4
-rx_expr_23~erf(rx_expr_20)
-rx_expr_24~1+rx_expr_23
-ll=(-exp((-0.5)*((rx_expr_1)*(rx_expr_1))/r)*(rx_expr_16+rx_expr_22)/rx_expr_5+exp((-0.5)*((rx_expr_0)*(rx_expr_0))/r)*(rx_expr_16+rx_expr_9*(rx_expr_0)*cens/rx_expr_4)/rx_expr_5)/(-0.5*(rx_expr_24)+0.5*(1+erf(rx_expr_6*(rx_expr_0)*cens/rx_expr_3)))+exp((-0.5)*((rx_expr_1)*(rx_expr_1))/r)*(rx_expr_16+rx_expr_22)/(rx_expr_5*(1-0.5*(rx_expr_24)))
-
-rxOptExpr(x)
-                    */
-                    double rx_expr_0 =limDv-f;
-                    double rx_expr_1 =lim-f;
-                    double rx_expr_2 =M_SQRT2;
-                    double rx_expr_3 =sqrt(r);
-                    double rx_expr_4 =R_pow(r,(1.5));
-                    double rx_expr_5 =M_SQRT_PI;
-                    double rx_expr_6 =(0.5)*rx_expr_2;
-                    double rx_expr_7 =(-0.5)*rx_expr_2;
-                    double rx_expr_8 =(-0.25)*rx_expr_2;
-                    double rx_expr_9 =rx_expr_8*dr;
-                    double rx_expr_10 =rx_expr_7*df;
-                    double rx_expr_11 =rx_expr_6*cens;
-                    double rx_expr_12 =rx_expr_9*cens;
-                    double rx_expr_13 =rx_expr_10*cens;
-                    double rx_expr_15 =rx_expr_11*(rx_expr_1);
-                    double rx_expr_16 =rx_expr_13/_safe_zero(rx_expr_3);
-                    double rx_expr_18 =rx_expr_12*(rx_expr_1);
-                    double rx_expr_20 =rx_expr_15/_safe_zero(rx_expr_3);
-                    double rx_expr_22 =rx_expr_18/_safe_zero(rx_expr_4);
-                    double rx_expr_23 =erf(rx_expr_20);
-                    double rx_expr_24 =1+rx_expr_23;
-    return  (-exp((-0.5)*((rx_expr_1)*(rx_expr_1))/_safe_zero(r))*(rx_expr_16+rx_expr_22)/_safe_zero(rx_expr_5)+exp((-0.5)*((rx_expr_0)*(rx_expr_0))/_safe_zero(r))*(rx_expr_16+rx_expr_9*(rx_expr_0)*cens/_safe_zero(rx_expr_4))/_safe_zero(rx_expr_5))/_safe_zero((-0.5*(rx_expr_24)+0.5*(1+erf(rx_expr_6*(rx_expr_0)*cens/_safe_zero(rx_expr_3)))))+exp((-0.5)*((rx_expr_1)*(rx_expr_1))/_safe_zero(r))*(rx_expr_16+rx_expr_22)/_safe_zero((rx_expr_5*(1-0.5*(rx_expr_24))));
-    } else {
-      // M3 method
-      // logLik = log(phi((QL-f(x)/sqrt(g(x)))))
-      // logLik = log(1/2*(1+erf((cens*(dv-f(x)))/sqrt(g(x))))/sqrt(2))
-      // > D(S("log(1/2*(1+erf((cens*(dv-f(x)))/sqrt(g(x))/M_SQRT2)))"),"x")
-      // (Mul) 2*exp(-(dv - f(x))^2*cens^2/(g(x)*M_SQRT2^2))*(-Derivative(f(x), x)*cens/(sqrt(g(x))*M_SQRT2) + (-1/2)*Derivative(g(x), x)*(limDv - f(x))*cens/(g(x)^(3/2)*M_SQRT2))/(sqrt(pi)*(1 + erf((limDv - f(x))*cens/(sqrt(g(x))*M_SQRT2))))
-      // 2*exp(-(limDv - f)^2*cens^2/(r*M_SQRT2^2))*(-df*cens/(sqrt(r)*M_SQRT2) + (-0.5)*dr*(limDv - f)*cens/(r^(1.5)*M_SQRT2))/(sqrt(pi)*(1 + erf((limDv - f)*cens/(sqrt(r)*M_SQRT2))))
-      double rx_expr_0=limDv-f;
-      double rx_expr_1=_safe_sqrt(r);
-      double rx_expr_2=rx_expr_1*M_SQRT2;
-      return  2*exp(-(rx_expr_0*rx_expr_0)/_safe_zero(r*2))*(-df*cens/_safe_zero(rx_expr_2)-0.5*dr*rx_expr_0*cens/_safe_zero(R_pow(r,1.5)*M_SQRT2))/(M_SQRT_PI*(1+erf(rx_expr_0*cens/_safe_zero(rx_expr_2))));
-    }
-  }
-  return dll;
+  bool m2 = isM2(cens, lim);
+  if (!m2 && !isM3orM4(cens)) return dll;
+  censJet j = censNormalJet(cens, limDv, lim, f, r, NULL);
+  // M2 adds to the density of the observation; M3/M4 replace it
+  return (m2 ? dll : 0.0) + j.v[1]*df + j.v[2]*dr;
 }
 
 // M2/M3/M4 censored log-likelihood correction for a location-scale Student-t
@@ -257,12 +300,12 @@ static inline double doCensT1(double cens, double limDv, double lim, double ll,
   } else if (isM3orM4(cens)) {
     if (hasFiniteLimit(lim)) {
       // M4 method
-      double logCum1 = R::pt(cens*(limDv-f)/sd, nu, 1, 1);
-      double logCum2 = R::pt(cens*(lim - f)/sd, nu, 1, 1);
-      double logTail = R::pt(cens*(lim - f)/sd, nu, 0, 1);
+      double a = cens*(limDv - f)/sd, b = cens*(lim - f)/sd;
+      double hi = a >= b ? a : b, lo = a >= b ? b : a;
       updateCensFlag(censFlagM4);
-      return finite_log_prob(logspace_sub(logCum1, logCum2)) -
-        finite_log_prob(logTail);
+      return finite_log_prob(censLogInterval(hi + lo > 0, a >= b,
+                                             R::pt(hi, nu, 1, 1), R::pt(lo, nu, 1, 1),
+                                             R::pt(hi, nu, 0, 1), R::pt(lo, nu, 0, 1)));
     } else {
       // M3 method
       updateCensFlag(censFlagM3);
@@ -302,12 +345,13 @@ static inline double dCensT1(double cens, double limDv, double lim,
       double z2 = cens*(lim - f)/sd;
       double dz1 = dz(limDv, cens);
       double dz2 = dz(lim, cens);
-      double t1 = R::pt(z1, nu, 1, 0);
-      double t2 = R::pt(z2, nu, 1, 0);
+      // difference of the tails the interval is in
+      double t12 = (z1 + z2 > 0) ? R::pt(z2, nu, 0, 0) - R::pt(z1, nu, 0, 0) :
+        R::pt(z1, nu, 1, 0) - R::pt(z2, nu, 1, 0);
       double upper2 = R::pt(z2, nu, 0, 0);
       double pdf1 = R::dt(z1, nu, 0);
       double pdf2 = R::dt(z2, nu, 0);
-      return (pdf1*dz1 - pdf2*dz2)/_safe_zero(t1 - t2) +
+      return (pdf1*dz1 - pdf2*dz2)/_safe_zero(t12) +
         pdf2*dz2/_safe_zero(upper2);
     } else {
       double z = cens*(limDv - f)/sd;
@@ -322,416 +366,28 @@ static inline double dCensT1(double cens, double limDv, double lim,
 // Analytic partials of the censored normal objective rho = -logLik-per-obs (kernel
 // orientation, transformed scale) w.r.t. the prediction f and variance r, for M2/M3/M4.
 // out[0..8] = rho_f, rho_r, rho_ff, rho_fr, rho_rr, rho_fff, rho_ffr, rho_frr, rho_rrr
-// (order<3 fills only 0..4).  These are the second/third derivatives the analytic FOCEI
-// gradient/covariance (and the exact censored inner Laplace Hessian) need -- the pieces
-// dCensNormal1 (first derivative) does not provide.  cens/limDv/lim/f/r follow doCensNormal1.
-//
-// DERIVED + VERIFIED by tools/genCensPartials.R (symengine D of rho, rxOptExpr CSE, then
-// translated to C, with the normal CDF via Rf_pnorm5 -- 1+erf/1-erf rewritten to
-// 2*Phi(+/-sqrt2*.) so the deep-tail cancellation of the erf form is avoided and the function
-// is numerically robust for ALL z, IN C (thread-safe for the inner problem)).  M2 uses the
-// UPPER tail 1-Phi(z) = Phi(-z) to match doCensNormal1's pnorm5(z,lower=0).  Validated vs
-// numDeriv of doCensNormal1 in f,r across M2/M3/M4, both cens signs, |z| up to ~14, no
-// non-finite outputs.  Regenerate with that script; do NOT hand-edit.
+// (order<3 fills only 0..4).  cens/limDv/lim/f/r follow doCensNormal1.
 static inline void censNormalPartials(double cens, double limDv, double lim,
                                       double f, double r, int order, double* out) {
-  double dv = limDv;
-  int hasFin = (R_FINITE(lim) && !ISNA(lim));
-  if (cens == 0.0 && hasFin) {            // M2
-    if (lim <= dv) {
-      double rx_expr_0 = (dv - f);
-      double rx_expr_2 = 1.414213562373095;
-      double rx_expr_3 = sqrt(r);
-      double rx_expr_6 = sqrt(M_PI);
-      double rx_expr_7 = rx_expr_2;
-      double rx_expr_10 = (0.500000000000000 * rx_expr_2);
-      double rx_expr_15 = (rx_expr_10 * (((-f) + lim)));
-      double rx_expr_16 = (((((-f) + lim)) * (((-f) + lim))));
-      double rx_expr_17 = (-0.500000000000000 * rx_expr_16);
-      double rx_expr_18 = (rx_expr_15 / _safe_zero(rx_expr_3));
-      double rx_expr_20 = (rx_expr_17 / _safe_zero(r));
-      double rx_expr_21 = erf(rx_expr_18);
-      double rx_expr_22 = exp(rx_expr_20);
-      double rx_expr_23 = (2.0*Rf_pnorm5((-M_SQRT2)*(rx_expr_18), 0.0, 1.0, 1, 0));
-      double rx_expr_24 = (rx_expr_7 * rx_expr_22);
-      out[0] = (((-(rx_expr_0)) / _safe_zero(r)) + (rx_expr_24 / _safe_zero((((rx_expr_3 * rx_expr_6) * (rx_expr_23))))));
-      double rx_expr_1 = R_pow(r, -1.000000000000000);
-      double rx_expr_4 = R_pow(r, 1.500000000000000);
-      double rx_expr_8 = (((r) * (r)));
-      double rx_expr_9 = (0.500000000000000 * rx_expr_2);
-      double rx_expr_12 = (rx_expr_4 * rx_expr_6);
-      double rx_expr_25 = (rx_expr_9 * rx_expr_22);
-      double rx_expr_26 = (rx_expr_12 * (rx_expr_23));
-      out[1] = ((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) / _safe_zero(rx_expr_8)) + ((rx_expr_25 * (((-f) + lim))) / _safe_zero((rx_expr_26)))) + (0.500000000000000 * rx_expr_1));
-      double rx_expr_19 = exp(((-rx_expr_16) / _safe_zero(r)));
-      out[2] = ((((-2.000000000000000 * rx_expr_19) / _safe_zero((((r * M_PI) * (((rx_expr_23) * (rx_expr_23))))))) + ((rx_expr_24 * (((-f) + lim))) / _safe_zero((rx_expr_26)))) + rx_expr_1);
-      double rx_expr_5 = R_pow(r, 2.500000000000000);
-      double rx_expr_13 = (rx_expr_5 * rx_expr_6);
-      double rx_expr_27 = (rx_expr_13 * (rx_expr_23));
-      out[3] = (((((rx_expr_0) / _safe_zero(rx_expr_8)) - (rx_expr_25 / _safe_zero((rx_expr_26)))) - ((rx_expr_19 * (((-f) + lim))) / _safe_zero((((rx_expr_8 * M_PI) * (((rx_expr_23) * (rx_expr_23)))))))) + ((rx_expr_25 * rx_expr_16) / _safe_zero((rx_expr_27))));
-      double rx_expr_11 = ((((r) * (r)) * (r)));
-      out[4] = ((((((((rx_expr_0) * (rx_expr_0))) / _safe_zero(rx_expr_11)) - (((0.500000000000000 * rx_expr_19) * rx_expr_16) / _safe_zero((((rx_expr_11 * M_PI) * (((rx_expr_23) * (rx_expr_23)))))))) + ((((0.250000000000000 * rx_expr_2) * rx_expr_22) * ((((((-f) + lim)) * (((-f) + lim))) * (((-f) + lim))))) / _safe_zero((((R_pow(r, 3.500000000000000) * rx_expr_6) * (rx_expr_23)))))) - ((((0.750000000000000 * rx_expr_2) * rx_expr_22) * (((-f) + lim))) / _safe_zero((rx_expr_27)))) - (0.500000000000000 * R_pow(r, -2.000000000000000)));
-      if (order >= 3) {
-        double rx_expr_1 = 1.414213562373095;
-        double rx_expr_2 = R_pow(r, 1.500000000000000);
-        double rx_expr_3 = sqrt(r);
-        double rx_expr_4 = R_pow(r, 2.500000000000000);
-        double rx_expr_7 = R_pow(M_PI, 1.500000000000000);
-        double rx_expr_8 = sqrt(M_PI);
-        double rx_expr_9 = rx_expr_1;
-        double rx_expr_10 = (((r) * (r)));
-        double rx_expr_13 = (rx_expr_10 * M_PI);
-        double rx_expr_14 = (0.500000000000000 * rx_expr_1);
-        double rx_expr_16 = (rx_expr_4 * rx_expr_8);
-        double rx_expr_22 = (rx_expr_14 * (((-f) + lim)));
-        double rx_expr_23 = (((((-f) + lim)) * (((-f) + lim))));
-        double rx_expr_24 = (-1.500000000000000 * rx_expr_23);
-        double rx_expr_25 = (rx_expr_22 / _safe_zero(rx_expr_3));
-        double rx_expr_26 = (-0.500000000000000 * rx_expr_23);
-        double rx_expr_27 = exp(((-rx_expr_23) / _safe_zero(r)));
-        double rx_expr_28 = (rx_expr_24 / _safe_zero(r));
-        double rx_expr_29 = (rx_expr_26 / _safe_zero(r));
-        double rx_expr_31 = erf(rx_expr_25);
-        double rx_expr_32 = exp(rx_expr_28);
-        double rx_expr_33 = (2.0*Rf_pnorm5((-M_SQRT2)*(rx_expr_25), 0.0, 1.0, 1, 0));
-        double rx_expr_34 = exp(rx_expr_29);
-        double rx_expr_36 = (rx_expr_9 * rx_expr_34);
-        double rx_expr_38 = (rx_expr_16 * (rx_expr_33));
-        out[5] = ((((((4.000000000000000 * rx_expr_1) * rx_expr_32) / _safe_zero((((rx_expr_2 * rx_expr_7) * ((((rx_expr_33) * (rx_expr_33)) * (rx_expr_33))))))) - (rx_expr_36 / _safe_zero((((rx_expr_2 * rx_expr_8) * (rx_expr_33)))))) - (((6.000000000000000 * rx_expr_27) * (((-f) + lim))) / _safe_zero(((rx_expr_13 * (((rx_expr_33) * (rx_expr_33)))))))) + ((rx_expr_36 * rx_expr_23) / _safe_zero((rx_expr_38))));
-        double rx_expr_5 = R_pow(r, 3.500000000000000);
-        double rx_expr_11 = (0.500000000000000 * rx_expr_1);
-        double rx_expr_12 = (1.500000000000000 * rx_expr_1);
-        double rx_expr_15 = ((((r) * (r)) * (r)));
-        double rx_expr_17 = (rx_expr_15 * M_PI);
-        double rx_expr_18 = (rx_expr_5 * rx_expr_8);
-        double rx_expr_30 = ((((((-f) + lim)) * (((-f) + lim))) * (((-f) + lim))));
-        double rx_expr_37 = (rx_expr_12 * rx_expr_34);
-        double rx_expr_39 = (rx_expr_18 * (rx_expr_33));
-        out[6] = (((((((2.000000000000000 * rx_expr_27) / _safe_zero(((rx_expr_13 * (((rx_expr_33) * (rx_expr_33))))))) - (((3.000000000000000 * rx_expr_27) * rx_expr_23) / _safe_zero(((rx_expr_17 * (((rx_expr_33) * (rx_expr_33)))))))) + (((rx_expr_11 * rx_expr_34) * rx_expr_30) / _safe_zero((rx_expr_39)))) + ((((2.000000000000000 * rx_expr_1) * rx_expr_32) * (((-f) + lim))) / _safe_zero((((rx_expr_4 * rx_expr_7) * ((((rx_expr_33) * (rx_expr_33)) * (rx_expr_33)))))))) - ((rx_expr_37 * (((-f) + lim))) / _safe_zero((rx_expr_38)))) - R_pow(r, -2.000000000000000));
-        double rx_expr_0 = (dv - f);
-        double rx_expr_6 = R_pow(r, 4.500000000000000);
-        double rx_expr_19 = (rx_expr_6 * rx_expr_8);
-        double rx_expr_20 = (((((r) * (r)) * (r)) * (r)));
-        double rx_expr_21 = (rx_expr_20 * M_PI);
-        double rx_expr_35 = (((((((-f) + lim)) * (((-f) + lim))) * (((-f) + lim))) * (((-f) + lim))));
-        double rx_expr_40 = (rx_expr_19 * (rx_expr_33));
-        out[7] = ((((((((-2.000000000000000 * (rx_expr_0)) / _safe_zero(rx_expr_15)) + (((0.750000000000000 * rx_expr_1) * rx_expr_34) / _safe_zero((rx_expr_38)))) - (((1.500000000000000 * rx_expr_27) * rx_expr_30) / _safe_zero(((rx_expr_21 * (((rx_expr_33) * (rx_expr_33)))))))) + (((2.500000000000000 * rx_expr_27) * (((-f) + lim))) / _safe_zero(((rx_expr_17 * (((rx_expr_33) * (rx_expr_33)))))))) + ((((0.250000000000000 * rx_expr_1) * rx_expr_34) * rx_expr_35) / _safe_zero((rx_expr_40)))) + (((rx_expr_9 * rx_expr_32) * rx_expr_23) / _safe_zero((((rx_expr_5 * rx_expr_7) * ((((rx_expr_33) * (rx_expr_33)) * (rx_expr_33)))))))) - ((rx_expr_37 * rx_expr_23) / _safe_zero((rx_expr_39))));
-        out[8] = (((((((((-3.000000000000000 * (((rx_expr_0) * (rx_expr_0)))) / _safe_zero(rx_expr_20)) - (((0.750000000000000 * rx_expr_27) * rx_expr_35) / _safe_zero((((((((((r) * (r)) * (r)) * (r)) * (r))) * M_PI) * (((rx_expr_33) * (rx_expr_33)))))))) + (((2.250000000000000 * rx_expr_27) * rx_expr_23) / _safe_zero(((rx_expr_21 * (((rx_expr_33) * (rx_expr_33)))))))) + ((((0.125000000000000 * rx_expr_1) * rx_expr_34) * ((((((((-f) + lim)) * (((-f) + lim))) * (((-f) + lim))) * (((-f) + lim))) * (((-f) + lim))))) / _safe_zero((((R_pow(r, 5.500000000000000) * rx_expr_8) * (rx_expr_33)))))) + (((rx_expr_11 * rx_expr_32) * rx_expr_30) / _safe_zero((((rx_expr_6 * rx_expr_7) * ((((rx_expr_33) * (rx_expr_33)) * (rx_expr_33)))))))) - ((((1.250000000000000 * rx_expr_1) * rx_expr_34) * rx_expr_30) / _safe_zero((rx_expr_40)))) + ((((1.875000000000000 * rx_expr_1) * rx_expr_34) * (((-f) + lim))) / _safe_zero((rx_expr_39)))) + R_pow(r, -3.000000000000000));
-      }
-    } else {
-      double rx_expr_0 = (dv - f);
-      double rx_expr_2 = 1.414213562373095;
-      double rx_expr_3 = sqrt(r);
-      double rx_expr_6 = sqrt(M_PI);
-      double rx_expr_7 = rx_expr_2;
-      double rx_expr_10 = (0.500000000000000 * rx_expr_2);
-      double rx_expr_15 = (rx_expr_10 * (((-f) + lim)));
-      double rx_expr_16 = (((((-f) + lim)) * (((-f) + lim))));
-      double rx_expr_17 = (-0.500000000000000 * rx_expr_16);
-      double rx_expr_18 = (rx_expr_15 / _safe_zero(rx_expr_3));
-      double rx_expr_20 = (rx_expr_17 / _safe_zero(r));
-      double rx_expr_21 = erf(rx_expr_18);
-      double rx_expr_22 = exp(rx_expr_20);
-      double rx_expr_23 = (2.0*Rf_pnorm5(M_SQRT2*(rx_expr_18), 0.0, 1.0, 1, 0));
-      double rx_expr_24 = (rx_expr_7 * rx_expr_22);
-      out[0] = (((-(rx_expr_0)) / _safe_zero(r)) - (rx_expr_24 / _safe_zero((((rx_expr_3 * rx_expr_6) * (rx_expr_23))))));
-      double rx_expr_1 = R_pow(r, -1.000000000000000);
-      double rx_expr_4 = R_pow(r, 1.500000000000000);
-      double rx_expr_8 = (((r) * (r)));
-      double rx_expr_9 = (0.500000000000000 * rx_expr_2);
-      double rx_expr_12 = (rx_expr_4 * rx_expr_6);
-      double rx_expr_25 = (rx_expr_9 * rx_expr_22);
-      double rx_expr_26 = (rx_expr_12 * (rx_expr_23));
-      out[1] = ((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) / _safe_zero(rx_expr_8)) - ((rx_expr_25 * (((-f) + lim))) / _safe_zero((rx_expr_26)))) + (0.500000000000000 * rx_expr_1));
-      double rx_expr_19 = exp(((-rx_expr_16) / _safe_zero(r)));
-      out[2] = ((((-2.000000000000000 * rx_expr_19) / _safe_zero((((r * M_PI) * (((rx_expr_23) * (rx_expr_23))))))) - ((rx_expr_24 * (((-f) + lim))) / _safe_zero((rx_expr_26)))) + rx_expr_1);
-      double rx_expr_5 = R_pow(r, 2.500000000000000);
-      double rx_expr_13 = (rx_expr_5 * rx_expr_6);
-      double rx_expr_27 = (rx_expr_13 * (rx_expr_23));
-      out[3] = (((((rx_expr_0) / _safe_zero(rx_expr_8)) + (rx_expr_25 / _safe_zero((rx_expr_26)))) - ((rx_expr_19 * (((-f) + lim))) / _safe_zero((((rx_expr_8 * M_PI) * (((rx_expr_23) * (rx_expr_23)))))))) - ((rx_expr_25 * rx_expr_16) / _safe_zero((rx_expr_27))));
-      double rx_expr_11 = ((((r) * (r)) * (r)));
-      out[4] = ((((((((rx_expr_0) * (rx_expr_0))) / _safe_zero(rx_expr_11)) - (((0.500000000000000 * rx_expr_19) * rx_expr_16) / _safe_zero((((rx_expr_11 * M_PI) * (((rx_expr_23) * (rx_expr_23)))))))) - ((((0.250000000000000 * rx_expr_2) * rx_expr_22) * ((((((-f) + lim)) * (((-f) + lim))) * (((-f) + lim))))) / _safe_zero((((R_pow(r, 3.500000000000000) * rx_expr_6) * (rx_expr_23)))))) + ((((0.750000000000000 * rx_expr_2) * rx_expr_22) * (((-f) + lim))) / _safe_zero((rx_expr_27)))) - (0.500000000000000 * R_pow(r, -2.000000000000000)));
-      if (order >= 3) {
-        double rx_expr_1 = 1.414213562373095;
-        double rx_expr_2 = R_pow(r, 1.500000000000000);
-        double rx_expr_3 = sqrt(r);
-        double rx_expr_4 = R_pow(r, 2.500000000000000);
-        double rx_expr_7 = R_pow(M_PI, 1.500000000000000);
-        double rx_expr_8 = sqrt(M_PI);
-        double rx_expr_9 = rx_expr_1;
-        double rx_expr_10 = (((r) * (r)));
-        double rx_expr_13 = (rx_expr_10 * M_PI);
-        double rx_expr_14 = (0.500000000000000 * rx_expr_1);
-        double rx_expr_16 = (rx_expr_4 * rx_expr_8);
-        double rx_expr_22 = (rx_expr_14 * (((-f) + lim)));
-        double rx_expr_23 = (((((-f) + lim)) * (((-f) + lim))));
-        double rx_expr_24 = (-1.500000000000000 * rx_expr_23);
-        double rx_expr_25 = (rx_expr_22 / _safe_zero(rx_expr_3));
-        double rx_expr_26 = (-0.500000000000000 * rx_expr_23);
-        double rx_expr_27 = exp(((-rx_expr_23) / _safe_zero(r)));
-        double rx_expr_28 = (rx_expr_24 / _safe_zero(r));
-        double rx_expr_29 = (rx_expr_26 / _safe_zero(r));
-        double rx_expr_31 = erf(rx_expr_25);
-        double rx_expr_32 = exp(rx_expr_28);
-        double rx_expr_33 = (2.0*Rf_pnorm5(M_SQRT2*(rx_expr_25), 0.0, 1.0, 1, 0));
-        double rx_expr_34 = exp(rx_expr_29);
-        double rx_expr_36 = (rx_expr_9 * rx_expr_34);
-        double rx_expr_38 = (rx_expr_16 * (rx_expr_33));
-        out[5] = ((((((-4.000000000000000 * rx_expr_1) * rx_expr_32) / _safe_zero((((rx_expr_2 * rx_expr_7) * ((((rx_expr_33) * (rx_expr_33)) * (rx_expr_33))))))) + (rx_expr_36 / _safe_zero((((rx_expr_2 * rx_expr_8) * (rx_expr_33)))))) - (((6.000000000000000 * rx_expr_27) * (((-f) + lim))) / _safe_zero(((rx_expr_13 * (((rx_expr_33) * (rx_expr_33)))))))) - ((rx_expr_36 * rx_expr_23) / _safe_zero((rx_expr_38))));
-        double rx_expr_5 = R_pow(r, 3.500000000000000);
-        double rx_expr_11 = (0.500000000000000 * rx_expr_1);
-        double rx_expr_12 = (1.500000000000000 * rx_expr_1);
-        double rx_expr_15 = ((((r) * (r)) * (r)));
-        double rx_expr_17 = (rx_expr_15 * M_PI);
-        double rx_expr_18 = (rx_expr_5 * rx_expr_8);
-        double rx_expr_30 = ((((((-f) + lim)) * (((-f) + lim))) * (((-f) + lim))));
-        double rx_expr_37 = (rx_expr_12 * rx_expr_34);
-        double rx_expr_39 = (rx_expr_18 * (rx_expr_33));
-        out[6] = (((((((2.000000000000000 * rx_expr_27) / _safe_zero(((rx_expr_13 * (((rx_expr_33) * (rx_expr_33))))))) - (((3.000000000000000 * rx_expr_27) * rx_expr_23) / _safe_zero(((rx_expr_17 * (((rx_expr_33) * (rx_expr_33)))))))) - (((rx_expr_11 * rx_expr_34) * rx_expr_30) / _safe_zero((rx_expr_39)))) - ((((2.000000000000000 * rx_expr_1) * rx_expr_32) * (((-f) + lim))) / _safe_zero((((rx_expr_4 * rx_expr_7) * ((((rx_expr_33) * (rx_expr_33)) * (rx_expr_33)))))))) + ((rx_expr_37 * (((-f) + lim))) / _safe_zero((rx_expr_38)))) - R_pow(r, -2.000000000000000));
-        double rx_expr_0 = (dv - f);
-        double rx_expr_6 = R_pow(r, 4.500000000000000);
-        double rx_expr_19 = (rx_expr_6 * rx_expr_8);
-        double rx_expr_20 = (((((r) * (r)) * (r)) * (r)));
-        double rx_expr_21 = (rx_expr_20 * M_PI);
-        double rx_expr_35 = (((((((-f) + lim)) * (((-f) + lim))) * (((-f) + lim))) * (((-f) + lim))));
-        double rx_expr_40 = (rx_expr_19 * (rx_expr_33));
-        out[7] = ((((((((-2.000000000000000 * (rx_expr_0)) / _safe_zero(rx_expr_15)) - (((0.750000000000000 * rx_expr_1) * rx_expr_34) / _safe_zero((rx_expr_38)))) - (((1.500000000000000 * rx_expr_27) * rx_expr_30) / _safe_zero(((rx_expr_21 * (((rx_expr_33) * (rx_expr_33)))))))) + (((2.500000000000000 * rx_expr_27) * (((-f) + lim))) / _safe_zero(((rx_expr_17 * (((rx_expr_33) * (rx_expr_33)))))))) - ((((0.250000000000000 * rx_expr_1) * rx_expr_34) * rx_expr_35) / _safe_zero((rx_expr_40)))) - (((rx_expr_9 * rx_expr_32) * rx_expr_23) / _safe_zero((((rx_expr_5 * rx_expr_7) * ((((rx_expr_33) * (rx_expr_33)) * (rx_expr_33)))))))) + ((rx_expr_37 * rx_expr_23) / _safe_zero((rx_expr_39))));
-        out[8] = (((((((((-3.000000000000000 * (((rx_expr_0) * (rx_expr_0)))) / _safe_zero(rx_expr_20)) - (((0.750000000000000 * rx_expr_27) * rx_expr_35) / _safe_zero((((((((((r) * (r)) * (r)) * (r)) * (r))) * M_PI) * (((rx_expr_33) * (rx_expr_33)))))))) + (((2.250000000000000 * rx_expr_27) * rx_expr_23) / _safe_zero(((rx_expr_21 * (((rx_expr_33) * (rx_expr_33)))))))) - ((((0.125000000000000 * rx_expr_1) * rx_expr_34) * ((((((((-f) + lim)) * (((-f) + lim))) * (((-f) + lim))) * (((-f) + lim))) * (((-f) + lim))))) / _safe_zero((((R_pow(r, 5.500000000000000) * rx_expr_8) * (rx_expr_33)))))) - (((rx_expr_11 * rx_expr_32) * rx_expr_30) / _safe_zero((((rx_expr_6 * rx_expr_7) * ((((rx_expr_33) * (rx_expr_33)) * (rx_expr_33)))))))) + ((((1.250000000000000 * rx_expr_1) * rx_expr_34) * rx_expr_30) / _safe_zero((rx_expr_40)))) - ((((1.875000000000000 * rx_expr_1) * rx_expr_34) * (((-f) + lim))) / _safe_zero((rx_expr_39)))) + R_pow(r, -3.000000000000000));
-      }
-    }
-  } else if (hasFin) {                    // M4
-    double rx_expr_0 = (dv - f);
-    double rx_expr_1 = 1.414213562373095;
-    double rx_expr_2 = sqrt(r);
-    double rx_expr_6 = sqrt(M_PI);
-    double rx_expr_7 = (0.500000000000000 * rx_expr_1);
-    double rx_expr_9 = (0.500000000000000 * rx_expr_1);
-    double rx_expr_12 = (((cens) * (cens)));
-    double rx_expr_13 = (rx_expr_2 * rx_expr_6);
-    double rx_expr_17 = (rx_expr_9 * cens);
-    double rx_expr_19 = (rx_expr_9 * (rx_expr_0));
-    double rx_expr_20 = (-0.500000000000000 * rx_expr_12);
-    double rx_expr_22 = (((((-f) + lim)) * (((-f) + lim))));
-    double rx_expr_23 = (rx_expr_19 * cens);
-    double rx_expr_25 = (rx_expr_17 * (((-f) + lim)));
-    double rx_expr_26 = (rx_expr_23 / _safe_zero(rx_expr_2));
-    double rx_expr_28 = (rx_expr_25 / _safe_zero(rx_expr_2));
-    double rx_expr_29 = erf(rx_expr_26);
-    double rx_expr_30 = erf(rx_expr_28);
-    double rx_expr_31 = (2.0*Rf_pnorm5(M_SQRT2*(rx_expr_26), 0.0, 1.0, 1, 0));
-    double rx_expr_33 = (2.0*Rf_pnorm5(M_SQRT2*(rx_expr_28), 0.0, 1.0, 1, 0));
-    double rx_expr_35 = (rx_expr_20 * rx_expr_22);
-    double rx_expr_36 = (0.500000000000000 * (rx_expr_31));
-    double rx_expr_38 = (rx_expr_35 / _safe_zero(r));
-    double rx_expr_39 = (0.500000000000000 * (rx_expr_33));
-    double rx_expr_41 = (1.000000000000000 - rx_expr_39);
-    double rx_expr_42 = exp(rx_expr_38);
-    double rx_expr_45 = (rx_expr_7 * rx_expr_42);
-    double rx_expr_53 = (rx_expr_45 * cens);
-    double rx_expr_61 = (rx_expr_53 / _safe_zero((rx_expr_13)));
-    out[0] = (-(((((rx_expr_61 - (((rx_expr_7 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_12) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_13))))) / _safe_zero((((-0.500000000000000 * (rx_expr_33)) + rx_expr_36)))) - (rx_expr_53 / _safe_zero(((rx_expr_13 * (rx_expr_41))))))));
-    double rx_expr_3 = R_pow(r, 1.500000000000000);
-    double rx_expr_8 = (0.250000000000000 * rx_expr_1);
-    double rx_expr_14 = (rx_expr_3 * rx_expr_6);
-    double rx_expr_47 = (rx_expr_8 * rx_expr_42);
-    double rx_expr_51 = (rx_expr_14 * (rx_expr_41));
-    double rx_expr_54 = (rx_expr_47 * cens);
-    double rx_expr_57 = (rx_expr_54 * (((-f) + lim)));
-    double rx_expr_66 = (rx_expr_57 / _safe_zero((rx_expr_14)));
-    out[1] = (-(((((rx_expr_66 - ((((rx_expr_8 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_12) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_14))))) / _safe_zero((((-0.500000000000000 * (rx_expr_33)) + rx_expr_36)))) - (rx_expr_57 / _safe_zero((rx_expr_51))))));
-    double rx_expr_21 = ((((cens) * (cens)) * (cens)));
-    double rx_expr_37 = exp((((-rx_expr_12) * rx_expr_22) / _safe_zero(r)));
-    double rx_expr_60 = (rx_expr_45 * rx_expr_21);
-    double rx_expr_65 = (rx_expr_60 * (((-f) + lim)));
-    out[2] = (-((((((-((((rx_expr_61 - (((rx_expr_7 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_12) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_13))))) * ((rx_expr_61 - (((rx_expr_7 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_12) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_13)))))))) / _safe_zero((((((-0.500000000000000 * (rx_expr_33)) + rx_expr_36)) * (((-0.500000000000000 * (rx_expr_33)) + rx_expr_36)))))) + ((((rx_expr_65 / _safe_zero((rx_expr_14))) - ((((rx_expr_7 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_12) / _safe_zero(r)))) * (rx_expr_0)) * rx_expr_21) / _safe_zero((rx_expr_14))))) / _safe_zero((((-0.500000000000000 * (rx_expr_33)) + rx_expr_36))))) + (((0.500000000000000 * rx_expr_37) * rx_expr_12) / _safe_zero((((r * M_PI) * (((rx_expr_41) * (rx_expr_41)))))))) - (rx_expr_65 / _safe_zero((rx_expr_51))))));
-    double rx_expr_4 = R_pow(r, 2.500000000000000);
-    double rx_expr_15 = (rx_expr_4 * rx_expr_6);
-    double rx_expr_52 = (rx_expr_15 * (rx_expr_41));
-    double rx_expr_62 = (rx_expr_47 * rx_expr_21);
-    out[3] = (-((((((((((((((-0.250000000000000 * rx_expr_1) * rx_expr_42) * cens) / _safe_zero((rx_expr_14))) + (((rx_expr_8 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_12) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_14)))) + ((rx_expr_62 * rx_expr_22) / _safe_zero((rx_expr_15)))) - ((((rx_expr_8 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_12) / _safe_zero(r)))) * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_21) / _safe_zero((rx_expr_15))))) / _safe_zero((((-0.500000000000000 * (rx_expr_33)) + rx_expr_36)))) - ((((rx_expr_66 - ((((rx_expr_8 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_12) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_14))))) * ((rx_expr_61 - (((rx_expr_7 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_12) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_13)))))) / _safe_zero((((((-0.500000000000000 * (rx_expr_33)) + rx_expr_36)) * (((-0.500000000000000 * (rx_expr_33)) + rx_expr_36))))))) + (rx_expr_54 / _safe_zero((rx_expr_51)))) + ((((0.250000000000000 * rx_expr_37) * rx_expr_12) * (((-f) + lim))) / _safe_zero(((((((r) * (r))) * M_PI) * (((rx_expr_41) * (rx_expr_41)))))))) - ((rx_expr_62 * rx_expr_22) / _safe_zero((rx_expr_52))))));
-    double rx_expr_5 = R_pow(r, 3.500000000000000);
-    double rx_expr_10 = (0.125000000000000 * rx_expr_1);
-    double rx_expr_11 = (0.375000000000000 * rx_expr_1);
-    double rx_expr_16 = (rx_expr_5 * rx_expr_6);
-    double rx_expr_27 = ((((((-f) + lim)) * (((-f) + lim))) * (((-f) + lim))));
-    double rx_expr_48 = (rx_expr_10 * rx_expr_42);
-    double rx_expr_49 = (rx_expr_11 * rx_expr_42);
-    double rx_expr_55 = (rx_expr_49 * cens);
-    double rx_expr_58 = (rx_expr_55 * (((-f) + lim)));
-    double rx_expr_63 = (rx_expr_48 * rx_expr_21);
-    double rx_expr_69 = (rx_expr_63 * rx_expr_27);
-    out[4] = (-(((((((-((((rx_expr_66 - ((((rx_expr_8 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_12) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_14))))) * ((rx_expr_66 - ((((rx_expr_8 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_12) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_14)))))))) / _safe_zero((((((-0.500000000000000 * (rx_expr_33)) + rx_expr_36)) * (((-0.500000000000000 * (rx_expr_33)) + rx_expr_36)))))) + ((((((rx_expr_69 / _safe_zero((rx_expr_16))) - ((((rx_expr_10 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_12) / _safe_zero(r)))) * ((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_21) / _safe_zero((rx_expr_16)))) - (rx_expr_58 / _safe_zero((rx_expr_15)))) + ((((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_12) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_15))))) / _safe_zero((((-0.500000000000000 * (rx_expr_33)) + rx_expr_36))))) + ((((0.125000000000000 * rx_expr_37) * rx_expr_12) * rx_expr_22) / _safe_zero((((((((r) * (r)) * (r))) * M_PI) * (((rx_expr_41) * (rx_expr_41)))))))) - (rx_expr_69 / _safe_zero(((rx_expr_16 * (rx_expr_41)))))) + (rx_expr_58 / _safe_zero((rx_expr_52))))));
+  int n = order < 3 ? 5 : 9;
+  for (int i = 0; i < n; i++) out[i] = 0.0;
+  bool m2 = isM2(cens, lim);
+  if (m2 || isM3orM4(cens)) {
+    censJet j = censNormalJet(cens, limDv, lim, f, r, NULL);
+    for (int i = 0; i < n; i++) out[i] = -j.v[i + 1];
+  }
+  if (!isM3orM4(cens)) {
+    // the density of the observation: 0.5*e^2/r + 0.5*log(r)
+    double e = limDv - f, ir = 1.0/_safe_zero(r), z2 = e*e*ir;
+    out[0] -= e*ir;
+    out[1] += 0.5*ir*(1.0 - z2);
+    out[2] += ir;
+    out[3] += e*ir*ir;
+    out[4] += ir*ir*(z2 - 0.5);
     if (order >= 3) {
-      double rx_expr_0 = (dv - f);
-      double rx_expr_1 = 1.414213562373095;
-      double rx_expr_2 = sqrt(r);
-      double rx_expr_3 = R_pow(r, 1.500000000000000);
-      double rx_expr_4 = R_pow(r, 2.500000000000000);
-      double rx_expr_7 = sqrt(M_PI);
-      double rx_expr_8 = R_pow(M_PI, 1.500000000000000);
-      double rx_expr_10 = (((r) * (r)));
-      double rx_expr_11 = (0.500000000000000 * rx_expr_1);
-      double rx_expr_12 = (rx_expr_10 * M_PI);
-      double rx_expr_15 = (0.500000000000000 * rx_expr_1);
-      double rx_expr_22 = (((cens) * (cens)));
-      double rx_expr_23 = (rx_expr_2 * rx_expr_7);
-      double rx_expr_24 = (rx_expr_3 * rx_expr_7);
-      double rx_expr_25 = (rx_expr_4 * rx_expr_7);
-      double rx_expr_31 = (rx_expr_15 * cens);
-      double rx_expr_33 = (rx_expr_15 * (rx_expr_0));
-      double rx_expr_35 = (-0.500000000000000 * rx_expr_22);
-      double rx_expr_36 = ((((cens) * (cens)) * (cens)));
-      double rx_expr_37 = (-1.500000000000000 * rx_expr_22);
-      double rx_expr_38 = (((((-f) + lim)) * (((-f) + lim))));
-      double rx_expr_39 = (rx_expr_33 * cens);
-      double rx_expr_41 = (rx_expr_31 * (((-f) + lim)));
-      double rx_expr_43 = (((((cens) * (cens)) * (cens)) * (cens)));
-      double rx_expr_44 = (rx_expr_39 / _safe_zero(rx_expr_2));
-      double rx_expr_46 = (rx_expr_41 / _safe_zero(rx_expr_2));
-      double rx_expr_47 = ((((((cens) * (cens)) * (cens)) * (cens)) * (cens)));
-      double rx_expr_48 = erf(rx_expr_44);
-      double rx_expr_49 = erf(rx_expr_46);
-      double rx_expr_50 = (2.0*Rf_pnorm5(M_SQRT2*(rx_expr_44), 0.0, 1.0, 1, 0));
-      double rx_expr_52 = (2.0*Rf_pnorm5(M_SQRT2*(rx_expr_46), 0.0, 1.0, 1, 0));
-      double rx_expr_55 = (rx_expr_35 * rx_expr_38);
-      double rx_expr_56 = (0.500000000000000 * (rx_expr_50));
-      double rx_expr_57 = (rx_expr_37 * rx_expr_38);
-      double rx_expr_58 = exp((((-rx_expr_22) * rx_expr_38) / _safe_zero(r)));
-      double rx_expr_59 = (rx_expr_55 / _safe_zero(r));
-      double rx_expr_60 = (rx_expr_57 / _safe_zero(r));
-      double rx_expr_61 = (0.500000000000000 * (rx_expr_52));
-      double rx_expr_63 = (1.000000000000000 - rx_expr_61);
-      double rx_expr_64 = exp(rx_expr_59);
-      double rx_expr_65 = exp(rx_expr_60);
-      double rx_expr_72 = (rx_expr_11 * rx_expr_64);
-      double rx_expr_83 = (rx_expr_25 * (rx_expr_63));
-      double rx_expr_87 = (rx_expr_72 * cens);
-      double rx_expr_100 = (rx_expr_72 * rx_expr_36);
-      double rx_expr_101 = (rx_expr_87 / _safe_zero((rx_expr_23)));
-      double rx_expr_110 = (rx_expr_100 * (((-f) + lim)));
-      double rx_expr_114 = (rx_expr_72 * rx_expr_47);
-      double rx_expr_124 = (rx_expr_110 / _safe_zero((rx_expr_24)));
-      out[5] = (-(((((((((2.000000000000000 * (((((rx_expr_101 - (((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_23))))) * ((rx_expr_101 - (((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_23)))))) * ((rx_expr_101 - (((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_23)))))))) / _safe_zero(((((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)))))) + (((((((((-0.500000000000000 * rx_expr_1) * rx_expr_64) * rx_expr_36) / _safe_zero((rx_expr_24))) + (((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * rx_expr_36) / _safe_zero((rx_expr_24)))) + ((rx_expr_114 * rx_expr_38) / _safe_zero((rx_expr_25)))) - ((((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_47) / _safe_zero((rx_expr_25))))) / _safe_zero((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))))) - (((3.000000000000000 * ((rx_expr_124 - ((((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * rx_expr_36) / _safe_zero((rx_expr_24)))))) * ((rx_expr_101 - (((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_23)))))) / _safe_zero((((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))))))) - (((rx_expr_11 * rx_expr_65) * rx_expr_36) / _safe_zero((((rx_expr_3 * rx_expr_8) * ((((rx_expr_63) * (rx_expr_63)) * (rx_expr_63)))))))) + (rx_expr_100 / _safe_zero(((rx_expr_24 * (rx_expr_63)))))) + ((((1.500000000000000 * rx_expr_58) * rx_expr_43) * (((-f) + lim))) / _safe_zero(((rx_expr_12 * (((rx_expr_63) * (rx_expr_63)))))))) - ((rx_expr_114 * rx_expr_38) / _safe_zero((rx_expr_83))))));
-      double rx_expr_5 = R_pow(r, 3.500000000000000);
-      double rx_expr_13 = (0.250000000000000 * rx_expr_1);
-      double rx_expr_14 = (0.750000000000000 * rx_expr_1);
-      double rx_expr_16 = ((((r) * (r)) * (r)));
-      double rx_expr_26 = (rx_expr_5 * rx_expr_7);
-      double rx_expr_27 = (rx_expr_16 * M_PI);
-      double rx_expr_45 = ((((((-f) + lim)) * (((-f) + lim))) * (((-f) + lim))));
-      double rx_expr_74 = (rx_expr_13 * rx_expr_64);
-      double rx_expr_75 = (rx_expr_14 * rx_expr_64);
-      double rx_expr_85 = (rx_expr_26 * (rx_expr_63));
-      double rx_expr_89 = (rx_expr_74 * cens);
-      double rx_expr_94 = (rx_expr_89 * (((-f) + lim)));
-      double rx_expr_102 = (rx_expr_75 * rx_expr_36);
-      double rx_expr_103 = (rx_expr_74 * rx_expr_36);
-      double rx_expr_111 = (rx_expr_102 * (((-f) + lim)));
-      double rx_expr_112 = (rx_expr_94 / _safe_zero((rx_expr_24)));
-      double rx_expr_115 = (rx_expr_74 * rx_expr_47);
-      double rx_expr_134 = (rx_expr_115 * rx_expr_45);
-      out[6] = (-(((((((((((((((rx_expr_134 / _safe_zero((rx_expr_26))) - ((((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * ((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_47) / _safe_zero((rx_expr_26)))) - (rx_expr_111 / _safe_zero((rx_expr_25)))) + ((((rx_expr_14 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * rx_expr_36) / _safe_zero((rx_expr_25))))) / _safe_zero((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)))) + (((2.000000000000000 * ((rx_expr_112 - ((((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_24)))))) * ((((rx_expr_101 - (((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_23))))) * ((rx_expr_101 - (((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_23)))))))) / _safe_zero(((((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))))))) - ((((rx_expr_112 - ((((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_24))))) * ((rx_expr_124 - ((((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * rx_expr_36) / _safe_zero((rx_expr_24)))))) / _safe_zero((((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))))))) - (((2.000000000000000 * ((((((((-0.250000000000000 * rx_expr_1) * rx_expr_64) * cens) / _safe_zero((rx_expr_24))) + (((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_24)))) + ((rx_expr_103 * rx_expr_38) / _safe_zero((rx_expr_25)))) - ((((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_36) / _safe_zero((rx_expr_25)))))) * ((rx_expr_101 - (((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_23)))))) / _safe_zero((((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))))))) - (((0.500000000000000 * rx_expr_58) * rx_expr_22) / _safe_zero(((rx_expr_12 * (((rx_expr_63) * (rx_expr_63)))))))) + ((((0.750000000000000 * rx_expr_58) * rx_expr_43) * rx_expr_38) / _safe_zero(((rx_expr_27 * (((rx_expr_63) * (rx_expr_63)))))))) - (rx_expr_134 / _safe_zero((rx_expr_85)))) - ((((rx_expr_13 * rx_expr_65) * rx_expr_36) * (((-f) + lim))) / _safe_zero((((rx_expr_4 * rx_expr_8) * ((((rx_expr_63) * (rx_expr_63)) * (rx_expr_63)))))))) + (rx_expr_111 / _safe_zero((rx_expr_83))))));
-      double rx_expr_6 = R_pow(r, 4.500000000000000);
-      double rx_expr_17 = (0.375000000000000 * rx_expr_1);
-      double rx_expr_18 = (0.125000000000000 * rx_expr_1);
-      double rx_expr_28 = (rx_expr_6 * rx_expr_7);
-      double rx_expr_29 = (((((r) * (r)) * (r)) * (r)));
-      double rx_expr_34 = (rx_expr_29 * M_PI);
-      double rx_expr_54 = (((((((-f) + lim)) * (((-f) + lim))) * (((-f) + lim))) * (((-f) + lim))));
-      double rx_expr_77 = (rx_expr_17 * rx_expr_64);
-      double rx_expr_78 = (rx_expr_18 * rx_expr_64);
-      double rx_expr_86 = (rx_expr_28 * (rx_expr_63));
-      double rx_expr_90 = (rx_expr_77 * cens);
-      double rx_expr_95 = (rx_expr_90 * (((-f) + lim)));
-      double rx_expr_104 = (rx_expr_78 * rx_expr_36);
-      double rx_expr_113 = (rx_expr_95 / _safe_zero((rx_expr_25)));
-      double rx_expr_116 = (rx_expr_78 * rx_expr_47);
-      double rx_expr_127 = (rx_expr_104 * rx_expr_45);
-      double rx_expr_135 = (rx_expr_127 / _safe_zero((rx_expr_26)));
-      double rx_expr_136 = (rx_expr_116 * rx_expr_54);
-      out[7] = (-((((((((((((((((((rx_expr_90 / _safe_zero((rx_expr_25))) - (((rx_expr_17 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_25)))) + (rx_expr_136 / _safe_zero((rx_expr_28)))) - ((((rx_expr_18 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_47) / _safe_zero((rx_expr_28)))) - ((rx_expr_102 * rx_expr_38) / _safe_zero((rx_expr_26)))) + ((((rx_expr_14 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_36) / _safe_zero((rx_expr_26))))) / _safe_zero((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)))) + (((2.000000000000000 * ((((rx_expr_112 - ((((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_24))))) * ((rx_expr_112 - ((((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_24)))))))) * ((rx_expr_101 - (((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_23)))))) / _safe_zero(((((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))))))) - (((2.000000000000000 * ((((((((-0.250000000000000 * rx_expr_1) * rx_expr_64) * cens) / _safe_zero((rx_expr_24))) + (((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_24)))) + ((rx_expr_103 * rx_expr_38) / _safe_zero((rx_expr_25)))) - ((((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_36) / _safe_zero((rx_expr_25)))))) * ((rx_expr_112 - ((((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_24)))))) / _safe_zero((((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))))))) - ((((((rx_expr_135 - ((((rx_expr_18 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * ((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_36) / _safe_zero((rx_expr_26)))) - rx_expr_113) + ((((rx_expr_17 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_25))))) * ((rx_expr_101 - (((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_23)))))) / _safe_zero((((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))))))) - (rx_expr_90 / _safe_zero((rx_expr_83)))) + ((((0.375000000000000 * rx_expr_58) * rx_expr_43) * rx_expr_45) / _safe_zero(((rx_expr_34 * (((rx_expr_63) * (rx_expr_63)))))))) - ((((0.625000000000000 * rx_expr_58) * rx_expr_22) * (((-f) + lim))) / _safe_zero(((rx_expr_27 * (((rx_expr_63) * (rx_expr_63)))))))) - (rx_expr_136 / _safe_zero((rx_expr_86)))) - ((((rx_expr_18 * rx_expr_65) * rx_expr_36) * rx_expr_38) / _safe_zero((((rx_expr_5 * rx_expr_8) * ((((rx_expr_63) * (rx_expr_63)) * (rx_expr_63)))))))) + ((rx_expr_102 * rx_expr_38) / _safe_zero((rx_expr_85))))));
-      double rx_expr_9 = R_pow(r, 5.500000000000000);
-      double rx_expr_19 = (0.625000000000000 * rx_expr_1);
-      double rx_expr_20 = (0.062500000000000 * rx_expr_1);
-      double rx_expr_21 = (0.937500000000000 * rx_expr_1);
-      double rx_expr_30 = (rx_expr_9 * rx_expr_7);
-      double rx_expr_66 = ((((((((-f) + lim)) * (((-f) + lim))) * (((-f) + lim))) * (((-f) + lim))) * (((-f) + lim))));
-      double rx_expr_79 = (rx_expr_19 * rx_expr_64);
-      double rx_expr_81 = (rx_expr_20 * rx_expr_64);
-      double rx_expr_82 = (rx_expr_21 * rx_expr_64);
-      double rx_expr_91 = (rx_expr_82 * cens);
-      double rx_expr_97 = (rx_expr_91 * (((-f) + lim)));
-      double rx_expr_105 = (rx_expr_79 * rx_expr_36);
-      double rx_expr_118 = (rx_expr_81 * rx_expr_47);
-      double rx_expr_128 = (rx_expr_105 * rx_expr_45);
-      double rx_expr_137 = (rx_expr_118 * rx_expr_66);
-      out[8] = (-(((((((((((2.000000000000000 * (((((rx_expr_112 - ((((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_24))))) * ((rx_expr_112 - ((((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_24)))))) * ((rx_expr_112 - ((((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_24)))))))) / _safe_zero(((((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)))))) + ((((((((rx_expr_137 / _safe_zero((rx_expr_30))) - ((((rx_expr_20 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * ((((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_47) / _safe_zero((rx_expr_30)))) - (rx_expr_128 / _safe_zero((rx_expr_28)))) + ((((rx_expr_19 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * ((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_36) / _safe_zero((rx_expr_28)))) + (rx_expr_97 / _safe_zero((rx_expr_26)))) - ((((rx_expr_21 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_26))))) / _safe_zero((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))))) - (((3.000000000000000 * ((((rx_expr_135 - ((((rx_expr_18 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * ((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_36) / _safe_zero((rx_expr_26)))) - rx_expr_113) + ((((rx_expr_17 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_25)))))) * ((rx_expr_112 - ((((rx_expr_13 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_22) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_24)))))) / _safe_zero((((((-0.500000000000000 * (rx_expr_52)) + rx_expr_56)) * (((-0.500000000000000 * (rx_expr_52)) + rx_expr_56))))))) + ((((0.187500000000000 * rx_expr_58) * rx_expr_43) * rx_expr_54) / _safe_zero((((((((((r) * (r)) * (r)) * (r)) * (r))) * M_PI) * (((rx_expr_63) * (rx_expr_63)))))))) - ((((0.562500000000000 * rx_expr_58) * rx_expr_22) * rx_expr_38) / _safe_zero(((rx_expr_34 * (((rx_expr_63) * (rx_expr_63)))))))) - (rx_expr_137 / _safe_zero(((rx_expr_30 * (rx_expr_63)))))) - ((((rx_expr_20 * rx_expr_65) * rx_expr_36) * rx_expr_45) / _safe_zero((((rx_expr_6 * rx_expr_8) * ((((rx_expr_63) * (rx_expr_63)) * (rx_expr_63)))))))) + (rx_expr_128 / _safe_zero((rx_expr_86)))) - (rx_expr_97 / _safe_zero((rx_expr_85))))));
-    }
-  } else {                                // M3
-    double rx_expr_0 = (dv - f);
-    double rx_expr_1 = 1.414213562373095;
-    double rx_expr_2 = sqrt(r);
-    double rx_expr_5 = sqrt(M_PI);
-    double rx_expr_6 = rx_expr_1;
-    double rx_expr_8 = (0.500000000000000 * rx_expr_1);
-    double rx_expr_9 = (((cens) * (cens)));
-    double rx_expr_13 = (rx_expr_8 * (rx_expr_0));
-    double rx_expr_15 = (rx_expr_13 * cens);
-    double rx_expr_17 = (rx_expr_15 / _safe_zero(rx_expr_2));
-    double rx_expr_18 = erf(rx_expr_17);
-    double rx_expr_19 = (2.0*Rf_pnorm5(M_SQRT2*(rx_expr_17), 0.0, 1.0, 1, 0));
-    out[0] = (((rx_expr_6 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_9) / _safe_zero(r)))) * cens) / _safe_zero((((rx_expr_2 * rx_expr_5) * (rx_expr_19)))));
-    double rx_expr_3 = R_pow(r, 1.500000000000000);
-    double rx_expr_7 = (0.500000000000000 * rx_expr_1);
-    double rx_expr_10 = (rx_expr_3 * rx_expr_5);
-    double rx_expr_25 = (rx_expr_10 * (rx_expr_19));
-    out[1] = ((((rx_expr_7 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_9) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_25)));
-    double rx_expr_14 = ((((cens) * (cens)) * (cens)));
-    out[2] = ((((2.000000000000000 * exp((((-(((rx_expr_0) * (rx_expr_0)))) * rx_expr_9) / _safe_zero(r)))) * rx_expr_9) / _safe_zero((((r * M_PI) * (((rx_expr_19) * (rx_expr_19))))))) + ((((rx_expr_6 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_9) / _safe_zero(r)))) * (rx_expr_0)) * rx_expr_14) / _safe_zero((rx_expr_25))));
-    double rx_expr_4 = R_pow(r, 2.500000000000000);
-    double rx_expr_11 = (rx_expr_4 * rx_expr_5);
-    double rx_expr_26 = (rx_expr_11 * (rx_expr_19));
-    out[3] = ((((((-0.500000000000000 * rx_expr_1) * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_9) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_25))) + (((exp((((-(((rx_expr_0) * (rx_expr_0)))) * rx_expr_9) / _safe_zero(r))) * (rx_expr_0)) * rx_expr_9) / _safe_zero(((((((r) * (r))) * M_PI) * (((rx_expr_19) * (rx_expr_19)))))))) + ((((rx_expr_7 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_9) / _safe_zero(r)))) * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_14) / _safe_zero((rx_expr_26))));
-    out[4] = ((((((0.500000000000000 * exp((((-(((rx_expr_0) * (rx_expr_0)))) * rx_expr_9) / _safe_zero(r)))) * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_9) / _safe_zero((((((((r) * (r)) * (r))) * M_PI) * (((rx_expr_19) * (rx_expr_19))))))) + (((((0.250000000000000 * rx_expr_1) * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_9) / _safe_zero(r)))) * ((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_14) / _safe_zero((((R_pow(r, 3.500000000000000) * rx_expr_5) * (rx_expr_19)))))) - (((((0.750000000000000 * rx_expr_1) * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_9) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_26))));
-    if (order >= 3) {
-      double rx_expr_0 = (dv - f);
-      double rx_expr_1 = 1.414213562373095;
-      double rx_expr_2 = R_pow(r, 1.500000000000000);
-      double rx_expr_3 = sqrt(r);
-      double rx_expr_4 = R_pow(r, 2.500000000000000);
-      double rx_expr_7 = R_pow(M_PI, 1.500000000000000);
-      double rx_expr_8 = sqrt(M_PI);
-      double rx_expr_9 = rx_expr_1;
-      double rx_expr_10 = (((r) * (r)));
-      double rx_expr_13 = (rx_expr_10 * M_PI);
-      double rx_expr_14 = (0.500000000000000 * rx_expr_1);
-      double rx_expr_16 = (((cens) * (cens)));
-      double rx_expr_17 = (rx_expr_4 * rx_expr_8);
-      double rx_expr_23 = (rx_expr_14 * (rx_expr_0));
-      double rx_expr_25 = ((((cens) * (cens)) * (cens)));
-      double rx_expr_26 = (rx_expr_23 * cens);
-      double rx_expr_30 = (((((cens) * (cens)) * (cens)) * (cens)));
-      double rx_expr_31 = (rx_expr_26 / _safe_zero(rx_expr_3));
-      double rx_expr_32 = ((((((cens) * (cens)) * (cens)) * (cens)) * (cens)));
-      double rx_expr_34 = erf(rx_expr_31);
-      double rx_expr_35 = (2.0*Rf_pnorm5(M_SQRT2*(rx_expr_31), 0.0, 1.0, 1, 0));
-      double rx_expr_44 = (rx_expr_17 * (rx_expr_35));
-      out[5] = (((((((4.000000000000000 * rx_expr_1) * exp((((-1.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * rx_expr_25) / _safe_zero((((rx_expr_2 * rx_expr_7) * ((((rx_expr_35) * (rx_expr_35)) * (rx_expr_35))))))) - (((rx_expr_9 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * rx_expr_25) / _safe_zero((((rx_expr_2 * rx_expr_8) * (rx_expr_35)))))) + ((((6.000000000000000 * exp((((-(((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * (rx_expr_0)) * rx_expr_30) / _safe_zero(((rx_expr_13 * (((rx_expr_35) * (rx_expr_35)))))))) + ((((rx_expr_9 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_32) / _safe_zero((rx_expr_44))));
-      double rx_expr_5 = R_pow(r, 3.500000000000000);
-      double rx_expr_11 = (0.500000000000000 * rx_expr_1);
-      double rx_expr_12 = (1.500000000000000 * rx_expr_1);
-      double rx_expr_15 = ((((r) * (r)) * (r)));
-      double rx_expr_18 = (rx_expr_15 * M_PI);
-      double rx_expr_19 = (rx_expr_5 * rx_expr_8);
-      double rx_expr_45 = (rx_expr_19 * (rx_expr_35));
-      out[6] = (((((((-2.000000000000000 * exp((((-(((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * rx_expr_16) / _safe_zero(((rx_expr_13 * (((rx_expr_35) * (rx_expr_35))))))) + ((((3.000000000000000 * exp((((-(((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_30) / _safe_zero(((rx_expr_18 * (((rx_expr_35) * (rx_expr_35)))))))) + ((((rx_expr_11 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * ((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_32) / _safe_zero((rx_expr_45)))) + (((((2.000000000000000 * rx_expr_1) * exp((((-1.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * (rx_expr_0)) * rx_expr_25) / _safe_zero((((rx_expr_4 * rx_expr_7) * ((((rx_expr_35) * (rx_expr_35)) * (rx_expr_35)))))))) - ((((rx_expr_12 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * (rx_expr_0)) * rx_expr_25) / _safe_zero((rx_expr_44))));
-      double rx_expr_6 = R_pow(r, 4.500000000000000);
-      double rx_expr_20 = (rx_expr_6 * rx_expr_8);
-      double rx_expr_21 = (((((r) * (r)) * (r)) * (r)));
-      double rx_expr_24 = (rx_expr_21 * M_PI);
-      double rx_expr_46 = (rx_expr_20 * (rx_expr_35));
-      out[7] = (((((((((0.750000000000000 * rx_expr_1) * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * cens) / _safe_zero((rx_expr_44))) + ((((1.500000000000000 * exp((((-(((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * ((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_30) / _safe_zero(((rx_expr_24 * (((rx_expr_35) * (rx_expr_35)))))))) - ((((2.500000000000000 * exp((((-(((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * (rx_expr_0)) * rx_expr_16) / _safe_zero(((rx_expr_18 * (((rx_expr_35) * (rx_expr_35)))))))) + (((((0.250000000000000 * rx_expr_1) * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * (((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_32) / _safe_zero((rx_expr_46)))) + ((((rx_expr_9 * exp((((-1.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_25) / _safe_zero((((rx_expr_5 * rx_expr_7) * ((((rx_expr_35) * (rx_expr_35)) * (rx_expr_35)))))))) - ((((rx_expr_12 * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_25) / _safe_zero((rx_expr_45))));
-      out[8] = (((((((((0.750000000000000 * exp((((-(((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * (((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_30) / _safe_zero((((((((((r) * (r)) * (r)) * (r)) * (r))) * M_PI) * (((rx_expr_35) * (rx_expr_35))))))) - ((((2.250000000000000 * exp((((-(((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(((rx_expr_24 * (((rx_expr_35) * (rx_expr_35)))))))) + (((((0.125000000000000 * rx_expr_1) * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * ((((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_32) / _safe_zero((((R_pow(r, 5.500000000000000) * rx_expr_8) * (rx_expr_35)))))) + ((((rx_expr_11 * exp((((-1.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * ((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_25) / _safe_zero((((rx_expr_6 * rx_expr_7) * ((((rx_expr_35) * (rx_expr_35)) * (rx_expr_35)))))))) - (((((1.250000000000000 * rx_expr_1) * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * ((((rx_expr_0) * (rx_expr_0)) * (rx_expr_0)))) * rx_expr_25) / _safe_zero((rx_expr_46)))) + (((((1.875000000000000 * rx_expr_1) * exp((((-0.500000000000000 * (((rx_expr_0) * (rx_expr_0)))) * rx_expr_16) / _safe_zero(r)))) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_45))));
+      out[6] -= ir*ir;
+      out[7] -= 2.0*e*ir*ir*ir;
+      out[8] += ir*ir*ir*(1.0 - 3.0*z2);
     }
   }
 }
@@ -759,13 +415,14 @@ static inline void censNormalDvPartials(double cens, double limDv, double lim,
   } else if (!hasFin) {
     rd = -rhoF;
   } else {
-    // ll = log|Phi(z1) - Phi(z2)| - log tail; logspace_sub returns the magnitude, so
-    // restore the sign of the difference (= sign of z1 - z2) before dividing by it.
+    // dv enters only Phi(z1) of log|Phi(z1) - Phi(z2)|; form the difference in
+    // the tail the interval is in and restore its sign
     double sd = _safe_sqrt(r);
     double z1 = cens * (dv - f) / sd;
     double z2 = cens * (lim - f) / sd;
-    double ld = logspace_sub(Rf_pnorm5(z1, 0.0, 1.0, 1, 1),
-                             Rf_pnorm5(z2, 0.0, 1.0, 1, 1));
+    int lower = z1 + z2 > 0 ? 0 : 1;
+    double ld = logspace_sub(Rf_pnorm5(z1, 0.0, 1.0, lower, 1),
+                             Rf_pnorm5(z2, 0.0, 1.0, lower, 1));
     double sgn = (z1 >= z2) ? 1.0 : -1.0;
     // z1 is already standardized, so the log density is exact inline (no dnorm call)
     double ldn = -0.5 * z1 * z1 - M_LN_SQRT_2PI;
@@ -784,243 +441,13 @@ static inline void censNormalDvPartials(double cens, double limDv, double lim,
 // Partials of the same rho w.r.t. the LIMIT, out[0..5] = rho_L, rho_fL, rho_rL, rho_ffL,
 // rho_frL, rho_rrL (all 0 without a finite LIMIT).  Needed when the transformed LIMIT
 // moves with a parameter other than as the DV does (an estimated lambda, #2043).
-// Generated by tools/genCensLimPartials.R; do NOT hand-edit.
 static inline void censNormalLimPartials(double cens, double limDv, double lim,
                                          double f, double r, double* out) {
-  double dv = limDv;
   for (int i = 0; i < 6; i++) out[i] = 0.0;
-  if (!R_FINITE(lim) || ISNA(lim)) return;   // M3 / uncensored: no LIMIT term
-  if (cens == 0.0) {                       // M2
-    if (lim <= dv) {
-      double rx_expr_0 = 1.414213562373095;
-      double rx_expr_1 = sqrt(r);
-      double rx_expr_6 = sqrt(M_PI);
-      double rx_expr_13 = (0.500000000000000 * rx_expr_0);
-      double rx_expr_19 = (rx_expr_13 * (((-f) + lim)));
-      double rx_expr_cse_2 = ((((-f) + lim)) * (((-f) + lim)));
-      double rx_expr_20 = (rx_expr_cse_2);
-      double rx_expr_21 = (-0.500000000000000 * rx_expr_20);
-      double rx_expr_22 = (rx_expr_19 / _safe_zero(rx_expr_1));
-      double rx_expr_25 = (rx_expr_21 / _safe_zero(r));
-      double rx_expr_28 = erf(rx_expr_22);
-      double rx_expr_29 = exp(rx_expr_25);
-      double rx_expr_30 = (2.0*Rf_pnorm5((-M_SQRT2)*(rx_expr_22), 0.0, 1.0, 1, 0));
-      out[0] = (((-rx_expr_0) * rx_expr_29) / _safe_zero((((rx_expr_1 * rx_expr_6) * (rx_expr_30)))));
-      double rx_expr_2 = R_pow(r, 1.500000000000000);
-      double rx_expr_8 = rx_expr_0;
-      double rx_expr_15 = (rx_expr_2 * rx_expr_6);
-      double rx_expr_24 = exp(((-rx_expr_20) / _safe_zero(r)));
-      double rx_expr_32 = (rx_expr_8 * rx_expr_29);
-      double rx_expr_35 = (rx_expr_15 * (rx_expr_30));
-      double rx_expr_cse_3 = ((rx_expr_30) * (rx_expr_30));
-      out[1] = (((2.000000000000000 * rx_expr_24) / _safe_zero((((r * M_PI) * (rx_expr_cse_3))))) - ((rx_expr_32 * (((-f) + lim))) / _safe_zero((rx_expr_35))));
-      double rx_expr_3 = R_pow(r, 2.500000000000000);
-      double rx_expr_cse_0 = ((r) * (r));
-      double rx_expr_9 = (rx_expr_cse_0);
-      double rx_expr_10 = (0.500000000000000 * rx_expr_0);
-      double rx_expr_12 = (rx_expr_9 * M_PI);
-      double rx_expr_16 = (rx_expr_3 * rx_expr_6);
-      double rx_expr_33 = (rx_expr_10 * rx_expr_29);
-      double rx_expr_36 = (rx_expr_16 * (rx_expr_30));
-      double rx_expr_cse_5 = (rx_expr_12 * (rx_expr_cse_3));
-      out[2] = (((rx_expr_33 / _safe_zero((rx_expr_35))) + ((rx_expr_24 * (((-f) + lim))) / _safe_zero((rx_expr_cse_5)))) - ((rx_expr_33 * rx_expr_20) / _safe_zero((rx_expr_36))));
-      double rx_expr_7 = R_pow(M_PI, 1.500000000000000);
-      double rx_expr_23 = (-1.500000000000000 * rx_expr_20);
-      double rx_expr_26 = (rx_expr_23 / _safe_zero(r));
-      double rx_expr_31 = exp(rx_expr_26);
-      double rx_expr_cse_6 = (rx_expr_cse_3 * (rx_expr_30));
-      out[3] = ((((((-4.000000000000000 * rx_expr_0) * rx_expr_31) / _safe_zero((((rx_expr_2 * rx_expr_7) * (rx_expr_cse_6))))) + (rx_expr_32 / _safe_zero((rx_expr_35)))) + (((6.000000000000000 * rx_expr_24) * (((-f) + lim))) / _safe_zero((rx_expr_cse_5)))) - ((rx_expr_32 * rx_expr_20) / _safe_zero((rx_expr_36))));
-      double rx_expr_4 = R_pow(r, 3.500000000000000);
-      double rx_expr_11 = (1.500000000000000 * rx_expr_0);
-      double rx_expr_cse_1 = (rx_expr_cse_0 * (r));
-      double rx_expr_14 = (rx_expr_cse_1);
-      double rx_expr_17 = (rx_expr_14 * M_PI);
-      double rx_expr_18 = (rx_expr_4 * rx_expr_6);
-      double rx_expr_cse_4 = (rx_expr_cse_2 * (((-f) + lim)));
-      double rx_expr_27 = (rx_expr_cse_4);
-      double rx_expr_34 = (rx_expr_11 * rx_expr_29);
-      double rx_expr_37 = (rx_expr_18 * (rx_expr_30));
-      double rx_expr_cse_7 = (rx_expr_17 * (rx_expr_cse_3));
-      out[4] = ((((((-2.000000000000000 * rx_expr_24) / _safe_zero((rx_expr_cse_5))) + (((3.000000000000000 * rx_expr_24) * rx_expr_20) / _safe_zero((rx_expr_cse_7)))) - ((rx_expr_33 * rx_expr_27) / _safe_zero((rx_expr_37)))) - ((((2.000000000000000 * rx_expr_0) * rx_expr_31) * (((-f) + lim))) / _safe_zero((((rx_expr_3 * rx_expr_7) * (rx_expr_cse_6)))))) + ((rx_expr_34 * (((-f) + lim))) / _safe_zero((rx_expr_36))));
-      double rx_expr_5 = R_pow(r, 4.500000000000000);
-      out[5] = ((((((((-0.750000000000000 * rx_expr_0) * rx_expr_29) / _safe_zero((rx_expr_36))) + (((1.500000000000000 * rx_expr_24) * rx_expr_27) / _safe_zero((((((rx_expr_cse_1 * (r))) * M_PI) * (rx_expr_cse_3)))))) - (((2.500000000000000 * rx_expr_24) * (((-f) + lim))) / _safe_zero((rx_expr_cse_7)))) - ((((0.250000000000000 * rx_expr_0) * rx_expr_29) * ((rx_expr_cse_4 * (((-f) + lim))))) / _safe_zero((((rx_expr_5 * rx_expr_6) * (rx_expr_30)))))) - (((rx_expr_8 * rx_expr_31) * rx_expr_20) / _safe_zero((((rx_expr_4 * rx_expr_7) * (rx_expr_cse_6)))))) + ((rx_expr_34 * rx_expr_20) / _safe_zero((rx_expr_37))));
-    } else {
-      double rx_expr_0 = 1.414213562373095;
-      double rx_expr_1 = sqrt(r);
-      double rx_expr_6 = sqrt(M_PI);
-      double rx_expr_8 = rx_expr_0;
-      double rx_expr_13 = (0.500000000000000 * rx_expr_0);
-      double rx_expr_19 = (rx_expr_13 * (((-f) + lim)));
-      double rx_expr_cse_2 = ((((-f) + lim)) * (((-f) + lim)));
-      double rx_expr_20 = (rx_expr_cse_2);
-      double rx_expr_21 = (-0.500000000000000 * rx_expr_20);
-      double rx_expr_22 = (rx_expr_19 / _safe_zero(rx_expr_1));
-      double rx_expr_25 = (rx_expr_21 / _safe_zero(r));
-      double rx_expr_28 = erf(rx_expr_22);
-      double rx_expr_29 = exp(rx_expr_25);
-      double rx_expr_30 = (2.0*Rf_pnorm5(M_SQRT2*(rx_expr_22), 0.0, 1.0, 1, 0));
-      double rx_expr_32 = (rx_expr_8 * rx_expr_29);
-      out[0] = (rx_expr_32 / _safe_zero((((rx_expr_1 * rx_expr_6) * (rx_expr_30)))));
-      double rx_expr_2 = R_pow(r, 1.500000000000000);
-      double rx_expr_15 = (rx_expr_2 * rx_expr_6);
-      double rx_expr_24 = exp(((-rx_expr_20) / _safe_zero(r)));
-      double rx_expr_35 = (rx_expr_15 * (rx_expr_30));
-      double rx_expr_cse_3 = ((rx_expr_30) * (rx_expr_30));
-      out[1] = (((2.000000000000000 * rx_expr_24) / _safe_zero((((r * M_PI) * (rx_expr_cse_3))))) + ((rx_expr_32 * (((-f) + lim))) / _safe_zero((rx_expr_35))));
-      double rx_expr_3 = R_pow(r, 2.500000000000000);
-      double rx_expr_cse_0 = ((r) * (r));
-      double rx_expr_9 = (rx_expr_cse_0);
-      double rx_expr_10 = (0.500000000000000 * rx_expr_0);
-      double rx_expr_12 = (rx_expr_9 * M_PI);
-      double rx_expr_16 = (rx_expr_3 * rx_expr_6);
-      double rx_expr_33 = (rx_expr_10 * rx_expr_29);
-      double rx_expr_36 = (rx_expr_16 * (rx_expr_30));
-      double rx_expr_cse_5 = (rx_expr_12 * (rx_expr_cse_3));
-      out[2] = (((((-0.500000000000000 * rx_expr_0) * rx_expr_29) / _safe_zero((rx_expr_35))) + ((rx_expr_24 * (((-f) + lim))) / _safe_zero((rx_expr_cse_5)))) + ((rx_expr_33 * rx_expr_20) / _safe_zero((rx_expr_36))));
-      double rx_expr_7 = R_pow(M_PI, 1.500000000000000);
-      double rx_expr_23 = (-1.500000000000000 * rx_expr_20);
-      double rx_expr_26 = (rx_expr_23 / _safe_zero(r));
-      double rx_expr_31 = exp(rx_expr_26);
-      double rx_expr_cse_6 = (rx_expr_cse_3 * (rx_expr_30));
-      out[3] = ((((((4.000000000000000 * rx_expr_0) * rx_expr_31) / _safe_zero((((rx_expr_2 * rx_expr_7) * (rx_expr_cse_6))))) - (rx_expr_32 / _safe_zero((rx_expr_35)))) + (((6.000000000000000 * rx_expr_24) * (((-f) + lim))) / _safe_zero((rx_expr_cse_5)))) + ((rx_expr_32 * rx_expr_20) / _safe_zero((rx_expr_36))));
-      double rx_expr_4 = R_pow(r, 3.500000000000000);
-      double rx_expr_11 = (1.500000000000000 * rx_expr_0);
-      double rx_expr_cse_1 = (rx_expr_cse_0 * (r));
-      double rx_expr_14 = (rx_expr_cse_1);
-      double rx_expr_17 = (rx_expr_14 * M_PI);
-      double rx_expr_18 = (rx_expr_4 * rx_expr_6);
-      double rx_expr_cse_4 = (rx_expr_cse_2 * (((-f) + lim)));
-      double rx_expr_27 = (rx_expr_cse_4);
-      double rx_expr_34 = (rx_expr_11 * rx_expr_29);
-      double rx_expr_37 = (rx_expr_18 * (rx_expr_30));
-      double rx_expr_cse_7 = (rx_expr_17 * (rx_expr_cse_3));
-      out[4] = ((((((-2.000000000000000 * rx_expr_24) / _safe_zero((rx_expr_cse_5))) + (((3.000000000000000 * rx_expr_24) * rx_expr_20) / _safe_zero((rx_expr_cse_7)))) + ((rx_expr_33 * rx_expr_27) / _safe_zero((rx_expr_37)))) + ((((2.000000000000000 * rx_expr_0) * rx_expr_31) * (((-f) + lim))) / _safe_zero((((rx_expr_3 * rx_expr_7) * (rx_expr_cse_6)))))) - ((rx_expr_34 * (((-f) + lim))) / _safe_zero((rx_expr_36))));
-      double rx_expr_5 = R_pow(r, 4.500000000000000);
-      out[5] = ((((((((0.750000000000000 * rx_expr_0) * rx_expr_29) / _safe_zero((rx_expr_36))) + (((1.500000000000000 * rx_expr_24) * rx_expr_27) / _safe_zero((((((rx_expr_cse_1 * (r))) * M_PI) * (rx_expr_cse_3)))))) - (((2.500000000000000 * rx_expr_24) * (((-f) + lim))) / _safe_zero((rx_expr_cse_7)))) + ((((0.250000000000000 * rx_expr_0) * rx_expr_29) * ((rx_expr_cse_4 * (((-f) + lim))))) / _safe_zero((((rx_expr_5 * rx_expr_6) * (rx_expr_30)))))) + (((rx_expr_8 * rx_expr_31) * rx_expr_20) / _safe_zero((((rx_expr_4 * rx_expr_7) * (rx_expr_cse_6)))))) - ((rx_expr_34 * rx_expr_20) / _safe_zero((rx_expr_37))));
-    }
-  } else {                                 // M4
-    double rx_expr_0 = (dv - f);
-    double rx_expr_1 = 1.414213562373095;
-    double rx_expr_2 = sqrt(r);
-    double rx_expr_7 = sqrt(M_PI);
-    double rx_expr_11 = (0.500000000000000 * rx_expr_1);
-    double rx_expr_15 = (0.500000000000000 * rx_expr_1);
-    double rx_expr_cse_2 = ((cens) * (cens));
-    double rx_expr_19 = (rx_expr_cse_2);
-    double rx_expr_20 = (rx_expr_2 * rx_expr_7);
-    double rx_expr_26 = (rx_expr_15 * cens);
-    double rx_expr_28 = (rx_expr_15 * (rx_expr_0));
-    double rx_expr_29 = (-0.500000000000000 * rx_expr_19);
-    double rx_expr_cse_3 = ((((-f) + lim)) * (((-f) + lim)));
-    double rx_expr_32 = (rx_expr_cse_3);
-    double rx_expr_33 = (rx_expr_28 * cens);
-    double rx_expr_35 = (rx_expr_26 * (((-f) + lim)));
-    double rx_expr_37 = (rx_expr_33 / _safe_zero(rx_expr_2));
-    double rx_expr_39 = (rx_expr_35 / _safe_zero(rx_expr_2));
-    double rx_expr_41 = erf(rx_expr_37);
-    double rx_expr_42 = erf(rx_expr_39);
-    double rx_expr_43 = (2.0*Rf_pnorm5(M_SQRT2*(rx_expr_37), 0.0, 1.0, 1, 0));
-    double rx_expr_44 = (2.0*Rf_pnorm5(M_SQRT2*(rx_expr_39), 0.0, 1.0, 1, 0));
-    double rx_expr_48 = (rx_expr_29 * rx_expr_32);
-    double rx_expr_49 = (0.500000000000000 * (rx_expr_43));
-    double rx_expr_52 = (rx_expr_48 / _safe_zero(r));
-    double rx_expr_53 = (0.500000000000000 * (rx_expr_44));
-    double rx_expr_56 = (1.000000000000000 - rx_expr_53);
-    double rx_expr_57 = exp(rx_expr_52);
-    double rx_expr_62 = (rx_expr_11 * rx_expr_57);
-    double rx_expr_73 = (rx_expr_62 * cens);
-    out[0] = (-(((rx_expr_73 / _safe_zero(((rx_expr_20 * (rx_expr_56))))) - (rx_expr_73 / _safe_zero(((rx_expr_20 * (((-0.500000000000000 * (rx_expr_44)) + rx_expr_49)))))))));
-    double rx_expr_3 = R_pow(r, 1.500000000000000);
-    double rx_expr_21 = (rx_expr_3 * rx_expr_7);
-    double rx_expr_cse_4 = (rx_expr_cse_2 * (cens));
-    double rx_expr_30 = (rx_expr_cse_4);
-    double rx_expr_51 = exp((((-rx_expr_19) * rx_expr_32) / _safe_zero(r)));
-    double rx_expr_69 = (rx_expr_21 * (rx_expr_56));
-    double rx_expr_79 = (rx_expr_62 * rx_expr_30);
-    double rx_expr_80 = (rx_expr_73 / _safe_zero((rx_expr_20)));
-    double rx_expr_85 = (rx_expr_79 * (((-f) + lim)));
-    double rx_expr_cse_8 = ((rx_expr_0) * (rx_expr_0));
-    double rx_expr_cse_9 = ((rx_expr_56) * (rx_expr_56));
-    double rx_expr_cse_12 = (-0.500000000000000 * (rx_expr_cse_8));
-    double rx_expr_cse_17 = (rx_expr_cse_12 * rx_expr_19);
-    double rx_expr_cse_18 = (rx_expr_cse_17 / _safe_zero(r));
-    double rx_expr_cse_20 = exp(rx_expr_cse_18);
-    double rx_expr_cse_21 = (rx_expr_11 * rx_expr_cse_20);
-    double rx_expr_cse_22 = ((((-0.500000000000000 * (rx_expr_44)) + rx_expr_49)) * (((-0.500000000000000 * (rx_expr_44)) + rx_expr_49)));
-    double rx_expr_cse_24 = (rx_expr_cse_21 * cens);
-    double rx_expr_cse_26 = (rx_expr_20 * (rx_expr_cse_22));
-    double rx_expr_cse_29 = (rx_expr_cse_24 / _safe_zero((rx_expr_20)));
-    double rx_expr_cse_30 = (rx_expr_80 - rx_expr_cse_29);
-    out[1] = (-(((((((-0.500000000000000 * rx_expr_51) * rx_expr_19) / _safe_zero((((r * M_PI) * (rx_expr_cse_9))))) + (rx_expr_85 / _safe_zero((rx_expr_69)))) - (rx_expr_85 / _safe_zero(((rx_expr_21 * (((-0.500000000000000 * (rx_expr_44)) + rx_expr_49))))))) + ((rx_expr_73 * (rx_expr_cse_30)) / _safe_zero((rx_expr_cse_26))))));
-    double rx_expr_4 = R_pow(r, 2.500000000000000);
-    double rx_expr_cse_0 = ((r) * (r));
-    double rx_expr_9 = (rx_expr_cse_0);
-    double rx_expr_12 = (0.250000000000000 * rx_expr_1);
-    double rx_expr_13 = (rx_expr_9 * M_PI);
-    double rx_expr_22 = (rx_expr_4 * rx_expr_7);
-    double rx_expr_64 = (rx_expr_12 * rx_expr_57);
-    double rx_expr_70 = (rx_expr_22 * (rx_expr_56));
-    double rx_expr_74 = (rx_expr_64 * cens);
-    double rx_expr_77 = (rx_expr_74 * (((-f) + lim)));
-    double rx_expr_81 = (rx_expr_64 * rx_expr_30);
-    double rx_expr_83 = (rx_expr_74 / _safe_zero((rx_expr_21)));
-    double rx_expr_87 = (rx_expr_77 / _safe_zero((rx_expr_21)));
-    double rx_expr_cse_5 = (rx_expr_81 * rx_expr_32);
-    double rx_expr_cse_13 = (rx_expr_cse_5 / _safe_zero((rx_expr_22)));
-    double rx_expr_cse_14 = (rx_expr_13 * (rx_expr_cse_9));
-    double rx_expr_cse_19 = (rx_expr_83 - rx_expr_cse_13);
-    double rx_expr_cse_23 = (rx_expr_12 * rx_expr_cse_20);
-    double rx_expr_cse_25 = (rx_expr_cse_23 * (rx_expr_0));
-    double rx_expr_cse_28 = (rx_expr_cse_25 * cens);
-    double rx_expr_cse_31 = (rx_expr_cse_28 / _safe_zero((rx_expr_21)));
-    double rx_expr_cse_33 = (rx_expr_87 - rx_expr_cse_31);
-    out[2] = (-(((((((rx_expr_cse_19) / _safe_zero((((-0.500000000000000 * (rx_expr_44)) + rx_expr_49)))) - (rx_expr_74 / _safe_zero((rx_expr_69)))) - ((((0.250000000000000 * rx_expr_51) * rx_expr_19) * (((-f) + lim))) / _safe_zero((rx_expr_cse_14)))) + (rx_expr_cse_5 / _safe_zero((rx_expr_70)))) + ((rx_expr_73 * (rx_expr_cse_33)) / _safe_zero((rx_expr_cse_26))))));
-    double rx_expr_8 = R_pow(M_PI, 1.500000000000000);
-    double rx_expr_10 = rx_expr_1;
-    double rx_expr_31 = (-1.500000000000000 * rx_expr_19);
-    double rx_expr_cse_11 = (rx_expr_cse_4 * (cens));
-    double rx_expr_36 = (rx_expr_cse_11);
-    double rx_expr_40 = ((rx_expr_cse_11 * (cens)));
-    double rx_expr_50 = (rx_expr_31 * rx_expr_32);
-    double rx_expr_54 = (rx_expr_50 / _safe_zero(r));
-    double rx_expr_58 = exp(rx_expr_54);
-    double rx_expr_61 = (rx_expr_10 * rx_expr_57);
-    double rx_expr_68 = (rx_expr_61 * cens);
-    double rx_expr_88 = (rx_expr_62 * rx_expr_40);
-    double rx_expr_cse_6 = (rx_expr_88 * rx_expr_32);
-    double rx_expr_cse_15 = (rx_expr_cse_9 * (rx_expr_56));
-    double rx_expr_cse_27 = (rx_expr_21 * (rx_expr_cse_22));
-    double rx_expr_cse_32 = (rx_expr_cse_22 * (((-0.500000000000000 * (rx_expr_44)) + rx_expr_49)));
-    double rx_expr_cse_34 = (rx_expr_20 * (rx_expr_cse_32));
-    out[3] = (-((((((((((((rx_expr_79 / _safe_zero((rx_expr_21))) - (rx_expr_cse_6 / _safe_zero((rx_expr_22))))) / _safe_zero((((-0.500000000000000 * (rx_expr_44)) + rx_expr_49)))) + (((rx_expr_11 * rx_expr_58) * rx_expr_30) / _safe_zero((((rx_expr_3 * rx_expr_8) * (rx_expr_cse_15)))))) - (rx_expr_79 / _safe_zero((rx_expr_69)))) - ((((1.500000000000000 * rx_expr_51) * rx_expr_36) * (((-f) + lim))) / _safe_zero((rx_expr_cse_14)))) + (rx_expr_cse_6 / _safe_zero((rx_expr_70)))) - ((rx_expr_68 * (((rx_expr_cse_30) * (rx_expr_cse_30)))) / _safe_zero((rx_expr_cse_34)))) + ((rx_expr_73 * (((rx_expr_85 / _safe_zero((rx_expr_21))) - (((rx_expr_cse_21 * (rx_expr_0)) * rx_expr_30) / _safe_zero((rx_expr_21)))))) / _safe_zero((rx_expr_cse_26)))) + ((((rx_expr_61 * rx_expr_30) * (((-f) + lim))) * (rx_expr_cse_30)) / _safe_zero((rx_expr_cse_27))))));
-    double rx_expr_5 = R_pow(r, 3.500000000000000);
-    double rx_expr_14 = (0.750000000000000 * rx_expr_1);
-    double rx_expr_cse_1 = (rx_expr_cse_0 * (r));
-    double rx_expr_16 = (rx_expr_cse_1);
-    double rx_expr_23 = (rx_expr_5 * rx_expr_7);
-    double rx_expr_24 = (rx_expr_16 * M_PI);
-    double rx_expr_cse_10 = (rx_expr_cse_3 * (((-f) + lim)));
-    double rx_expr_38 = (rx_expr_cse_10);
-    double rx_expr_65 = (rx_expr_14 * rx_expr_57);
-    double rx_expr_72 = (rx_expr_23 * (rx_expr_56));
-    double rx_expr_82 = (rx_expr_65 * rx_expr_30);
-    double rx_expr_86 = (rx_expr_82 * (((-f) + lim)));
-    double rx_expr_cse_16 = (rx_expr_24 * (rx_expr_cse_9));
-    out[4] = (-((((((((((((((((((-0.250000000000000 * rx_expr_1) * rx_expr_57) * rx_expr_40) * rx_expr_38) / _safe_zero((rx_expr_23))) + (rx_expr_86 / _safe_zero((rx_expr_22))))) / _safe_zero((((-0.500000000000000 * (rx_expr_44)) + rx_expr_49)))) - (((rx_expr_cse_19) * (rx_expr_cse_30)) / _safe_zero((rx_expr_cse_22)))) + (((0.500000000000000 * rx_expr_51) * rx_expr_19) / _safe_zero((rx_expr_cse_14)))) - ((((0.750000000000000 * rx_expr_51) * rx_expr_36) * rx_expr_32) / _safe_zero((rx_expr_cse_16)))) + (((rx_expr_64 * rx_expr_40) * rx_expr_38) / _safe_zero((rx_expr_72)))) + ((((rx_expr_12 * rx_expr_58) * rx_expr_30) * (((-f) + lim))) / _safe_zero((((rx_expr_4 * rx_expr_8) * (rx_expr_cse_15)))))) - (rx_expr_86 / _safe_zero((rx_expr_70)))) + ((rx_expr_73 * ((((((((-0.250000000000000 * rx_expr_1) * rx_expr_57) * cens) / _safe_zero((rx_expr_21))) + ((rx_expr_cse_23 * cens) / _safe_zero((rx_expr_21)))) + rx_expr_cse_13) - (((rx_expr_cse_23 * (rx_expr_cse_8)) * rx_expr_30) / _safe_zero((rx_expr_22)))))) / _safe_zero((rx_expr_cse_26)))) + ((rx_expr_85 * (rx_expr_cse_33)) / _safe_zero((rx_expr_cse_27)))) - (((rx_expr_68 * (rx_expr_cse_33)) * (rx_expr_cse_30)) / _safe_zero((rx_expr_cse_34))))));
-    double rx_expr_6 = R_pow(r, 4.500000000000000);
-    double rx_expr_17 = (0.125000000000000 * rx_expr_1);
-    double rx_expr_18 = (0.375000000000000 * rx_expr_1);
-    double rx_expr_25 = (rx_expr_6 * rx_expr_7);
-    double rx_expr_47 = ((rx_expr_cse_10 * (((-f) + lim))));
-    double rx_expr_66 = (rx_expr_17 * rx_expr_57);
-    double rx_expr_67 = (rx_expr_18 * rx_expr_57);
-    double rx_expr_75 = (rx_expr_67 * cens);
-    double rx_expr_89 = (rx_expr_66 * rx_expr_40);
-    double rx_expr_97 = (rx_expr_89 * rx_expr_47);
-    double rx_expr_cse_7 = (rx_expr_82 * rx_expr_32);
-    out[5] = (-((((((((((((((((((-0.375000000000000 * rx_expr_1) * rx_expr_57) * cens) / _safe_zero((rx_expr_22))) - (rx_expr_97 / _safe_zero((rx_expr_25)))) + (rx_expr_cse_7 / _safe_zero((rx_expr_23))))) / _safe_zero((((-0.500000000000000 * (rx_expr_44)) + rx_expr_49)))) - (((2.000000000000000 * (rx_expr_cse_33)) * (rx_expr_cse_19)) / _safe_zero((rx_expr_cse_22)))) + (rx_expr_75 / _safe_zero((rx_expr_70)))) - ((((0.375000000000000 * rx_expr_51) * rx_expr_36) * rx_expr_38) / _safe_zero((((((rx_expr_cse_1 * (r))) * M_PI) * (rx_expr_cse_9)))))) + ((((0.625000000000000 * rx_expr_51) * rx_expr_19) * (((-f) + lim))) / _safe_zero((rx_expr_cse_16)))) + (rx_expr_97 / _safe_zero(((rx_expr_25 * (rx_expr_56)))))) + ((((rx_expr_17 * rx_expr_58) * rx_expr_30) * rx_expr_32) / _safe_zero((((rx_expr_5 * rx_expr_8) * (rx_expr_cse_15)))))) - (rx_expr_cse_7 / _safe_zero((rx_expr_72)))) - ((rx_expr_68 * (((rx_expr_cse_33) * (rx_expr_cse_33)))) / _safe_zero((rx_expr_cse_34)))) + ((rx_expr_73 * (((((((rx_expr_66 * rx_expr_30) * rx_expr_38) / _safe_zero((rx_expr_23))) - ((((rx_expr_17 * rx_expr_cse_20) * ((rx_expr_cse_8 * (rx_expr_0)))) * rx_expr_30) / _safe_zero((rx_expr_23)))) - ((rx_expr_75 * (((-f) + lim))) / _safe_zero((rx_expr_22)))) + ((((rx_expr_18 * rx_expr_cse_20) * (rx_expr_0)) * cens) / _safe_zero((rx_expr_22)))))) / _safe_zero((rx_expr_cse_26))))));
-  }
-  (void)dv;
+  if (!hasFiniteLimit(lim)) return;   // M3 / uncensored: no LIMIT term
+  censJet d;
+  censNormalJet(cens, limDv, lim, f, r, &d);
+  for (int i = 0; i < 6; i++) out[i] = -d.v[i];
 }
 #undef hasFiniteLimit
 #undef isM2

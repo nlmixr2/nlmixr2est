@@ -533,14 +533,22 @@ static inline bool nlmSaved(arma::vec &theta, int level) {
   return nlmOp.saveType >= level && isThetaSame(theta);
 }
 
+// x on the endpoint's transform-both-sides scale (set by the row's calc_lhs)
+static inline double nlmTbs(rx_solving_options_ind *ind, double x) {
+  return _powerD(x, getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind));
+}
+
 // Censoring of observation kk, read for a censorable endpoint: normal/dnorm, or
 // t()/cauchy() when the model emits rx_nu_ (nuOffset >= 0, see #979).
 struct NlmCensObs {
   int dist = 0, cens = 0;
   double dv = 0.0, limit = R_NegInf;
   bool on = false; // a censored (M2/M3/M4) observation
+  rx_solving_options_ind *ind = NULL;
   // -LL of the censored observation; val is its uncensored -LL, f/r its rx_pred_f_/rx_r_.
+  // rx_r_ is on the transformed scale, rx_pred_f_ is not.
   double negLL(double val, double f, double r, const double *lhs, int nuOffset) const {
+    f = nlmTbs(ind, f);
     if (dist == rxDistributionT || dist == rxDistributionCauchy) {
       // cauchy is Student-t with nu=1 (#979); .fixCensRNuLine (R/focei.R)
       // already emits rx_nu_ ~ 1 for cauchy, so this always reads a real nu.
@@ -560,10 +568,12 @@ static inline NlmCensObs nlmCensObs(rx_solving_options_ind *ind, int kk, int nuO
     return c;
   }
   if (hasRxCens(rx)) c.cens = getIndCens(ind, kk);
-  c.dv = getIndDv(ind, kk);
+  c.ind = ind;
+  c.dv = nlmTbs(ind, getIndDv(ind, kk));
   if (hasRxLimit(rx)) {
     c.limit = getIndLimit(ind, kk);
     if (ISNA(c.limit)) c.limit = R_NegInf;
+    else if (R_FINITE(c.limit)) c.limit = nlmTbs(ind, c.limit);
   }
   c.on = (c.cens != 0) || (R_FINITE(c.limit) && !ISNA(c.limit));
   return c;
@@ -648,7 +658,11 @@ void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
         // matching likInner0's non-normal branch.
         if (nlmOp.hasFR && (distC == rxDistributionNorm || distC == rxDistributionDnorm)) {
           fO = lhs[po + 1]; rO = lhs[po + 2];
-          nlmixrLikContribGaussCotan((double)censObs.cens, dvi, censObs.limit, fO, rO, &dLLdf, &dLLdr);
+          // rx_r_ is on the transformed scale: take the cotangents there and
+          // chain d(LL)/d(f) back to the untransformed rx_pred_f_
+          nlmixrLikContribGaussCotan((double)censObs.cens, nlmTbs(ind, dvi), censObs.limit,
+                                     nlmTbs(ind, fO), rO, &dLLdf, &dLLdr);
+          dLLdf *= _powerDD(fO, getIndLambda(ind), getIndLambdaYj(ind), getIndLogitLow(ind), getIndLogitHi(ind));
         }
         double _llAdd = nlmixrLikContribObs1(id, k, 0, fO, dvi, rO, dLLdf, dLLdr, NULL, NULL);
         ret(k) -= _llAdd;  // objective is -LL; a contributor LL lowers it

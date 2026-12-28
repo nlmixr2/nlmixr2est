@@ -635,6 +635,27 @@ attr(rxUiGet.nlmParams, "rstudio") <- "params()"
   list(f_line = .f_line, r_line = .r_line, nu_line = .nu_line)
 }
 
+#' Lines setting an observation's distribution and transform-both-sides
+#'
+#' The censoring correction (`nlmCensObs()`, src/nlm.cpp) reads them from the
+#' individual after `calc_lhs`.
+#'
+#' @param .s symengine environment
+#' @return character vector of `rx_yj_`, `rx_lambda_`, `rx_hi_`, `rx_low_` lines
+#' @noRd
+.nlmTransformLines <- function(.s) {
+  vapply(
+    c("rx_yj_", "rx_lambda_", "rx_hi_", "rx_low_"),
+    function(v) {
+      # assigned first: rxFromSE() reads its argument unevaluated
+      .val <- paste(get(v, envir = .s))
+      paste0(v, "~", rxode2::rxFromSE(.val))
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+}
+
 #' Flag the THETAs that dosing parameters (alag/F/rate/dur) depend on
 #'
 #' @param s symengine environment
@@ -796,6 +817,7 @@ rxUiGet.nlmRxModel <- function(x, ...) {
       .ddt,
       ## DDE non-constant delay() pre-history (base past(state,tau)<-expr)
       rxode2::.rxPastBaseLinesFromEnv(.s),
+      if (.spec$censFR) .nlmTransformLines(.s),
       .prd,
       .fr$f_line,
       .fr$r_line,
@@ -1001,14 +1023,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
   }
   .prd <- get("rx_pred_", envir = .s)
   .prd <- paste0("rx_pred_=", rxode2::rxFromSE(.prd))
-  .yj <- paste(get("rx_yj_", envir = .s))
-  .yj <- paste0("rx_yj_~", rxode2::rxFromSE(.yj))
-  .lambda <- paste(get("rx_lambda_", envir = .s))
-  .lambda <- paste0("rx_lambda_~", rxode2::rxFromSE(.lambda))
-  .hi <- paste(get("rx_hi_", envir = .s))
-  .hi <- paste0("rx_hi_~", rxode2::rxFromSE(.hi))
-  .low <- paste(get("rx_low_", envir = .s))
-  .low <- paste0("rx_low_~", rxode2::rxFromSE(.low))
+  .transform <- .nlmTransformLines(.s)
   .ddt <- .s$..ddt
   if (is.null(.ddt)) {
     .ddt <- character(0)
@@ -1044,10 +1059,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
       ## DDE non-constant delay() pre-history: base past(state,tau)<-expr + the
       ## per-sensitivity-compartment histories (analytic gradient/Jacobian).
       .s$..pastLines,
-      .yj,
-      .lambda,
-      .hi,
-      .low,
+      .transform,
       # the carry's covariate copies are lagged, so they are real lhs ahead of
       # rx_pred_ (looked up by name)
       attr(.s$..linCmtCarryThetaPairs, "carryCovInterval")$copies,
@@ -1078,10 +1090,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
       ## DDE non-constant delay() pre-history (base past(state,tau)<-expr; the
       ## pred-only model has no sensitivity compartments)
       .s$..pastBaseLines,
-      .yj,
-      .lambda,
-      .hi,
-      .low,
+      .transform,
       .prd,
       .fr$f_line,
       .fr$r_line,
@@ -1281,6 +1290,17 @@ nlmObjectiveSetup <- function(
   .ui <- rxode2::.copyUi(rxode2::assertRxUi(ui))
   if (is.null(control)) {
     control <- if (!is.null(.ui$control)) .ui$control else nlmControl()
+  }
+  if (gradient) {
+    ## linCmt() has no sensitivity to a dosing theta (alag(), f(), ...); a fit
+    ## solves such a model as ODEs
+    .ode <- .uiApplyOdeLinCmtDose(.ui, "nlm", data, control)
+    if (!is.null(.ode)) {
+      .ui <- rxode2::.copyUi(.ode$ui)
+      if (!is.null(.ode$data)) {
+        data <- .ode$data
+      }
+    }
   }
   .ui$control <- control
   .ctl <- .ui$control

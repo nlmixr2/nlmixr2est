@@ -81,6 +81,9 @@ nlmixr2ObjGrad <- function(
   }
   .th0 <- fit$theta
   .om0 <- fit$omega
+  if (is.list(.om0)) {
+    stop("nlmixr2ObjGrad() does not support inter-occasion variability", call. = FALSE)
+  }
   .th <- .objGradTheta(theta, .th0)
   .om <- .objGradOmega(omega, .om0)
   .atFit <- isTRUE(all.equal(unname(.th), unname(.th0), tolerance = 0)) &&
