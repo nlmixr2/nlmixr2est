@@ -58,11 +58,8 @@
       ))
       .rxControl$dfSub <- nlmixr2global$nlmixr2SimInfo$dfSub
     }
-
-    if (is.null(.rxControl$sigma) && !.isPred) {
-      .minfo("using diagonal `sigma` based on model")
-      .rxControl$sigma <- nlmixr2global$nlmixr2SimInfo$sigma
-    }
+    ## `sigma` is not filled in here: rxode2 already filled it from the model,
+    ## so NULL means `sigma = NA` or a `sigma` given in `params` (#2583)
   }
   if (
     exists("table", envir = env) &&

@@ -223,6 +223,8 @@
 
 ## Bug fixes
 
+- `rxSolve(fit, nStud = , sigma = NA)` with `nStud` above 1 put the model's residual error back, so `sim` did not equal
+  `ipredSim` (#2583).
 - rxode2 after 5.1.8 is required: its `etTrans()` accepts its own output (`mtime()` records, and censored data without a
   `DV` column), so the work-arounds that changed the data first are gone.
 
