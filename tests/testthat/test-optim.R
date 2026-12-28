@@ -168,6 +168,34 @@ nmTest({
     expect_match(suppressWarnings(.fit("lbfgsb"))$optim$message, "CONVERGENCE")
   })
 
+  test_that("optim does not stop at a negative objective (#2645)", {
+    skip_on_cran()
+    expect_equal(optimControl()$abstol, -Inf)
+    .dat <- nlmixr2data::theo_sd
+    .dat$DV <- .dat$DV / 1000
+    .dat$AMT <- .dat$AMT / 1000
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.0007
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl)
+        v <- exp(tv)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    for (.m in c("Nelder-Mead", "BFGS")) {
+      .f <- suppressWarnings(suppressMessages(
+        nlmixr2(.mod, .dat, est = "optim", control = optimControl(method = .m, print = 0L, reltol = 1e-8))
+      ))
+      expect_equal(.f$objf, -1607.5, tolerance = 1e-3, info = .m)
+    }
+  })
+
   test_that("optim keeps a residual error inside its bounds without L-BFGS-B (#2645)", {
     skip_on_cran()
     .mod <- function() {

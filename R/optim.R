@@ -50,8 +50,9 @@
 #' @param maxit The maximum number of iterations. Defaults to `100`
 #'   for the derivative-based methods, and `500` for `"Nelder-Mead"`.
 #'
-#' @param abstol The absolute convergence tolerance. Only useful for
-#'    non-negative functions, as a tolerance for reaching zero.
+#' @param abstol The absolute convergence tolerance: the search ends
+#'    once the objective is below it. By default `-Inf`, since the
+#'    objective can be negative
 #'
 #' @param reltol Relative convergence tolerance.  The algorithm stops
 #'   if it is unable to reduce the value by a factor of `reltol *
@@ -209,15 +210,16 @@ optimControl <- function(
   .assertPositiveEps(shiErr)
   checkmate::assertIntegerish(maxit, len = 1, any.missing = FALSE, lower = 1)
   # optim tolerances from sigdig, matching optim's closest FOCEi outer optimizer:
-  # abstol/reltol like foceiControl reltol, factr like foceiControl lbfgsFactr
+  # reltol like foceiControl reltol, factr like foceiControl lbfgsFactr
   # (pgtol stays at FOCEi's 0); a user value wins, sigdig=NULL keeps the defaults
   if (is.null(abstol)) {
-    abstol <- if (!is.null(sigdig)) .sigdigOptTol(sigdig) else 1e-8
+    # the search ends below it, and a -LL can be negative
+    abstol <- -Inf
   }
   if (is.null(reltol)) {
     reltol <- if (!is.null(sigdig)) .sigdigOptTol(sigdig) else 1e-8
   }
-  checkmate::assertNumeric(abstol, len = 1, lower = 0, any.missing = FALSE)
+  checkmate::assertNumeric(abstol, len = 1, any.missing = FALSE)
   checkmate::assertNumeric(reltol, len = 1, lower = 0, any.missing = FALSE)
   checkmate::assertNumeric(alpha, len = 1, lower = 0, any.missing = FALSE)
   checkmate::assertNumeric(beta, len = 1, lower = 0, any.missing = FALSE)
