@@ -2321,11 +2321,15 @@
 #' (`rxode2:::.rxSeShare()`) and the text needs no `rxOptExpr()` pass; the values equal the unshared ones to
 #' round-off.  Set by `foceiControl(outerShare=)`; a control without it (saem, nlm, vae) does not share.  Needs an
 #' rxode2 whose `.rxSens()` takes `share`.
+#'
+#' A `linCmt()` model keeps the unshared text: the shared writer never makes a temporary of an expression holding a
+#' `linCmtB()` call, while `rxOptExpr()` shares the calls that only read the record's state.
 #' @param ui model UI holding the fit's control
 #' @return logical
 #' @noRd
 .foceiOuterShare <- function(ui) {
   isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE)) &&
+    !.foceiUsesLinCmt(ui) &&
     "share" %in% names(formals(rxode2::.rxSens)) &&
     exists(".rxSeShare", envir = asNamespace("rxode2"), inherits = FALSE)
 }
