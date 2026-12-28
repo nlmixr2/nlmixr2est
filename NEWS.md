@@ -2,6 +2,16 @@
 
 ## New features
 
+- A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
+  `fit$env$declines`.
+
+- Fitting the last fitted model with a `dnorm()`, `t()` or `cauchy()` endpoint again reuses the models its
+  tables need instead of building them again.
+
+- A Laplace, `t()`, `cauchy()` or `dnorm()` fit with `adjointGrad = TRUE` no longer generates its inner
+  models a second time at the start of the fit, which also about halves the time of an `nlmixr2ObjGrad()`
+  call on such a fit.
+
 - Fits now give the doses a model gives itself (`bolus()`, `evid_()`, `infuse()`, `reset()`, ...); before,
   they were silently ignored.  A model that adds records which are no dose and no reset (`obs()`, `evid_()`
   with evid 0 or 2) is refused: there is no data behind them.
@@ -20,7 +30,8 @@
   The gradient is unchanged to round-off, but a fit can take a slightly different optimizer
   path.  `foceiControl(outerShare = FALSE)` restores the previous text.  It needs an rxode2
   with `.rxSens(share = )` (nlmixr2/rxode2#2221); a fit using `adjointGrad = TRUE` or the
-  outer Hessian sweep keeps the unshared text.
+  outer Hessian sweep, and a `linCmt()` model (whose repeated `linCmtB()` calls only the unshared text
+  shares), keeps the unshared text.
 
 - `est = "afoceif"` is `est = "focei"` with `foceiControl(adjointGrad = TRUE)` forced, as `est = "foceif"` forces
   `fast = TRUE`.
@@ -222,6 +233,10 @@
   error of an endpoint is drawn from the normal distribution truncated at the bound.  Before,
   `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
   `LIMIT` (M3) are unchanged (#2613).
+
+- R no longer crashes (segfault) when a fit uses a compiled model kept in the session whose library was
+  unloaded, e.g. the same `fast = TRUE` fit again after `rxode2::rxClean()`: every model is loaded before the
+  C++ set-up binds it.
 
 - A model whose `alag()` reads a state gave a silently wrong `focei` fit: the eta on the lag stayed 0 and the gradient of
   the lag parameter was 0.  With the matching rxode2 every eta is now finite-differenced for such a model, with a message,
