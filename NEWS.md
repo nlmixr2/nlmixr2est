@@ -2,6 +2,16 @@
 
 ## New features
 
+- A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
+  `fit$env$declines`.
+
+- Fitting the last fitted model with a `dnorm()`, `t()` or `cauchy()` endpoint again reuses the models its
+  tables need instead of building them again.
+
+- A Laplace, `t()`, `cauchy()` or `dnorm()` fit with `adjointGrad = TRUE` no longer generates its inner
+  models a second time at the start of the fit, which also about halves the time of an `nlmixr2ObjGrad()`
+  call on such a fit.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
@@ -10,7 +20,8 @@
   The gradient is unchanged to round-off, but a fit can take a slightly different optimizer
   path.  `foceiControl(outerShare = FALSE)` restores the previous text.  It needs an rxode2
   with `.rxSens(share = )` (nlmixr2/rxode2#2221); a fit using `adjointGrad = TRUE` or the
-  outer Hessian sweep keeps the unshared text.
+  outer Hessian sweep, and a `linCmt()` model (whose repeated `linCmtB()` calls only the unshared text
+  shares), keeps the unshared text.
 
 - `est = "afoceif"` is `est = "focei"` with `foceiControl(adjointGrad = TRUE)` forced, as `est = "foceif"` forces
   `fast = TRUE`.
@@ -84,6 +95,10 @@
   `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
   `agqLow`/`agqHi`, and with the option the covariance takes its R from the sweep
   too.  These fits used to have no exact Hessian (#1835).
+- `options(nlmixr2est.outerHessianSweep = TRUE)` now also serves a fit on any error-controlled ODE solver
+  (`dop853`, `lsoda`, `ros4`, `cvode`, a composite such as `dop853+ros4`, ...), not only `liblsoda`: the sweep
+  solves its own model by `liblsoda` at the fit's tolerances.  A fixed-step or GPU solver keeps the existing
+  Hessian (#1824).
 - A `logitNorm()`/`probitNorm()` + `boxCox()` endpoint (lambda not fixed at 1)
   also warns on uncensored DV at or below the midpoint of its bounds, where the
   logit/probit value Box-Cox is applied to is not positive (#2038).
@@ -150,8 +165,8 @@
   combinations) run on FOCEi's inner problem and take the objective's Hessian from one solve of the second-order model,
   instead of two solves per eta of the log-density model.  The objective is the same.  At a zero prediction under
   `prop()`/`pow()` both forms take FOCEi's zero residual-variance rule, and that subject's Hessian comes from finite
-  differences.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures, and
-  `prop()`/`pow()`-only endpoints under `propZero = "legacy"`, keep the log-density form.
+  differences.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures keep the
+  log-density form.
 
 - Fewer solves per objective evaluation when the inner optimizer is `n1qn1` (the default Laplace route and FOCEi
   alike).  The inner optimization starts from the Hessian at the subject's last mode instead of one computed at the
@@ -214,6 +229,14 @@
 - Translated data is translated again only for a different model.  `saem` did so when it set up its kernel and for every
   prediction after the fit, `nlme` at every objective evaluation, and several methods to look for time-varying
   covariates.
+- `vpcSim()`, and so the VPC and `npde`, now respects the `LIMIT` of censored data (M4 and M2): the residual
+  error of an endpoint is drawn from the normal distribution truncated at the bound.  Before,
+  `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
+  `LIMIT` (M3) are unchanged (#2613).
+
+- R no longer crashes (segfault) when a fit uses a compiled model kept in the session whose library was
+  unloaded, e.g. the same `fast = TRUE` fit again after `rxode2::rxClean()`: every model is loaded before the
+  C++ set-up binds it.
 
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
@@ -263,6 +286,12 @@
   `rx_diffv<i>_` snapshot is defined, and its sensitivity carries the `diff()`
   term.  The nlm-family prediction model and saem's `tte()` fit and table
   models now define it before an ODE that reads it (#2284).
+- `est = "laplace"` and `ll()` fits now look for a second inner (eta) mode of a subject whose inner Hessian is
+  nearly flat in some direction, and use the lower one.  Such a subject's log-determinant depended on where the
+  inner search started, so the reported objective could differ from a fresh evaluation at the final estimates.
+  `fit$env$nEtaRidge` counts these searches (`flat`) and the modes they moved (`moved`) (#1811).
+- The inner-mode Newton polish of an `ll()`/Laplace subject with a nearly singular eta Hessian used the score of the
+  Hessian's last finite-difference probe instead of the score at the eta, so it could step away from the mode (#1811).
 - The inner-mode Newton polish of an `ll()`/Laplace subject is skipped when its eta Hessian is singular to
   its own finite-difference noise (`lambda_min <= 1e-6 lambda_max`), instead of running for every subject (#2235).
 - The outer Hessian sweep's message for an extended mu-referenced scale it cannot carry now names that reason
@@ -347,6 +376,9 @@
 - `est = "laplace"` and `est = "agq"`: a subject whose log-likelihood is below about -745 no longer counts as a failed
   solve.  The likelihood of such a subject underflowed to 0, so the objective contained a fixed penalty for it without a
   message, or the fit stopped with "the ODE solve failed for every subject" when all subjects were like this.
+- `est = "laplace"` with `propZero = "legacy"` fits a `prop()` or `pow()` model with a nonzero observation at a zero
+  prediction again: the row takes FOCEi's zero-variance rule, as in 7.2.1.  Its variance was left at almost 0, which
+  gave an objective of about 1e31 and a fit that did not move (#2589).
 - `est = "saem"` on a model that combines a 2-compartment `linCmt()` with ODEs
   (or a `tte()` endpoint) now runs: the event data are translated against the
   model with every `linCmt()` compartment when rxode2 numbers the endpoints
@@ -753,12 +785,12 @@
 
 - With `options(nlmixr2est.outerHessianSweep = TRUE)` (off by default), `outerOpt = "trust"` (or a custom
   `outerOpt` function that reads `control$hessian`) forms its exact outer Hessian of a FOCEI fit, or of a FOCE fit with the variance frozen at eta = 0 (`foce = "nonmem"`; a second seeded sweep over the solve at eta = 0), or of a `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction: one seeded sweep per quadrature node
-  and one at the mode) or a fit with `innerHessian = "conditional"` (liblsoda) from one seeded reverse sweep over the
+  and one at the mode) or a fit with `innerHessian = "conditional"` from one seeded reverse sweep over the
   recorded steps of one solve of the minimal second-order model, with rxode2's pair quadratures, instead of
   finite differences of the third-order sensitivities over extra solves of the full second-order model.
   Such a fit keeps the minimal grid of the fast gradient and so gets both speed-ups.  The decision is made
   once when the model is built and is part of the model cache key.  A fit that asks for the sweep and is not
-  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, another solver, a `linCmt()` model (by design: the sweep needs an ODE solve, and solving the model as ODEs instead was no faster for one- and two-compartment models), compartment-off or EVID 7 records, a dosing modifier thatw
+  covered (the conditional determinant `detHessian = "conditional"`, AGQ without interaction or with a clamped grid, a fixed-step or GPU solver, a `linCmt()` model (by design: the sweep needs an ODE solve, and solving the model as ODEs instead was no faster for one- and two-compartment models), compartment-off or EVID 7 records, a dosing modifier thatw
   reads an eta or a structural theta together with steady-state doses, multiply records or equations that read
   time, an rxode2 without the pair quadratures) says why once and keeps the full grid and the existing Hessian.
   With an rxode2 whose pair rows cross event records (nlmixr2/rxode2#2180) the sweep also serves data with
@@ -915,8 +947,8 @@
   or with the base computed in the model, is now fit by every mu-referenced
   method (except with `fast = TRUE`) as the equivalent
   `exp(tcl + eta.cl + clWt*log(WT/70))`, so `clWt` is mu-referenced ("mu6",
-  noted as `mu6 item:` in the fit).  The fit reports the model as written
-  (#1724).
+  noted with the fitted term in the fit, as in `mu6 item: clWt * log(WT/70)`).
+  The fit reports the model as written (#1724, #2611).
 - A natural-scale typical value, as in `v <- tv * exp(eta.v)`, is now fit by
   every mu-referenced method (except with `fast = TRUE`) as the equivalent
   `exp(log(tv) + eta.v)`, or `-exp(log(-tv) + eta.v)` for a negative one, with
