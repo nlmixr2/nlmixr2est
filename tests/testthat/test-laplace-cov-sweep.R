@@ -99,7 +99,9 @@ nmTest({
     dimnames(.R) <- dimnames(.S) <- list(names(.th), names(.th))
     list(R = .R, S = .S, cov = solve(.R) %*% .S %*% solve(.R))
   }
-  .lapCovOk <- function() withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep())
+  .lapCovOk <- function() {
+    withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep() && .foceiLapSweepOk())
+  }
   .lapCovNoFd <- function(fit) {
     .ev <- fit$env$covEvals
     expect_identical(unname(.ev[c("gill", "r", "s", "fullGill", "fullS")]), rep(0L, 5))

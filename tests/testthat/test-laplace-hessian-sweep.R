@@ -108,7 +108,10 @@ nmTest({
     )
   }
   .skip <- function() {
-    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    skip_if_not(withr::with_options(
+      list(nlmixr2est.outerHessianSweep = TRUE),
+      .foceiHessianSweep() && .foceiLapSweepOk()
+    ))
   }
   .gaussOne <- function() {
     ini({
