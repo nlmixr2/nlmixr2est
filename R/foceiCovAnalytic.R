@@ -1301,17 +1301,19 @@
       # foceType picks the FOCE variance mode (0 "nonmem" frozen R0, 1 "foce+" live R);
       # it only matters when interaction=0 (FOCEI always uses the live conditional R).
       foceType <- if (interaction == 0L) as.integer(rxode2::rxGetControl(ui, "foceType", 0L)) else 0L
-      # AGQ is supported for FOCEI (interaction=1) only -- the node terms are derived on the
-      # FOCEI conditional R.  This gate is load-bearing: .foceiAnalyticSubjectR routes
-      # interaction=0 to the FOCE assembler, which takes no qx/qw and would silently return the
-      # nAGQ=1 FOCE covariance for an AGQ fit.  Matches the analytic gradient, which declines
-      # the same combination.
-      if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L && interaction != 1L) {
-        return(.foceiAnalyticFallback("adaptive Gaussian quadrature (nAGQ > 1) without interaction"))
-      }
       ef <- .foceiAnalyticErrFull(ui)
       if (is.null(ef)) {
         return(.foceiAnalyticFallback("a residual error model the analytic covariance cannot read", keep = TRUE))
+      }
+      # The AGQ node terms are derived on the FOCEI conditional R.  This gate is load-bearing:
+      # .foceiAnalyticSubjectR routes interaction=0 to the FOCE assembler, which takes no qx/qw
+      # and would silently return the nAGQ=1 FOCE covariance for an AGQ fit.
+      if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L && interaction != 1L) {
+        if (!.foceiCovAdditive(ui)) {
+          return(.foceiAnalyticFallback(.foceiCovFoceAgqReason))
+        }
+        interaction <- 1L
+        foceType <- 0L
       }
       # Estimated boxCox/yeoJohnson lambda: both the FOCEI and FOCE (nonmem / foce+)
       # observed-information cov carry the DV-transform 2nd-order chain (dy'/dlambda residual
@@ -4980,6 +4982,29 @@
   .out
 }
 
+#' Why FOCE-AGQ is declined when its objective is not known to be FOCEI-AGQ's
+#' @noRd
+.foceiCovFoceAgqReason <-
+  "adaptive Gaussian quadrature (nAGQ > 1) without interaction, unless each error is additive with an estimated sd"
+
+#' Is every endpoint's error additive (untransformed, Gaussian) with an estimated sd?
+#'
+#' FOCE keeps the residual variance at its eta = 0 value; an additive one does not
+#' move with eta, so the FOCE-AGQ objective is FOCEI-AGQ's.  The error type is read
+#' from `predDf`: a fixed or computed term has no error row in `iniDf` (#2531).  An
+#' sd computed in the model (`predDf$a`) can read an eta, so it does not count.
+#' @param ui the fit's ui
+#' @return logical
+#' @noRd
+.foceiCovAdditive <- function(ui) {
+  .p <- as.data.frame(ui$predDf)
+  nrow(.p) > 0L &&
+    all(as.character(.p$errType) == "add") &&
+    all(as.character(.p$transform) == "untransformed") &&
+    all(as.character(.p$distribution) %in% c("norm", "dnorm")) &&
+    all(is.na(.p$a))
+}
+
 #' The `interaction` of a fit's likelihood
 #'
 #' saem, nlme, vae, emvi and fbvi finalize their fits with an output pass that
@@ -5086,10 +5111,6 @@
   interaction <- .foceiFitInteraction(fit, ui) # 1 FOCEI / 0 FOCE
   # FOCE variance mode (0 "nonmem" frozen R0, 1 "foce+" live R); FOCEI ignores it
   foceType <- if (interaction == 0L) as.integer(rxode2::rxGetControl(ui, "foceType", 0L)) else 0L
-  # AGQ needs interaction=1 -- see .foceiCalcRanalytic for why this gate is load-bearing.
-  if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L && interaction != 1L) {
-    return(.foceiAnalyticFallback("adaptive Gaussian quadrature (nAGQ > 1) without interaction"))
-  }
   # IOV is out of scope; read from this fit's ui (.uiHasIov(), before or after the
   # IOV rewrite), not the process-global .uiIovEnv, which reflects the last
   # model preprocessed
@@ -5111,6 +5132,14 @@
   ef <- .foceiAnalyticErrFull(ui)
   if (is.null(ef)) {
     return(.foceiAnalyticFallback("a residual error model the analytic covariance cannot read", keep = TRUE))
+  }
+  # FOCE-AGQ: see .foceiCalcRanalyticAssemble()
+  if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L && interaction != 1L) {
+    if (!.foceiCovAdditive(ui)) {
+      return(.foceiAnalyticFallback(.foceiCovFoceAgqReason))
+    }
+    interaction <- 1L
+    foceType <- 0L
   }
 
   # AGQ scope -- see .foceiCalcRanalytic for why this must gate above the routing (IOV is
