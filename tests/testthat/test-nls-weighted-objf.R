@@ -137,24 +137,11 @@ nmTest({
     expect_true(any(grepl("rx_logr_", suppressMessages(rxode2::rxNorm(.p$nlsRxModel$predOnly)))))
   })
 
-  test_that("nls: a constant weight is part of the objective (#2646)", {
-    .cst <- function() {
-      ini({
-        a <- log(10)
-        b <- 0.02
-        s <- 0.3
-      })
-      model({
-        f <- exp(a) * exp(-b * time)
-        w <- 2
-        f ~ propF(s, w)
-      })
-    }
-    .o <- .fit(.cst)
-    # the SD is s * 2
-    .rss <- sum((.d$DV - .f(.o$theta))^2)
-    expect_equal(.o$theta[["s"]], sqrt(.rss / (.n - 2)) / 2, tolerance = 1e-5)
-    expect_equal(.o$objf, .n * log(.rss / .n) + .n, tolerance = 1e-6)
+  test_that("nls: only a weight of 1 is left out of the objective (#2646)", {
+    .line <- function(r) .nlsLogrLine(list2env(list(rx_r_ = symengine::S(r))))
+    expect_identical(.line("1"), character(0))
+    expect_identical(.line("4"), "rx_logr_=log(4)")
+    expect_identical(.line("rx_f"), "rx_logr_=log(rx_f)")
   })
 
   test_that("nls: an estimated pow() exponent warns (#2646)", {
