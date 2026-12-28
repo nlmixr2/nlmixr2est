@@ -22,8 +22,10 @@
   # `cens` rows on the side, and the M2 rows (`m2`) with their limit on that side
   .bound <- function(cur, side, fun, none) {
     .cens <- cur$cens == side
-    .m2 <- cur$cens == 0 & is.finite(cur$limit) & (cur$limit <= cur$dv) == (side == 1)
-    if (!all(is.finite(cur$limit[.cens])) || !(any(.cens) || all(.m2)) || !any(.cens | .m2)) {
+    .m2 <- cur$cens == 0 & is.finite(cur$limit) &
+      (cur$limit <= cur$dv) == (side == 1)
+    .open <- !all(is.finite(cur$limit[.cens])) || !(any(.cens) || all(.m2))
+    if (.open || !any(.cens | .m2)) {
       return(none)
     }
     fun(cur$limit[.cens | .m2])
@@ -63,7 +65,8 @@
 #' @noRd
 .vpcSimTruncLines <- function(eps, lower, upper) {
   .z <- function(bound) {
-    bquote((rxTBS(.(bound), rx_lambda_, rx_yj_, rx_low_, rx_hi_) - rx_pred_) / sqrt(rx_r_))
+    .tbs <- bquote(rxTBS(.(bound), rx_lambda_, rx_yj_, rx_low_, rx_hi_))
+    bquote((.(.tbs) - rx_pred_) / sqrt(rx_r_))
   }
   # the bound itself is used once the probability beyond it underflows
   if (!is.finite(upper)) {
@@ -88,7 +91,8 @@
     .lines <- bquote({
       rx.vpcZ ~ .(.z(lower))
       rx.vpcZu ~ .(.z(upper))
-      rx.vpcP ~ pnorm(rx.vpcZ) + (pnorm(rx.vpcZu) - pnorm(rx.vpcZ)) * pnorm(.(eps))
+      rx.vpcP ~ pnorm(rx.vpcZ) +
+        (pnorm(rx.vpcZu) - pnorm(rx.vpcZ)) * pnorm(.(eps))
       rx.vpcEps ~ min(max(0, rx.vpcZ), rx.vpcZu)
       if (rx.vpcP > 1e-300 && rx.vpcP < 1) {
         rx.vpcEps ~ min(max(qnorm(rx.vpcP), rx.vpcZ), rx.vpcZu)
@@ -115,7 +119,8 @@
       return(list(line))
     }
     .eps <- str2lang(paste0("rxerr.", bounds$var[.w]))
-    .new <- do.call(substitute, list(line, setNames(list(quote(rx.vpcEps)), as.character(.eps))))
+    .sub <- setNames(list(quote(rx.vpcEps)), as.character(.eps))
+    .new <- do.call(substitute, list(line, .sub))
     c(.vpcSimTruncLines(.eps, bounds$lower[.w], bounds$upper[.w]), list(.new))
   }
   .walk <- function(x) {
@@ -126,7 +131,8 @@
       return(as.call(lapply(x, .walk)))
     }
     .lines <- lapply(as.list(x)[-1], function(line) {
-      if (identical(line[[1]], quote(`<-`)) || identical(line[[1]], quote(`~`))) {
+      .head <- line[[1]]
+      if (identical(.head, quote(`<-`)) || identical(.head, quote(`~`))) {
         .addLines(line)
       } else {
         list(.walk(line))
