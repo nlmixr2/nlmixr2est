@@ -121,6 +121,10 @@ struct nlmOptions {
   std::vector<int> nlsTbsDOffset;
   arma::vec nlsTbsJ;  // [nobsTot]
   arma::mat nlsTbsDJ; // [nobsTot, ntheta]
+  // nls with weighted residuals: the pred model's log-variance column (rx_logr_),
+  // -1 when absent, and its values of the last pred solve
+  int nlsLogrOffset=-1;
+  arma::vec nlsLogr;  // [nobsTot]
   scaling scale;
   bool loaded=false;
 };
@@ -183,12 +187,14 @@ RObject nlmFree() {
   return R_NilValue;
 }
 
-// Locate the log-Jacobian columns of an nls problem; none for the other methods
+// Locate the log-Jacobian and log-variance columns of an nls problem; none for the other methods
 static void nlsTbsSetup() {
   bool grad = nlmOp.solveType == solveType_nls;
   bool pred = nlmOp.solveType == solveType_nls_pred;
   nlmOp.nlsPredTbsOffset = pred ? odeSwapLhsIndex(odeSlotPred, "rx_tbsl_") : -1;
   nlmOp.nlsGradTbsOffset = grad ? odeSwapLhsIndex(odeSlotInner, "rx_tbsl_") : -1;
+  nlmOp.nlsLogrOffset = (grad || pred) ? odeSwapLhsIndex(odeSlotPred, "rx_logr_") : -1;
+  nlmOp.nlsLogr.zeros(nlmOp.nlsLogrOffset >= 0 ? nlmOp.nobsTot : 0);
   nlmOp.nlsTbsDOffset.assign(nlmOp.ntheta, -1);
   bool on = nlmOp.nlsPredTbsOffset >= 0 || nlmOp.nlsGradTbsOffset >= 0;
   nlmOp.nlsTbsJ.zeros(on ? nlmOp.nobsTot : 0);
@@ -636,6 +642,9 @@ void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
       ret(k) = val;
       if (nlmOp.nlsPredTbsOffset >= 0) {
         nlmOp.nlsTbsJ(nlmOp.idS[id] + k) = nlsTbsFinite(lhs[nlmOp.nlsPredTbsOffset]);
+      }
+      if (nlmOp.nlsLogrOffset >= 0) {
+        nlmOp.nlsLogr(nlmOp.idS[id] + k) = nlsTbsFinite(lhs[nlmOp.nlsLogrOffset]);
       }
       if (_hasContrib) {
         int yjC = getIndYj(ind), distC = 0, yj0C = 0;
@@ -1109,6 +1118,15 @@ double nlsTbsScale(arma::vec &theta) {
     nlmSolveGrad(theta);
   }
   return nlsTbsScaleCur();
+}
+
+// sum(log(variance weight)) of the observations at theta (0 for unweighted residuals)
+//[[Rcpp::export]]
+double nlsSumLogr(arma::vec &theta) {
+  if (!nlmOp.loaded) stop("'nls' problem not loaded");
+  if (nlmOp.nlsLogrOffset < 0) return 0.0;
+  nlmSolveF(theta);
+  return arma::accu(nlmOp.nlsLogr);
 }
 
 //[[Rcpp::export]]

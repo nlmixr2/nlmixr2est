@@ -27,6 +27,21 @@
 #' single `Pop` row.  Use a mixed effects routine -- `est="focei"`,
 #' `est="saem"` and so on -- for any model with between-subject variability.
 #'
+#' @section Proportional and power error:
+#'
+#' With `prop()` or `pow()` error, `est="nls"` is *weighted least squares*, not
+#' maximum likelihood: it minimizes the sum of squares of the residuals divided
+#' by the prediction (or its power), without the likelihood's penalty on large
+#' predictions.  Its estimates can therefore differ from those of `est="nlm"`.
+#' The reported objective function, `logLik()`, `AIC()` and `BIC()` are those of
+#' the observed data at the `nls` estimates, so they can be compared with the
+#' other methods, but they are not at their optimum.
+#'
+#' Least squares cannot estimate the exponent of a `pow()` error, which runs to a
+#' bound; fix it or use `est="nlm"`.
+#'
+#' @section Inherited options:
+#'
 #' Note that this help page inherits its parameter list from
 #' `foceiControl()`, `saemControl()` and `nlmControl()`, because `nls`
 #' shares many options with them.  Inherited options that only have meaning
@@ -532,6 +547,35 @@ rxGetDistributionNlsLines.rxUi <- function(line) {
   .ret
 }
 
+#' Output line of the log variance weight of the nls residuals
+#'
+#' `nlsSumLogr()` (src/nlm.cpp) sums it for the objective.
+#'
+#' @param s symengine environment
+#' @return the `rx_logr_` model line, empty when the weight is constant
+#' @noRd
+.nlsLogrLine <- function(s) {
+  .r <- get("rx_r_", envir = s)
+  if (length(symengine::free_symbols(symengine::S(.r))) == 0L) {
+    return(character(0))
+  }
+  paste0("rx_logr_=log(", rxode2::rxFromSE(.r), ")")
+}
+
+#' Warn that least squares cannot estimate the exponent of a pow() error
+#'
+#' The weighted sum of squares alone falls as the exponent moves the weights, so
+#' it runs to a bound.
+#' @param ui rxode2 ui
+#' @return Nothing, called for side effects
+#' @noRd
+.nlsWarnPowExponent <- function(ui) {
+  .iniDf <- ui$iniDf
+  if (any(.iniDf$err %in% c("pow2", "powF2", "powT2") & !.iniDf$fix)) {
+    warning("least squares cannot estimate a pow() exponent; fix it or use 'nlm'", call. = FALSE)
+  }
+}
+
 #' @export
 rxUiGet.nlsModel0 <- function(x, ...) {
   .f <- x[[1]]
@@ -775,12 +819,13 @@ attr(rxUiGet.nlsFormula, "rstudio") <- quote(~ nlmixr2est::.nlmixrNlsFunValGrad(
     }
     .ret <- eval(.ret)
     .ret$tbsScale <- nlsTbsScale(.ret$par)
+    .ret$sumLogr <- nlsSumLogr(.ret$par)
     .ret <- .nlmFinalizeList(.env, .ret, par = "par", printLine = TRUE, hessianCov = TRUE)
     .ret$sd <- .nlsSigma(.ret$fvec, length(.ret$par)) / .ret$tbsScale
     # the normal log-likelihood at the maximum-likelihood residual variance
-    # RSS / n, as logLik() of a stats::nls() fit
+    # RSS / n, as logLik() of a stats::nls() fit, of DV instead of the weighted residuals
     .n <- length(.ret$fvec)
-    .ret$logLik <- -.n / 2 * (log(2 * pi) + 1 - log(.n) + log(sum(.ret$fvec^2)))
+    .ret$logLik <- -.n / 2 * (log(2 * pi) + 1 - log(.n) + log(sum(.ret$fvec^2))) - .ret$sumLogr / 2
   } else {
     nlmixr2global$nlsEnv$dataNls <- dataSav[dataSav$EVID == 0, ]
     .nls.control <- stats::nls.control(
@@ -806,6 +851,7 @@ attr(rxUiGet.nlsFormula, "rstudio") <- quote(~ nlmixr2est::.nlmixrNlsFunValGrad(
     ))
     .ret <- eval(.ret)
     .ret$tbsScale <- nlsTbsScale(stats::coef(.ret))
+    .ret$sumLogr <- nlsSumLogr(stats::coef(.ret))
     .ret <- .nlmFinalizeList(.env, .ret, printLine = TRUE, hessianCov = FALSE)
   }
   .ret
@@ -885,7 +931,8 @@ attr(rxUiGet.nlsFormula, "rstudio") <- quote(~ nlmixr2est::.nlmixrNlsFunValGrad(
         }
         .ret$objective <- -2 * .ret$nls$logLik
       } else {
-        .ret$objective <- -2 * as.numeric(stats::logLik(.ret$nls))
+        # logLik() of the raw fit is that of the weighted residuals
+        .ret$objective <- -2 * as.numeric(stats::logLik(.ret$nls)) + .ret$nls$sumLogr
       }
       .ret
     }
@@ -902,6 +949,7 @@ nlmixr2Est.nls <- function(env, ...) {
   rxode2::assertRxUiSingleEndpoint(.ui, " for the estimation routine 'nls'", .var.name = .ui$modelName)
   rxode2::assertRxUiEstimatedResiduals(.ui, " for the estimation routine 'nls'", .var.name = .ui$modelName)
   rxode2::warnRxBounded(.ui, " which are ignored in 'nls'", .var.name = .ui$modelName)
+  .nlsWarnPowExponent(.ui)
   # No add+prop or add+pow
   # Single endpoint
   .nlsFamilyControl(env, ...)

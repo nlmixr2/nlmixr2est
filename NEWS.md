@@ -252,6 +252,10 @@
 - `est = "nls"` had the same problem with a transformed DV (#2576).  It now minimizes residuals divided by the
   geometric mean of the transformation's derivative, so the objective is that of the observed data and an estimated
   `lambda` is the maximum-likelihood one.  The residuals in `fit$nls` are on this scale; the reported residual SD is not.
+- The objective, AIC and BIC of an `est = "nls"` fit with `prop()` or `pow()` error left out the log of the variance
+  weights, so they could not be compared with other methods or with `add()` fits (#2646).  The estimates are unchanged:
+  they are weighted least squares, not maximum likelihood, as `?nlsControl` now says.  An estimated `pow()` exponent,
+  which least squares drives to its bound, now gives a warning.
 - R no longer crashes (segfault) when a fit uses a compiled model kept in the session whose library was
   unloaded, e.g. the same `fast = TRUE` fit again after `rxode2::rxClean()`: every model is loaded before the
   C++ set-up binds it.
