@@ -554,7 +554,7 @@
   .x <- list(ui = ui, dir = dir, facts = .facts)
   # an ll() / est = "laplace" fit has its own table (foceiAdjointLaplace.R)
   .why <- if (.foceiLapAdjScope(ui)) {
-    .foceiLapAdjDecline(.x, if (sweep) .foceiLapSweepSkip else character(0))
+    if (sweep) .foceiLapSweepDecline(.x) else .foceiLapAdjDecline(.x)
   } else {
     .foceiAdjointDeclines("control", .x)
   }
