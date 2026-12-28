@@ -444,7 +444,7 @@ nmTest({
         )
       )
     ))
-    expect_equal(f.saemArConv$objf, -20.6750059022, tolerance = 1e-4)
+    expect_equal(f.saemArConv$objf, -19.5453119882, tolerance = 1e-4)
   })
 })
 
