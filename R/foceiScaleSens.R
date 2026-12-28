@@ -167,6 +167,15 @@
   list(deg = .deg, zero = .zero, same = .same, state = function(x) .one(paste0("d:", x)), eqs = function() .acc$eqs)
 }
 
+#' Whole numbers that a double still holds exactly
+#' @noRd
+.scaleFit <- function(v) {
+  if (any(abs(v) >= 2^53)) {
+    stop("exponents of too different size", call. = FALSE)
+  }
+  v
+}
+
 #' The whole numbers in the same proportion as the elements of `x`, without a common divisor
 #'
 #' Each element is taken as the fraction it is the double of (0.75, 1/3, 1e-10), so what follows is exact.
@@ -180,12 +189,6 @@
     }
     a
   }
-  .fit <- function(v) {
-    if (any(abs(v) > 2^53)) {
-      stop("exponents of too different size", call. = FALSE)
-    }
-    v
-  }
   .den <- function(v) {
     .q <- c(0, 1)
     .y <- v
@@ -196,7 +199,7 @@
         return(.q[2L])
       }
       .y <- 1 / (.y - round(.y))
-      .q <- .fit(c(.q[2L], round(.y) * .q[2L] + .q[1L]))
+      .q <- .scaleFit(c(.q[2L], round(.y) * .q[2L] + .q[1L]))
     }
   }
   .nz <- x[x != 0]
@@ -206,9 +209,9 @@
   .w <- .nz
   if (any(.w != round(.w))) {
     .q <- abs(vapply(.w, .den, 0))
-    .w <- .fit(round(.w * .q) * (Reduce(function(a, b) .fit(a / .gcd(a, b) * b), .q) / .q))
+    .w <- .scaleFit(round(.w * .q) * (Reduce(function(a, b) .scaleFit(a / .gcd(a, b) * b), .q) / .q))
   }
-  x[x != 0] <- .fit(.w) / Reduce(.gcd, abs(.w))
+  x[x != 0] <- .scaleFit(.w) / Reduce(.gcd, abs(.w))
   x
 }
 
@@ -230,7 +233,7 @@
     m[c(.r, .k), ] <- m[c(.k, .r), ]
     for (.i in setdiff(which(m[, .j] != 0), .r)) {
       .n <- .scaleWhole(c(m[.i, .j], m[.r, .j]))
-      m[.i, ] <- .scaleWhole(m[.i, ] * .n[2L] - m[.r, ] * .n[1L])
+      m[.i, ] <- .scaleWhole(.scaleFit(m[.i, ] * .n[2L]) - .scaleFit(m[.r, ] * .n[1L]))
     }
     .piv <- c(.piv, .j)
     .r <- .r + 1L
@@ -306,7 +309,10 @@
   .math <- c("+", "-", "*", "/", "^", "(", "exp", "log", "sqrt")
   .fun <- mget(.math, envir = baseenv())
   for (.f in setdiff(.all, c(.math, .var))) {
-    .fun[[.f]] <- function(...) 2 + sin(sum(c(...) * seq_len(...length())))
+    .fun[[.f]] <- function(...) {
+      .i <- seq_len(...length())
+      2 + sum(sin(c(...) * (1 + 0.3141592653589793 * .i) + .i))
+    }
   }
   .c <- 1.3
   .e <- c(rel$e, stats::setNames(1, rel$drop))
@@ -316,6 +322,9 @@
   for (.k in 1:4) {
     # (spread points that leave the random numbers of the session alone)
     .v <- 0.3 + 1.4 * ((seq_along(.var) * 0.6180339887498949 + .k * 0.7548776662466927) %% 1)
+    # (states and covariates over some orders of magnitude, so that a small coefficient shows)
+    .big <- !grepl("^(THETA|ETA)_[0-9]+_$", .var)
+    .v[.big] <- .v[.big] * c(1, 1e2, 1e-2, 1e4)[.k]
     .v <- stats::setNames(as.list(.v), .var)
     .w <- .v
     for (.p in intersect(names(.e), .var)) {
@@ -331,7 +340,7 @@
     .a <- .at(.v) * .c^.deg
     .b <- .at(.w)
     .n <- is.finite(.a) & is.finite(.b)
-    .ok[.n] <- !(.ok[.n] %in% FALSE) & abs(.a[.n] - .b[.n]) <= 1e-8 * abs(.a[.n])
+    .ok[.n] <- !(.ok[.n] %in% FALSE) & abs(.a[.n] - .b[.n]) <= 1e-10 * abs(.a[.n])
   }
   all(.ok %in% TRUE)
 }
@@ -428,7 +437,9 @@
   .ev <- .ev[.ev >= 100]
   .st <- rxode2::rxModelVars(ui)$state
   .cmt <- .st[(.ev %/% 100) %% 100 + 100 * (.ev %/% 1e5)]
-  list(cmt = unique(.cmt), rate = unique(.cmt[(.ev %/% 1e4) %% 10 %in% 1:2]))
+  # (kind 0 with 40 at the end: a constant infusion at steady state, its rate in AMT)
+  .inf <- (.ev %/% 1e4) %% 10
+  list(cmt = unique(.cmt), rate = unique(.cmt[.inf %in% 1:2 | (.inf == 0 & .ev %% 100 == 40)]))
 }
 
 #' Thetas with a lower bound above 0

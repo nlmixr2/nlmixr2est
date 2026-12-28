@@ -345,6 +345,20 @@ nmTest({
     expect_error(.scaleRref(rbind(c(1, 1e-14), c(1e-14, 1))), "different size")
   })
 
+  test_that("the elimination stops where a product is no longer exact", {
+    expect_error(.scaleRref(rbind(c(1, 1 + 2^-28), c(1 + 2^-28, 1 + 2^-27))), "too different size")
+    expect_equal(.scaleRref(rbind(c(1, 2), c(2, 5)))$piv, 1:2)
+  })
+
+  test_that("the test of a relation sees arguments that cancel and small coefficients", {
+    no <- function(ex, rel) .scaleHolds(rel, list(list(state = "x", expr = ex)))
+    rel <- function(e) list(drop = "ETA_1_", e = e, D = c(x = 0), factor = character(0))
+    expect_false(no("x*rxGt(x-2*exp(ETA_1_),exp(ETA_1_))", rel(numeric(0))))
+    expect_false(no("-exp(1e-10*BIG*ETA_1_)*x", rel(numeric(0))))
+    expect_false(no("-exp(ETA_1_-ETA_2_)*x-1e-9*(x/exp(ETA_2_))^2", rel(c(ETA_2_ = 1))))
+    expect_true(no("-exp(ETA_1_-ETA_2_)*x", rel(c(ETA_2_ = 1))))
+  })
+
   test_that("each relation is tested on the model's own equations", {
     m <- mk(oneIni, "cl<-exp(tcl+e.cl);v<-exp(tv+e.v);d/dt(cen)<- -cl/v*cen;cp<-cen/v;cp~add(add.sd)")
     s <- suppressMessages(uiCtl(m, dosed = onCen)$loadPruneSens)
@@ -383,13 +397,16 @@ nmTest({
     d <- rbind(d, transform(d[d$EVID == 101, ], EVID = 1, CMT = -1, TIME = 30, AMT = 0))
     d$EVID[d$EVID == 101] <- 1
     d <- d[order(d$ID, d$TIME), ]
-    f <- .nlmixr(
-      mk(oneIni, "cl<-exp(tcl+e.cl);v<-exp(tv+e.v);d/dt(cen)<- -cl/v*cen;cp<-cen/v;cp~add(add.sd)"),
-      d,
-      "focei",
-      foceiControl(print = 0L, fast = TRUE, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
-    )
-    expect_true(is.finite(f$objective))
+    # (a compartment turned off switches the pruning off; plain data keep it on)
+    for (.d in list(d, nlmixr2data::theo_sd)) {
+      f <- .nlmixr(
+        mk(oneIni, "cl<-exp(tcl+e.cl);v<-exp(tv+e.v);d/dt(cen)<- -cl/v*cen;cp<-cen/v;cp~add(add.sd)"),
+        .d,
+        "focei",
+        foceiControl(print = 0L, fast = TRUE, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
+      )
+      expect_true(is.finite(f$objective))
+    }
   })
 
   test_that("fits with and without sensScale agree: objective, gradient and end point", {
