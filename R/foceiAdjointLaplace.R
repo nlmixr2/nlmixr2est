@@ -551,27 +551,16 @@ NULL
   # this model sizes the solve pool when it has the most states: the pool's output row must hold the widest model's
   .pad <- max(0L, nlmixr2global$foceiPoolNlhs - length(outs) - length(.csL))
   .csL <- c(.csL, sprintf("rx_pad_%d_=0", seq_len(.pad)))
-  .tail <- c(icL, paste0(names(outs), "=", outs), .csL)
+  .read <- c(paste0(names(outs), "=", outs), .csL)
+  .tail <- c(icL, .read)
   .text <- function(...) .foceiUnbracket(paste(unlist(strsplit(c(...), "\n", fixed = TRUE)), collapse = "\n"))
-  # (the engine's base states hold a place for sigma, whose value nothing reads.  Where a direction moves a dose the
-  # engine takes its rate from the solve, at that value: its equation then)
-  .read <- .tail[!startsWith(.tail, "rx_sg_")]
+  # (the engine takes sigma's rate from the solve where a direction moves a dose, and its value in the intervals of a
+  # steady state that no eta moves: its equation stays, but nothing here reads the state)
   for (.x in .st) {
-    .read <- gsub(
-      paste0("(?<![A-Za-z0-9_.])rx_sg_", .x, "(?![A-Za-z0-9_.])"),
-      paste0("rx_sv_", .x, "_"),
-      .read,
-      perl = TRUE
-    )
+    .re <- paste0("(?<![A-Za-z0-9_.])rx_sg_", .x, "(?![A-Za-z0-9_.])")
+    .read <- gsub(.re, paste0("rx_sv_", .x, "_"), .read, perl = TRUE)
   }
-  .body <- .text(
-    eLines,
-    .t1,
-    if (.doseDir) sgOde else paste0("d/dt(", .sg, ")=0"),
-    .t2,
-    .foceiLapSweepSigma(.st, .eta, wNames, .sym),
-    .read
-  )
+  .body <- .text(eLines, .t1, sgOde, .t2, .foceiLapSweepSigma(.st, .eta, wNames, .sym), icL, .read)
   .hs <- tryCatch(
     .foceiHessianSweepBody(
       .foceiAdjointMtimeInline(.text(eLines, .t1, sgOde, .tail), .mt),
