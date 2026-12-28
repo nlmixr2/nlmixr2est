@@ -212,6 +212,18 @@ nmTest({
     .ref <- .f("L-BFGS-B")
     expect_equal(.f("BFGS", solveType = "fun")$objf, .ref$objf, tolerance = 0.01)
 
+    # nor does it vanish over an interval narrower than the difference step
+    .narrow <- .one |> rxode2::ini(a = fix(5), add.sd = c(0.2, 0.2, 0.25)) |> suppressMessages()
+    .n <- suppressWarnings(suppressMessages(
+      nlmixr2(
+        .narrow,
+        .dat,
+        est = "optim",
+        control = optimControl(method = "BFGS", print = 0L, solveType = "fun", ndeps = 0.5)
+      )
+    ))
+    expect_gt(.n$theta[["add.sd"]], 0.24)
+
     # the covariance on an active bound is that of the objective, not of its reflection
     .low <- .one |> rxode2::ini(add.sd = c(2, 3, 10)) |> suppressMessages()
     .hess <- function(method) {

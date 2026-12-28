@@ -544,6 +544,8 @@ attr(rxUiGet.optimParUpper, "rstudio") <- 0.1
     }
   }
   if (is.null(.gr) && ctl$method %in% c("BFGS", "CG")) {
+    # keep both sides of a difference inside a narrow interval
+    .args$control$ndeps <- pmin(optimCtl$ndeps, (.upper - .lower) / (8 * optimCtl$parscale))
     .args$par <- .optimStartInside(env$par.ini, .lower, .upper, optimCtl$ndeps * optimCtl$parscale)
   }
   .nlmStopOpt(
