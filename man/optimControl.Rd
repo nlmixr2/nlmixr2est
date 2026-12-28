@@ -71,7 +71,10 @@ optimControl(
 )
 }
 \arguments{
-\item{method}{The method to be used. See \sQuote{Details}.  Can be abbreviated.}
+\item{method}{The method `stats::optim()` uses.  Only "L-BFGS-B" and
+"Brent" take bounds; for the other methods bounded parameters are
+transformed (see `boundedTransform`) and residual error parameters
+are kept inside theirs by a log or logit scale}
 
 \item{trace}{Non-negative integer. If positive, tracing information
 on the progress of the optimization is produced. Higher values
@@ -97,12 +100,13 @@ to `1e-3`}
 \item{maxit}{The maximum number of iterations. Defaults to `100`
 for the derivative-based methods, and `500` for `"Nelder-Mead"`.}
 
-\item{abstol}{The absolute convergence tolerance. Only useful for
-non-negative functions, as a tolerance for reaching zero.}
+\item{abstol}{The absolute convergence tolerance: the search ends
+once the objective is below it. By default `-Inf`, since the
+objective can be negative}
 
 \item{reltol}{Relative convergence tolerance.  The algorithm stops
 if it is unable to reduce the value by a factor of `reltol *
-(abs(val) + reltol)` at a step}
+(abs(val) + reltol)` at a step.  By default `10^(-sigdig-2)`}
 
 \item{alpha}{Reflection factor for the `"Nelder-Mead"` method.}
 
@@ -278,9 +282,10 @@ sd, c = power exponent (1 in the proportional case).}
 prediction of exactly 0.  `"focei"` (default) uses the prediction as is:
 a residual variance of 0 is taken as 1 and a tiny one is floored, as the
 FOCEi likelihood always has, for every endpoint and estimation method.
-`"legacy"` keeps each method's earlier handling (for example a
-`dnorm()` endpoint's unguarded variance, or rxode2ll's `llikNorm()` in
-the nlm family).}
+`"legacy"` keeps each method's earlier handling (for example the
+unguarded variance of an endpoint with `dnorm()` in the model, or
+rxode2ll's `llikNorm()` in the nlm family); FOCEi and Laplace fits of
+other Gaussian endpoints use the `"focei"` rule either way.}
 
 \item{eventSens}{Controls how dosing/event-parameter (`alag`, `F`,
 `rate`, `dur`) sensitivities are computed for THETA/ETA gradients:

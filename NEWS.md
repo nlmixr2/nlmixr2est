@@ -4258,6 +4258,9 @@
 - `optimControl(abstol = )` defaults to `-Inf`, as in `stats::optim()`.  The positive default ended
   Nelder-Mead and BFGS at once when the objective was negative (#2645).
 
+- `optimControl(reltol = )` defaults to `10^(-sigdig - 2)` instead of `10^-sigdig`, which stopped
+  Nelder-Mead and BFGS short of the minimum (4.6 objective units on `theo_sd`) (#2645).
+
 - The gradient of the nlm-family methods (`nlm`, `nlminb`, `optim`, `n1qn1`,
   `lbfgsb3c`, `trust`, `nls`) finite-differences each subject with that
   subject's own step where it needs one (censored observations, or the dosing

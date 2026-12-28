@@ -56,7 +56,7 @@
 #'
 #' @param reltol Relative convergence tolerance.  The algorithm stops
 #'   if it is unable to reduce the value by a factor of `reltol *
-#'   (abs(val) + reltol)` at a step
+#'   (abs(val) + reltol)` at a step.  By default `10^(-sigdig-2)`
 #'
 #' @param alpha Reflection factor for the `"Nelder-Mead"` method.
 #'
@@ -210,14 +210,15 @@ optimControl <- function(
   .assertPositiveEps(shiErr)
   checkmate::assertIntegerish(maxit, len = 1, any.missing = FALSE, lower = 1)
   # optim tolerances from sigdig, matching optim's closest FOCEi outer optimizer:
-  # reltol like foceiControl reltol, factr like foceiControl lbfgsFactr
+  # reltol two orders tighter than sigdig (it stopped Nelder-Mead and BFGS
+  # early), factr like foceiControl lbfgsFactr
   # (pgtol stays at FOCEi's 0); a user value wins, sigdig=NULL keeps the defaults
   if (is.null(abstol)) {
     # the search ends below it, and a -LL can be negative
     abstol <- -Inf
   }
   if (is.null(reltol)) {
-    reltol <- if (!is.null(sigdig)) .sigdigOptTol(sigdig) else 1e-8
+    reltol <- if (!is.null(sigdig)) .sigdigOptTol(sigdig) / 100 else 1e-8
   }
   checkmate::assertNumeric(abstol, len = 1, any.missing = FALSE)
   checkmate::assertNumeric(reltol, len = 1, lower = 0, any.missing = FALSE)
