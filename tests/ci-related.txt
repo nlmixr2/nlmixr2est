@@ -15,3 +15,5 @@
 ^R/(nlm|nlmShared|nlme|nls|augPred)\.R$ ^(missing-dv-covariate|record-lag-fit|mtime(-fit)?)$
 # the DV-transform Jacobian of censored rows (#2577)
 ^src/(inner\.(cpp|h)|censEst\.(cpp|h))$ ^cens-tbs-jacobian$
+# the censored rows of saem's quadrature objective (#2577)
+^(R/(saem_fit_aux|saemResidWeight)\.R|src/censEst\.(cpp|h))$ ^saem-cens-loglik$
