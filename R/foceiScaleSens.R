@@ -16,11 +16,14 @@
     .v[is.na(.v)] <- 0
     .v
   }
-  .r <- stats::setNames(as.numeric(.g(a) + .g(b)), .n)
-  .r[abs(.r) > 1e-12]
+  .a <- .g(a)
+  .b <- .g(b)
+  .r <- stats::setNames(as.numeric(.a + .b), .n)
+  # 0 is what cancels to round-off of its terms, whatever their size
+  .r[abs(.r) > 1e-14 * (abs(.a) + abs(.b))]
 }
 
-#' A degree times an invariant coefficient (text)
+#' A degree times an invariant coefficient (text, each factor in brackets)
 #' @noRd
 .scaleShift <- function(a, by) {
   if (length(a) == 0L || by == "") {
@@ -106,7 +109,8 @@
         .w <- which.max(.r)
         if (length(.w) == 1L) {
           lapply(.a[-.w], .inv)
-          .by <- paste(sort(vapply(.a[-.w], as.character, "")), collapse = "*")
+          .by <- vapply(.a[-.w], function(.x) paste0("(", as.character(.x), ")"), "")
+          .by <- paste(sort(.by), collapse = "*")
           return(.scaleShift(.k * .expo(.a[[.w]]), .by))
         }
       }
@@ -132,11 +136,8 @@
       }
       return(.none)
     }
-    if (.ty == "Add" || .ty == "Max" || .ty == "Min") {
+    if (.ty == "Add") {
       return(.same(lapply(.a, .deg)))
-    }
-    if (.ty == "Abs") {
-      return(.deg(.a[[1L]]))
     }
     if (.ty == "Mul") {
       .d <- lapply(.a, .deg)
@@ -152,83 +153,190 @@
         return(if (is.null(.d)) NULL else .n * .d)
       }
       .inv(.a[[2L]])
-      return(if (is.null(.d)) NULL else .scaleShift(.d, as.character(.a[[2L]])))
+      return(if (is.null(.d)) NULL else .scaleShift(.d, paste0("(", as.character(.a[[2L]]), ")")))
     }
     if (length(.a) == 0L) {
       stop("scale symmetry: unknown expression ", .ty, call. = FALSE)
     }
-    # a comparison only needs both sides to scale alike; any other function needs arguments that do not scale
-    .d <- lapply(.a, .deg)
-    if (.ty == "FunctionSymbol" && grepl("^rx(Eq|Neq|Lt|Leq|Gt|Geq)\\(", as.character(e))) {
-      .same(.d)
-    } else {
-      lapply(.d, .zero)
-    }
+    # Any other function needs arguments that do not scale.  A comparison too, though it does not change when both
+    # sides scale alike: rxode2 differentiates it as a smoothed step of their difference.
+    lapply(.a, .inv)
     .none
   }
   list(deg = .deg, zero = .zero, same = .same, state = function(x) .one(paste0("d:", x)), eqs = function() .eq)
 }
 
-#' Reduced row echelon form
+#' The whole numbers in the same proportion as the elements of `x`, without a common divisor
+#'
+#' Each element is taken as the fraction it is the double of (0.75, 1/3, 1e-10), so what follows is exact.
+#' @noRd
+.scaleWhole <- function(x) {
+  .gcd <- function(a, b) {
+    while (b != 0) {
+      .t <- a %% b
+      a <- b
+      b <- .t
+    }
+    a
+  }
+  .fit <- function(v) {
+    if (any(abs(v) > 2^53)) {
+      stop("exponents of too different size", call. = FALSE)
+    }
+    v
+  }
+  .den <- function(v) {
+    .q <- c(0, 1)
+    .y <- v
+    repeat {
+      # .q[2] is the denominator of the continued fraction so far
+      .p <- round(v * .q[2L])
+      if (abs(v - .p / .q[2L]) <= 1e-14 * abs(v)) {
+        return(.q[2L])
+      }
+      .y <- 1 / (.y - round(.y))
+      .q <- .fit(c(.q[2L], round(.y) * .q[2L] + .q[1L]))
+    }
+  }
+  .nz <- x[x != 0]
+  if (length(.nz) == 0L) {
+    return(x)
+  }
+  .w <- .nz
+  if (any(.w != round(.w))) {
+    .q <- abs(vapply(.w, .den, 0))
+    .w <- .fit(round(.w * .q) * (Reduce(function(a, b) .fit(a / .gcd(a, b) * b), .q) / .q))
+  }
+  x[x != 0] <- .fit(.w) / Reduce(.gcd, abs(.w))
+  x
+}
+
+#' Reduced row echelon form, exact: the rows are kept in whole numbers
 #' @noRd
 .scaleRref <- function(m) {
+  for (.i in seq_len(nrow(m))) {
+    m[.i, ] <- .scaleWhole(m[.i, ])
+  }
   .r <- 1L
   .piv <- integer(0)
   for (.j in seq_len(ncol(m))) {
-    if (.r > nrow(m)) {
-      break
-    }
-    .k <- .r - 1L + which.max(abs(m[.r:nrow(m), .j]))
-    if (abs(m[.k, .j]) < 1e-9) {
+    .k <- which(m[, .j] != 0)
+    .k <- .k[.k >= .r]
+    if (length(.k) == 0L) {
       next
     }
+    .k <- .k[which.min(abs(m[.k, .j]))]
     m[c(.r, .k), ] <- m[c(.k, .r), ]
-    m[.r, ] <- m[.r, ] / m[.r, .j]
-    for (.i in setdiff(seq_len(nrow(m)), .r)) {
-      m[.i, ] <- m[.i, ] - m[.i, .j] * m[.r, ]
+    for (.i in setdiff(which(m[, .j] != 0), .r)) {
+      .n <- .scaleWhole(c(m[.i, .j], m[.r, .j]))
+      m[.i, ] <- .scaleWhole(m[.i, ] * .n[2L] - m[.r, ] * .n[1L])
     }
-    m[abs(m) < 1e-9] <- 0
     .piv <- c(.piv, .j)
     .r <- .r + 1L
   }
-  list(m = m[seq_along(.piv), , drop = FALSE], piv = .piv)
+  m <- m[seq_along(.piv), , drop = FALSE]
+  list(m = m / m[cbind(seq_along(.piv), .piv)], piv = .piv)
 }
 
-#' The equations between the degrees of a loaded model
+#' What has to scale, and how
 #' @param s symengine environment of `rxUiGet.loadPruneSens()`
 #' @param state ODE states
 #' @param dosed states that may receive a dose (amounts in the data do not scale)
-#' @param rate infusions with a rate in the data: then f() changes their duration, so it cannot scale
-#' @return list of named coefficient vectors
+#' @param rate states with an infusion whose rate is in the data (their `f()` changes its duration)
+#' @return list of `state` (whose degree the expression needs, `NA`: degree 0) and `expr` (symengine)
 #' @noRd
-.scaleEquations <- function(s, state, dosed = state, rate = TRUE) {
-  .g <- .scaleDegrees(state)
+.scaleTerms <- function(s, state, dosed = state, rate = state) {
   .get <- function(...) get0(paste0(...), envir = s, inherits = FALSE)
-  .none <- stats::setNames(numeric(0), character(0))
+  .ret <- list()
+  .add <- function(x, e) {
+    if (!is.null(e)) .ret[[length(.ret) + 1L]] <<- list(state = x, expr = symengine::S(e))
+  }
   for (.x in state) {
-    .d <- .g$state(.x)
-    .g$same(list(.d, .g$deg(.get("rx__d_dt_", .x, "__"))))
-    .ic <- .get("rx_", .x, "_ini_0__")
-    if (!is.null(.ic)) {
-      .g$same(list(.d, .g$deg(.ic)))
-    }
+    .add(.x, .get("rx__d_dt_", .x, "__"))
+    .add(.x, .get("rx_", .x, "_ini_0__"))
     if (.x %in% dosed) {
       .f <- .get("rx_f_", .x, "_")
-      .f <- if (is.null(.f)) .none else .g$deg(.f)
-      .g$same(list(.d, .f))
-      if (rate) {
-        .g$zero(.d)
-      }
-      # a modeled rate is an amount per time; times do not scale
-      .r <- .get("rx_rate_", .x, "_")
-      if (!is.null(.r)) .g$same(list(.d, .g$deg(.r)))
+      .add(.x, if (is.null(.f)) 1 else .f)
+      # a modeled rate is an amount per time: with f() of the same degree the infusion ends at the same time
+      .add(.x, .get("rx_rate_", .x, "_"))
+    }
+    if (.x %in% rate) {
+      .add(.x, 1)
     }
     for (.m in c("lag", "alag", "dur")) {
-      .e <- .get("rx_", .m, "_", .x, "_")
-      if (!is.null(.e)) .g$zero(.g$deg(.e))
+      .add(NA_character_, .get("rx_", .m, "_", .x, "_"))
+    }
+  }
+  # times at which a condition changes
+  for (.e in s$..tswVal) {
+    .add(NA_character_, .e)
+  }
+  .ret
+}
+
+#' The equations between the degrees of a loaded model
+#' @param terms `.scaleTerms()`
+#' @param state ODE states
+#' @return list of named coefficient vectors
+#' @noRd
+.scaleEquations <- function(terms, state) {
+  .g <- .scaleDegrees(state)
+  for (.t in terms) {
+    .d <- .g$deg(.t$expr)
+    if (is.na(.t$state)) {
+      .g$zero(.d)
+    } else {
+      .g$same(list(.g$state(.t$state), .d))
     }
   }
   .g$eqs()
+}
+
+#' Does a relation hold for the model's own expressions?
+#'
+#' The parameters and states are multiplied as the relation says, at a few points, and every expression must follow.
+#' This knows nothing of how the relation was found.  A function that is not arithmetic is replaced by one that
+#' changes whenever an argument does, so a comparison has to keep both sides (`.scaleDegrees()`).
+#' @param rel one relation of `.scaleRelations()`
+#' @param terms `.scaleTerms()`
+#' @return logical
+#' @noRd
+.scaleHolds <- function(rel, terms) {
+  # (rxode2 writes a function of the dose record without an argument as f(NaN))
+  .ex <- lapply(terms, function(.t) str2lang(gsub("\\bNaN\\b", "0", as.character(.t$expr))))
+  .all <- unique(unlist(lapply(.ex, all.names)))
+  .var <- unique(unlist(lapply(.ex, all.vars)))
+  .math <- c("+", "-", "*", "/", "^", "(", "exp", "log", "sqrt")
+  .fun <- mget(.math, envir = baseenv())
+  for (.f in setdiff(.all, c(.math, .var))) {
+    .fun[[.f]] <- function(...) 2 + sin(sum(c(...) * seq_len(...length())))
+  }
+  .c <- 1.3
+  .e <- c(rel$e, stats::setNames(1, rel$drop))
+  .stSe <- vapply(names(rel$D), function(.x) rxode2::rxToSE(.x), "")
+  .deg <- vapply(terms, function(.t) if (is.na(.t$state)) 0 else rel$D[[.t$state]], 0)
+  .ok <- rep(NA, length(terms))
+  for (.k in 1:4) {
+    # (spread points that leave the random numbers of the session alone)
+    .v <- 0.3 + 1.4 * ((seq_along(.var) * 0.6180339887498949 + .k * 0.7548776662466927) %% 1)
+    .v <- stats::setNames(as.list(.v), .var)
+    .w <- .v
+    for (.p in intersect(names(.e), .var)) {
+      .w[[.p]] <- if (.p %in% rel$factor) .v[[.p]] * .c^.e[[.p]] else .v[[.p]] + .e[[.p]] * log(.c)
+    }
+    for (.x in which(.stSe %in% .var)) {
+      .w[[.stSe[[.x]]]] <- .v[[.stSe[[.x]]]] * .c^rel$D[[.x]]
+    }
+    .at <- function(v) {
+      .env <- list2env(c(.fun, v), parent = emptyenv())
+      vapply(.ex, function(.i) suppressWarnings(as.numeric(eval(.i, .env))), 0)
+    }
+    .a <- .at(.v) * .c^.deg
+    .b <- .at(.w)
+    .n <- is.finite(.a) & is.finite(.b)
+    .ok[.n] <- !(.ok[.n] %in% FALSE) & abs(.a[.n] - .b[.n]) <= 1e-8 * abs(.a[.n])
+  }
+  all(.ok %in% TRUE)
 }
 
 #' The scale relations among a set of directions
@@ -237,7 +345,7 @@
 #' @param state ODE states
 #' @param vars directions (`ETA_i_`, `THETA_j_`)
 #' @param weight how much a dropped direction saves (named by `vars`); the largest is dropped first
-#' @param positive thetas that are never 0 (needed to drop one that enters as a factor)
+#' @param positive thetas with a lower bound above 0 (to drop one that enters as a factor is to divide by it)
 #' @return list of relations: `drop` (direction), `e` (exponents of the other directions, the dropped one has 1),
 #'   `D` (degrees of the states), `factor` (directions that enter as a factor)
 #' @noRd
@@ -262,8 +370,9 @@
   }
   .isT <- startsWith(names(.un), "THETA")
   .w <- if (is.null(weight)) rep(0, length(.un)) else -weight[names(.un)]
-  # thetas first (the second-order grid has no theta-theta pairs), those that cannot be dropped before the etas
-  .un <- .un[order(!.isT, names(.un) %in% setdiff(.fac, positive), .w)]
+  # thetas first (the second-order grid has no theta-theta pairs): those that need no division, then factors, those
+  # that may be 0 last
+  .un <- .un[order(!.isT, names(.un) %in% setdiff(.fac, positive), names(.un) %in% .fac, .w)]
   .ds <- paste0("d:", state)
   .col <- c(unname(.un), .ds)
   .a <- matrix(0, length(eqs), length(.col), dimnames = list(NULL, .col))
@@ -298,34 +407,48 @@
   .ret
 }
 
-#' Which states the data doses, and whether by an infusion with a rate
+#' Which states the fit's data dose, and which by an infusion with a rate
+#'
+#' Read from the records the solve gets (`etTrans()` with the model of the fit's own translation), so every way to
+#' write a dose is what rxode2 makes of it.
 #' @param ui rxode2 ui
 #' @param data fit data
-#' @return list of `cmt` and `rate`, `NULL` when it cannot be told (then every state may be dosed)
+#' @return list of `cmt` and `rate` (names of states; `NA`: a compartment that is no state), `NULL` when the data
+#'   could not be translated (then every state may be dosed with a rate)
 #' @noRd
 .scaleSensDosed <- function(ui, data) {
-  .d <- as.data.frame(data)
-  names(.d) <- toupper(names(.d))
-  if (is.null(.d$AMT)) {
+  .ev <- tryCatch(
+    suppressWarnings(suppressMessages({
+      .in <- .foceiTransInput(ui, as.data.frame(data))
+      unique(as.data.frame(rxode2::etTrans(.in$data, .in$mod, addCmt = TRUE, dropUnits = TRUE, allTimeVar = TRUE))$EVID)
+    })),
+    error = function(e) NULL
+  )
+  if (is.null(.ev) || anyNA(.ev) || any(.ev < 0)) {
     return(NULL)
   }
-  .evid <- if (is.null(.d$EVID)) as.integer(!is.na(.d$AMT) & .d$AMT != 0) else .d$EVID
-  if (!is.numeric(.evid) || anyNA(.evid) || !all(.evid %in% 0:4)) {
-    return(NULL)
-  }
-  .d <- .d[.evid %in% c(1, 4), , drop = FALSE]
+  # classic codes: compartment (hundreds and 1e5), kind of infusion (1e4)
+  .ev <- .ev[.ev >= 100]
   .st <- rxode2::rxModelVars(ui)$state
-  .cmt <- if (is.null(.d$CMT)) {
-    .st[1L]
-  } else if (is.numeric(.d$CMT)) {
-    .st[unique(.d$CMT)]
-  } else {
-    unique(as.character(.d$CMT))
+  .cmt <- .st[(.ev %/% 100) %% 100 + 100 * (.ev %/% 1e5)]
+  list(cmt = unique(.cmt), rate = unique(.cmt[(.ev %/% 1e4) %% 10 %in% 1:2]))
+}
+
+#' Thetas with a lower bound above 0
+#' @noRd
+.scaleSensPositive <- function(ui) {
+  .ini <- ui$iniDf
+  .w <- which(!is.na(.ini$ntheta) & .ini$lower > 0)
+  if (length(.w)) paste0("THETA_", .ini$ntheta[.w], "_")
+}
+
+#' What decides the relations besides the model: part of the model digest
+#' @noRd
+.scaleSensDigest <- function(ui) {
+  if (isTRUE(rxode2::rxGetControl(ui, "sensScale", FALSE))) {
+    .d <- rxode2::rxGetControl(ui, "sensScaleDosed", NULL)
+    c("sensScale", is.null(.d), paste("dose", .d$cmt), paste("rate", .d$rate), .scaleSensPositive(ui))
   }
-  if (anyNA(.cmt) || !all(.cmt %in% .st)) {
-    return(NULL)
-  }
-  list(cmt = .cmt, rate = any(unlist(.d[intersect(names(.d), c("RATE", "DUR"))]) != 0, na.rm = TRUE))
 }
 
 #' What a fit's sensitivity builds need to find its scale relations, `NULL` when `sensScale` is off
@@ -339,19 +462,20 @@
   if (!isTRUE(s$..nmSensPrune) || !isTRUE(rxode2::rxGetControl(ui, "sensScale", FALSE))) {
     return(NULL)
   }
-  # the sensitivities of a delay() carry their own histories, a moving mtime() its own jumps; evid_() doses from the
-  # model
-  .no <- function(why) {
-    .foceiDecline(ui, "sensScale", why, paste0("sensScale: ", why, "; integrating every sensitivity"))
+  # the sensitivities of a delay() carry their own histories, a time that moves with a parameter (mtime() or a
+  # comparison with t) its own jumps; evid_() doses from the model
+  .no <- function(why, then = "integrating every sensitivity") {
+    .foceiDecline(ui, "sensScale", why, paste0("sensScale: ", why, "; ", then))
     NULL
   }
   if (
     length(s$..delayedStates) ||
       length(s$..mtimeOrd) ||
       length(s$..mtimeVars) ||
-      any(grepl("\\bevid_\\(", vapply(ui$lstExpr, function(.e) paste(deparse(.e), collapse = ""), "")))
+      any(grepl("^(THETA|ETA)_", unlist(lapply(s$..tswVal, function(.e) as.character(symengine::free_symbols(.e)))))) ||
+      grepl("\\bevid_\\(", ui$mv0$model["normModel"])
   ) {
-    return(.no("a model with delay(), mtime() or evid_() is not covered"))
+    return(.no("a model with delay(), mtime(), evid_() or a condition at an estimated time is not covered"))
   }
   .st <- rxode2::rxStateOde(s)
   if (length(.st) == 0L) {
@@ -359,32 +483,34 @@
   }
   .dosed <- rxode2::rxGetControl(ui, "sensScaleDosed", NULL)
   if (is.null(.dosed)) {
-    .dosed <- list(cmt = .st, rate = TRUE)
+    .dosed <- list(cmt = .st, rate = .st)
   }
-  .ini <- ui$iniDf
-  .pos <- .ini$ntheta[!is.na(.ini$ntheta) & .ini$lower >= 0]
-  .eqs <- tryCatch(
-    .scaleEquations(s, .st, intersect(.st, .dosed$cmt), .dosed$rate),
-    error = function(e) conditionMessage(e)
-  )
+  if (anyNA(.dosed$cmt)) {
+    return(.no("a dose goes to a compartment without an equation"))
+  }
+  .terms <- .scaleTerms(s, .st, .dosed$cmt, .dosed$rate)
+  .eqs <- tryCatch(.scaleEquations(.terms, .st), error = function(e) conditionMessage(e))
   if (is.character(.eqs)) {
     return(.no(.eqs))
   }
   list(
     eqs = .eqs,
+    terms = .terms,
     state = .st,
-    positive = paste0("THETA_", .pos, "_")
+    positive = .scaleSensPositive(ui),
+    decline = .no
   )
 }
 
-#' The relations used by one set of directions; decided at the first order and kept for the higher ones
+#' The relations used by one set of directions (the same set at every order of a model)
 #' @noRd
 .scaleSensRel <- function(s, vars) {
   .sc <- s$..scaleSens
   if (is.null(.sc)) {
     return(list())
   }
-  if (is.null(s$..scaleRel)) {
+  .key <- paste(sort(vars), collapse = " ")
+  if (is.null(s$..scaleRel[[.key]])) {
     # a direction that moves more states saves more when it is dropped
     .st <- .sc$state
     .fs <- lapply(.st, function(.x) {
@@ -409,10 +535,18 @@
       },
       0
     )
-    s$..scaleRel <- .scaleRelations(.sc$eqs, .st, vars, .w, .sc$positive)
-    s$..scaleKey <- character(0)
+    .rel <- tryCatch(.scaleRelations(.sc$eqs, .st, vars, .w, .sc$positive), error = function(e) conditionMessage(e))
+    if (is.character(.rel)) {
+      .sc$decline(.rel)
+      .rel <- list()
+    }
+    .ok <- vapply(.rel, function(.r) tryCatch(.scaleHolds(.r, .sc$terms), error = function(e) FALSE), NA)
+    if (!all(.ok)) {
+      .sc$decline("a relation did not hold in the test of the model's equations", "it is not used")
+    }
+    s$..scaleRel <- c(s$..scaleRel, stats::setNames(list(.rel[.ok]), .key))
   }
-  s$..scaleRel
+  s$..scaleRel[[.key]]
 }
 
 #' Lines that define the sensitivities of the dropped directions from the integrated ones

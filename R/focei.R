@@ -2796,7 +2796,8 @@ rxUiGet.loadPruneSens <- function(x, ...) {
   if (isTRUE(share) && "share" %in% .f) {
     .a$share <- TRUE
   }
-  .ret <- if (all(lengths(.keep) > 0L)) do.call(rxode2::.rxSens, .a) else character(0)
+  # (nothing is left to integrate when an order lost its last direction)
+  .ret <- if (all(lengths(.keep) > 0L | lengths(.dirs) == 0L)) do.call(rxode2::.rxSens, .a) else character(0)
   if (length(.rel) > 0L) {
     .ret <- .scaleSensLines(s, .rel, .dirs, .ret, isTRUE(symmetric))
     if (length(.dirs) == 1L) assign("..sens", .ret, envir = s)
@@ -5602,10 +5603,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     # censored data adds the censoring arguments to the ll() outer model
     if (.fast && .foceiLapCensOn(.ui)) "lapCens",
     .foceiSigmaSkip(.ui),
-    if (isTRUE(rxode2::rxGetControl(.ui, "sensScale", FALSE))) {
-      # (the dosed compartments decide which states may scale)
-      c("sensScale", unlist(rxode2::rxGetControl(.ui, "sensScaleDosed", NULL)))
-    },
+    # (the dosed compartments and the bounds decide which directions are left out)
+    .scaleSensDigest(.ui),
     # extended mu-referencing: the toggle and which thetas are fixed decide the reuse
     .foceiMuRefExt(.ui),
     # the sweep Hessian's decision (whether it was asked for, and why it cannot serve the fit): it
@@ -7025,6 +7024,40 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
 }
 
 
+#' What `etTrans()` gets for a fit: the data with its columns as the translation reads them, and the model
+#' @param ui rxode2 ui
+#' @param data fit data (a data frame)
+#' @param env fit environment (`NULL` before the models are built)
+#' @return list of `data` and `mod` (model variables)
+#' @noRd
+.foceiTransInput <- function(ui, data, env = NULL) {
+  colnames(data) <- .nmUpcaseNonCov(names(data), ui$covariates)
+  if (is.null(data$ID)) {
+    data$ID <- 1L
+  }
+  if (is.null(data$EVID) && is.null(data$AMT)) {
+    data$EVID <- 0
+  }
+  if (is.null(data$AMT)) {
+    data$AMT <- 0
+  }
+  checkmate::assert_names(names(data), must.include = c("DV", "TIME"))
+  ## Make sure they are all double amounts.
+  for (.v in c("DV", "TIME")) {
+    data[[.v]] <- as.double(data[[.v]])
+  }
+  ## The normModel carries splitBolus(), so the etTrans() below splits the doses
+  ## once here and $dataSav holds the split events for every estimation method.
+  ## That is why no generated model re-emits splitBolus() -- a generated model
+  ## that declares it splits the already-split doses a second time.
+  .norm <- if (.foceiDataUsesMvL(ui)) ui$mvL$model["normModel"] else ui$mv0$model["normModel"]
+  list(
+    data = data,
+    mod = rxode2::rxModelVars(.foceiAdjointDoseSplit(.norm, .foceiToCmtLinesAndDvid(ui), env))
+  )
+}
+
+
 #' This function process the data for use in focei
 #'
 #' The $origData is the data that is fed into the focei before modification
@@ -7053,27 +7086,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   data <- env$origData
   .covNames <- ui$covariates
-  colnames(data) <- .nmUpcaseNonCov(names(data), .covNames)
-  if (is.null(data$ID)) {
-    data$ID <- 1L
-  }
-  if (is.null(data$EVID) && is.null(data$AMT)) {
-    data$EVID <- 0
-  }
-  if (is.null(data$AMT)) {
-    data$AMT <- 0
-  }
-  checkmate::assert_names(names(data), must.include = c("DV", "TIME"))
-  ## Make sure they are all double amounts.
-  for (.v in c("DV", "TIME")) {
-    data[[.v]] <- as.double(data[[.v]])
-  }
-  ## The normModel carries splitBolus(), so the etTrans() below splits the doses
-  ## once here and $dataSav holds the split events for every estimation method.
-  ## That is why no generated model re-emits splitBolus() -- a generated model
-  ## that declares it splits the already-split doses a second time.
-  .norm <- if (.foceiDataUsesMvL(ui)) ui$mvL$model["normModel"] else ui$mv0$model["normModel"]
-  .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(.norm, .foceiToCmtLinesAndDvid(ui), env))
+  .in <- .foceiTransInput(ui, data, env)
+  data <- .in$data
+  .mod <- .in$mod
   .strCmpP <- .mod$strCmpParams
   .strCmpPNames <- tolower(names(.strCmpP))
   .lvls <- NULL
@@ -8152,7 +8167,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE))) {
     .foceiSensPruneDeclines(ui, env$data)
-    rxode2::rxAssignControlValue(ui, "sensScaleDosed", .scaleSensDosed(ui, env$data))
+    if (isTRUE(rxode2::rxGetControl(ui, "sensScale", FALSE))) {
+      rxode2::rxAssignControlValue(ui, "sensScaleDosed", .scaleSensDosed(ui, env$data))
+    }
   }
   # linCmt() sensitivity carry (3b): the carry recurrence steps once per
   # dose/observation row and does not model the steady-state fixed-point

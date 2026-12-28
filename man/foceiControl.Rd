@@ -546,7 +546,10 @@ volume of a one-compartment model only their ratio enters the equations, so
 the amounts' sensitivity to the volume is minus that to the clearance.  The
 relations are found from the model's equations, separately for the etas of
 the inner model and for the directions of the outer gradient; a model
-without one is not changed.  It needs \code{sensPrune} (which is off for the
+without one is not changed.  Each relation is tested on the model's
+equations before it is used.  A theta that multiplies (\code{cl <- tcl *
+exp(eta)}) can be left out only when its lower bound is above 0.  It needs
+\code{sensPrune} (which is off for the
 models and data listed there); the adjoint gradient and the outer Hessian
 sweep keep every direction.  The default is
 \code{getOption("nlmixr2est.sensScale", FALSE)}.}

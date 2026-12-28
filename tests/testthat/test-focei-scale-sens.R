@@ -94,8 +94,8 @@ nmTest({
     eff(0)<-kin/kout
     eff~add(add.sd)"
   etas <- function(n) paste0("ETA_", seq_len(n), "_")
-  onDepot <- list(cmt = "depot", rate = FALSE)
-  onCen <- list(cmt = "cen", rate = FALSE)
+  onDepot <- list(cmt = "depot", rate = character(0))
+  onCen <- list(cmt = "cen", rate = character(0))
   ev <- rxode2::et(amt = 100, cmt = 1, ii = 12, addl = 2) |> rxode2::et(seq(0.7, 40, by = 3.1))
   oneIni <- "tcl<-1;tv<-3.4;e.cl~0.1;e.v~0.1;add.sd<-0.5"
 
@@ -126,19 +126,21 @@ nmTest({
   })
 
   test_that("thetas that enter as a factor, and a state that is a concentration", {
-    m <- mk(
-      "tcl<-c(0,3);tv<-c(0,30);tq<-c(0,1.5);tv2<-c(0,50);e.cl~0.1;e.v~0.1;add.sd<-0.5",
+    ini <- "tcl<-c(0.1,3);tv<-c(0.1,30);tq<-c(0.1,1.5);tv2<-c(0.1,50);e.cl~0.1;e.v~0.1;add.sd<-0.5"
+    mod <-
       "cl<-tcl*exp(e.cl);v<-tv*exp(e.v);q<-tq;v2<-tv2
        d/dt(cp)<- -cl/v*cp-q/v*cp+q/v*cper;d/dt(cper)<-q/v2*cp-q/v2*cper;f(cp)<-1/v
        cp~add(add.sd)"
-    )
+    m <- mk(ini, mod)
+    onCp <- list(cmt = "cp", rate = character(0))
     par <- c(THETA_1_ = 3, THETA_2_ = 30, THETA_3_ = 1.5, THETA_4_ = 50, ETA_1_ = 0.1, ETA_2_ = -0.2)
     d <- c("ETA_1_", "ETA_2_", "THETA_3_", "THETA_4_")
-    expect_length(rel(m, d, list(cmt = "cp", rate = FALSE)), 1L)
-    same(m, d, ev, par, list(cmt = "cp", rate = FALSE), 2L)
+    expect_length(rel(m, d, onCp), 1L)
+    same(m, d, ev, par, onCp, 2L)
     # f() cannot scale with an infusion of a given rate: it changes the duration
-    expect_length(rel(m, d, list(cmt = "cp", rate = TRUE)), 0L)
-    # a theta that could be 0 is not divided by
+    expect_length(rel(m, d, list(cmt = "cp", rate = "cp")), 0L)
+    # a theta that could be 0 is not divided by, also when only its bound is 0
+    expect_length(rel(mk(gsub("c(0.1,", "c(0,", ini, fixed = TRUE), mod), d, onCp), 0L)
     m0 <- mk(
       "tcl<-3;tv<-30;e.v~0.1;add.sd<-0.5",
       "cl<-tcl;v<-tv*exp(e.v);d/dt(cen)<- -cl/v*cen;cp<-cen/v;cp~add(add.sd)"
@@ -147,11 +149,12 @@ nmTest({
   })
 
   test_that("covariates, conditions and Hill exponents that keep the symmetry", {
+    # a condition on a quantity that does not scale
     m <- mk(
       "tcl<-1;tv<-3.4;tg<-0.3;tkm<-1;tvm<-1;the<-0.75;e.cl~0.1;e.v~0.1;e.km~0.1;e.g~0.1;add.sd<-0.5",
       "cl<-exp(tcl+e.cl)*(WT/70)^the;v<-exp(tv+e.v)*WT/70;g<-exp(tg+e.g);km<-exp(tkm+e.km);vm<-exp(tvm)
        cp<-cen/v
-       if (cp > 2*km) { vv <- vm } else { vv <- 0.5*vm }
+       if (cen > 20) { vv <- vm } else { vv <- 0.5*vm }
        d/dt(cen)<- -cl*cp-vv*cp^g/(km^g+cp^g)
        cp~add(add.sd)"
     )
@@ -199,6 +202,8 @@ nmTest({
     # a condition on the concentration; one on the amount keeps the symmetry
     expect_length(one("cl<-exp(tcl+e.cl);v<-exp(tv+e.v);if (cen/v>2) {k<-1} else {k<-2};d/dt(cen)<- -k*cl/v*cen"), 0L)
     expect_length(one("cl<-exp(tcl+e.cl);v<-exp(tv+e.v);if (cen>20) {k<-1} else {k<-2};d/dt(cen)<- -k*cl/v*cen"), 1L)
+    # both sides of the condition scale alike: rxode2 differentiates a smoothed step of their difference
+    expect_length(one("cl<-exp(tcl+e.cl);v<-exp(tv+e.v);d/dt(cen)<- -cl/v*cen*(1+(cl/v>3/v))"), 0L)
     # a baseline or an input of a fixed size beside a production rate with an eta
     turn <- function(body) {
       rel(
@@ -211,7 +216,7 @@ nmTest({
           )
         ),
         etas(2),
-        list(cmt = character(0), rate = FALSE)
+        list(cmt = character(0), rate = character(0))
       )
     }
     expect_equal(turn("d/dt(eff)<-kin-kout*eff;eff(0)<-kin/kout"), "ETA1 = +1*eff")
@@ -232,15 +237,159 @@ nmTest({
     expect_match(rxode2::rxGetControl(ui, "declines", list())$sensScale, "mtime")
   })
 
-  test_that("the dosed compartments are read from the data", {
-    ui <- rxode2::rxUiDecompress(rxode2::rxode2(mk(iniPd, odePd)))
-    d <- data.frame(ID = 1, TIME = c(0, 1), AMT = c(100, 0), DV = c(NA, 1), EVID = c(1, 0), CMT = c(1, 3))
-    expect_equal(.scaleSensDosed(ui, d), list(cmt = "depot", rate = FALSE))
-    d$CMT <- c("cen", "eff")
-    d$RATE <- c(10, 0)
-    expect_equal(.scaleSensDosed(ui, d), list(cmt = "cen", rate = TRUE))
-    expect_null(.scaleSensDosed(ui, transform(d, EVID = c(101, 0))))
-    expect_null(.scaleSensDosed(ui, transform(d, CMT = c("other", "eff"))))
+  test_that("the dosed compartments are those of the translated records", {
+    dosed <- function(model, ...) {
+      ui <- rxode2::rxUiDecompress(rxode2::rxode2(mk(iniPd, paste0(odePd, model))))
+      d <- data.frame(ID = 1, TIME = c(0, 1), AMT = c(100, 0), DV = c(NA, 1), EVID = c(1, 0), CMT = c(1, 3))
+      new <- list(...)
+      d[names(new)] <- new
+      .scaleSensDosed(ui, d[!vapply(d, function(.x) all(is.na(.x)), NA)])
+    }
+    none <- character(0)
+    expect_equal(dosed(""), list(cmt = "depot", rate = none))
+    expect_equal(dosed("", CMT = c("cen", "eff"), RATE = c(10, 0)), list(cmt = "cen", rate = "cen"))
+    # compartment 0 is the first one, also in a column of another name; no EVID; a classic code
+    expect_equal(dosed("", CMT = c(0, 3)), list(cmt = "depot", rate = none))
+    for (n in c("YTYPE", "STATE", "VAR")) {
+      expect_equal(
+        do.call(dosed, c("", list(CMT = NA), stats::setNames(list(c(2, 3)), n))),
+        list(cmt = "cen", rate = none)
+      )
+    }
+    expect_equal(dosed("", EVID = NA, CMT = c(2, 3)), list(cmt = "cen", rate = none))
+    expect_equal(dosed("", EVID = c(201, 0)), list(cmt = "cen", rate = none))
+    # a constant infusion to steady state has no amount
+    expect_equal(
+      dosed("", EVID = NA, AMT = 0, RATE = c(5, 0), SS = c(1, 0), II = 0),
+      list(cmt = "depot", rate = "depot")
+    )
+    # the model splits the dose
+    expect_setequal(dosed("\nsplitBolus(depot,depot,cen)")$cmt, c("depot", "cen"))
+    # data that cannot be translated: every state may be dosed
+    expect_null(dosed("", AMT = "a"))
+  })
+
+  test_that("inputs where a scale relation does not hold: option on = option off", {
+    dat <- function(dose, tt = c(0.5, 1.1, 2.3, 4.1)) {
+      do.call(
+        rbind,
+        lapply(1:3, function(i) {
+          o <- data.frame(ID = i, TIME = tt, DV = 3 + sin(3 * i + tt))
+          o[names(dose)] <- 0
+          w <- intersect(names(dose), c("CMT", "YTYPE"))
+          o[w] <- 1
+          r <- rbind(data.frame(ID = i, TIME = 0, DV = NA_real_, dose)[names(o)], o)
+          cbind(r, BIG = 1e10, AA = 1, ZZ = 2)
+        })
+      )
+    }
+    one <- "t1<-0.1;e1~0.1;add.sd<-0.5"
+    two <- "t1<-0.13;t2<-0.1;e1~0.001;e2~0.001;add.sd<-0.5"
+    turn <- "d/dt(x)<-exp(t1+e1)-x;x~add(add.sd)"
+    turn2 <- "d/dt(depot)<- -depot;d/dt(x)<-exp(t1+e1)-x;y<-x;y~add(add.sd)"
+    bolus <- list(EVID = 1, AMT = 10, CMT = 1)
+    case <- list(
+      # a condition at an estimated time
+      list(two, "k<-exp(t1+e1-t2-e2);d/dt(x)<- -0.3*k*(1+(t>exp(t1+e1)))*x;x~add(add.sd)", bolus),
+      list(one, "d/dt(depot)<- -depot;d/dt(x)<-exp(t1+e1)*depot-x;splitBolus(depot,depot,x);y<-x;y~add(add.sd)", bolus),
+      list(one, turn, list(EVID = 1, AMT = 10, CMT = 0)),
+      list(one, turn2, list(EVID = 1, AMT = 10, YTYPE = 2)),
+      list(one, turn, list(AMT = 0, RATE = 5, SS = 1, II = 0, CMT = 1)),
+      # a dose on an observation record
+      list(one, turn, list(EVID = 0, AMT = 10, CMT = 1)),
+      list(two, "k<-exp(t1-t2+e1*(1+AA)*ZZ-e2*(1+AA*ZZ));d/dt(x)<- -0.3*k*x;x~add(add.sd)", bolus),
+      list(one, "d/dt(x)<- -exp(1e-10*BIG*(t1+e1))*x;x~add(add.sd)", bolus),
+      # both sides of a comparison scale alike, near the switch
+      list(two, "a<-exp(t1+e1);b<-exp(t2+e2);d/dt(x)<- -(a/b)*(1+(a>b))*x;x~add(add.sd)", bolus),
+      list(two, "a<-exp(t1+e1);b<-exp(t2+e2);cp<-x/a;d/dt(x)<- -b*cp*(cp>b/a);x~add(add.sd)", bolus)
+    )
+    for (i in seq_along(case)) {
+      g <- lapply(c(FALSE, TRUE), function(on) {
+        f <- .nlmixr(
+          mk(case[[i]][[1L]], case[[i]][[2L]]),
+          dat(case[[i]][[3L]]),
+          "focei",
+          foceiControl(
+            print = 0L,
+            fast = TRUE,
+            sensScale = on,
+            covMethod = "",
+            calcTables = FALSE,
+            maxOuterIterations = 0L
+          )
+        )
+        nlmixr2ObjGrad(f, theta = f$theta * 1.02, omega = f$omega * 1.1)
+      })
+      expect_equal(g[[2L]]$objective, g[[1L]]$objective, tolerance = 1e-8, info = i)
+      expect_lt(max(abs(g[[2L]]$gradient - g[[1L]]$gradient)), 1e-8 * max(abs(g[[1L]]$gradient)), label = i)
+    }
+  })
+
+  test_that("a modeled rate scales with f(): the infusion ends at the same time", {
+    m <- function(f) {
+      mk(
+        oneIni,
+        paste0("cl<-exp(tcl+e.cl);v<-exp(tv+e.v);d/dt(cen)<- -cen/v;rate(cen)<-cl;", f, "cp<-cen;cp~add(add.sd)")
+      )
+    }
+    expect_length(rel(m(""), etas(2), onCen), 0L)
+    expect_equal(rel(m("f(cen)<-cl;"), etas(2), onCen), "ETA1 = +1*cen")
+  })
+
+  test_that("the exponents are computed exactly", {
+    expect_equal(.scaleWhole(c(0.75, -1 / 3, 0, 3e-10)), c(2.25e10, -1e10, 0, 9), tolerance = 0)
+    r <- .scaleRref(rbind(c(1, 1e-10, 0), c(1, 0, 0), c(0.1 + 0.2, 0, 0.3)))
+    expect_equal(r$piv, 1:3)
+    expect_equal(r$m, diag(3))
+    expect_length(.scaleAdd(.scaleAdd(c("a:p|" = 0.1), c("a:p|" = 0.2)), c("a:p|" = -0.3)), 0L)
+    expect_error(.scaleRref(rbind(c(1, 1e-14), c(1e-14, 1))), "different size")
+  })
+
+  test_that("each relation is tested on the model's own equations", {
+    m <- mk(oneIni, "cl<-exp(tcl+e.cl);v<-exp(tv+e.v);d/dt(cen)<- -cl/v*cen;cp<-cen/v;cp~add(add.sd)")
+    s <- suppressMessages(uiCtl(m, dosed = onCen)$loadPruneSens)
+    r <- .scaleSensRel(s, etas(2))[[1L]]
+    expect_true(.scaleHolds(r, s$..scaleSens$terms))
+    expect_false(.scaleHolds(utils::modifyList(r, list(e = 2 * r$e)), s$..scaleSens$terms))
+    # the amount of the dose does not scale
+    expect_false(.scaleHolds(utils::modifyList(r, list(D = c(cen = 1))), s$..scaleSens$terms))
+    # wrong equations: the relation is dropped and the fit says so
+    s2 <- suppressMessages(uiCtl(m, dosed = onCen)$loadPruneSens)
+    s2$..scaleSens$eqs <- lapply(s2$..scaleSens$eqs, function(e) e * (1 + startsWith(names(e), "a:ETA_1")))
+    expect_message(r2 <- .scaleSensRel(s2, etas(2)), "did not hold")
+    expect_length(r2, 0L)
+  })
+
+  test_that("relations belong to a set of directions and to the bounds; option off reads nothing", {
+    m <- mk(iniPd, odePd)
+    s <- suppressMessages(uiCtl(m, dosed = onDepot)$loadPruneSens)
+    n <- function(d) vapply(.scaleSensRel(s, d), `[[`, "", "drop")
+    expect_equal(n(c(etas(3), "THETA_4_")), "THETA_4_")
+    expect_length(n(etas(3)), 0L)
+    expect_length(n(etas(5)), 2L)
+    dg <- function(lower, on = TRUE) {
+      ui <- uiCtl(
+        mk(sprintf("q<-c(%s,1);t1<-0.1;e1~0.1;add.sd<-0.5", lower), "d/dt(x)<- -exp(t1+e1)*x;x(0)<-q;x~add(add.sd)"),
+        on
+      )
+      ui$foceiModelDigest
+    }
+    expect_false(dg("0.1") == dg("0"))
+    expect_equal(dg("0.1", FALSE), dg("0", FALSE))
+    testthat::local_mocked_bindings(.scaleSensDosed = function(...) stop("read"), .scaleTerms = function(...) {
+      stop("read")
+    })
+    d <- nlmixr2data::theo_sd
+    d <- rbind(d, transform(d[d$EVID == 101, ], EVID = 1, CMT = -1, TIME = 30, AMT = 0))
+    d$EVID[d$EVID == 101] <- 1
+    d <- d[order(d$ID, d$TIME), ]
+    f <- .nlmixr(
+      mk(oneIni, "cl<-exp(tcl+e.cl);v<-exp(tv+e.v);d/dt(cen)<- -cl/v*cen;cp<-cen/v;cp~add(add.sd)"),
+      d,
+      "focei",
+      foceiControl(print = 0L, fast = TRUE, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
+    )
+    expect_true(is.finite(f$objective))
   })
 
   test_that("fits with and without sensScale agree: objective, gradient and end point", {
