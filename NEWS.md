@@ -262,6 +262,7 @@
   `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
   `LIMIT` (M3) are unchanged (#2613).
 
+
 - The covariance recomputed after a fit (the mu-referenced FOCEi families, `nlme`, `imp`,
   `npag`) now finds a `backTransform()` function defined where the fit was called; the
   parameter table silently showed `exp()` values instead.
