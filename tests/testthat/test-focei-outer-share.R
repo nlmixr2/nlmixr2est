@@ -45,6 +45,42 @@ nmTest({
     expect_false(.foceiOuterShare(.ui()))
   })
 
+  test_that("a linCmt() model keeps the rxOptExpr() text, which shares the linCmtB() reads", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        prop.sd <- 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        cp <- linCmt()
+        cp ~ prop(prop.sd)
+      })
+    }
+    withr::local_options(list(nlmixr2est.outerHessianSweep = NULL))
+    .u <- rxode2::rxUiDecompress(rxode2::assertRxUi(.mod))
+    assign("control", foceiControl(fast = TRUE), envir = .u)
+    expect_false(.foceiOuterShare(.u))
+    .f <- suppressMessages(suppressWarnings(nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      "laplace",
+      laplaceControl(fast = TRUE, maxOuterIterations = 0L, print = 0L, covMethod = "", calcTables = FALSE)
+    )))
+    .l <- strsplit(rxode2::rxNorm(.f$foceiModel$outer), "\n", fixed = TRUE)[[1]]
+    # one line computes the concentration; it used to be written out in every line that reads it
+    expect_lte(length(unlist(regmatches(.l, gregexpr("linCmtB\\([^()]*,-1,-1,", .l)))), 2L)
+  })
+
   test_that("pi in shared text is the constant, not a parameter", {
     expect_identical(.nlmixr2estModelPi("x~log(2*pi)\npi2=pi.x+rx_pi_+M_PI"), "x~log(2*M_PI)\npi2=pi.x+rx_pi_+M_PI")
     # a string literal, and a model's own pi, stay
