@@ -274,9 +274,10 @@ nmTest({
       expect_equal(.legacy$objf, .fit(.mod)$objf, tolerance = 1e-8)
       expect_gt(.legacy$env$nInnerSolves[["hess2"]], 0L)
     }
-    # ilaplace always takes the log-density form: the guard must be in its model text
+    # ilaplace always takes the log-density form (its exact inner Hessian comes from that form's second-order model):
+    # the guard must be in its model text
     .legacy <- .fit(.prop, "ilaplace", ilaplaceControl, propZero = "legacy")
-    expect_equal(.legacy$env$nInnerSolves[["hess2"]], 0L)
+    expect_gt(.legacy$env$nInnerSolves[["hess2"]], 0L)
     expect_equal(.legacy$objf, .fit(.prop, "ilaplace", ilaplaceControl)$objf, tolerance = 1e-8)
     expect_lt(.legacy$objf, 1e6)
   })
