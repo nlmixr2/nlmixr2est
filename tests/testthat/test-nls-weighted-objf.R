@@ -120,7 +120,7 @@ nmTest({
     expect_equal(.o$objf, .m * log(.rss / .m) + .m + 2 * sum(log(.o$IPRED)), tolerance = 1e-5)
   })
 
-  test_that("nls: a constant variance has no log weights (#2646)", {
+  test_that("nls: an unweighted residual has no log weights (#2646)", {
     .add <- rxode2::rxode2(function() {
       ini({
         a <- log(10)
@@ -137,8 +137,28 @@ nmTest({
     expect_true(any(grepl("rx_logr_", suppressMessages(rxode2::rxNorm(.p$nlsRxModel$predOnly)))))
   })
 
+  test_that("nls: a constant weight is part of the objective (#2646)", {
+    .cst <- function() {
+      ini({
+        a <- log(10)
+        b <- 0.02
+        s <- 0.3
+      })
+      model({
+        f <- exp(a) * exp(-b * time)
+        w <- 2
+        f ~ propF(s, w)
+      })
+    }
+    .o <- .fit(.cst)
+    # the SD is s * 2
+    .rss <- sum((.d$DV - .f(.o$theta))^2)
+    expect_equal(.o$theta[["s"]], sqrt(.rss / (.n - 2)) / 2, tolerance = 1e-5)
+    expect_equal(.o$objf, .n * log(.rss / .n) + .n, tolerance = 1e-6)
+  })
+
   test_that("nls: an estimated pow() exponent warns (#2646)", {
-    .msg <- "least squares cannot estimate a pow() exponent"
+    .msg <- "least squares may not identify a pow() exponent"
     .est <- suppressMessages(rxode2::ini(rxode2::rxode2(.pow), p <- unfix(c(0, 0.6, 2))))
     expect_true(any(grepl(.msg, .fit(.est)$runInfo, fixed = TRUE)))
     expect_false(any(grepl(.msg, .fit(.pow)$runInfo, fixed = TRUE)))

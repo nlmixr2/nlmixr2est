@@ -37,8 +37,8 @@
 #' the observed data at the `nls` estimates, so they can be compared with the
 #' other methods, but they are not at their optimum.
 #'
-#' Least squares cannot estimate the exponent of a `pow()` error, which runs to a
-#' bound; fix it or use `est="nlm"`.
+#' Least squares may not identify an estimated `pow()` exponent, which often runs
+#' to a bound; fix it or use `est="nlm"`.
 #'
 #' @section Inherited options:
 #'
@@ -552,27 +552,28 @@ rxGetDistributionNlsLines.rxUi <- function(line) {
 #' `nlsSumLogr()` (src/nlm.cpp) sums it for the objective.
 #'
 #' @param s symengine environment
-#' @return the `rx_logr_` model line, empty when the weight is constant
+#' @return the `rx_logr_` model line, empty when the weight is 1 (`add()`)
 #' @noRd
 .nlsLogrLine <- function(s) {
   .r <- get("rx_r_", envir = s)
-  if (length(symengine::free_symbols(symengine::S(.r))) == 0L) {
+  .r <- rxode2::rxFromSE(.r)
+  if (identical(suppressWarnings(as.numeric(.r)), 1)) {
     return(character(0))
   }
-  paste0("rx_logr_=log(", rxode2::rxFromSE(.r), ")")
+  paste0("rx_logr_=log(", .r, ")")
 }
 
-#' Warn that least squares cannot estimate the exponent of a pow() error
+#' Warn that least squares may not identify the exponent of a pow() error
 #'
-#' The weighted sum of squares alone falls as the exponent moves the weights, so
-#' it runs to a bound.
+#' The weighted sum of squares can fall just because the exponent grows the
+#' weights, which often takes it to a bound.
 #' @param ui rxode2 ui
 #' @return Nothing, called for side effects
 #' @noRd
 .nlsWarnPowExponent <- function(ui) {
   .iniDf <- ui$iniDf
   if (any(.iniDf$err %in% c("pow2", "powF2", "powT2") & !.iniDf$fix)) {
-    warning("least squares cannot estimate a pow() exponent; fix it or use 'nlm'", call. = FALSE)
+    warning("least squares may not identify a pow() exponent; fix it or use 'nlm'", call. = FALSE)
   }
 }
 
