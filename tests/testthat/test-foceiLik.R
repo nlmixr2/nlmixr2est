@@ -29,6 +29,14 @@
   )
 }
 
+test_that("foceiLikLoad() loads the compiled models before C++ binds them", {
+  skip_on_cran()
+  local_mocked_bindings(.nlmixr2estLoadModels = function(models) {
+    stop("models: ", inherits(models$inner, "rxode2"), call. = FALSE)
+  })
+  expect_error(foceiLikLoad(.foceiLikMod, .foceiLikData(), "focei"), "models: TRUE")
+})
+
 test_that("foceiLikLoad() loads, reports dimensions, and guards double loading", {
   skip_on_cran()
   d <- .foceiLikData()
