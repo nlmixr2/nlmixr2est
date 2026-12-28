@@ -10,7 +10,7 @@
 #' @param method The method `stats::optim()` uses.  Only "L-BFGS-B" and
 #'   "Brent" take bounds; for the other methods bounded parameters are
 #'   transformed (see `boundedTransform`) and residual error parameters
-#'   are reflected at their bounds
+#'   are kept inside theirs by a log or logit scale
 #'
 #' @param solveType controls whether `optim` uses nlmixr2's analytical
 #'   gradients (event-related parameters like lag time/duration/rate/F use
@@ -420,7 +420,7 @@ rxUiDeparse.optimControl <- function(object, var) .deparseControl(object, var, o
 
 #' Warn about the bounds an unbounded `optim()` method ignores
 #'
-#' Residual error parameters are kept inside their bounds (`.optimReflect()`), so they are left out.
+#' Residual error parameters are kept inside their bounds (`.optimUnbound()`), so they are left out.
 #' @param ui rxode2 ui object
 #' @param method `optim()` method
 #' @return Nothing, called for side effects
@@ -448,30 +448,52 @@ rxUiDeparse.optimControl <- function(object, var) .deparseControl(object, var, o
   invisible()
 }
 
-#' Reflect parameters at their bounds
+#' Map bounded parameters onto the whole line
 #'
-#' @param par parameters
+#' A log (one bound) or logit (two bounds) map, as in the bounded transform hook, so that a method
+#' without bounds cannot leave them.  It is scaled to keep the start and, away from a bound, a slope of 1.
+#' @param par starting parameters, on the scale of the optimizer
 #' @param lower lower bounds, `-Inf` for none
 #' @param upper upper bounds, `Inf` for none
-#' @return list(par = the parameters inside the bounds, sign = d(reflected)/d(par), 1 or -1)
+#' @return list(par = the start, inside its bounds; natural = function(u) giving the parameters;
+#'   deriv = function(u) giving d(natural)/d(u))
 #' @noRd
-.optimReflect <- function(par, lower, upper) {
-  .sign <- rep(1, length(par))
+.optimUnbound <- function(par, lower, upper) {
   .lo <- is.finite(lower)
   .hi <- is.finite(upper)
-  .w <- which(.lo & !.hi & par < lower)
-  par[.w] <- 2 * lower[.w] - par[.w]
-  .sign[.w] <- -1
-  .w <- which(.hi & !.lo & par > upper)
-  par[.w] <- 2 * upper[.w] - par[.w]
-  .sign[.w] <- -1
-  .w <- which(.lo & .hi & upper > lower & (par < lower | par > upper))
-  .width <- upper[.w] - lower[.w]
-  .z <- (par[.w] - lower[.w]) %% (2 * .width)
-  .back <- .z > .width
-  par[.w] <- lower[.w] + ifelse(.back, 2 * .width - .z, .z)
-  .sign[.w] <- ifelse(.back, -1, 1)
-  list(par = par, sign = .sign)
+  .both <- .lo & .hi
+  .lo <- .lo & !.both
+  .hi <- .hi & !.both
+  .width <- upper - lower
+  # the maps have no value at a bound
+  .in <- pmin(0.1, .width / 4)
+  .near <- pmin(1e-3, .width / 100)
+  .w <- which(par - lower < .near)
+  par[.w] <- lower[.w] + .in[.w]
+  .w <- which(upper - par < .near)
+  par[.w] <- upper[.w] - .in[.w]
+  .z <- (par - lower) / .width
+  .d <- ifelse(.lo, par - lower, ifelse(.hi, upper - par, .width * .z * (1 - .z)))
+  # floored so that a step of the optimizer cannot overflow
+  .k <- pmax(.d, 0.1)
+  .arg <- function(u) stats::qlogis(.z[.both]) + (u[.both] - par[.both]) / .k[.both]
+  list(
+    par = par,
+    natural = function(u) {
+      .p <- u
+      .p[.lo] <- lower[.lo] + .d[.lo] * exp((u[.lo] - par[.lo]) / .k[.lo])
+      .p[.hi] <- upper[.hi] - .d[.hi] * exp((par[.hi] - u[.hi]) / .k[.hi])
+      .p[.both] <- lower[.both] + .width[.both] * stats::plogis(.arg(u))
+      .p
+    },
+    deriv = function(u) {
+      .g <- rep(1, length(u))
+      .g[.lo] <- .d[.lo] / .k[.lo] * exp((u[.lo] - par[.lo]) / .k[.lo])
+      .g[.hi] <- .d[.hi] / .k[.hi] * exp((par[.hi] - u[.hi]) / .k[.hi])
+      .g[.both] <- .width[.both] / .k[.both] * stats::dlogis(.arg(u))
+      .g
+    }
+  )
 }
 
 #' @rdname nmObjHandleControlObject
@@ -500,22 +522,10 @@ rxUiGet.optimParUpper <- function(x, ...) {
 }
 attr(rxUiGet.optimParUpper, "rstudio") <- 0.1
 
-#' Move a start off its bound
-#'
-#' A central difference across a reflection is 0, which would end the search at the start.
-#' @param par,lower,upper see `.optimReflect()`
-#' @param step finite-difference step of each parameter
-#' @return the start, at least two steps (or a quarter of the range) inside the bounds
-#' @noRd
-.optimStartInside <- function(par, lower, upper, step) {
-  .step <- pmin(2 * step, (upper - lower) / 4)
-  pmin(pmax(par, lower + .step), upper - .step)
-}
-
 #' Run `stats::optim()` with the requested method
 #'
-#' Only "L-BFGS-B" and "Brent" are given the bounds.  The other methods search without bounds, over
-#' residual error parameters reflected at theirs.
+#' Only "L-BFGS-B" and "Brent" are given the bounds.  The other methods search without bounds, with
+#' residual error parameters mapped by `.optimUnbound()`.
 #' @param env environment from `.nlmSetupEnv()`
 #' @param ctl optim control
 #' @param optimCtl `control` list for `stats::optim()`
@@ -536,24 +546,18 @@ attr(rxUiGet.optimParUpper, "rstudio") <- 0.1
   }
   .lower <- ifelse(resid, env$lower, -Inf)
   .upper <- ifelse(resid, env$upper, Inf)
-  .args$fn <- function(par) .fn(.optimReflect(par, .lower, .upper)$par)
+  .tr <- .optimUnbound(env$par.ini, .lower, .upper)
+  .args$par <- .tr$par
+  .args$fn <- function(par) .fn(.tr$natural(par))
   if (!is.null(.gr)) {
-    .args$gr <- function(par) {
-      .r <- .optimReflect(par, .lower, .upper)
-      .gr(.r$par) * .r$sign
-    }
-  }
-  if (is.null(.gr) && ctl$method %in% c("BFGS", "CG")) {
-    # keep both sides of a difference inside a narrow interval
-    .args$control$ndeps <- pmin(optimCtl$ndeps, (.upper - .lower) / (8 * optimCtl$parscale))
-    .args$par <- .optimStartInside(env$par.ini, .lower, .upper, optimCtl$ndeps * optimCtl$parscale)
+    .args$gr <- function(par) .gr(.tr$natural(par)) * .tr$deriv(par)
   }
   .nlmStopOpt(
     {
       .ret <- do.call(stats::optim, .args)
-      .ret$par <- .optimReflect(.ret$par, .lower, .upper)$par
+      .ret$par <- .tr$natural(.ret$par)
       if (.hessian) {
-        # a difference across a reflection would measure the fold, not the curvature
+        # on the scale of the parameters, as L-BFGS-B's is
         .hessCtl <- optimCtl[c("fnscale", "parscale", "ndeps")]
         .ret$hessian <- stats::optimHess(.ret$par, .fn, .gr, control = .hessCtl)
       }

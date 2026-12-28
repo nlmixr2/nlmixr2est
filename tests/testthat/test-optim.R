@@ -107,14 +107,22 @@ nmTest({
     expect_equal(.fit$objf, .ref$objf, tolerance = 1e-4)
   })
 
-  test_that(".optimReflect keeps parameters inside their bounds", {
-    .lower <- c(0, -Inf, 0, 0, -Inf)
-    .upper <- c(Inf, 2, 1, 1, Inf)
-    .r <- .optimReflect(c(-0.5, 3, 1.25, -2.25, -7), .lower, .upper)
-    expect_equal(.r$par, c(0.5, 1, 0.75, 0.25, -7))
-    expect_equal(.r$sign, c(-1, -1, -1, -1, 1))
-    .in <- c(0.5, 1, 0.5, 1, 3)
-    expect_equal(.optimReflect(.in, .lower, .upper), list(par = .in, sign = rep(1, 5)))
+  test_that(".optimUnbound maps onto the bounds", {
+    .lower <- c(0, -Inf, 0, -Inf, 1, 0)
+    .upper <- c(Inf, 2, 1, Inf, 10, 0.004)
+    .par <- c(0.7, 1, 0.3, -7, 1, 0.002)
+    .t <- .optimUnbound(.par, .lower, .upper)
+    # the start is kept, except on a bound
+    expect_equal(.t$par, c(0.7, 1, 0.3, -7, 1.1, 0.002))
+    expect_equal(.t$natural(.t$par), .t$par)
+    expect_equal(.t$deriv(.t$par)[1:4], rep(1, 4))
+    for (.s in seq(-3, 3, by = 0.25)) {
+      .u <- .t$par + .s
+      .p <- .t$natural(.u)
+      expect_true(all(.p >= .lower & .p <= .upper))
+      .num <- (.t$natural(.u + 1e-6) - .t$natural(.u - 1e-6)) / 2e-6
+      expect_equal(.t$deriv(.u), .num, tolerance = 1e-5)
+    }
   })
 
   test_that("optim runs the requested method on a model with bounds (#2645)", {
@@ -144,10 +152,10 @@ nmTest({
       expect_false(any(grepl("L-BFGS-B", c(.warn, .f$runInfo, .f$optim$message))), info = est)
       .f
     }
-    .nm <- .run("neldermead")
+    .nm <- .run("neldermead", reltol = 1e-8)
     # Nelder-Mead and SANN never count a gradient, and SANN always uses `maxit`
     expect_true(is.na(.nm$optim$counts[[2]]))
-    expect_equal(.nm$objf, 216.15, tolerance = 0.01)
+    expect_equal(.nm$objf, 216.15, tolerance = 1e-3)
     .sann <- .run("sann", maxit = 50L)
     expect_equal(.sann$optim$counts[[1]], 50)
     expect_true(is.na(.sann$optim$counts[[2]]))
@@ -193,11 +201,11 @@ nmTest({
       }
     }
 
-    # a start on the bound: a numeric gradient across the reflection is 0 there
+    # a start on the bound, where the map has no value
     .one <- function() {
       ini({
         a <- 5
-        add.sd <- c(0.2, 0.2, 10)
+        add.sd <- c(0.4, 0.4, 10)
       })
       model({
         cp <- a * exp(-0.2 * time)
@@ -212,7 +220,7 @@ nmTest({
     .ref <- .f("L-BFGS-B")
     expect_equal(.f("BFGS", solveType = "fun")$objf, .ref$objf, tolerance = 0.01)
 
-    # nor does it vanish over an interval narrower than the difference step
+    # an interval narrower than the difference step
     .narrow <- .one |> rxode2::ini(a = fix(5), add.sd = c(0.2, 0.2, 0.25)) |> suppressMessages()
     .n <- suppressWarnings(suppressMessages(
       nlmixr2(
@@ -224,7 +232,7 @@ nmTest({
     ))
     expect_gt(.n$theta[["add.sd"]], 0.24)
 
-    # the covariance on an active bound is that of the objective, not of its reflection
+    # the covariance on an active bound is on the scale of the parameters
     .low <- .one |> rxode2::ini(add.sd = c(2, 3, 10)) |> suppressMessages()
     .hess <- function(method) {
       suppressWarnings(suppressMessages(
