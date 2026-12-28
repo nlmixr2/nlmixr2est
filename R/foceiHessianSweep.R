@@ -218,8 +218,11 @@
   why,
   keep = "the exact Hessian from finite-differenced third-order sensitivities"
 ) {
-  # (kept with the model bundle: a fit that reads it from the cache says it too, `rxUiGet.foceiModel()`)
-  nlmixr2global$sweepDecline <- list(why = why, keep = keep)
+  # (kept with the model bundle: a fit that reads it from the cache says it too, `rxUiGet.foceiModel()`; the first
+  # one of a build, which is the one the user sees)
+  if (is.null(nlmixr2global$sweepDecline)) {
+    nlmixr2global$sweepDecline <- list(why = why, keep = keep)
+  }
   .foceiDecline(
     ui,
     "outerHessianSweep",
