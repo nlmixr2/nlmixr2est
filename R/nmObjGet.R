@@ -582,7 +582,11 @@ nmObjGet.covLvl <- function(x, ...) {
   names(.origData)[.wid] <- "ID"
   .fitData$nlmixrRowNums <- .env$.rownum
   .share <- setdiff(intersect(names(.origData), names(.fitData)), c("ID", "nlmixrRowNums"))
+  .record <- NULL
   if (preferFit) {
+    .isRecord <- toupper(.share) %in% .dataMergeRecordCols |
+      .share %in% c(obj$ui$allCovs, obj$table$keep)
+    .record <- .origData[, c("nlmixrRowNums", .share[.isRecord]), drop = FALSE]
     .origData <- .origData[, !(names(.origData) %in% .share)]
   } else {
     .fitData <- .fitData[, !(names(.fitData) %in% .share)]
@@ -590,17 +594,68 @@ nmObjGet.covLvl <- function(x, ...) {
   if (inherits(.fitData$ID, "factor")) {
     .origData$ID <- factor(paste(.origData$ID), levels = levels(.fitData$ID))
   }
-  list(.origData, .fitData)
+  list(.origData, .fitData, .record)
+}
+
+# Shared columns that describe a data record, not something the model calculates
+.dataMergeRecordCols <- c(
+  "TIME", "DV", "AMT", "EVID", "CMT", "RATE", "DUR", "II", "ADDL", "SS", "MDV", "CENS", "LIMIT", "DVID"
+)
+
+#' Merge the original data and the fit
+#'
+#' With `preferFit`, a record without a row in the fit (like a dose) has no
+#' values from the fit.  The columns that describe the record (like the time)
+#' then come from the original data; columns the model calculates are `NA`.
+#' @param obj nlmixr2 fit
+#' @param preferFit for a column in both, keep the fit's instead of the data's
+#' @param all.x keep the original records without a row in the fit
+#' @param all.y keep the rows of the fit without an original record
+#' @return merged data frame, in the order of the subjects and their records
+#' @noRd
+.dataMergeFit <- function(obj, preferFit, all.x = FALSE, all.y = FALSE) {
+  .lst <- .dataMergeStub(obj, preferFit = preferFit)
+  .ret <- merge(.lst[[1]], .lst[[2]], by = c("ID", "nlmixrRowNums"), all.x = all.x, all.y = all.y)
+  # merge() can sort the row numbers as text (10 before 2)
+  .ret <- .ret[order(.ret$ID, .ret$nlmixrRowNums), ]
+  rownames(.ret) <- NULL
+  if (preferFit) {
+    .ret <- .dataMergeFillRecord(.ret, .lst[[3]], .lst[[2]]$nlmixrRowNums)
+  }
+  .ret[, names(.ret) != "nlmixrRowNums"]
+}
+
+#' Fill the record columns of the rows that are not in the fit
+#' @param ret merged data, with `nlmixrRowNums`
+#' @param record record columns of the original data, with `nlmixrRowNums`
+#' @param fitRows `nlmixrRowNums` of the fit
+#' @return `ret` with the record columns filled
+#' @noRd
+.dataMergeFillRecord <- function(ret, record, fitRows) {
+  .m <- match(ret$nlmixrRowNums, record$nlmixrRowNums)
+  .w <- which(!(ret$nlmixrRowNums %in% fitRows))
+  for (.col in setdiff(names(record), "nlmixrRowNums")) {
+    .val <- record[[.col]][.m]
+    if (is.numeric(ret[[.col]]) && !is.numeric(.val)) {
+      # The fit has kept text as its codes, so use the text.  A clock time is
+      # not the time of the fit, so it does not mix with it.
+      if (!(toupper(.col) %in% .dataMergeRecordCols)) ret[[.col]] <- .val
+      next
+    }
+    if (is.factor(.val)) .val <- as.character(.val)
+    if (is.factor(ret[[.col]])) {
+      .val <- as.character(.val)
+      levels(ret[[.col]]) <- union(levels(ret[[.col]]), .val[.w][!is.na(.val[.w])])
+    }
+    ret[[.col]][.w] <- .val[.w]
+  }
+  ret
 }
 
 #' @rdname nmObjGetData
 #' @export
 nmObjGetData.dataMergeLeft <- function(x, ...) {
-  .obj <- x[[1]]
-  .lst <- .dataMergeStub(.obj, preferFit = FALSE)
-  .ret <- merge(.lst[[1]], .lst[[2]], by = c("ID", "nlmixrRowNums"), all.x = TRUE)
-  .ret <- .ret[, names(.ret) != "nlmixrRowNums"]
-  .ret
+  .dataMergeFit(x[[1]], preferFit = FALSE, all.x = TRUE)
 }
 attr(
   nmObjGetData.dataMergeLeft,
@@ -615,11 +670,7 @@ attr(nmObjGetData.dataMergeLeft, "rstudio") <- data.frame(
 #' @rdname nmObjGetData
 #' @export
 nmObjGetData.dataMergeRight <- function(x, ...) {
-  .obj <- x[[1]]
-  .lst <- .dataMergeStub(.obj, preferFit = FALSE)
-  .ret <- merge(.lst[[1]], .lst[[2]], by = c("ID", "nlmixrRowNums"), all.y = TRUE)
-  .ret <- .ret[, names(.ret) != "nlmixrRowNums"]
-  .ret
+  .dataMergeFit(x[[1]], preferFit = FALSE, all.y = TRUE)
 }
 attr(
   nmObjGetData.dataMergeRight,
@@ -634,11 +685,7 @@ attr(nmObjGetData.dataMergeRight, "rstudio") <- data.frame(
 #' @rdname nmObjGetData
 #' @export
 nmObjGetData.dataMergeInner <- function(x, ...) {
-  .obj <- x[[1]]
-  .lst <- .dataMergeStub(.obj, preferFit = FALSE)
-  .ret <- merge(.lst[[1]], .lst[[2]], by = c("ID", "nlmixrRowNums"))
-  .ret <- .ret[, names(.ret) != "nlmixrRowNums"]
-  .ret
+  .dataMergeFit(x[[1]], preferFit = FALSE)
 }
 attr(
   nmObjGetData.dataMergeInner,
@@ -654,15 +701,11 @@ attr(nmObjGetData.dataMergeInner, "rstudio") <- data.frame(
 #' @rdname nmObjGetData
 #' @export
 nmObjGetData.dataMergeFull <- function(x, ...) {
-  .obj <- x[[1]]
-  .lst <- .dataMergeStub(.obj, preferFit = FALSE)
-  .ret <- merge(.lst[[1]], .lst[[2]], by = c("ID", "nlmixrRowNums"), all.x = TRUE, all.y = TRUE)
-  .ret <- .ret[, names(.ret) != "nlmixrRowNums"]
-  .ret
+  .dataMergeFit(x[[1]], preferFit = FALSE, all.x = TRUE, all.y = TRUE)
 }
-attr(nmObjGetData.dataMergeFull, "desc") <- "full join between original and fit dataset (prefer columns in fit dataset)"
+attr(nmObjGetData.dataMergeFull, "desc") <- "full join between original and fit dataset (prefer columns in original dataset)"
 attr(nmObjGetData.dataMergeFull, "rstudio") <- data.frame(
-  data = "prefer data",
+  data = "prefer original",
   left = "original",
   right = "fit"
 )
@@ -671,11 +714,7 @@ attr(nmObjGetData.dataMergeFull, "rstudio") <- data.frame(
 #' @rdname nmObjGetData
 #' @export
 nmObjGetData.fitMergeLeft <- function(x, ...) {
-  .obj <- x[[1]]
-  .lst <- .dataMergeStub(.obj, preferFit = FALSE)
-  .ret <- merge(.lst[[1]], .lst[[2]], by = c("ID", "nlmixrRowNums"), all.x = TRUE)
-  .ret <- .ret[, names(.ret) != "nlmixrRowNums"]
-  .ret
+  .dataMergeFit(x[[1]], preferFit = TRUE, all.x = TRUE)
 }
 attr(nmObjGetData.fitMergeLeft, "desc") <- "left join between original and fit dataset (prefer columns in fit dataset)"
 attr(nmObjGetData.fitMergeLeft, "rstudio") <- data.frame(
@@ -688,11 +727,7 @@ attr(nmObjGetData.fitMergeLeft, "rstudio") <- data.frame(
 #' @rdname nmObjGetData
 #' @export
 nmObjGetData.fitMergeRight <- function(x, ...) {
-  .obj <- x[[1]]
-  .lst <- .dataMergeStub(.obj, preferFit = TRUE)
-  .ret <- merge(.lst[[1]], .lst[[2]], by = c("ID", "nlmixrRowNums"), all.y = TRUE)
-  .ret <- .ret[, names(.ret) != "nlmixrRowNums"]
-  .ret
+  .dataMergeFit(x[[1]], preferFit = TRUE, all.y = TRUE)
 }
 attr(
   nmObjGetData.fitMergeRight,
@@ -708,11 +743,7 @@ attr(nmObjGetData.fitMergeRight, "rstudio") <- data.frame(
 #' @rdname nmObjGetData
 #' @export
 nmObjGetData.fitMergeInner <- function(x, ...) {
-  .obj <- x[[1]]
-  .lst <- .dataMergeStub(.obj, preferFit = TRUE)
-  .ret <- merge(.lst[[1]], .lst[[2]], by = c("ID", "nlmixrRowNums"))
-  .ret <- .ret[, names(.ret) != "nlmixrRowNums"]
-  .ret
+  .dataMergeFit(x[[1]], preferFit = TRUE)
 }
 attr(
   nmObjGetData.fitMergeInner,
@@ -728,11 +759,7 @@ attr(nmObjGetData.fitMergeInner, "rstudio") <- data.frame(
 #' @rdname nmObjGetData
 #' @export
 nmObjGetData.fitMergeFull <- function(x, ...) {
-  .obj <- x[[1]]
-  .lst <- .dataMergeStub(.obj, preferFit = TRUE)
-  .ret <- merge(.lst[[1]], .lst[[2]], by = c("ID", "nlmixrRowNums"), all.x = TRUE, all.y = TRUE)
-  .ret <- .ret[, names(.ret) != "nlmixrRowNums"]
-  .ret
+  .dataMergeFit(x[[1]], preferFit = TRUE, all.x = TRUE, all.y = TRUE)
 }
 attr(nmObjGetData.fitMergeFull, "desc") <- "full join between original and fit dataset (prefer columns in fit dataset)"
 attr(nmObjGetData.fitMergeFull, "rstudio") <- data.frame(
