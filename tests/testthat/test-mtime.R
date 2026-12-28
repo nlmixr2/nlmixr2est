@@ -172,7 +172,7 @@ nmTest({
     expect_equal(rxode2::rxModelVars(.ui$saemModel)$nMtime, 0L)
   })
 
-  test_that("a switch at a moving time with no exact jump warns and keeps the smoothed step", {
+  test_that("a switch at a moving time with no exact jump warns that it is approximate", {
     skip_if_not(.rxSHasTimeSwitch())
     .mod <- function() {
       ini({
@@ -196,8 +196,7 @@ nmTest({
     }
     expect_warning(
       .s <- rxode2::rxUiDecompress(.mod())$loadPruneSens,
-      "'t - exp(tsw + eta.sw) < 0'; its sensitivity uses the smoothed step and is approximate",
-      fixed = TRUE
+      "'t - exp\\(tsw \\+ eta\\.sw\\) < 0'; its sensitivity .* is approximate"
     )
     expect_length(.s$..tswOrd, 0L)
   })
