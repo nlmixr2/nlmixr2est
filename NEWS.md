@@ -233,6 +233,7 @@
   `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
   `LIMIT` (M3) are unchanged (#2613).
 
+
 - `adjointGrad = TRUE`: the eta tangents of a state whose `x(0)` is an expression are set
   again at a steady-state dose, as the state is.  With `ssReset = FALSE` they kept the value
   of the preceding doses, and the gradient could be wrong without a message.
