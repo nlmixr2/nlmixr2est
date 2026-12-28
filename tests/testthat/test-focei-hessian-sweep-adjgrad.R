@@ -128,4 +128,73 @@ nmTest({
     # not the bare "outside the scope": the missing second-order rows are named
     expect_match(.msg, "f2empty", fixed = TRUE)
   })
+
+  test_that("the blocks of the base states are declared for FOCEI and AGQ sweeps and do not change the Hessian", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        concBlk <- center / v
+        concBlk ~ add(add.sd)
+      })
+    }
+    .setup <- .foceiHessianSweepSetup
+    .hess <- function(blocks, est, ctl, ...) {
+      .h <- NULL
+      .map <- NULL
+      local_mocked_bindings(
+        .foceiHessianSweepSetup = function(am) {
+          .r <- .setup(am)
+          .map <<- .r$hsBlk
+          if (blocks) .r else .r[names(.r) != "hsBlk"]
+        }
+      )
+      .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        fn(par)
+        gr(par)
+        .h <<- control$hessian(par)
+        list(x = par, convergence = 0L, message = "probe")
+      }
+      withr::with_options(
+        list(nlmixr2est.outerHessianSweep = TRUE),
+        suppressMessages(suppressWarnings(nlmixr2(
+          .mod,
+          nlmixr2data::theo_sd,
+          est,
+          ctl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = "",
+            sigdig = 8L,
+            fast = TRUE,
+            outerOpt = .probe,
+            rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11, atolSens = 1e-11, rtolSens = 1e-11),
+            ...
+          )
+        )))
+      )
+      list(h = .h, map = .map)
+    }
+    # FOCEi sweeps the whole data set, AGQ one subject at a time
+    for (.case in list(list("focei", foceiControl), list("agq", agqControl, nAGQ = 3L))) {
+      .on <- do.call(.hess, c(list(TRUE), .case))
+      .off <- do.call(.hess, c(list(FALSE), .case))
+      # two blocks over depot, center and the three tangent states
+      expect_equal(sum(.on$map >= 0L), 3L)
+      expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+      expect_equal(.on$h, .off$h, tolerance = 1e-8)
+    }
+  })
 })

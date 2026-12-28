@@ -83,8 +83,7 @@ NULL
 #' First reason of one stage of the Laplace decline table
 #' @param stage `"control"` or `"text"`
 #' @param x the stage's input
-#' @param skip names of checks left out (the sweep Hessian's plan: `"trustHessian"`, and `"etaPolish"`: the matrix
-#'   is evaluated at the objective's modes, polished or not)
+#' @param skip names of checks left out (`.foceiLapSweepDecline()`)
 #' @return character(1) or `NULL`
 #' @noRd
 .foceiLapAdjDeclines <- function(stage, x, skip = character(0)) {
@@ -111,6 +110,18 @@ NULL
 #' @return character(1) or `NULL`
 #' @noRd
 .foceiLapAdjDecline <- function(x, skip = character(0)) .foceiLapAdjDeclines("control", x, skip)
+
+#' The first control reason the Laplace sweep Hessian declines, or `NULL`
+#'
+#' The adjoint gradient's table without the rows about that gradient alone; the solver rule is the sweep's own
+#' (`.foceiHessianSweepSolverWhy()`): the sweep solves its model itself, the adjoint reverses the fit's solve.  The
+#' matrix is evaluated at the objective's modes, polished or not.
+#' @param x list(ui, dir, facts)
+#' @noRd
+.foceiLapSweepDecline <- function(x) {
+  .why <- .foceiHessianSweepSolverWhy(rxode2::rxGetControl(x$ui, "rxControl", rxode2::rxControl()))
+  if (is.null(.why)) .foceiLapAdjDecline(x, skip = c("trustHessian", "etaPolish", "solver")) else .why
+}
 
 
 #' The second-order eta model of the log-density and its adjoint expansion

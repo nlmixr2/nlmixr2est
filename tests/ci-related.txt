@@ -13,3 +13,5 @@
 ^R/trust\.R$ (^|-)trust(-|$)
 # the records without a DV the nlm family, nlme and augPred() solve
 ^R/(nlm|nlmShared|nlme|nls|augPred)\.R$ ^(missing-dv-covariate|record-lag-fit|mtime(-fit)?)$
+# the DV-transform Jacobian of censored rows (#2577)
+^src/(inner\.(cpp|h)|censEst\.(cpp|h))$ ^cens-tbs-jacobian$

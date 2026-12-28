@@ -174,6 +174,32 @@ nmTest({
     expect_null(.off$n)
   })
 
+  test_that("Laplace sweep Hessian: every error-controlled solver is served as liblsoda is, a fixed-step solver is named", {
+    .skip()
+    .on <- function(...) {
+      .lapSweepProbe(
+        .gaussOne,
+        nlmixr2data::theo_sd,
+        ref = "none",
+        ctl = list(
+          rxControl = rxode2::rxControl(..., atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
+        )
+      )
+    }
+    .ref <- .on(method = "liblsoda")
+    for (.m in c("dop853", "ros4", "lsoda", "dop853+ros4")) {
+      .r <- .on(method = .m)
+      expect_null(.r$why, info = .m)
+      expect_gte(.r$n, 1L)
+      expect_lt(.rel(.r$h, .ref$h), 1e-7)
+    }
+    # hmin is an initial step of dop54, a floor of liblsoda
+    expect_lt(.rel(.on(method = "dop54", hmin = 0.05)$h, .ref$h), 1e-7)
+    .rk <- .on(method = "rk4")
+    expect_match(.rk$why, "'rk4' solver is not covered", fixed = TRUE)
+    expect_true(is.character(.rk$h))
+  })
+
   test_that("Laplace sweep Hessian: the blocks of the etas' tangents and of sigma are declared and do not change the matrix", {
     .skip()
     .on <- .lapSweepProbe(.gaussOne, nlmixr2data::theo_sd, ref = "none")
