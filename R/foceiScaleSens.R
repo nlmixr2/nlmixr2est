@@ -44,7 +44,8 @@
 #' @noRd
 .scaleDegrees <- function(state) {
   .stSe <- stats::setNames(state, vapply(state, function(.s) rxode2::rxToSE(.s), ""))
-  .eq <- list()
+  .acc <- new.env(parent = emptyenv())
+  .acc$eqs <- list()
   .none <- stats::setNames(numeric(0), character(0))
   .one <- function(n, k = 1) stats::setNames(k, paste0(n, "|"))
   .zero <- function(d) {
@@ -53,7 +54,7 @@
       # the coefficients are invariant, so it is enough that the sum in front of each one vanishes
       for (.c in unique(.co)) {
         .w <- d[.co == .c]
-        .eq[[length(.eq) + 1L]] <<- stats::setNames(as.numeric(.w), sub("\\|.*$", "", names(.w)))
+        .acc$eqs[[length(.acc$eqs) + 1L]] <- stats::setNames(as.numeric(.w), sub("\\|.*$", "", names(.w)))
       }
     }
     invisible(NULL)
@@ -163,7 +164,7 @@
     lapply(.a, .inv)
     .none
   }
-  list(deg = .deg, zero = .zero, same = .same, state = function(x) .one(paste0("d:", x)), eqs = function() .eq)
+  list(deg = .deg, zero = .zero, same = .same, state = function(x) .one(paste0("d:", x)), eqs = function() .acc$eqs)
 }
 
 #' The whole numbers in the same proportion as the elements of `x`, without a common divisor
@@ -246,32 +247,28 @@
 #' @return list of `state` (whose degree the expression needs, `NA`: degree 0) and `expr` (symengine)
 #' @noRd
 .scaleTerms <- function(s, state, dosed = state, rate = state) {
+  .term <- function(x, e) if (!is.null(e)) list(list(state = x, expr = symengine::S(e)))
   .get <- function(...) get0(paste0(...), envir = s, inherits = FALSE)
-  .ret <- list()
-  .add <- function(x, e) {
-    if (!is.null(e)) .ret[[length(.ret) + 1L]] <<- list(state = x, expr = symengine::S(e))
+  .one <- function(x) {
+    .f <- .get("rx_f_", x, "_")
+    c(
+      .term(x, .get("rx__d_dt_", x, "__")),
+      .term(x, .get("rx_", x, "_ini_0__")),
+      if (x %in% dosed) {
+        # a modeled rate is an amount per time: with f() of the same degree the infusion ends at the same time
+        c(.term(x, if (is.null(.f)) 1 else .f), .term(x, .get("rx_rate_", x, "_")))
+      },
+      if (x %in% rate) .term(x, 1),
+      .term(NA_character_, .get("rx_lag_", x, "_")),
+      .term(NA_character_, .get("rx_alag_", x, "_")),
+      .term(NA_character_, .get("rx_dur_", x, "_"))
+    )
   }
-  for (.x in state) {
-    .add(.x, .get("rx__d_dt_", .x, "__"))
-    .add(.x, .get("rx_", .x, "_ini_0__"))
-    if (.x %in% dosed) {
-      .f <- .get("rx_f_", .x, "_")
-      .add(.x, if (is.null(.f)) 1 else .f)
-      # a modeled rate is an amount per time: with f() of the same degree the infusion ends at the same time
-      .add(.x, .get("rx_rate_", .x, "_"))
-    }
-    if (.x %in% rate) {
-      .add(.x, 1)
-    }
-    for (.m in c("lag", "alag", "dur")) {
-      .add(NA_character_, .get("rx_", .m, "_", .x, "_"))
-    }
-  }
-  # times at which a condition changes
-  for (.e in s$..tswVal) {
-    .add(NA_character_, .e)
-  }
-  .ret
+  # (the last ones: times at which a condition changes)
+  c(
+    unlist(lapply(state, .one), recursive = FALSE),
+    unlist(lapply(s$..tswVal, .term, x = NA_character_), recursive = FALSE)
+  )
 }
 
 #' The equations between the degrees of a loaded model
