@@ -13,6 +13,13 @@
     "jac" %in% names(formals(rxode2::.rxAdjointExpand))
 }
 
+#' Does the installed rxode2 form the pair rows of a contracted second-order set?
+#' @return logical
+#' @noRd
+.foceiLapSweepOk <- function() {
+  "contract" %in% names(formals(rxode2::.rxAdjointExpand)) && isTRUE(.rxode2Optional()[["adjXComb"]])
+}
+
 #' Why a trust fit asked for the sweep Hessian keeps main's exact Hessian (finite-differenced third-order
 #' sensitivities over the full second-order model), or `NULL` when the sweep serves it
 #' @param ui model UI holding the fit's control

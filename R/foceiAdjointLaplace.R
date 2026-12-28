@@ -440,13 +440,6 @@ NULL
   )
 }
 
-#' Does the installed rxode2 form the pair rows of a contracted second-order set?
-#' @return logical
-#' @noRd
-.foceiLapSweepOk <- function() {
-  "contract" %in% names(formals(rxode2::.rxAdjointExpand)) && isTRUE(.rxode2Optional()[["adjXComb"]])
-}
-
 #' The contracted states sigma of the sweep model as numbers its solve has: d/dt(sigma) = sum_kl W_kl d/dt(x_kl)
 #' @param t2 the lines of the second-order tangent states
 #' @param st,eta the model states and the eta directions
