@@ -385,27 +385,27 @@ print(fit2)
 #> ── nlmixr² log-likelihood bobyqa ──
 #> 
 #>           OBJF      AIC      BIC Log-likelihood Condition#(Cov) Condition#(Cor)
-#> lPop -718.8349 1125.042 1139.765      -559.5211        402.1196          76.502
+#> lPop -720.4233 1123.454 1138.177      -558.7269        980.1946        88.88769
 #> 
 #> ── Time (sec $time): ──
 #> 
 #>             setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.4660685 0.3780732 1.9938e-05      0.048       0.008 0.024    0.001
+#> elapsed 0.5655283 0.4857484 2.3071e-05       0.06        0.01 0.027    0.001
 #>              other
-#> elapsed 0.08083829
+#> elapsed 0.09970024
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 
 #>       Est.    SE  %RSE Back-transformed(95%CI)
-#> E0  -0.760 0.131  17.3  -0.760 (-1.02, -0.503)
-#> Em    5.49  1.18  21.6       5.49 (3.17, 7.81)
-#> E50   2.62 0.595  22.7       2.62 (1.46, 3.79)
+#> E0  -0.582 0.114  19.5 -0.582 (-0.804, -0.359)
+#> Em    7.03  1.99  28.3       7.03 (3.12, 10.9)
+#> E50   3.32 0.771  23.2       3.32 (1.81, 4.83)
 #> g     2.00 FIXED FIXED                    2.00
 #>  
 #>   Covariance Type ($covMethod): r
 #>   Some strong fixed parameter correlations exist ($cor) :
 #>      cor:Em,E0 cor:E50,E0 cor:E50,Em 
-#>     0.423      0.668      0.924  
+#>     0.342      0.546      0.947  
 #>  
 #> 
 #>   Censoring ($censInformation): No censoring
@@ -414,16 +414,16 @@ print(fit2)
 #> # A tibble: 1,000 × 5
 #>   ID      TIME    DV  IPRED      v
 #>   <fct>  <dbl> <dbl>  <dbl>  <dbl>
-#> 1 1     0.0529     0 -0.384 -0.758
-#> 2 1     0.0603     0 -0.384 -0.757
-#> 3 1     0.0632     0 -0.385 -0.757
+#> 1 1     0.0245     0 -0.444 -0.581
+#> 2 1     0.0449     0 -0.444 -0.580
+#> 3 1     0.0596     1 -1.02  -0.579
 #> # ℹ 997 more rows
 
 # you can also get the bobyqa output with
 
 fit2$bobyqa
-#> parameter estimates: -0.760330526006197, 5.48791388030348, 2.62186238673796 
-#> objective: 559.521077854092 
-#> number of function evaluations: 177 
+#> parameter estimates: -0.581705168840085, 7.02614922128884, 3.31878526131675 
+#> objective: 558.726904445254 
+#> number of function evaluations: 70 
 # }
 ```
