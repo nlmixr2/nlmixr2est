@@ -973,6 +973,11 @@ nmTest({
     .dig <- function(u) rxUiGet.foceiModelDigest(list(u))
     .bolus <- .mk(list(evPairs = TRUE))
     .ss2 <- .mk(list(evPairs = TRUE, anySs = TRUE, anySs2 = TRUE))
+    # an rxode2 that forms the rows builds one model for all data; the lists per kind of dose follow them
+    withr::with_options(list(nlmixr2est.adjointDoseCaps = c(sweepJumpRule = TRUE)), {
+      expect_identical(.dig(.bolus), .dig(.ss2))
+    })
+    withr::local_options(nlmixr2est.adjointDoseCaps = c(sweepJumpRule = FALSE))
     expect_false(identical(.dig(.bolus), .dig(.ss2)))
     expect_identical(.dig(.bolus), .dig(.mk(list(evPairs = TRUE))))
   })
