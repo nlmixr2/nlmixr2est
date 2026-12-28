@@ -585,12 +585,17 @@ nmTest({
       rxControl$nonmem <- TRUE
       .nm(..., rxControl = rxControl)
     })
-    # (with adjointGrad the sweep model is built for the sweep alone: it gives the same reason)
-    .h <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .theo(), mod = .time, ctl = function(..., rxControl) {
+    # (with adjointGrad the sweep model is built for the sweep alone: it gives the same reason.  `t`, not
+    # `time`: the adjoint gradient takes this equation)
+    .t <- .time |> model(k <- exp(tcl + eta.cl - tv) * (1 + 0.05 * t))
+    .h <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .theo(), mod = .t, ctl = function(..., rxControl) {
       rxControl$nonmem <- TRUE
-      foceiControl(..., adjointGrad = TRUE, rxControl = rxControl)
+      foceiControl(..., adjointGrad = TRUE, etaPolish = "none", rxControl = rxControl)
     })
-    expect_true(any(grepl("outer Hessian sweep: equations that read the time", .h$msg, fixed = TRUE)))
+    .why <- "outer Hessian sweep: equations that read the time with nonmem = TRUE are not covered; keeping the quasi-Newton"
+    .msg <- gsub("\\s+", " ", .h$msg)
+    expect_true(any(grepl(.why, .msg, fixed = TRUE)), info = paste(.msg, collapse = " | "))
+    expect_false(any(grepl("the sweep model did not build", .msg, fixed = TRUE)))
   })
 
   test_that("records the sweep does not cover keep main's Hessian with the message", {

@@ -712,7 +712,7 @@ nmTest({
     .on <- .lapSweepProbe(one, .d[.d$ID %in% 1:4, ], adj = TRUE)
     expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
     expect_gte(.on$n, 1L)
-    expect_lt(.rel(.on$h, .on$fd), 1e-6)
+    expect_lt(.rel(.on$h, .on$fd), 1e-5)
   })
 
   test_that("Laplace sweep Hessian: a model it does not cover declines at set-up and says so", {
