@@ -448,32 +448,48 @@ NULL
   )
 }
 
-#' The contracted states sigma of the sweep model as what they are, sum_kl W_kl x_kl of the states its solve has
+#' The contracted states sigma = sum_kl W_kl x_kl of the sweep model from the second-order states of its solve
 #'
-#' The solve moves the second-order states at every dosing record; the outputs read their sum, so no record needs a
-#' rule for sigma.
+#' The solve moves those at every dosing record, so what reads sigma reads their sum, `rx_sv_<state>_`.  The state
+#' `rx_sg_<state>` stays: the engine takes sigma's rate from the solve where a direction moves a dose, and its value in
+#' the intervals of a steady state that no eta moves.  It is the sum of the states' rates and what its own distance
+#' from the sum adds (no dose moves it): the equation of sigma, with no other derivative than the Jacobian.
+#' @param t2 the lines of the second-order tangent states
 #' @param st,eta the model states and the eta directions
 #' @param wNames the weights W_kl (k <= l, l outer)
-#' @param sym function(names): the second-order state of the solve among these, or 0
-#' @return the lines of the variables `rx_sv_<state>_`
+#' @param jac function(x, j): the derivative of the rate of state x by state j, as text
+#' @return the lines (the rates as variables, the sums, sigma, then `t2` with those rates)
 #' @noRd
-.foceiLapSweepSigma <- function(st, eta, wNames, sym) {
+.foceiLapSweepSigma <- function(t2, st, eta, wNames, jac) {
+  .re <- "^\\s*d/dt\\(\\s*([^) ]+)\\s*\\)\\s*=(.*)$"
+  .i <- grep(.re, t2)
+  .nm <- sub(.re, "\\1", t2[.i])
+  .v <- sprintf("rx_d2_%d_", seq_along(.i))
+  # (no second-order state at all, when every one of them is structurally zero)
+  .def <- paste0(.v, rep("~", length(.i)), sub(.re, "\\2", t2[.i]))
+  t2[.i] <- sprintf("d/dt(%s)=%s", .nm, .v)
   .q <- length(eta)
   .k <- eta[sequence(seq_len(.q))]
   .l <- eta[rep(seq_len(.q), seq_len(.q))]
-  vapply(
+  # the weighted sum of `what` over the second-order states of x
+  .sum <- function(.x, what) {
+    .n <- function(.a, .b) paste0("rx__sens_", .x, "_BY_", .a, "_BY_", .b, "__")
+    .at <- match(.n(.k, .l), .nm)
+    .at <- ifelse(is.na(.at), match(.n(.l, .k), .nm), .at)
+    .t <- sprintf("%s%s*%s", ifelse(.k == .l, "", "2*"), wNames, what[.at])[!is.na(.at)]
+    if (length(.t)) paste(.t, collapse = "+") else "0"
+  }
+  .sv <- vapply(st, function(.x) sprintf("rx_sv_%s_~%s", .x, .sum(.x, .nm)), "")
+  .sg <- vapply(
     st,
     function(.x) {
-      .e <- symengine::S(0)
-      for (.i in seq_along(wNames)) {
-        .n <- paste0("rx__sens_", .x, "_BY_", c(.k[.i], .l[.i]), "_BY_", c(.l[.i], .k[.i]), "__")
-        .e <- .e + (if (.k[.i] == .l[.i]) 1L else 2L) * symengine::Symbol(wNames[.i]) * sym(.n)
-      }
-      paste0("rx_sv_", .x, "_~", rxode2::rxFromSE(.e))
+      .j <- vapply(st, function(.y) jac(.x, .y), "")
+      .d <- sprintf("+(%s)*(rx_sg_%s-rx_sv_%s_)", .j, st, st)[.j != "0"]
+      paste0("d/dt(rx_sg_", .x, ")=", .sum(.x, .v), paste(.d, collapse = ""))
     },
-    "",
-    USE.NAMES = FALSE
+    ""
   )
+  c(.def, unname(.sv), unname(.sg), t2)
 }
 
 #' The sweep Hessian's model of an ll() / est = "laplace" fit (`options(nlmixr2est.outerHessianSweep = TRUE)`)
@@ -554,13 +570,16 @@ NULL
   .read <- c(paste0(names(outs), "=", outs), .csL)
   .tail <- c(icL, .read)
   .text <- function(...) .foceiUnbracket(paste(unlist(strsplit(c(...), "\n", fixed = TRUE)), collapse = "\n"))
-  # (the engine takes sigma's rate from the solve where a direction moves a dose, and its value in the intervals of a
-  # steady state that no eta moves: its equation stays, but nothing here reads the state)
   for (.x in .st) {
     .re <- paste0("(?<![A-Za-z0-9_.])rx_sg_", .x, "(?![A-Za-z0-9_.])")
     .read <- gsub(.re, paste0("rx_sv_", .x, "_"), .read, perl = TRUE)
   }
-  .body <- .text(eLines, .t1, sgOde, .t2, .foceiLapSweepSigma(.st, .eta, wNames, .sym), icL, .read)
+  .f <- lapply(stats::setNames(nm = .st), function(.x) symengine::S(get(paste0("rx__d_dt_", .x, "__"), s)))
+  .jac <- function(.x, .y) {
+    .e <- .Dn(.f[[.x]], .y)
+    rxode2::rxFromSE(.e)
+  }
+  .body <- .text(eLines, .t1, .foceiLapSweepSigma(.t2, .st, .eta, wNames, .jac), icL, .read)
   .hs <- tryCatch(
     .foceiHessianSweepBody(
       .foceiAdjointMtimeInline(.text(eLines, .t1, sgOde, .tail), .mt),
