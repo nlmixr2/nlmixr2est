@@ -1088,7 +1088,7 @@ test_that("covExact: a deferred fit keeps the sweep's decline and the recompute'
       .covExactOne,
       nlmixr2data::theo_sd,
       "focei",
-      foceiControl(print = 0L, covMethod = "r", rxControl = rxode2::rxControl(method = "dop853"))
+      foceiControl(print = 0L, covMethod = "r", rxControl = rxode2::rxControl(method = "rk4"))
     )),
     message = function(m) {
       .m <<- c(.m, conditionMessage(m))
