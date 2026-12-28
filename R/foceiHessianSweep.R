@@ -17,7 +17,8 @@
 #' @return logical
 #' @noRd
 .foceiLapSweepOk <- function() {
-  "contract" %in% names(formals(rxode2::.rxAdjointExpand)) &&
+  "contract" %in%
+    names(formals(rxode2::.rxAdjointExpand)) &&
     isTRUE(.rxode2Optional()[["adjXComb"]]) &&
     .foceiHessianSweepJump()
 }

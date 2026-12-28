@@ -386,7 +386,12 @@ nmTest({
         .rec(TIME = c(0, 9), EVID = 1, AMT = c(100, 60), RATE = c(25, 30), CMT = .c),
         .rec(TIME = c(0, 6), EVID = c(1, 6), AMT = c(100, 0.5), CMT = c("depot", .c)),
         .rec(TIME = c(0, 6), EVID = c(1, 5), AMT = c(100, 40), CMT = c("depot", .c)),
-        .rec(TIME = c(0, 1.2, 5.3, 7.4), EVID = c(1, 1, 2, 1), AMT = c(60, 100, 0, 50), CMT = c("depot", .c, "-cent", .c))
+        .rec(
+          TIME = c(0, 1.2, 5.3, 7.4),
+          EVID = c(1, 1, 2, 1),
+          AMT = c(60, 100, 0, 50),
+          CMT = c("depot", .c, "-cent", .c)
+        )
       )
     )
     .chk(
