@@ -34126,6 +34126,31 @@ static bool hsCorrectionPop(const FoceiGradPooledSetup &g, int id, const std::ve
                &curv, &cw);
   return true;
 }
+// The sweep's engine while it lives: liblsoda (rxode2's liblsodaadj, 202) with its steps recorded, whatever solver the
+// fit uses; every state of the solve is a base state.
+struct HsEngineScope {
+  rx_solving_options *op;
+  double hmin;
+  int lay[16];
+  HsEngineScope(const FoceiGradPooledSetup &g, rx_solving_options *op_, HsCtx *X, const std::vector<int> &par) :
+    op(op_), hmin(op_->HMIN), lay{1, g.hsNeq, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, g.hsNeq, 202, -1} {
+    nmAdjSeedKSet(hsCb, X, 1);
+    nmAdjJacSet(g.hsFn, g.hsN, (int)g.hsRow.size(), g.hsRow.data(), g.hsCol.data());
+    nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
+    nmAdjPairSet(g.hsTan.data(), par.data(), NULL, (int)par.size(), g.hsNz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
+    // hmin is most other solvers' initial step, but a floor liblsoda cannot go below
+    if (op->stiff != 2) op->HMIN = 0.0;
+    nmAdjLayoutSwap(op, lay);
+  }
+  ~HsEngineScope() {
+    nmAdjLayoutSwap(op, lay);
+    op->HMIN = hmin;
+    nmAdjSeedKSet(NULL, NULL, 0); nmAdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 0);
+    nmAdjJacSet(NULL, 0, 0, NULL, NULL);
+  }
+  HsEngineScope(const HsEngineScope &) = delete;
+  HsEngineScope &operator=(const HsEngineScope &) = delete;
+};
 // The solve and the sweep: base (expanded, as FoceiHessianModel::solve leaves it) and per subject the correction
 // the arrays lack, over the nd + nsg directions of the expanded layout
 static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vector<double> &theta,
@@ -34148,19 +34173,7 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
   std::vector<arma::mat> Q0((size_t)ns);
   HsCtx X2{&g, op, &pop2, &pre2, &ok2, &gam, &del, &Q0, pop, true};
   {
-    struct Reg {
-      rx_solving_options *op; int lay[16];
-      ~Reg() {
-        nmAdjLayoutSwap(op, lay);
-        nmAdjSeedKSet(NULL, NULL, 0); nmAdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 0);
-        nmAdjJacSet(NULL, 0, 0, NULL, NULL);
-      }
-    } reg{op, {1, g.hsNeq, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, g.hsNeq, 202, -1}};
-    nmAdjSeedKSet(hsCb, &X, 1);
-    nmAdjJacSet(g.hsFn, g.hsN, (int)g.hsRow.size(), g.hsRow.data(), g.hsCol.data());
-    nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
-    nmAdjPairSet(g.hsTan.data(), par.data(), NULL, nDir, nz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
-    nmAdjLayoutSwap(op, reg.lay);   // liblsoda with its steps recorded; every state of the solve is a base state
+    HsEngineScope engine(g, op, &X, par);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, theta, eta, g, cores, op, ns, ne, base, -1, &pre);
     if (pop != nullptr && std::find(ok.begin(), ok.end(), 0) == ok.end()) {
       // FOCE (R0 frozen at eta = 0): the second sweep, over the trajectory at eta = 0, seeded with the weight
@@ -34211,19 +34224,7 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
   X.agq = kind; X.sg = sg; X.sd = sd; X.sa = sa; X.sb = sb;
   X.alv = &alv; X.bev = &bev;
   {
-    struct Reg {
-      rx_solving_options *op; int lay[16];
-      ~Reg() {
-        nmAdjLayoutSwap(op, lay);
-        nmAdjSeedKSet(NULL, NULL, 0); nmAdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 0);
-        nmAdjJacSet(NULL, 0, 0, NULL, NULL);
-      }
-    } reg{op, {1, g.hsNeq, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, g.hsNeq, 202, -1}};
-    nmAdjSeedKSet(hsCb, &X, 1);
-    nmAdjJacSet(g.hsFn, g.hsN, (int)g.hsRow.size(), g.hsRow.data(), g.hsCol.data());
-    nmAdjJac2Set(g.hsVal.data(), (int)g.hsH2.size() / 4, g.hsH2.data(), g.hsDim[0], g.hsDim[1], g.hsDim[2], g.hsDim[3]);
-    nmAdjPairSet(g.hsTan.data(), par.data(), NULL, nDir, nz, g.hsNeq, g.hsDim[1], g.hsDim[2], 2);
-    nmAdjLayoutSwap(op, reg.lay);
+    HsEngineScope engine(g, op, &X, par);
     outerSolveFill(odeSlotOuter, &rxVaeOuter, theta, eta, g, 1, op, ns, ne, Es, id, &pre);
   }
   const VaeOuterE &e = Es[(size_t)id];
