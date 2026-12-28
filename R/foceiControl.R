@@ -433,6 +433,17 @@
 #'   \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
 #'   data with replace/multiply events or a compartment turned off, and fits with a
 #'   registered estimation interceptor, stay unpruned.
+#' @param sensScale When \code{TRUE}, a sensitivity direction that follows from
+#'   the others by a scale symmetry of the model is computed from them instead
+#'   of being integrated.  Example: with random effects on both clearance and
+#'   volume of a one-compartment model only their ratio enters the equations, so
+#'   the amounts' sensitivity to the volume is minus that to the clearance.  The
+#'   relations are found from the model's equations, separately for the etas of
+#'   the inner model and for the directions of the outer gradient; a model
+#'   without one is not changed.  It needs \code{sensPrune} (which is off for the
+#'   models and data listed there); the adjoint gradient and the outer Hessian
+#'   sweep keep every direction.  The default is
+#'   \code{getOption("nlmixr2est.sensScale", FALSE)}.
 #' @param outerShare When \code{TRUE} (default), the outer model of the
 #'   \code{fast=TRUE} gradient writes each repeated sub-expression once, which
 #'   shortens the set-up of large models; the gradient is the same to round-off.
@@ -1708,6 +1719,7 @@ foceiControl <- function(
   covFull = TRUE, #
   fast = FALSE, #
   sensPrune = getOption("nlmixr2est.sensPrune", fast),
+  sensScale = getOption("nlmixr2est.sensScale", FALSE),
   outerShare = TRUE,
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"), #
   fdOutlierZ = 3.5, #
@@ -1960,6 +1972,7 @@ foceiControl <- function(
     etaPolish <- "none"
   }
   checkmate::assertLogical(sensPrune, any.missing = FALSE, len = 1)
+  checkmate::assertLogical(sensScale, any.missing = FALSE, len = 1)
   checkmate::assertLogical(outerShare, any.missing = FALSE, len = 1)
   # a defaulted covGrad follows the final fast (a rebuilt control, the derivative-free downgrade)
   .covGradDefault <- missing(covGrad) || isTRUE(list(...)$covGradDefault)
@@ -2736,6 +2749,7 @@ foceiControl <- function(
     covFull = covFull,
     fast = fast,
     sensPrune = sensPrune,
+    sensScale = sensScale,
     outerShare = outerShare,
     priorMethod = priorMethod,
     fdOutlierZ = as.double(fdOutlierZ),

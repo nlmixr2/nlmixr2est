@@ -2650,6 +2650,7 @@ rxUiGet.loadPruneSens <- function(x, ...) {
   .s <- .foceiPruneLoadCached(x)
   # one pruning decision per fit: every inner/outer build starts from this env
   .s$..nmSensPrune <- .foceiSensPrune(x[[1]])
+  .s$..scaleSens <- .scaleSensSetup(.s, x[[1]])
   .s
 }
 
@@ -2771,15 +2772,21 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 }
 
 #' `rxode2::.rxSens()` with this fit's pruning decision passed explicitly
+#'
+#' Directions that follow from the others by a scale symmetry (`foceiControl(sensScale = TRUE)`) are not integrated:
+#' their sensitivities are defined after the equations of the others.
 #' @param s symengine env from `rxUiGet.loadPruneSens()`
-#' @param ... passed to `rxode2::.rxSens()`
+#' @param ... directions, one vector per order, passed to `rxode2::.rxSens()`
 #' @param prune pruning (default: the env's decision)
 #' @param symmetric store each unordered second-order pair once (only when this rxode2 can)
 #' @param share write the sensitivity text shared (only when this rxode2 can)
 #' @noRd
 .nmRxSens <- function(s, ..., prune = isTRUE(s$..nmSensPrune), symmetric = FALSE, share = FALSE) {
   .f <- names(formals(rxode2::.rxSens))
-  .a <- list(s, ...)
+  .dirs <- list(...)
+  .rel <- if (prune) .scaleSensRel(s, unique(unlist(.dirs)))
+  .keep <- lapply(.dirs, setdiff, vapply(.rel, `[[`, "", "drop"))
+  .a <- c(list(s), .keep)
   if ("prune" %in% .f) {
     .a$prune <- prune
   }
@@ -2789,7 +2796,12 @@ rxUiGet.loadPruneSens <- function(x, ...) {
   if (isTRUE(share) && "share" %in% .f) {
     .a$share <- TRUE
   }
-  do.call(rxode2::.rxSens, .a)
+  .ret <- if (all(lengths(.keep) > 0L)) do.call(rxode2::.rxSens, .a) else character(0)
+  if (length(.rel) > 0L) {
+    .ret <- .scaleSensLines(s, .rel, .dirs, .ret, isTRUE(symmetric))
+    if (length(.dirs) == 1L) assign("..sens", .ret, envir = s)
+  }
+  .ret
 }
 
 #' Symbol of a sensitivity state, `S(0)` when pruned
@@ -5579,6 +5591,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .fast,
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
+    if (isTRUE(rxode2::rxGetControl(.ui, "sensScale", FALSE))) {
+      # (the dosed compartments decide which states may scale)
+      c("sensScale", unlist(rxode2::rxGetControl(.ui, "sensScaleDosed", NULL)))
+    },
     # the forward outer model text is written shared, and every model's pi as M_PI (different compiled models)
     if (.foceiOuterShare(.ui)) "outerShare",
     # a fit that reads the analytic outer Hessian needs the full second-order grid, a
@@ -8136,6 +8152,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE))) {
     .foceiSensPruneDeclines(ui, env$data)
+    rxode2::rxAssignControlValue(ui, "sensScaleDosed", .scaleSensDosed(ui, env$data))
   }
   # linCmt() sensitivity carry (3b): the carry recurrence steps once per
   # dose/observation row and does not model the steady-state fixed-point

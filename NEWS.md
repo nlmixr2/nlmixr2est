@@ -2,6 +2,11 @@
 
 ## New features
 
+- `foceiControl(sensScale = TRUE)` (off by default) computes a sensitivity direction from the others when the model has
+  a scale symmetry, instead of integrating it: with etas on clearance and volume of a one-compartment model the
+  sensitivity of the amounts to the volume is minus that to the clearance.  The inner and outer sensitivity
+  models get smaller; objective and gradient change at the level of the solver tolerance.
+
 - A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
   `fit$env$declines`.
 

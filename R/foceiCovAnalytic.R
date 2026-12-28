@@ -2484,6 +2484,10 @@
     {
       # dnorm/t/cauchy on the ll() route: rx_pred_ is the closed-form log-density
       .s <- if (isTRUE(llik)) .foceiWithLlik(ui$loadPruneSens) else ui$loadPruneSens
+      # the adjoint expansion and the sweep read every tangent state
+      if (!is.null(adj) || (minimal && .foceiHessianSweepPlan(ui)$ask)) {
+        .s$..scaleSens <- NULL
+      }
       .st <- rxode2::rxStateOde(.s)
       .dl <- .foceiDelayLagParams(.s)
       if (any(c(paste0("THETA_", .dl$theta, "_"), paste0("ETA_", .dl$eta, "_")) %in% dirs)) {
@@ -3178,7 +3182,7 @@
         if (.cmt %in% .s$..sensZero && !identical(.txt, "0")) {
           stop("pruned sensitivity with a nonzero initial value", call. = FALSE)
         }
-        if (identical(.txt, "0") || .cmt %in% .icDone) {
+        if (identical(.txt, "0") || .cmt %in% c(.icDone, .s$..scaleDef)) {
           character(0)
         } else {
           paste0(.cmt, "(0)=", .txt)
