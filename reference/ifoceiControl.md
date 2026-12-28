@@ -366,7 +366,7 @@ ifoceiControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x55678f61cb58>
+#> <bytecode: 0x561f1b8c2cd8>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
