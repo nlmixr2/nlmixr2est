@@ -237,6 +237,9 @@
   longer adds the log-Jacobian of the DV transformation to the FOCEi-family, importance sampling and nonparametric
   objectives: it contributes a probability, which is the same on both scales.  With a fixed transformation only the
   objective, AIC and BIC change; an estimated `lambda` was biased, so such fits should be repeated (#2577).
+- The objective, AIC and BIC of an `est = "saem"` fit with censored data scored a censored observation as one measured
+  at the limit and ignored `LIMIT`, for every residual error model.  They now use the censored likelihood (M2, M3 and
+  M4), as FOCEi does.  The estimates are unchanged (#2577).
 
 - `nlm`, `nlminb`, `bobyqa`, `optim`, `trust` and the other likelihood optimizers of that family left the
   log-Jacobian of the DV transformation out of the likelihood for `lnorm()`, `boxCox()`, `yeoJohnson()`, `logitNorm()`
