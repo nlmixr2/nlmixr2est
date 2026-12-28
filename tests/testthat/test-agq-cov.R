@@ -150,7 +150,8 @@ nmTest({
       .f <- .fit("analytic", foce = .foce)
       expect_match(.f$covMethod, "^analytic")
       expect_null(.f$env$.analyticReason)
-      expect_equal(sqrt(diag(.f$cov))[names(.seFd)], .seFd, tolerance = 5e-3)
+      # the nAGQ = 1 FOCE covariance is 5e-3 away
+      expect_equal(sqrt(diag(.f$cov))[names(.seFd)], .seFd, tolerance = 2e-3)
     }
   })
 
