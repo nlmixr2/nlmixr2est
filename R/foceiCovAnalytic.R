@@ -3295,13 +3295,14 @@
         if (is.null(.hsWhy)) {
           .hs <- tryCatch(
             .foceiHessianSweepBody(
-              .foceiAdjointMtimeInline(.modTxt, .mt),
+              .modTxt,
               .st,
               .mfDirs,
               .fDirs,
               .covMap,
               .sigTh,
-              .foceiHessianSweepDoses(ui)
+              .foceiHessianSweepDoses(ui),
+              mtime = .mt
             ),
             error = function(e) NULL
           )

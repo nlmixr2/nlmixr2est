@@ -72,7 +72,7 @@ nmTest({
         }
       )
     })
-    list(h = .h, refused = any(grepl("outer Hessian sweep:", .msg, fixed = TRUE)), err = .err)
+    list(h = .h, refused = any(grepl("outer Hessian sweep:", .msg, fixed = TRUE)), err = .err, msg = .msg)
   }
   .both <- function(data, tol = 1e-11, mod = one, ...) {
     .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), data, tol, mod, ...)
@@ -585,6 +585,12 @@ nmTest({
       rxControl$nonmem <- TRUE
       .nm(..., rxControl = rxControl)
     })
+    # (with adjointGrad the sweep model is built for the sweep alone: it gives the same reason)
+    .h <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .theo(), mod = .time, ctl = function(..., rxControl) {
+      rxControl$nonmem <- TRUE
+      foceiControl(..., adjointGrad = TRUE, rxControl = rxControl)
+    })
+    expect_true(any(grepl("outer Hessian sweep: equations that read the time", .h$msg, fixed = TRUE)))
   })
 
   test_that("records the sweep does not cover keep main's Hessian with the message", {

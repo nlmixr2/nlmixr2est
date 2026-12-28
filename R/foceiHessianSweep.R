@@ -106,6 +106,24 @@
   .foceiAdjointDoseCaps()[["sweepJumpRule"]]
 }
 
+#' Why a sweep model that was built has no companion
+#' @param am the augmented model
+#' @return character(1)
+#' @noRd
+.foceiHessianSweepNoHs <- function(am) {
+  if (!is.null(am$hsWhy)) {
+    am$hsWhy
+  } else if (.foceiHessianSweepJump()) {
+    .foceiHessianSweepOpen
+  } else {
+    paste0(
+      "its model did not build (a dosing modifier that reads a direction together with steady-state doses, ",
+      "ss = 2 doses, multiply records on a compartment whose F or lag reads one, or equations that read time; ",
+      "or the model's tangent states are not closed)"
+    )
+  }
+}
+
 #' Why the companion did not build with an rxode2 that forms every pair row
 #' @noRd
 .foceiHessianSweepOpen <-
@@ -260,6 +278,7 @@
 #'   contracts: `.rxAdjointExpand(contract = )`)
 #' @param outs the seeded outputs (`NULL`: f, R and their eta derivatives)
 #' @param outs1 further seeded outputs (expressions) that have no pair rows
+#' @param mtime the generated `mtime()` lines: each variable is written as its value in `modTxt` and `outs1`
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
 .foceiHessianSweepBody <- function(
@@ -273,7 +292,8 @@
   tans = grep("^ETA_", mfDirs, value = TRUE),
   extra = character(0),
   outs = NULL,
-  outs1 = character(0)
+  outs1 = character(0),
+  mtime = character(0)
 ) {
   # a theta-dependent extended mu-referenced scale adds (dc/dtheta) df/deta to the theta-theta block,
   # which the scaled sweep directions do not carry: the C++ sweep adds it from `curv`
@@ -281,7 +301,7 @@
   if (identical(.curv, NA)) {
     return(NULL)
   }
-  .lines <- strsplit(.foceiUnbracket(modTxt), "\n", fixed = TRUE)[[1]]
+  .lines <- strsplit(.foceiUnbracket(.foceiAdjointMtimeInline(modTxt, mtime)), "\n", fixed = TRUE)[[1]]
   .eta <- mfDirs[startsWith(mfDirs, "ETA_")]
   # z in the solve's order: the base states, their tangents direction by direction, and the further states
   .zx <- c(rep(st, 1L + length(tans)), extra)
@@ -319,7 +339,7 @@
   }
   .rev <- .fix(.rev)
   .outE <- .fix(.outE)
-  .out1 <- .fix(.foceiUnbracket(outs1))
+  .out1 <- .fix(.foceiUnbracket(.foceiAdjointMtimeInline(outs1, mtime)))
   if (identical(doses, "jump")) {
     .out1[] <- .foceiRecordTimeAsT(.out1)
   }

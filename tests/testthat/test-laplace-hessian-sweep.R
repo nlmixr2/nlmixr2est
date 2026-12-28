@@ -688,6 +688,33 @@ nmTest({
     expect_true(any(grepl("outer Hessian sweep: an mtime\\(\\) or time switch moving with a parameter", .r$msg)))
   })
 
+  test_that("Laplace sweep Hessian: a fixed mtime() variable in the prediction", {
+    .skip()
+    one <- function() {
+      ini({
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        mtime(t1) <- 5.5
+        d/dt(depot) <- -1.5 * depot
+        d/dt(center) <- 1.5 * depot - cl / v * center
+        cp <- ifelse(t < t1, 1, 1.5) * center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .on <- .lapSweepProbe(one, .d[.d$ID %in% 1:4, ], adj = TRUE)
+    expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
+    expect_gte(.on$n, 1L)
+    expect_lt(.rel(.on$h, .on$fd), 1e-6)
+  })
+
   test_that("Laplace sweep Hessian: a model it does not cover declines at set-up and says so", {
     .skip()
     one <- function() {

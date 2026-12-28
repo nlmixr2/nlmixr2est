@@ -520,7 +520,8 @@ NULL
   .dose <- .foceiUnbracket(grep("^\\s*(f|alag|lag|rate|dur)\\(", eLines, value = TRUE))
   .doseDir <- any(vapply(.dirs, function(.d) any(.foceiReads(.dose, .d)), logical(1)))
   .mt <- as.character(s$..mtime)
-  .why <- .foceiHessianSweepTimeWhy(ui, .foceiUnbracket(paste(c(eLines, outs), collapse = "\n")), .mt)
+  # (the outputs may read the time with nonmem = TRUE: they are read at observation records, where the record time is t)
+  .why <- .foceiHessianSweepTimeWhy(ui, .foceiUnbracket(paste(eLines, collapse = "\n")), .mt)
   if (!is.null(.why)) {
     return(.foceiAnalyticNote(.why))
   }
@@ -582,7 +583,7 @@ NULL
   .body <- .text(eLines, .t1, .foceiLapSweepSigma(.t2, .st, .eta, wNames, .jac), icL, .read)
   .hs <- tryCatch(
     .foceiHessianSweepBody(
-      .foceiAdjointMtimeInline(.text(eLines, .t1, sgOde, .tail), .mt),
+      .text(eLines, .t1, sgOde, .tail),
       .st,
       .dirs,
       .dirs,
@@ -598,7 +599,8 @@ NULL
         function(.g) {
           vapply(split$adjTheta, function(.d) .tan(.g, .d), "")
         }
-      )))
+      ))),
+      mtime = .mt
     ),
     error = function(e) NULL
   )
@@ -692,7 +694,13 @@ rxUiGet.foceiOuterSweep <- function(x, ..., noGradient = NULL) {
       .foceiAnalyticAugModelDirs(.ui, .dir$dirs, minimal = TRUE)
     }
     .why <- if (is.null(.am$hs)) {
-      if (.ll) .foceiAnalyticWhy$detail else "the sweep model did not build"
+      if (.ll) {
+        .foceiAnalyticWhy$detail
+      } else if (is.null(.am)) {
+        "the sweep model did not build"
+      } else {
+        .foceiHessianSweepNoHs(.am)
+      }
     } else if (is.null(.foceiHessianSweepSetup(.am))) {
       "the sweep model's companion did not load"
     }
