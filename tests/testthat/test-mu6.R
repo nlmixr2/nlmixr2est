@@ -16,23 +16,23 @@
 test_that("mu6: power-law covariates outside exp() are mu-referenced", {
   skip_on_cran()
   .ok <- list(
-    c("cl <- exp(tcl + eta.cl) * (WT/70)^b", "(WT/70)^b"),
-    c("cl <- (WT/70)^b * exp(tcl + eta.cl)", "(WT/70)^b"),
-    c("cl <- exp(tcl + eta.cl) * WT^b", "WT^b"),
-    c("cl <- exp(tcl + eta.cl) * ((WT/70)^b)", "(WT/70)^b"),
-    c("cl <- exp(tcl + eta.cl) * (WT/70)**b", "(WT/70)^b"),
+    c("cl <- exp(tcl + eta.cl) * (WT/70)^b", "b * log(WT/70)"),
+    c("cl <- (WT/70)^b * exp(tcl + eta.cl)", "b * log(WT/70)"),
+    c("cl <- exp(tcl + eta.cl) * WT^b", "b * log(WT)"),
+    c("cl <- exp(tcl + eta.cl) * ((WT/70)^b)", "b * log(WT/70)"),
+    c("cl <- exp(tcl + eta.cl) * (WT/70)**b", "b * log(WT/70)"),
     # divided: log(1/base), since a negative coefficient is not mu-referenced
-    c("cl <- exp(tcl + eta.cl) / (WT/70)^b", "1/(WT/70)^b"),
+    c("cl <- exp(tcl + eta.cl) / (WT/70)^b", "b * log(1/(WT/70))"),
     # split exp() factors are merged
-    c("cl <- exp(tcl) * exp(eta.cl) * (WT/70)^b", "(WT/70)^b"),
+    c("cl <- exp(tcl) * exp(eta.cl) * (WT/70)^b", "b * log(WT/70)"),
     # other factors stay outside
-    c("cl <- 2 * exp(tcl + eta.cl) * (WT/70)^b / 3", "(WT/70)^b"),
-    c("cl <- exp(tcl + eta.cl) * (WT/70)^0.75 * (AGE/40)^b", "(AGE/40)^b"),
-    c("cl <- exp(tcl + eta.cl) * (WT/70)^b * (1 + 0.1*(AGE-40))", "(WT/70)^b"),
+    c("cl <- 2 * exp(tcl + eta.cl) * (WT/70)^b / 3", "b * log(WT/70)"),
+    c("cl <- exp(tcl + eta.cl) * (WT/70)^0.75 * (AGE/40)^b", "b * log(AGE/40)"),
+    c("cl <- exp(tcl + eta.cl) * (WT/70)^b * (1 + 0.1*(AGE-40))", "b * log(WT/70)"),
     # time-varying covariate
-    c("cl <- exp(tcl + eta.cl) * (WTTV/70)^b", "(WTTV/70)^b"),
+    c("cl <- exp(tcl + eta.cl) * (WTTV/70)^b", "b * log(WTTV/70)"),
     # a base computed in the model, read as symengine loads it
-    c("wtr <- WT/70\ncl <- exp(tcl + eta.cl) * wtr^b", "(WT/70)^b")
+    c("wtr <- WT/70\ncl <- exp(tcl + eta.cl) * wtr^b", "b * log(WT/70)")
   )
   for (.c in .ok) {
     .r <- .muRwRun(.muRwModel(.mu6Lines(.c[1]), .mu6Ini))
@@ -103,7 +103,7 @@ test_that("mu6: a power-law covariate fits mu-referenced and reports the user's 
   )))
   expect_identical(.fit$ui$lstExpr[[2]], rxode2::rxode2(.mod)$lstExpr[[2]])
   expect_false(any(grepl("nlmixrMuDerCov", names(.fit))))
-  expect_true(any(grepl(paste0(.muLabel(6), " item: (WT/70)^b"), .fit$runInfo, fixed = TRUE)))
+  expect_true(any(grepl(paste0(.muLabel(6), " item: b * log(WT/70)"), .fit$runInfo, fixed = TRUE)))
   expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
   expect_equal(fixef(.fit), fixef(.ref), tolerance = 1e-6)
 })
