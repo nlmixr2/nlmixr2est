@@ -298,6 +298,7 @@ foceiLikLoad <- function(
   .neta <- length(.env$etaNames)
   .nid <- length(.env$idLvl)
   .env$etaMat <- matrix(0, .nid, .neta)
+  .nlmixr2estLoadModels(.env$model)
   .initPar <- as.numeric(foceiLikLoad_(.env))
   # report what was actually wired, not what was asked for: the sensitivity
   # model build is a tryCatch(NULL) in .foceiOptEnvLik, so a request can fail
