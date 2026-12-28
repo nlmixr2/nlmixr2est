@@ -2,7 +2,8 @@
 #'
 #' Internal switch `options(nlmixr2est.outerHessianSweep = TRUE)`: the third-order contractions (and
 #' the theta-theta second-order ones) of the exact outer Hessian come from one seeded reverse sweep
-#' of liblsoda's recorded steps with pair quadratures, over the minimal second-order model, instead of
+#' of liblsoda's recorded steps (the sweep's own solve, whatever solver the fit uses) with pair quadratures, over
+#' the minimal second-order model, instead of
 #' finite differences of the full second-order model along every eta.  Needs an rxode2 with the
 #' second-derivative block of the Jacobian companion.
 #' @return logical
@@ -13,6 +14,32 @@
     "jac" %in% names(formals(rxode2::.rxAdjointExpand))
 }
 
+#' Does the fit's ODE solver leave the sweep Hessian out?
+#'
+#' The sweep solves the outer model itself, by liblsoda with its steps recorded, whatever solver the fit uses.
+#' Its Hessian is the fit's to the solver tolerance when that solver controls its error; a fixed-step
+#' solver's objective can be further from the ODE solution, so such a fit keeps main's Hessian.
+#' @param rxControl the fit's `rxode2::rxControl()`
+#' @return the reason, or `NULL` when the sweep serves the solver
+#' @noRd
+.foceiHessianSweepSolverWhy <- function(rxControl) {
+  .t <- rxode2::odeMethodToInt(NULL)
+  .int <- function(.m) if (is.character(.m)) unname(.t[.m]) else as.integer(.m)
+  .m <- .int(rxControl$method)
+  # a composite method ("dop853+ros4") also has a stiff secondary
+  .s2 <- rxControl$stiff2
+  if (!is.null(.s2) && .int(.s2) > 0L) {
+    .m <- c(.m, .int(.s2))
+  }
+  # rxode2's error-controlled methods: lsoda, dop853, liblsoda, the Boost and libode pairs, cvode, lsode, bdf
+  .ok <- c(0:2, 5L, 7L, 10L, 11L, 13L, 21L, 24:31, 38L, 65:108)
+  .bad <- .m[!(.m %in% .ok)]
+  if (length(.bad) == 0L) {
+    return(NULL)
+  }
+  paste0("the '", names(.t)[match(.bad[1], .t)], "' solver is not covered (error-controlled CPU solvers only)")
+}
+
 #' Why a trust fit asked for the sweep Hessian keeps main's exact Hessian (finite-differenced third-order
 #' sensitivities over the full second-order model), or `NULL` when the sweep serves it
 #' @param ui model UI holding the fit's control
@@ -20,11 +47,9 @@
 #' @noRd
 .foceiHessianSweepWhy <- function(ui) {
   .f <- rxode2::rxGetControl(ui, "hessianSweepFacts", NULL)
-  .m <- rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl())$method
-  .t <- rxode2::odeMethodToInt(NULL)
-  .n <- if (is.character(.m)) .m else names(.t)[match(.m, .t)]
-  if (!identical(.n, "liblsoda")) {
-    paste0("the '", .n, "' solver is not covered (liblsoda only)")
+  .solver <- .foceiHessianSweepSolverWhy(rxode2::rxGetControl(ui, "rxControl", rxode2::rxControl()))
+  if (!is.null(.solver)) {
+    .solver
   } else if (.foceiUsesLinCmt(ui)) {
     # by design (#1860): solving the ODE translation for the sweep was no faster for one- and
     # two-compartment models, and the fit keeps the closed-form solution the model asks for
