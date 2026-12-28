@@ -238,6 +238,9 @@
   log-Jacobian of the DV transformation out of the likelihood for `lnorm()`, `boxCox()`, `yeoJohnson()`, `logitNorm()`
   and `probitNorm()` (#2576).  The objective, AIC and BIC could not be compared with `add()` or `prop()` fits, and an
   estimated `boxCox()`/`yeoJohnson()` `lambda` was wrong.  Both now match the likelihood of the observed data.
+- `est = "nls"` had the same problem with a transformed DV (#2576).  It now minimizes residuals divided by the
+  geometric mean of the transformation's derivative, so the objective is that of the observed data and an estimated
+  `lambda` is the maximum-likelihood one.  The residuals in `fit$nls` are on this scale; the reported residual SD is not.
 - R no longer crashes (segfault) when a fit uses a compiled model kept in the session whose library was
   unloaded, e.g. the same `fast = TRUE` fit again after `rxode2::rxClean()`: every model is loaded before the
   C++ set-up binds it.
