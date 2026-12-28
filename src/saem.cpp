@@ -1617,6 +1617,20 @@ public:
     }
   }
 
+  // Replace dLdft and info by the censored row's observed score and information
+  // (floored at 0: the expected one has no closed form); no-op for an uncensored row.
+  bool phi0CensNormalRow(const mat &fMat, uword row, int b, double yt, double ft,
+                         double g, double dg, double &dLdft, double &info) const {
+    double cens, lim;
+    if (!phi0CensRow(fMat, row, b, cens, lim)) return false;
+    double cp[9] = {};
+    const double dr = 2.0 * g * dg;
+    censNormalPartials(cens, yt, lim, ft, g * g, 2, cp);
+    dLdft = cp[0] + cp[1] * dr;
+    info = std::max(0.0, cp[2] + 2.0 * cp[3] * dr + cp[4] * dr * dr + 2.0 * cp[1] * dg * dg);
+    return true;
+  }
+
   // Score `grad` (of the -loglik objective) and information `H` over the free
   // phi0 coordinates of a normal model, exactly differentiating phi0NormalSSR
   // through f; H is the expected (Gauss-Newton) information, so it is PSD.
@@ -1645,15 +1659,7 @@ public:
           double e = yt - ft;
           double dLdft = -e / (g * g) + (1.0 / g - e * e / (g * g * g)) * dg;
           double info = (1.0 + 2.0 * dg * dg) / (g * g);
-          double cens, lim;
-          if (phi0CensRow(fMat, row, b, cens, lim)) {
-            // observed information, floored at 0: the expected one has no closed form
-            double cp[9] = {};
-            const double dr = 2.0 * g * dg;
-            censNormalPartials(cens, yt, lim, ft, g * g, 2, cp);
-            dLdft = cp[0] + cp[1] * dr;
-            info = std::max(0.0, cp[2] + 2.0 * cp[3] * dr + cp[4] * dr * dr + 2.0 * cp[1] * dg * dg);
-          }
+          phi0CensNormalRow(fMat, row, b, yt, ft, g, dg, dLdft, info);
           for (int fi2 = 0; fi2 < nF; fi2++) sv(fi2) = S(row, gPhi0FreeIx[(size_t)fi2]);
           if (!std::isfinite(dLdft) || !std::isfinite(info) || !std::isfinite(dft) || !sv.is_finite()) continue;
           grad += (dLdft * dft) * sv.t();
