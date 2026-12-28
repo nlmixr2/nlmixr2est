@@ -767,6 +767,7 @@
   opt$rxControl <- rxControl
   optM$rxControl <- rxControl
   # setupRx (src/saem.cpp) solves these through rxSolve_() + ind_solve()
+  .nlmixr2estLoadModels(list(opt$saemPhi1Hess2, opt$saemPhi1Pred))
   .nlmixr2estSetModelBand(list(.rx, opt$saemPhi1Hess2, opt$saemPhi1Pred), rxControl)
   cfg <- list(
     rxControl = rxControl,

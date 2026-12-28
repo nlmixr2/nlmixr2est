@@ -105,6 +105,7 @@
     }
   }
   .nlmixr2estSetModelBand(.env$model, .env$control$rxControl)
+  .nlmixr2estLoadModels(.env$model)
   vaeInnerSetup_(.env)
   .env
 }
@@ -154,6 +155,7 @@
   diag(.selMat) <- TRUE
   env$vaeOmegaSel <- which(.selMat, arr.ind = TRUE) - 1L
   env$etaMat <- etaMat
+  .nlmixr2estLoadModels(env$model)
   vaeInnerSetup_(env)
   invisible(env)
 }
