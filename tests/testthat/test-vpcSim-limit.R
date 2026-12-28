@@ -2,9 +2,12 @@
 nmTest({
   # simulate, then censor below `lloq`; `limit` is the M4 bound (NA for M3)
   .censData <- function(mod, lloq, limit = NA_real_) {
-    .d <- do.call(rbind, lapply(1:12, function(i) {
-      data.frame(ID = i, TIME = c(0, 1, 4, 8, 12, 24), EVID = c(1, 0, 0, 0, 0, 0), AMT = c(100, 0, 0, 0, 0, 0))
-    }))
+    .d <- do.call(
+      rbind,
+      lapply(1:12, function(i) {
+        data.frame(ID = i, TIME = c(0, 1, 4, 8, 12, 24), EVID = c(1, 0, 0, 0, 0, 0), AMT = c(100, 0, 0, 0, 0, 0))
+      })
+    )
     .s <- rxode2::rxSolve(mod, .d, returnType = "data.frame", seed = 42)
     .d$DV <- NA_real_
     .d$DV[.d$EVID == 0] <- .s$sim
