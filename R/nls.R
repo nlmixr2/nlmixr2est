@@ -488,12 +488,56 @@ rxGetDistributionNlsLines.rxUi <- function(line) {
   })
 }
 
+#' Define the DV transform's log-Jacobian (`rx_tbsl_`) in the nls error lines
+#'
+#' `solveGradNls()` (src/nlm.cpp) scales the residuals by its mean.
+#'
+#' @param errLines `rxGetDistributionNlsLines()` output, one element per endpoint
+#' @param predDf the model's `predDf`
+#' @return `errLines` with `rx_tbsl_` defined for a transformed endpoint
+#' @noRd
+.nlsAddTbsJacobian <- function(errLines, predDf) {
+  lapply(seq_along(errLines), function(i) {
+    .jac <- .tbsJacobianTerm(predDf[i, ])
+    if (is.null(.jac)) {
+      return(errLines[[i]])
+    }
+    c(errLines[[i]], list(bquote(rx_tbsl_ ~ .(.jac))))
+  })
+}
+
+#' Output lines of the nls log-Jacobian and its theta derivatives
+#'
+#' @param s symengine environment
+#' @param deriv also output the nonzero `rx_tbsl_d<k>_`, d(rx_tbsl_)/d(THETA[k])
+#' @return character vector of model lines, empty without a transform
+#' @noRd
+.nlsTbsLines <- function(s, deriv = FALSE) {
+  if (!exists("rx_tbsl_", envir = s, inherits = FALSE)) {
+    return(character(0))
+  }
+  .j <- get("rx_tbsl_", envir = s)
+  .ret <- paste0("rx_tbsl_=", rxode2::rxFromSE(.j))
+  if (!deriv) {
+    return(.ret)
+  }
+  for (.k in seq_len(s$..maxTheta)) {
+    # rxFromSE() is NSE, so it takes a variable, not the call
+    .d <- symengine::D(symengine::S(.j), symengine::S(paste0("THETA_", .k, "_")))
+    .d <- rxode2::rxFromSE(.d)
+    if (!identical(.d, "0")) {
+      .ret <- c(.ret, paste0("rx_tbsl_d", .k, "_=", .d))
+    }
+  }
+  .ret
+}
+
 #' @export
 rxUiGet.nlsModel0 <- function(x, ...) {
   .f <- x[[1]]
   .nlmFamilyModel0(
     .f,
-    rxGetDistributionNlsLines(.f),
+    .nlsAddTbsJacobian(rxGetDistributionNlsLines(.f), .f$predDf),
     .uiGetNlsTheta(.f),
     quote(rx_pred_ <- (rx_dv_ - rx_pred_) / sqrt(rx_r_))
   )
@@ -730,8 +774,9 @@ attr(rxUiGet.nlsFormula, "rstudio") <- quote(~ nlmixr2est::.nlmixrNlsFunValGrad(
       ))
     }
     .ret <- eval(.ret)
+    .ret$tbsScale <- nlsTbsScale(.ret$par)
     .ret <- .nlmFinalizeList(.env, .ret, par = "par", printLine = TRUE, hessianCov = TRUE)
-    .ret$sd <- .nlsSigma(.ret$fvec, length(.ret$par))
+    .ret$sd <- .nlsSigma(.ret$fvec, length(.ret$par)) / .ret$tbsScale
     # the normal log-likelihood at the maximum-likelihood residual variance
     # RSS / n, as logLik() of a stats::nls() fit
     .n <- length(.ret$fvec)
@@ -760,6 +805,7 @@ attr(rxUiGet.nlsFormula, "rstudio") <- quote(~ nlmixr2est::.nlmixrNlsFunValGrad(
       upper = .(.env$upper)
     ))
     .ret <- eval(.ret)
+    .ret$tbsScale <- nlsTbsScale(stats::coef(.ret))
     .ret <- .nlmFinalizeList(.env, .ret, printLine = TRUE, hessianCov = FALSE)
   }
   .ret
@@ -786,7 +832,7 @@ attr(rxUiGet.nlsFormula, "rstudio") <- quote(~ nlmixr2est::.nlmixrNlsFunValGrad(
   if (inherits(nls, "nls.lm")) {
     .sd <- nls$sd
   } else {
-    .sd <- .nlsSigma(stats::residuals(nls), length(stats::coef(nls)))
+    .sd <- .nlsSigma(stats::residuals(nls), length(stats::coef(nls))) / nls$tbsScale
   }
   setNames(
     vapply(

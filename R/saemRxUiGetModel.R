@@ -241,24 +241,20 @@ nmGetDistributionSaemLines.LL <- function(line) {
 
 #' Add the transform's log-Jacobian to a generated likelihood line
 #'
-#' rxode2 scores the transformed DV (`llikNorm(rxTBS(DV, ...), ...)`) and FOCEi adds the
-#' Jacobian afterwards (`tbsLik`).  saem uses the line itself as the observation
-#' log-likelihood, so it has to carry `log|d rxTBS / d DV|`, or a transform parameter
-#' such as a boxCox lambda is estimated from the wrong density.
+#' saem uses the `llik*()` line itself as the observation log-likelihood, so it has
+#' to carry the transform's log-Jacobian (`.tbsJacobianTerm()`).
 #'
 #' @param lines generated error lines
 #' @param pred1 the endpoint's `predDf` row
 #' @return lines with the Jacobian added to the `rx_pred_ ~ llik*()` line
 #' @noRd
 .saemAddTbsJacobian <- function(lines, pred1) {
-  if (paste(pred1$transform) == "untransformed") {
-    return(lines)
-  }
-  if (!(paste(pred1$distribution) %in% c("norm", "dnorm", "t", "cauchy"))) {
+  .jac <- .tbsJacobianTerm(pred1)
+  if (is.null(.jac)) {
     return(lines)
   }
   for (.i in which(vapply(lines, .saemIsLlikLine, logical(1)))) {
-    lines[[.i]][[3]] <- call("+", lines[[.i]][[3]], quote(log(rxTBSd(DV, rx_lambda_, rx_yj_, rx_low_, rx_hi_))))
+    lines[[.i]][[3]] <- call("+", lines[[.i]][[3]], .jac)
   }
   lines
 }
