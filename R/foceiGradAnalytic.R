@@ -443,6 +443,11 @@
       return(.foceiAnalyticNote(paste0("subject ", labels[i], ": ", .foceiAnalyticWhy$detail)))
     }
     .keep <- .ri
+    # An NA read (e.g. a second-order linCmt() read the kernel cannot supply) must decline the
+    # analytic gradient, never reach the assembly where it would count as a 0.
+    if (anyNA(.M1[.keep, ]) || anyNA(.M2[.keep, ])) {
+      return(.foceiAnalyticNote(paste0("subject ", labels[i], ": NA sensitivity reads")))
+    }
     no <- length(.keep)
     a <- matrix(0, no, nd)
     a[, .cm$fDirIdx] <- .M1[.keep, , drop = FALSE]
@@ -484,6 +489,10 @@
       .E$trans$lamD <- lapply(.trLamD, `[`, .keep)
     } # both-sides transform: DV -> tbs(DV) scale
     Es[[i]] <- .foceiFloorRvar(.E)
+    # the same for the variance, its sigma and chain columns (a floored row's are zeroed just above)
+    if (anyNA(Es[[i]][c("f", "a", "A", "R", "aR", "AR", "Rsig", "RsigDir", "Rsig2")], recursive = TRUE)) {
+      return(.foceiAnalyticNote(paste0("subject ", labels[i], ": NA sensitivity reads")))
+    }
   }
   Es
 }
@@ -525,7 +534,7 @@
   if (.foceiAnalyticIsMixture(ui)) {
     return(NULL)
   } # mixtures: weighted sum, no treatment yet
-  if (.foceiLinCmtNoSecondOrder(ui)) {
+  if (.foceiLinCmtNoOuter(ui)) {
     return(NULL)
   } # linCmt() without its second-order reads (nlmixr2/rxode2lincmt#17)
   if (.foceiUsesLagVar(ui)) {
@@ -807,6 +816,7 @@
         ui$lstExpr,
         ui$iniDf,
         .foceiOuterDirsControl(ui),
+        .foceiLinCmtNoOuter(ui),
         ui$boundedTransforms,
         ui$predDfFocei$distribution,
         nlmixr2global$rxPredLlik,
@@ -863,7 +873,7 @@
   if (.foceiAnalyticIsMixture(ui)) {
     return(NULL)
   } # mixtures: weighted sum, no treatment yet
-  if (.foceiLinCmtNoSecondOrder(ui)) {
+  if (.foceiLinCmtNoOuter(ui)) {
     return(NULL)
   } # linCmt() without its second-order reads (nlmixr2/rxode2lincmt#17)
   if (.foceiUsesLagVar(ui)) {
@@ -953,7 +963,7 @@
       }
       # linCmt() anywhere (not only as the endpoint): no 2nd-order sensitivities, and
       # rxode2 >= 5.1.8 drops those terms silently instead of failing the build (#1103).
-      if (.foceiLinCmtNoSecondOrder(ui) || .foceiUsesLagVar(ui) || .foceiUsesAr(ui)) {
+      if (.foceiLinCmtNoOuter(ui) || .foceiUsesLagVar(ui) || .foceiUsesAr(ui)) {
         return(FALSE)
       }
       if (!.analyticGradAllowsBoundedTr(ui, caller)) {
@@ -1046,7 +1056,13 @@ rxUiGet.foceiOuter <- function(x, ...) {
   .adj <- .foceiAdjointSplit(.ui, .dir)
   .why <- .foceiAdjointWhy$split
   if (!is.null(.adj)) {
-    .am <- if (is.null(.dirLL)) {
+    .am <- if (isTRUE(.adj$lc)) {
+      .a0 <- .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, lcSlots = TRUE)
+      if (!is.null(.a0)) {
+        .a0$adj <- .adj
+      }
+      .a0
+    } else if (is.null(.dirLL)) {
       .foceiAnalyticAugModelDirs(.ui, .adj$dirs, order = 1L, adj = .adj)
     } else {
       .foceiLapAugModel(.ui, .dir, .adj)
@@ -1082,7 +1098,8 @@ rxUiGet.foceiOuter <- function(x, ...) {
     }
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
   }
-  if (.plan$ask && !is.null(.plan$why)) {
+  # (a linCmt() model with its own one-solve Hessian misses nothing)
+  if (.plan$ask && !is.null(.plan$why) && is.null(.am$cols$lc)) {
     .foceiHessianSweepSay(.ui, .plan$why)
   }
   if (!is.null(.am) && !is.null(.why)) {

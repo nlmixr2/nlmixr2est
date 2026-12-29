@@ -365,28 +365,122 @@ static void adjZeroR(arma::mat& seed, const arma::uvec& rows, int q, bool all) {
     for (int l = 0; l < q; l++) seed(o, 2 + q + l) = 0.0;
   }
 }
+// Gauss-Jordan on w = [A | I] (q rows, 2q columns) in place: w becomes [I | A^-1]; false on a tiny pivot
+static bool adjGaussJordan(double w[12][24], int q, double big) {
+  for (int k = 0; k < q; k++) {
+    int r = k;
+    for (int i = k + 1; i < q; i++) if (std::fabs(w[i][k]) > std::fabs(w[r][k])) r = i;
+    if (!(std::fabs(w[r][k]) > 1e-12 * big)) return false;
+    if (r != k) for (int j = 0; j < 2 * q; j++) std::swap(w[k][j], w[r][j]);
+    const double d = 1.0 / w[k][k];
+    for (int j = k; j < 2 * q; j++) w[k][j] *= d;
+    for (int i = 0; i < q; i++) {
+      const double f = w[i][k];
+      if (i != k) for (int j = k; j < 2 * q; j++) w[i][j] -= f * w[k][j];
+    }
+  }
+  return true;
+}
+// X = A^-1 of a small matrix by Gauss-Jordan elimination with row pivoting, without the LAPACK call (its set-up costs
+// more than the elimination at the sizes of an eta block); a large or nearly singular one goes to arma::inv
+static bool adjInv(arma::mat& X, const arma::mat& A) {
+  const int q = (int)A.n_rows;
+  if (q > 12) return arma::inv(X, A) && X.is_finite();
+  double w[12][24], big = 0.0;
+  for (int i = 0; i < q; i++)
+    for (int j = 0; j < q; j++) {
+      w[i][j] = A.at(i, j); w[i][q + j] = i == j ? 1.0 : 0.0;
+      big = std::max(big, std::fabs(w[i][j]));
+    }
+  if (!adjGaussJordan(w, q, big)) return arma::inv(X, A) && X.is_finite();
+  X.set_size(q, q);
+  for (int i = 0; i < q; i++) for (int j = 0; j < q; j++) X.at(i, j) = w[i][q + j];
+  return X.is_finite();
+}
+// out = M v, the columns of M over the observations
+static void adjMulV(const arma::mat& M, const double *v, double *out) {
+  const int n = (int)M.n_rows;
+  std::fill(out, out + n, 0.0);
+  for (int l = 0; l < (int)M.n_cols; l++) {
+    const double *m = M.colptr(l), x = v[l];
+    for (int o = 0; o < n; o++) out[o] += m[o] * x;
+  }
+}
+// n doubles of this thread, valid until its next call
+static double *adjWork(size_t n) {
+  static thread_local std::vector<double> work;
+  std::vector<double> &w = work;   // one look-up of the thread's own
+  if (w.size() < n) w.resize(n);
+  return w.data();
+}
+// Ht = Omega^-1 + the observations' (dff, dfr, drr) form in (a, aR)
+static void adjHt(const arma::mat& a, const arma::mat& aR, const arma::vec& dff, const arma::vec& dfr,
+                  const arma::vec& drr, const arma::mat& Oi, arma::mat& Ht) {
+  const int n = (int)a.n_rows, q = (int)a.n_cols;
+  double *p = adjWork(2 * (size_t)n), *r = p + n;
+  Ht = Oi;
+  for (int m = 0; m < q; m++) {
+    const double *am = a.colptr(m), *rm = aR.colptr(m);
+    for (int o = 0; o < n; o++) {
+      p[(size_t)o] = dff[o] * am[o] + dfr[o] * rm[o];
+      r[(size_t)o] = dfr[o] * am[o] + drr[o] * rm[o];
+    }
+    for (int l = m; l < q; l++) {
+      const double *al = a.colptr(l), *rl = aR.colptr(l);
+      double v = 0.0;
+      for (int o = 0; o < n; o++) v += al[o] * p[(size_t)o] + rl[o] * r[(size_t)o];
+      Ht.at(l, m) += v;
+      if (l != m) Ht.at(m, l) += v;
+    }
+  }
+}
+// the row-l seeds of the inner score G through the R and dR/deta outputs (one set of the rows form)
+static mat adjLdRowSeeds(const FoceiAdj& K, const arma::mat& a, const arma::mat& aR, arma::uword l,
+                         const arma::uvec& floored, bool foce, bool live) {
+  const int n = (int)a.n_rows, q = (int)a.n_cols;
+  mat S(n, 2 + 2 * q, fill::zeros);
+  S.col(0) = K.rff % a.col(l) + K.rfR % aR.col(l);
+  S.col(1) = K.rfR % a.col(l) + K.rRR % aR.col(l);
+  S.col(2 + l) = K.rf;
+  // foce+: the inner score keeps R live but has no dR/deta term (the truncated score), so its row
+  // reads R through rho_f alone; the frozen R of "nonmem" reads nothing of R
+  if (!live) S.col(2 + q + l) = K.rR;
+  adjZeroR(S, floored, q, foce && !live);
+  return S;
+}
 bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arma::ivec& censv,
                 const arma::vec& limv, int censOpt, const arma::vec& fv, const arma::vec& yv,
-                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live) {
+                const arma::vec& Rv, const arma::uvec& floored, const arma::mat& Oi, bool foce, bool live,
+                bool rows) {
   const int n = (int)a.n_rows, q = (int)a.n_cols;
-  const mat aR = foce ? mat(n, q, fill::zeros) : aR0;
+  mat noR;
+  if (foce) noR.zeros(n, q);
+  K.Hi.reset();
+  const mat& aR = foce ? noR : aR0;
   foceiRhoPartials(fv, yv, Rv, K.rf, K.rR, K.rff, K.rfR, K.rRR);
   vec dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf;
   censGradCoefs(censv, limv, fv, yv, Rv, censOpt, n, K.rf, K.rR, K.rff, K.rfR, K.rRR,
                 dff, dfr, drr, pfff, pffR, pfRR, pRRR, pfrf);
-  mat cross = a.t() * (aR.each_col() % dfr);
-  mat Ht = Oi + a.t() * (a.each_col() % dff) + cross + cross.t() + aR.t() * (aR.each_col() % drr);
-  if (!arma::inv(K.Hti, Ht) || !K.Hti.is_finite()) return false;
-  mat Ha = a * K.Hti, HaR = aR * K.Hti;
-  vec qaa = sum(a % Ha, 1), qaR = sum(a % HaR, 1), qRR = sum(aR % HaR, 1);
-  K.seedLd.set_size(n, 2 + 2 * q);
-  K.seedLd.col(0) = pfff % qaa + 2.0 * pfrf % qaR + pfRR % qRR;
-  K.seedLd.col(1) = pffR % qaa + 2.0 * pfRR % qaR + pRRR % qRR;
-  K.seedLd.cols(2, 1 + q) = 2.0 * (Ha.each_col() % dff + HaR.each_col() % dfr);
-  K.seedLd.cols(2 + q, 1 + 2 * q) = 2.0 * (Ha.each_col() % dfr + HaR.each_col() % drr);
+  mat Ht;
+  adjHt(a, aR, dff, dfr, drr, Oi, Ht);
+  if (!adjInv(K.Hti, Ht)) return false;
+  K.seedLd.zeros(n, 2 + 2 * q);
+  double *s0 = K.seedLd.colptr(0), *s1 = K.seedLd.colptr(1);
+  double *ha = adjWork(2 * (size_t)n), *hr = ha + n;
+  for (int l = 0; l < q; l++) {
+    adjMulV(a, K.Hti.colptr(l), ha); adjMulV(aR, K.Hti.colptr(l), hr);
+    const double *al = a.colptr(l), *rl = aR.colptr(l);
+    double *sa = K.seedLd.colptr(2 + l), *sr = K.seedLd.colptr(2 + q + l);
+    for (int o = 0; o < n; o++) {
+      const double x = ha[(size_t)o], y = hr[(size_t)o], aa = al[o] * x, ar = al[o] * y, rr = rl[o] * y;
+      s0[o] += pfff[o] * aa + 2.0 * pfrf[o] * ar + pfRR[o] * rr;
+      s1[o] += pffR[o] * aa + 2.0 * pfRR[o] * ar + pRRR[o] * rr;
+      sa[o] = 2.0 * (x * dff[o] + y * dfr[o]);
+      sr[o] = foce ? 0.0 : 2.0 * (x * dfr[o] + y * drr[o]);
+    }
+  }
   K.rR.elem(floored).zeros();   // a floored R is constant in every direction
   adjZeroR(K.seedLd, floored, q, false);
-  if (foce) K.seedLd.cols(2 + q, 1 + 2 * q).zeros();
   // the two kinds of seed sets of the sweeps: A' = the objective's own seeds 2 rho plus the
   // log-determinant's (its eta quadratures give 2 G + u - 2 Oi eta), and one set per row l of the
   // inner score G (its eta quadratures give the exact Hessian H, its swept quadratures weigh
@@ -395,33 +489,34 @@ bool foceiAdjLd(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arm
   K.seedA.col(0) += 2.0 * K.rf;
   if (!foce || live) K.seedA.col(1) += 2.0 * K.rR;
   adjZeroR(K.seedA, floored, q, foce && !live);
-  K.seedS.zeros(n, 2 + 2 * q, q);
-  for (int l = 0; l < q; l++) {
-    mat S(n, 2 + 2 * q, fill::zeros);
-    S.col(0) = K.rff % a.col(l) + K.rfR % aR.col(l);
-    S.col(1) = K.rfR % a.col(l) + K.rRR % aR.col(l);
-    S.col(2 + l) = K.rf;
-    // foce+: the inner score keeps R live but has no dR/deta term (the truncated score), so its row
-    // reads R through rho_f alone; the frozen R of "nonmem" reads nothing of R
-    if (!live) S.col(2 + q + l) = K.rR;
-    adjZeroR(S, floored, q, foce && !live);
-    K.seedS.slice(l) = S;
-  }
+  K.seedS.zeros(n, 2 + 2 * q, rows ? q : 0);
+  for (arma::uword l = 0; l < K.seedS.n_slices; l++) K.seedS.slice(l) = adjLdRowSeeds(K, a, aR, l, floored, foce, live);
   return K.seedLd.is_finite() && K.seedA.is_finite() && K.seedS.is_finite();
 }
 
 bool foceiAdjMu(FoceiAdj& K, const arma::mat& a, const arma::mat& aR0, const arma::mat& H,
-                const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live) {
+                const arma::vec& rhs, const arma::uvec& floored, bool foce, bool popR, bool live,
+                arma::vec *extra) {
   const int n = (int)a.n_rows, q = (int)a.n_cols;
-  const mat aR = foce ? mat(n, q, fill::zeros) : aR0;
+  if (!adjInv(K.Hi, H)) return false;
   // foce+: the truncated score's Jacobian H is not symmetric: mu' H = dF/deta
-  if (!(live ? arma::solve(K.mu, H.t(), rhs) : arma::solve(K.mu, H, rhs)) || !K.mu.is_finite()) return false;
-  vec ma = a * K.mu, maR = aR * K.mu;
-  K.seedB.set_size(n, 2 + 2 * q);
-  K.seedB.col(0) = 2.0 * K.rf + K.seedLd.col(0) - (K.rff % ma + K.rfR % maR);
-  K.seedB.col(1) = 2.0 * K.rR + K.seedLd.col(1) - (K.rfR % ma + K.rRR % maR);
-  K.seedB.cols(2, 1 + q) = K.seedLd.cols(2, 1 + q) - K.rf * K.mu.t();
-  K.seedB.cols(2 + q, 1 + 2 * q) = K.seedLd.cols(2 + q, 1 + 2 * q) - K.rR * K.mu.t();
+  K.mu = live ? vec(K.Hi.t() * rhs) : vec(K.Hi * rhs);
+  if (extra != nullptr) *extra = vec(K.Hi * *extra);
+  if (!K.mu.is_finite()) return false;
+  double *ma = adjWork(2 * (size_t)n), *mr = ma + n;
+  std::fill(mr, mr + n, 0.0);
+  adjMulV(a, K.mu.memptr(), ma);
+  if (!foce) adjMulV(aR0, K.mu.memptr(), mr);
+  K.seedB = K.seedLd;
+  double *b0 = K.seedB.colptr(0), *b1 = K.seedB.colptr(1);
+  for (int o = 0; o < n; o++) {
+    b0[o] += 2.0 * K.rf[o] - (K.rff[o] * ma[(size_t)o] + K.rfR[o] * mr[(size_t)o]);
+    b1[o] += 2.0 * K.rR[o] - (K.rfR[o] * ma[(size_t)o] + K.rRR[o] * mr[(size_t)o]);
+  }
+  for (int l = 0; l < q; l++) {
+    double *ba = K.seedB.colptr(2 + l), *br = K.seedB.colptr(2 + q + l);
+    for (int o = 0; o < n; o++) { ba[o] -= K.rf[o] * K.mu[l]; br[o] -= K.rR[o] * K.mu[l]; }
+  }
   adjZeroR(K.seedB, floored, q, false);
   K.R0bar = K.seedB.col(1);   // FOCE: the seeds on the frozen R
   if (foce) K.seedB.cols(2 + q, 1 + 2 * q).zeros();
@@ -438,20 +533,25 @@ void foceiAdjGrad(const FoceiAdj& K, const arma::vec& ehat, const arma::mat& Oi,
                   bool foce, arma::vec& muScore, arma::vec& g) {
   const int q = (int)ehat.n_elem;
   muScore = Oi * (K.mu - 2.0 * ehat);
+  const int n = (int)K.seedB.n_rows;
   for (int k = 0; k < nsg; k++) {
-    int c = sigCol[k] - 1;
-    double s = dot(foce ? K.R0bar : vec(K.seedB.col(1)), Rsig.col(c));
+    const int c = sigCol[k] - 1;
+    const double *b = foce ? K.R0bar.memptr() : K.seedB.colptr(1), *rs = Rsig.colptr(c);
+    double s = 0.0;
+    for (int o = 0; o < n; o++) s += b[o] * rs[o];
     for (int l = 0; l < q && !foce; l++) {
-      vec rd(K.seedB.n_rows);
-      for (uword o = 0; o < rd.n_elem; o++) rd[o] = RsigDir(o, l, c);
-      s += dot(K.seedB.col(2 + q + l), rd);
+      const double *bl = K.seedB.colptr(2 + q + l), *rd = RsigDir.slice_colptr(c, l);
+      for (int o = 0; o < n; o++) s += bl[o] * rd[o];
     }
     g[nth + k] = s;
   }
   for (int k = 0; k < nom; k++) {
-    const mat& dOi = dOiEst.slice(k);
-    g[nth + nsg + k] = as_scalar(ehat.t() * dOi * ehat) - 2.0 * tr28[k] + trace(K.Hti * dOi) -
-      as_scalar(K.mu.t() * dOi * ehat);
+    double s = -2.0 * tr28[k];
+    for (int j = 0; j < q; j++) {
+      const double *d = dOiEst.slice_colptr(k, j), *h = K.Hti.colptr(j);   // (dOi is symmetric)
+      for (int i = 0; i < q; i++) s += d[i] * ((ehat[i] - K.mu[i]) * ehat[j] + h[i]);
+    }
+    g[nth + nsg + k] = s;
   }
 }
 

@@ -106,6 +106,7 @@ nmTest({
     .skipAdj()
     # an eta in a lag with steady-state doses is not covered (decided from the model text and the data)
     .dss <- .d
+    .dss$EVID <- ifelse(.dss$EVID != 0, 1L, 0L) # (theo_sd's 101 would make etTrans() ignore SS and RATE)
     .dss$SS <- ifelse(.dss$EVID != 0, 1L, 0L)
     .dss$II <- ifelse(.dss$EVID != 0, 24, 0)
     .dss$RATE <- ifelse(.dss$EVID != 0, 50, 0) # (a steady-state INFUSION: declined with or without rxode2's etaDoseSs)
