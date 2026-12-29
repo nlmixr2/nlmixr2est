@@ -2,6 +2,12 @@
 
 ## New features
 
+- `fast = TRUE` (FOCEi, FOCE, AGQ) now uses the analytic outer gradient for an ODE model whose
+  prediction or residual error reads `lag()`, `diff()` or another history function of a calculated
+  variable, instead of finite differences (#2597).  The exact outer Hessian covers these models too.
+  Still by finite differences, with a message that gives the reason: `linCmt()` and `ll()` models, an
+  estimated `alag()`, `rate()`, `dur()` or `mtime()`, and an estimated `f()` of an infusion.
+
 - A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
   `fit$env$declines`.
 

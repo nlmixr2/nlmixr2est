@@ -528,9 +528,9 @@
   if (.foceiLinCmtNoSecondOrder(ui)) {
     return(NULL)
   } # linCmt() without its second-order reads (nlmixr2/rxode2lincmt#17)
-  if (.foceiUsesLagVar(ui)) {
+  if (!is.null(.foceiLagOuterWhy(ui, caller))) {
     return(NULL)
-  } # lag() of a variable: the augmented model does not chain through it
+  } # lag() of a variable where its derivative is not formed
   if (.foceiUsesAr(ui)) {
     return(NULL)
   } # ar(): the augmented model carries no AR(1) lines
@@ -866,9 +866,9 @@
   if (.foceiLinCmtNoSecondOrder(ui)) {
     return(NULL)
   } # linCmt() without its second-order reads (nlmixr2/rxode2lincmt#17)
-  if (.foceiUsesLagVar(ui)) {
+  if (!is.null(.foceiLagOuterWhy(ui, caller))) {
     return(NULL)
-  } # lag() of a variable: the augmented model does not chain through it
+  } # lag() of a variable where its derivative is not formed
   if (.foceiUsesAr(ui)) {
     return(NULL)
   } # ar(): the augmented model carries no AR(1) lines

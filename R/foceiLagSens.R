@@ -114,7 +114,10 @@
 #' @return list with `lines` (the
 #'   sensitivity lhs, in model order), `dfe(e, p, lagOnly)`, the symengine
 #'   total derivative of `e` by `p` (only its terms through the lagged
-#'   variables when `lagOnly`), and `txt(d, p)`, its rxode2 text
+#'   variables when `lagOnly`), and `txt(d, p)`, its rxode2 text; and the parts
+#'   `.foceiLagOuterChain()` builds on: the definitions (`defs`, `defVar`, `rhs`),
+#'   the history calls (`calls`), those calls of the sensitivity of `rxLagParPh`
+#'   (`histSens`) and `subs(e)`, `e` with its history calls as symbols
 #' @noRd
 .foceiLagSens <- function(s, stateVars, pars, exprs = "rx_pred_", statePars = pars) {
   .defs <- .foceiLagDefs(s)
@@ -210,7 +213,13 @@
   list(
     lines = .lines,
     dfe = function(e, p, lagOnly = FALSE) .chain(.subsHist(.sym(e)), p, lagOnly),
-    txt = .unsub
+    txt = .unsub,
+    defs = .defs,
+    defVar = .defVar,
+    rhs = .rhsSE,
+    calls = .calls,
+    histSens = .histSens,
+    subs = .subsHist
   )
 }
 

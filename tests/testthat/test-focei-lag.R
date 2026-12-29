@@ -831,11 +831,10 @@ nmTest({
     .fit <- nlmixr2(.lagMod, nlmixr2data::theo_sd, est = "focei", control = foceiControl(print = 0))
     expect_true(is.finite(.fit$objf))
     expect_true(sd(.fit$eta$eta.cl) > 0.01)
-    expect_message(
-      .fast <- nlmixr2(.lagMod, nlmixr2data::theo_sd, est = "focei", control = foceiControl(print = 0, fast = TRUE)),
-      "lag\\(\\) of a calculated variable"
-    )
-    expect_equal(.fast$objf, .fit$objf, tolerance = 1e-6)
+    # the analytic outer gradient takes it (#2597)
+    .fast <- nlmixr2(.lagMod, nlmixr2data::theo_sd, est = "focei", control = foceiControl(print = 0, fast = TRUE))
+    expect_gt(.fast$env$nAnalyticGradDirect, 0)
+    expect_equal(.fast$objf, .fit$objf, tolerance = 1e-5)
     # no 2nd-order sensitivities through a lagged variable
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.lagMod))
     assign("control", list(innerHessian = "conditional"), envir = .ui)

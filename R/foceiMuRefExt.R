@@ -163,6 +163,10 @@
   .odeNames <- paste0("rx__d_dt_", .st, "__")
   # matExp()/indLin() ODEs are only materialized later (.rxJacobian); delay() histories carry
   # their own per-direction sensitivities; mtime() right-hand sides are not part of the proof
+  # a lagged variable is a bare symbol here, so its derivatives are not in the expressions
+  if (length(.foceiLagDefs(.s)) > 0L) {
+    return(NULL)
+  }
   if (!all(.odeNames %in% .vars) || any(startsWith(.vars, "rx__pastRhs_")) || nzchar(.mtimeLinesStr(.s))) {
     return(NULL)
   }
