@@ -42,7 +42,11 @@ nmTest({
     .eta <- matrix(0, 2, 1)
     .ll <- foceiLikRun(.p, .eta, type = "cond", cores = 1L)
     .g <- foceiLikCondThetaGrad_(.eta, 1L)
-    list(ll = unname(.ll), grad = .g[[which(vapply(.g, is.matrix, logical(1)))[1]]], names = .h$thetaNames)
+    list(
+      ll = unname(.ll),
+      grad = .g[[which(vapply(.g, is.matrix, logical(1)))[1]]],
+      names = .h$thetaNames
+    )
   }
   # conditional log-density and its d/d(tint, prop.sd) under the rule
   .ruleRef <- function(tint, cens0 = 0, skipZero = FALSE) {
@@ -53,10 +57,18 @@ nmTest({
     .r <- ifelse(.v <= 0, 1, pmax(.v, .foceiRFloor))
     .e <- .d$DV - .f
     .z <- .e / sqrt(.r)
-    .ll <- ifelse(.d$CENS == 1, pnorm(.z, log.p = TRUE), -0.5 * .z^2 - 0.5 * log(.r))
+    .ll <- ifelse(
+      .d$CENS == 1,
+      pnorm(.z, log.p = TRUE),
+      -0.5 * .z^2 - 0.5 * log(.r)
+    )
     .mill <- exp(dnorm(.z, log = TRUE) - pnorm(.z, log.p = TRUE))
     .dF <- ifelse(.d$CENS == 1, -.mill / sqrt(.r), .e / .r)
-    .dV <- ifelse(.d$CENS == 1, -0.5 * .mill * .z / .r, 0.5 * (.e^2 / .r^2 - 1 / .r))
+    .dV <- ifelse(
+      .d$CENS == 1,
+      -0.5 * .mill * .z / .r,
+      0.5 * (.e^2 / .r^2 - 1 / .r)
+    )
     .dV[.flat] <- 0
     .gInt <- .dF + .dV * 2 * 0.01 * .f
     .gSd <- .dV * 2 * 0.1 * .f^2
@@ -78,8 +90,18 @@ nmTest({
         .g <- .ruleGrad(.tint, .cens)
         .r <- .ruleRef(.tint, .cens)
         expect_equal(.g$ll, .r$ll, tolerance = 1e-6, info = .info)
-        expect_equal(.g$grad[, match("tint", .g$names)], .r$tint, tolerance = 1e-6, info = .info)
-        expect_equal(.g$grad[, match("prop.sd", .g$names)], .r$prop.sd, tolerance = 1e-6, info = .info)
+        expect_equal(
+          .g$grad[, match("tint", .g$names)],
+          .r$tint,
+          tolerance = 1e-6,
+          info = .info
+        )
+        expect_equal(
+          .g$grad[, match("prop.sd", .g$names)],
+          .r$prop.sd,
+          tolerance = 1e-6,
+          info = .info
+        )
       }
     }
   })
