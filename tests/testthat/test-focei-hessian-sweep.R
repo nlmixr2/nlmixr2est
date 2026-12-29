@@ -309,9 +309,9 @@ nmTest({
       })
       .m
     }
-    .msg <- .fit(rxControl = rxode2::rxControl(method = "dop853"))
+    .msg <- .fit(rxControl = rxode2::rxControl(method = "rk4"))
     expect_equal(
-      sum(grepl("outer Hessian sweep: the 'dop853' solver is not covered", .msg, fixed = TRUE)),
+      sum(grepl("outer Hessian sweep: the 'rk4' solver is not covered", .msg, fixed = TRUE)),
       1L
     )
     expect_false(any(grepl("outer Hessian sweep", .fit(), fixed = TRUE)))
@@ -568,6 +568,8 @@ nmTest({
     expect_equal(.env$n, 1L)
   })
 
+  # (concSweep: a name no other test file's model uses, so an earlier file's cached outer model is not reused and
+  # the grid checks below see this model built)
   .sweepModel <- function() {
     ini({
       tka <- 0.45
@@ -585,12 +587,12 @@ nmTest({
       v <- exp(tv)
       d/dt(depot) <- -ka * depot
       d/dt(center) <- ka * depot - cl / v * center
-      cp <- center / v
-      cp ~ add(add.sd) + prop(prop.sd)
+      concSweep <- center / v
+      concSweep ~ add(add.sd) + prop(prop.sd)
     })
   }
   # est, the control function and its arguments; returns the Hessian at the start, the messages and which grids were built
-  .sweepProbe <- function(sweep, est, ctl, tol = 1e-11, sigdig = 8L, cores = 1L, ...) {
+  .sweepProbe <- function(sweep, est, ctl, tol = 1e-11, sigdig = 8L, cores = 1L, method = "liblsoda", hmin = 0, ...) {
     .h <- NULL
     .m <- character(0)
     .grid <- logical(0)
@@ -621,7 +623,8 @@ nmTest({
             fast = TRUE,
             outerOpt = .probe,
             rxControl = rxode2::rxControl(
-              method = "liblsoda",
+              method = method,
+              hmin = hmin,
               cores = cores,
               atol = tol,
               rtol = tol,
@@ -662,6 +665,47 @@ nmTest({
     # the rows of the threads are independent: one and four threads give the same matrix
     .on4 <- .sweepProbe(TRUE, "agq", agqControl, nAGQ = 2L, cores = 4L)
     expect_equal(.on4$h, .sweepProbe(TRUE, "agq", agqControl, nAGQ = 2L, cores = 1L)$h, tolerance = 1e-12)
+  })
+
+  test_that("which solvers the sweep serves: the error-controlled ones, both parts of a composite", {
+    .why <- function(...) .foceiHessianSweepSolverWhy(rxode2::rxControl(...))
+    # (ros54p: newer than the oldest rxode2 supported)
+    .new <- intersect("ros54p", names(rxode2::odeMethodToInt(NULL)))
+    for (.m in c("liblsoda", "lsoda", "dop853", "ros4", "cvode", "vern65", "sdirk43", "f1412", "bdf", .new)) {
+      expect_null(.why(method = .m), info = .m)
+    }
+    expect_null(.why(method = "dop853+ros4"))
+    for (.m in c("rk4", "ab", "radauiia5", "euler", "h10", "indLin")) {
+      expect_match(.why(method = .m), paste0("the '", .m, "' solver is not covered"), fixed = TRUE)
+    }
+    expect_match(.why(method = "dop853+radauiia5"), "the 'radauiia5' solver is not covered", fixed = TRUE)
+  })
+
+  test_that("a fit on another error-controlled solver: the sweep Hessian equals main's", {
+    skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
+    skip_on_cran()
+    .same <- function(method, est = "focei", ctl = foceiControl, ...) {
+      .on <- .sweepProbe(TRUE, est, ctl, method = method, ...)
+      .off <- .sweepProbe(FALSE, est, ctl, method = method, ...)
+      expect_false(any(grepl("outer Hessian sweep", .on$msg, fixed = TRUE)), info = method)
+      expect_true(is.matrix(.on$h) && all(is.finite(.on$h)), info = method)
+      # the sweep formed it, not main's route
+      expect_false(identical(.on$h, .off$h), info = method)
+      expect_lt(max(abs(.on$h - .off$h)) / max(abs(.off$h)), 1e-7, label = method)
+    }
+    for (.m in c("dop853", "lsoda", "ros4", "cvode", "dop853+ros4")) {
+      .same(.m)
+    }
+    # hmin is dop54's initial step; as liblsoda's smallest step it would stop the sweep's solve
+    .same("dop54", hmin = 0.05)
+    .same("dop853", "foce", foceControl)
+    .same("dop853", "agq", agqControl, nAGQ = 2L)
+    .same("dop54", "agq", agqControl, nAGQ = 2L, hmin = 0.05)
+    expect_equal(
+      .sweepProbe(TRUE, "focei", foceiControl, method = "dop853", cores = 4L)$h,
+      .sweepProbe(TRUE, "focei", foceiControl, method = "dop853", cores = 1L)$h,
+      tolerance = 1e-12
+    )
   })
 
   test_that("innerHessian = 'conditional' with the FOCEI determinant: the sweep Hessian equals main's", {
