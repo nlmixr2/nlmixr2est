@@ -82,6 +82,11 @@ nlmixr2Est <- function(env, ...) {
     .nlmixr2clearPipe()
     nlmixr2global$nlmixr2SimInfo <- NULL
   })
+  if (is.null(nlmixr2global$etTransMemo)) {
+    # as in nlmixr2(), for a direct call
+    nlmixr2global$etTransMemo <- list()
+    on.exit(nlmixr2global$etTransMemo <- NULL, add = TRUE)
+  }
   if (!exists("ui", envir = env)) {
     stop("need 'ui' object", call. = FALSE)
   } else if (!inherits(get("ui", envir = env), "rxUi")) {
