@@ -13330,13 +13330,16 @@ LogicalVector nlmixr2EnvSetup(Environment e, double fmin){
     }
     e["adj"]=adj;
     logLik[0]=-fmin/2-adj;
-    logLik.attr("df") = op_focei.npars;
+    // The mu-group thetas are estimated by regression instead of by the outer
+    // optimizer, so npars leaves them out but nparsPrint has them (#2656)
+    const int nEst = (int)op_focei.nparsPrint;
+    logLik.attr("df") = nEst;
     if (e.exists("nobs")){
       logLik.attr("nobs") = e["nobs"];
-      e["BIC"] = fmin+2*adj + log(as<double>(e["nobs"]))*op_focei.npars;
+      e["BIC"] = fmin+2*adj + log(as<double>(e["nobs"]))*nEst;
     } else {
       logLik.attr("nobs") = nobs2;
-      e["BIC"] = fmin + 2*adj + log((double)nobs2)*op_focei.npars;
+      e["BIC"] = fmin + 2*adj + log((double)nobs2)*nEst;
       e["nobs"] = nobs2;
     }
     if (!e.exists("nsub")) {
@@ -13345,7 +13348,7 @@ LogicalVector nlmixr2EnvSetup(Environment e, double fmin){
     logLik.attr("class") = "logLik";
     e["logLik"] = logLik;
 
-    e["AIC"] = fmin+2*adj+2*op_focei.npars;
+    e["AIC"] = fmin+2*adj+2*nEst;
     if (doObf){
       // -2 * object$logLik - object$dim$N * log(2 * pi)
       adj = -2*as<double>(logLik) - (nobs2pi)*log(M_2PI);
