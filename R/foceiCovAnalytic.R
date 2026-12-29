@@ -3349,9 +3349,10 @@
           .pastLines,
           .lcc$lines,
           .foceiLinCmtCarryPad(ui, .s),
+          # ahead of the shared subexpressions, which can read the masks
+          .foceiLlMaskLines(.mask$nodes, .toRx),
           .fDefs,
           .predfL,
-          .foceiLlMaskLines(.mask$nodes, .toRx),
           .fL1,
           .fL2,
           .f3L,
