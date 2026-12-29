@@ -33,6 +33,9 @@
   ## rxode2 >= 5.1.6 (DESCRIPTION).
   .strCmp <- if (is.null(ui)) list() else .nlmixr2estStrCmp(ui)
   model <- .nlmixr2estStrCmpSeed(model, .strCmp)
+  if (!is.null(ui) && .foceiOuterShare(ui)) {
+    model <- .nlmixr2estModelPi(model)
+  }
   model <- .nlmixr2estParamDv(model)
   .ret <- rxode2::rxode2(model, ...)
   .bad <- .nlmixr2estStrCmpBad(rxode2::rxModelVars(.ret), .strCmp)
@@ -57,6 +60,25 @@
 # Whether generated model text reads DV
 .nlmixr2estReadsDv <- function(x) {
   any(grepl("(^|[^[:alnum:]_.])DV([^[:alnum:]_.]|$)", x))
+}
+
+# Write the constant `pi` of generated model text as `M_PI`.  rxode2 reads a bare
+# `pi` as a parameter, and the shared outer text keeps one where the inner text does
+# not (nlmixr2/rxode2#2834), so every model of such a fit is written the same way.
+# A model that declares or assigns its own `pi` is left alone.
+.nlmixr2estModelPi <- function(model) {
+  if (!is.character(model)) {
+    return(model)
+  }
+  .pi <- "(?<![A-Za-z0-9_.'\"])pi(?![A-Za-z0-9_.'\"])"
+  if (
+    !any(grepl(.pi, model, perl = TRUE)) ||
+      any(grepl(paste0("(?m)^\\s*params?\\([^\n]*", .pi), model, perl = TRUE)) ||
+      any(grepl(paste0(.pi, "\\s*(<-|~|=(?!=))"), model, perl = TRUE))
+  ) {
+    return(model)
+  }
+  gsub(.pi, "M_PI", model, perl = TRUE)
 }
 
 # A generated model that reads DV declares it in its first params() statement

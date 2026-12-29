@@ -3,7 +3,9 @@
 # Rscript .github/scripts/ci-shards.R <subset> <index> <n> [maxSeconds]
 #   subset      "core" (the files listed in tests/ci-core.txt), "all", or
 #               "light" (every file whose recorded time is <= maxSeconds,
-#               default 300; used by coverage, whose instrumented build is slow)
+#               default 300; used by coverage, whose instrumented build is slow),
+#               or "related" (the comma-separated names in $CI_TEST_FILES, as
+#               .github/scripts/ci-related.R picks them for a pull request)
 #   index       1-based shard number
 #   n           number of shards
 #
@@ -12,7 +14,7 @@
 # (file,seconds); a file with no recorded time counts as the median.
 .args <- commandArgs(trailingOnly = TRUE)
 if (length(.args) < 3L || length(.args) > 4L) {
-  stop("usage: Rscript .github/scripts/ci-shards.R <core|all|light> <index> <n> [maxSeconds]", call. = FALSE)
+  stop("usage: Rscript .github/scripts/ci-shards.R <core|all|light|related> <index> <n> [maxSeconds]", call. = FALSE)
 }
 .subset <- .args[1]
 .index <- as.integer(.args[2])
@@ -44,10 +46,18 @@ if (.subset == "core") {
   .keep <- .files %in% .core
 } else if (.subset == "light") {
   .keep <- .time <= .maxSec
+} else if (.subset == "related") {
+  .want <- trimws(strsplit(Sys.getenv("CI_TEST_FILES"), ",", fixed = TRUE)[[1]])
+  .want <- .want[.want != ""]
+  .missing <- setdiff(.want, .files)
+  if (length(.missing) > 0L) {
+    stop("CI_TEST_FILES names missing test files: ", paste(.missing, collapse = ", "), call. = FALSE)
+  }
+  .keep <- .files %in% .want
 } else if (.subset == "all") {
   .keep <- rep(TRUE, length(.files))
 } else {
-  stop("subset must be 'core', 'all' or 'light'", call. = FALSE)
+  stop("subset must be 'core', 'all', 'light' or 'related'", call. = FALSE)
 }
 .files <- .files[.keep]
 .time <- .time[.keep]

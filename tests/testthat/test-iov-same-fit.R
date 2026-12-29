@@ -33,8 +33,8 @@
 test_that("every estimating method the registry lets through keeps eta.v tied to eta.cl", {
   skip_on_cran()
   .ests <- c(.iovSameMethods, names(.sameBlockMethods)[.sameBlockMethods == "keeps the tie, measured"])
-  # the 33 FOCEi-family methods and the five measured to keep the tie
-  expect_length(.ests, 38L)
+  # the 34 FOCEi-family methods and the five measured to keep the tie
+  expect_length(.ests, 39L)
   for (.e in .ests) {
     .fit <- suppressWarnings(suppressMessages(
       nlmixr2est::nlmixr2(.sameFitMod, nlmixr2data::theo_sd, .e, control = list(print = 0))

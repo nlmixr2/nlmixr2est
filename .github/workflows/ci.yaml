@@ -5,6 +5,9 @@
 #         and a "/ci" comment on a pull request.  Aimed at ~15 minutes:
 #         air format check + lint (changed files) + CRAN-mirror check
 #         (ubuntu release) + the core NOT_CRAN tests (tests/ci-core.txt).
+#         A pull request also runs the full-tier test files its changes can
+#         affect (.github/scripts/ci-related.R, tests/ci-related.txt), so a
+#         change that moves a full-tier pin fails before merge, not nightly.
 #   full  nightly (only when main changed since the last green nightly run),
 #         a "/cifull" comment on a pull request, or a manual run.
 #         Everything in fast, plus the CRAN-mirror check on macOS, Windows,
@@ -77,6 +80,7 @@ jobs:
       ref: ${{ steps.gate.outputs.ref }}
       sha: ${{ steps.gate.outputs.sha }}
       lint-files: ${{ steps.gate.outputs.lint-files }}
+      changed-files: ${{ steps.gate.outputs.changed-files }}
       check-matrix: ${{ steps.gate.outputs.check-matrix }}
       test-matrix: ${{ steps.gate.outputs.test-matrix }}
     steps:
@@ -166,6 +170,7 @@ jobs:
             // Lint only the files a pull request changes; skip a pull request
             // that changes only documentation (not for an explicit comment).
             let lintFiles = 'ALL';
+            let changedFiles = '';
             if (pr !== null) {
               const files = (await github.paginate(github.rest.pulls.listFiles,
                 { ...context.repo, pull_number: pr, per_page: 100 }))
@@ -179,6 +184,8 @@ jobs:
               if (files.length < 3000 && !files.includes('.lintr')) {
                 lintFiles = files.filter(f => /\.(R|r|Rmd|rmd|qmd|Rnw|Rhtml|Rrst|Rtex|Rtxt)$/.test(f)).join('\n');
               }
+              // the full tier already runs every test file
+              if (tier === 'fast') changedFiles = files.join('\n');
             }
 
             const rel = os => ({ os, r: 'release' });
@@ -209,6 +216,7 @@ jobs:
             core.setOutput('ref', ref);
             core.setOutput('sha', sha);
             core.setOutput('lint-files', lintFiles);
+            core.setOutput('changed-files', changedFiles);
             core.setOutput('check-matrix', JSON.stringify(checkMatrix));
             core.setOutput('test-matrix', JSON.stringify(testMatrix));
 
@@ -292,6 +300,53 @@ jobs:
       # the fast tier must fail fast; a full shard is ~45 min with setup
       timeout: ${{ needs.gate.outputs.tier == 'full' && 150 || 40 }}
 
+  # Pick the non-core test files a pull request's changes can affect; the
+  # fast tier otherwise leaves them to the nightly full tier (#2234).
+  related:
+    needs: gate
+    if: needs.gate.outputs.tier == 'fast' && needs.gate.outputs.changed-files != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      files: ${{ steps.pick.outputs.files }}
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.gate.outputs.ref }}
+          sparse-checkout: |
+            .github/scripts
+            tests
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - id: pick
+        shell: bash
+        env:
+          CI_CHANGED_FILES: ${{ needs.gate.outputs.changed-files }}
+        run: |
+          Rscript .github/scripts/ci-related.R > related.txt
+          cat related.txt
+          files=$(sed -n 's/^files=//p' related.txt)
+          n=$(sed -n 's/^n=//p' related.txt)
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+          if [ "$n" -gt 0 ]; then
+            matrix=$(seq 1 "$n" | sed "s/.*/{\"subset\":\"related\",\"os\":\"ubuntu-latest\",\"r\":\"release\",\"index\":&,\"n\":$n}/" | paste -sd, -)
+            echo "matrix=[$matrix]" >> "$GITHUB_OUTPUT"
+          fi
+
+  tests-related:
+    needs: [gate, related]
+    if: needs.related.outputs.matrix != ''
+    uses: ./.github/workflows/_tests.yaml
+    with:
+      ref: ${{ needs.gate.outputs.ref }}
+      matrix: ${{ needs.related.outputs.matrix }}
+      files: ${{ needs.related.outputs.files }}
+      timeout: 90
+
   coverage:
     needs: gate
     if: needs.gate.outputs.tier == 'full'
@@ -313,7 +368,7 @@ jobs:
   # to the pull request's head commit.  Not run when the whole run is
   # cancelled: the newer run reports instead.
   result:
-    needs: [gate, format, lint, check, tests, coverage, pkgdown]
+    needs: [gate, format, lint, check, tests, related, tests-related, coverage, pkgdown]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

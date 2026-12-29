@@ -32,6 +32,29 @@ close(md5file)
 .in <- gsub("@RXP@", file.path(find.package("rxode2"), "include"), .in)
 .in <- gsub("@EG@", file.path(find.package("RcppEigen"), "include"), .in)
 
+# rxode2 builds whose rx_peer_fns carries the peer's state names (state / nState)
+.rxPeerState <- function() {
+  .h <- file.path(find.package("rxode2"), "include", "rxode2.h")
+  if (!file.exists(.h)) {
+    return(FALSE)
+  }
+  .l <- readLines(.h)
+  .e <- grep("^[}][ ]*rx_peer_fns;", .l)
+  if (length(.e) != 1L) {
+    return(FALSE)
+  }
+  .s <- grep("^typedef struct", .l[seq_len(.e)])
+  if (length(.s) == 0L) {
+    return(FALSE)
+  }
+  any(grepl("[^A-Za-z_]nState;", .l[max(.s):.e]))
+}
+.in <- gsub(
+  "@PEERSTATE@",
+  if (.rxPeerState()) "-DNLMIXR2EST_PEER_STATE" else "",
+  .in
+)
+
 
 if (.Platform$OS.type == "windows") {
   .makevars <- file("src/Makevars.win", "wb")

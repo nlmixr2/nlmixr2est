@@ -82,6 +82,11 @@ nlmixr2Est <- function(env, ...) {
     .nlmixr2clearPipe()
     nlmixr2global$nlmixr2SimInfo <- NULL
   })
+  if (is.null(nlmixr2global$etTransMemo)) {
+    # as in nlmixr2(), for a direct call
+    nlmixr2global$etTransMemo <- list()
+    on.exit(nlmixr2global$etTransMemo <- NULL, add = TRUE)
+  }
   if (!exists("ui", envir = env)) {
     stop("need 'ui' object", call. = FALSE)
   } else if (!inherits(get("ui", envir = env), "rxUi")) {
@@ -567,7 +572,7 @@ nlmixr2Est0 <- function(env, ...) {
   try(.covFallbackAfterFit(ret), silent = TRUE)
   # a prior taken as a likelihood penalty (saem) adds its curvature
   tryCatch(.likPenaltyCovPrior(ret, env), error = function(e) {
-    warning("prior curvature not added to the covariance", call. = FALSE)
+    .covWarn("prior curvature not added to the covariance")
   })
   # snapshot the options the estimation-time covariances used, so setCov()
   # still sees them if the fit's settings change later

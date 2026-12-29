@@ -178,16 +178,55 @@
   .inf
 }
 
-#' Dose rows (EVID 1/4/101) of an event data.frame with upper-case names,
-#' or NULL when there is nothing to check
+#' Event data with upper-case names and `EVID`, `CMT`, `RATE` and `SS` columns
+#'
+#' A missing `EVID` is read as 1 where `AMT` is not 0.  A classic event id (100
+#' and up) is written as the columns it stands for: the compartment is in its
+#' hundreds, the last two digits are 1 (a dose) or a steady state (9 to 13, 19,
+#' 20, 40) and the ten thousands 1, 2 (an infusion), 6 to 9 (a modeled one),
+#' 4 (replace) or 5 (multiply).  Every other id becomes `EVID` 7.
+#' @param data event data.frame
+#' @return data.frame; `RATE` is 1 for a classic infusion
+#' @noRd
+.rxFoceiCarryPlainEvid <- function(data) {
+  .d <- as.data.frame(data)
+  names(.d) <- toupper(names(.d))
+  .num <- function(n) {
+    .v <- if (n %in% names(.d)) suppressWarnings(as.numeric(as.character(.d[[n]]))) else rep(0, nrow(.d))
+    .v[is.na(.v)] <- 0
+    .v
+  }
+  .e <- if ("EVID" %in% names(.d)) .num("EVID") else as.numeric(.num("AMT") != 0)
+  .rate <- ifelse(.num("RATE") == 0, .num("DUR"), .num("RATE"))
+  .ss <- .num("SS")
+  .cl <- which(.e >= 100)
+  if (length(.cl) > 0L) {
+    .how <- (.e[.cl] %/% 10000) %% 10
+    .flag <- .e[.cl] %% 100
+    if (!("CMT" %in% names(.d))) {
+      .d$CMT <- 1L
+    }
+    .d$CMT[.cl] <- (.e[.cl] %/% 100) %% 100
+    .rate[.cl] <- as.numeric(.how %in% c(1, 2, 6:9))
+    # EVID0_* of rxode2: 9 is the steady state that goes with a lagged dose, 40 a constant infusion
+    .code <- match(.flag, c(1, 9, 10, 11:13, 19, 20, 40))
+    .ss[.cl] <- c(0, 1, 1, 3, 3, 3, 2, 2, 1)[.code]
+    .rate[.cl[.flag == 40]] <- 1
+    # the others change, stop or skip a dose; no code is read as "nothing there"
+    .e[.cl] <- ifelse(.how == 4, 5, ifelse(.how == 5, 6, ifelse(is.na(.code), 7, 1)))
+    .ss[is.na(.ss)] <- 0
+  }
+  .d$EVID <- .e
+  .d$RATE <- .rate
+  .d$SS <- .ss
+  .d
+}
+
+#' Dose rows (EVID 1/4) of an event data.frame, or NULL when there are none
 #' @noRd
 .rxFoceiCarryDoseRows <- function(data) {
-  .d <- data
-  names(.d) <- toupper(names(.d))
-  if (!("EVID" %in% names(.d))) {
-    return(NULL)
-  }
-  .dose <- .d[.d[["EVID"]] %in% c(1L, 4L, 101L), , drop = FALSE]
+  .d <- .rxFoceiCarryPlainEvid(data)
+  .dose <- .d[.d$EVID %in% c(1, 4), , drop = FALSE]
   if (nrow(.dose) == 0L) {
     return(NULL)
   }

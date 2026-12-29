@@ -3,8 +3,8 @@
 # per-subject gradient of EVERY subject, including those, so it was not the gradient of the
 # objective: the fit ended at a different point than the finite-difference fit.
 #
-# Laplace with a proportional error on theo_sd: the observations at time 0 have prediction
-# 0, so the variance is 0 and the log-density is not finite for subjects 1, 7 and 10.
+# Laplace with a proportional error on theo_sd, written as ll(): one record of subjects 1, 7
+# and 10 has a likelihood of 0 (bad = 1), so their log-density is not finite.
 
 nmTest({
   .pgModel <- function() {
@@ -20,8 +20,20 @@ nmTest({
       d/dt(depot) <- -ka * depot
       d/dt(center) <- ka * depot - cl / v * center
       cp <- center / v
-      cp ~ prop(prop.sd)
+      sd <- prop.sd * cp
+      ll(cp) ~ -0.5 * log(2 * pi) - log(sd) - 0.5 * ((DV - cp) / sd)^2 + log(1 - bad)
     })
+  }
+
+  # theo_sd without the time-0 observations (prediction 0), a zero-likelihood record in 1, 7, 10
+  .pgData <- function() {
+    d <- nlmixr2data::theo_sd
+    d <- d[!(d$EVID == 0 & d$TIME == 0), ]
+    d$bad <- 0
+    for (i in c(1, 7, 10)) {
+      d$bad[which(d$ID == i & d$EVID == 0)[3]] <- 1
+    }
+    d
   }
 
   .pgCtl <- function(fast = TRUE, propZero = "legacy", ...) {
@@ -30,10 +42,15 @@ nmTest({
       covMethod = "",
       calcTables = FALSE,
       fast = fast,
-      # the default zero rule (#1625) gives those subjects variance 1, so none is a penalty constant
-      propZero = propZero,
       sigdig = 4,
-      rxControl = rxode2::rxControl(method = "liblsoda", cores = 1L, atol = 1e-12, rtol = 1e-12),
+      rxControl = rxode2::rxControl(
+        method = "liblsoda",
+        cores = 1L,
+        atol = 1e-12,
+        rtol = 1e-12,
+        safeZero = propZero != "legacy",
+        safeLog = propZero != "legacy"
+      ),
       ...
     )
   }
@@ -62,7 +79,7 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     fit <- suppressMessages(suppressWarnings(nlmixr2(
       .pgModel,
-      nlmixr2data::theo_sd,
+      .pgData(),
       "laplace",
       .pgCtl(maxOuterIterations = 0L)
     )))
@@ -97,12 +114,13 @@ nmTest({
         alag(depot) <- exp(tlag)
         d/dt(center) <- ka * depot - cl / v * center
         cp <- center / v
-        cp ~ prop(prop.sd)
+        sd <- prop.sd * cp
+        ll(cp) ~ -0.5 * log(2 * pi) - log(sd) - 0.5 * ((DV - cp) / sd)^2 + log(1 - bad)
       })
     }
     fit <- suppressMessages(suppressWarnings(nlmixr2(
       .lagModel,
-      nlmixr2data::theo_sd,
+      .pgData(),
       "laplace",
       .pgCtl(maxOuterIterations = 0L)
     )))
@@ -123,7 +141,7 @@ nmTest({
     on.exit(options(.old), add = TRUE)
     .w <- character(0)
     suppressMessages(withCallingHandlers(
-      nlmixr2(.pgModel, nlmixr2data::theo_sd, "laplace", .pgCtl(maxOuterIterations = 0L)),
+      nlmixr2(.pgModel, .pgData(), "laplace", .pgCtl(maxOuterIterations = 0L)),
       warning = function(w) {
         .w <<- c(.w, conditionMessage(w))
         invokeRestart("muffleWarning")
@@ -137,16 +155,17 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     fFast <- suppressMessages(suppressWarnings(nlmixr2(
       .pgModel,
-      nlmixr2data::theo_sd,
+      .pgData(),
       "laplace",
       .pgCtl(TRUE)
     )))
     fFd <- suppressMessages(suppressWarnings(nlmixr2(
       .pgModel,
-      nlmixr2data::theo_sd,
+      .pgData(),
       "laplace",
       .pgCtl(FALSE)
     )))
+    expect_equal(which(is.na(fFast$etaObf$OBJI)), c(1L, 7L, 10L))
     expect_lt(abs(fFast$objf - fFd$objf), 0.01)
   })
 
@@ -205,26 +224,39 @@ nmTest({
     expect_equal(unname(g$gradient[names(th)]), unname(fd), tolerance = 1e-5 * max(abs(fd)))
   })
 
-  test_that("with the default zero rule no subject is a penalty constant", {
+  test_that("a zero prediction of a prop() endpoint makes no subject a penalty constant", {
     skip_on_cran()
-    # the guarded model takes ~11 minutes to build, and a cached legacy model may be reused (#2020)
-    skip_if(!nzchar(Sys.getenv("NLMIXR2_SLOW_TESTS")), "set NLMIXR2_SLOW_TESTS to run")
     skip_if_not_installed("nlmixr2data")
-    skip_if_not_installed("callr")
-    # a fresh process and cache: the model cache does not tell the default zero rule from "legacy",
-    # and the guarded model is slow to build, so no analytic gradient here
-    res <- callr::r(
-      function(model, ctl) {
-        library(nlmixr2est)
-        fit <- suppressMessages(suppressWarnings(nlmixr2(model, nlmixr2data::theo_sd, "laplace", ctl)))
-        g <- nlmixr2ObjGrad(fit, individual = TRUE)
-        list(OBJI = g$individual$OBJI, gradient = g$gradient)
-      },
-      args = list(model = .pgModel, ctl = .pgCtl(fast = FALSE, propZero = "focei", maxOuterIterations = 0L)),
-      libpath = .libPaths(),
-      env = c(callr::rcmd_safe_env(), R_USER_CACHE_DIR = tempfile("pgcache"))
-    )
-    expect_true(all(is.finite(res$OBJI)))
-    expect_true(all(is.finite(res$gradient)))
+    .mod <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45; wtcl <- 0.3
+        eta.cl ~ 0.3; eta.v ~ 0.1
+        prop.sd <- 0.2
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + wtcl * log(WT / 70))
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ prop(prop.sd)
+      })
+    }
+    for (.pz in c("focei", "legacy")) {
+      # nlmixr2ObjGrad() builds the guarded fast = TRUE model
+      fit <- suppressMessages(suppressWarnings(
+        nlmixr2(
+          .mod,
+          nlmixr2data::theo_sd,
+          "laplace",
+          .pgCtl(fast = FALSE, propZero = .pz, maxOuterIterations = 0L)
+        )
+      ))
+      expect_false(anyNA(fit$etaObf$OBJI))
+      g <- nlmixr2ObjGrad(fit, individual = TRUE)
+      expect_true(all(is.finite(g$individual$OBJI)))
+      expect_true(all(is.finite(g$gradient)))
+    }
   })
 })

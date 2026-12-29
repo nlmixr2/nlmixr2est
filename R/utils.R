@@ -178,12 +178,12 @@
 #' The records `etTrans()` keeps as observations (EVID 0), so data that has not
 #' been through it agrees with what a solve returns, in every case
 #' test-utils.R compares: a TIME; an EVID of 0 or missing; an MDV other than 1;
-#' a CMT that does not turn a compartment off; and a DV -- or, with no DV, a
-#' nonzero AMT on a record with a missing EVID, or with EVID 0 when the
-#' installed rxode2 keeps that as an observation ([.nmEtTransReadings()]).
-#' DV, TIME and AMT are read with `as.double()`, so a DV of "." is missing, and
-#' EVID and MDV are truncated to integers, as `etTrans()` reads them; like its
-#' `ISNA()`, a `NaN` is not missing.
+#' a CMT that does not turn a compartment off; and a DV or a nonzero AMT --
+#' except that an EVID 0 record with no DV and a nonzero, non-NaN AMT is a dose
+#' when the installed rxode2 reads it so ([.nmEtTransReadings()]).  DV, TIME
+#' and AMT are read with `as.double()`, so a DV of "." is missing, and EVID and
+#' MDV are truncated to integers, as `etTrans()` reads them; like its `ISNA()`,
+#' a `NaN` is not missing, except in that dose reading, which uses `ISNAN()`.
 #' @param d data frame with upper-case `TIME`, `EVID` and `DV`, and optionally
 #'   `MDV`, `CMT` and `AMT`; [.nmWithEvid()] gives data without an EVID column one
 #' @return logical, one per row
@@ -203,18 +203,17 @@
   if (!is.null(.cmt)) {
     .obs <- .obs & !.nmCmtOff(.cmt)
   }
+  .dv <- .nmAsDouble(d[["DV"]])
   .amt <- d[["AMT"]]
-  .dose <- if (is.null(.amt)) {
-    FALSE
-  } else {
-    .a <- .nmAsDouble(.amt)
-    !.nmIsNA(.a) & !(.a %in% 0)
-  }
+  .a <- if (is.null(.amt)) rep(0, nrow(d)) else .nmAsDouble(.amt)
+  # with no DV, a nonzero (or NaN) amount keeps the record an observation
+  .obs <- .obs & (!.nmIsNA(.dv) | (!.nmIsNA(.a) & !(.a %in% 0)))
   if (.nmEtTransReadings()$obsAmtDose) {
-    # rxode2 reads an EVID 0 record with no DV and an amount as that dose
-    .dose <- .dose & is.na(.evid)
+    # rxode2 reads an EVID 0 record with no DV (ISNAN(), so NaN too) and a
+    # nonzero, non-NaN amount as that dose
+    .obs <- .obs & !(.evid %in% 0L & is.na(.dv) & !is.na(.a) & .a != 0)
   }
-  .obs & (!.nmIsNA(.nmAsDouble(d[["DV"]])) | .dose)
+  .obs
 }
 
 #' Data with the EVID column FOCEi and `etTrans()` give data without one

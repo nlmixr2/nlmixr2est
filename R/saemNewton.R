@@ -75,7 +75,10 @@
   .st <- rxode2::rxModelVars(attr(model$saem_mod, "rx"))$state
   # the Newton model adds sensitivity states ahead of the analytic linCmt()
   # compartments, so it solves the linear part as ODEs, numbered as the saem model
-  .nui <- .saemNewtonOdeUi(ui, .st)
+  .nui <- .saemNewtonOdeUi(ui, .st, .free)
+  if (is.null(.nui)) {
+    return(NULL)
+  }
   # a shape the exact model cannot be built for falls back like an unsupported one
   .rx <- tryCatch(
     {
@@ -90,8 +93,7 @@
   if (!identical(rxode2::rxParam(.rx), rxode2::rxParam(attr(model$saem_mod, "rx")))) {
     return(NULL)
   }
-  # the data's CMT numbers follow the saem model's states
-  if (!identical(rxode2::rxModelVars(.rx)$state[seq_along(.st)], .st)) {
+  if (!.saemNewtonStatesMatch(ui, .st, rxode2::rxModelVars(.rx)$state)) {
     return(NULL)
   }
   .lhs <- rxode2::rxModelVars(.rx)$lhs
@@ -108,18 +110,55 @@
   list(rx = .rx, ix = .off("rx_dpred_"), censIx = .censIx)
 }
 
-#' ui for the Newton model: a mixed linCmt()/ODE model solved as ODEs
+#' Do the Newton model's states keep the saem model's CMT numbers?
 #'
-#' The saem model keeps the analytic `linCmt()` (compartments last), whose
-#' data CMT numbers a sensitivity state ahead of them would take over.
+#' The data's CMT numbers follow the saem model's states.  The mixed
+#' `linCmt()`/ODE translation renumbers every state, so all must match;
+#' otherwise only the dosable ODE states must lead, since sensitivity states
+#' may precede the observation-only `cmt()`/`output` states (`matExp()`).
 #'
 #' @param ui rxode2 ui
 #' @param state states of the saem model, in its order
-#' @return `ui`, or its all-ODE translation numbered as `state`
+#' @param newState states of the Newton model, in its order
+#' @return `TRUE` when the numbering is kept
 #' @noRd
-.saemNewtonOdeUi <- function(ui, state) {
+.saemNewtonStatesMatch <- function(ui, state, newState) {
+  .st <- if (.uiIsMixedLinCmtOde(ui)) state else state[seq_along(.rxode2stateOdeNoOutput(ui))]
+  identical(newState[seq_along(.st)], .st)
+}
+
+#' ui for the Newton model: a linCmt() model solved as ODEs where it must be
+#'
+#' The saem model keeps the analytic `linCmt()` (compartments last), whose
+#' data CMT numbers a sensitivity state ahead of them would take over.  A pure
+#' `linCmt()` model is translated when a phi0 enters `f()`, `alag()`, `rate()`
+#' or `dur()`: `linCmt()` has no sensitivity to it, so it never moved.  Only
+#' this model changes; the MCMC and the fit keep `linCmt()`.
+#'
+#' @param ui rxode2 ui
+#' @param state states of the saem model, in its order
+#' @param free free phi0 names (`.saemNewtonFreePhi0()`)
+#' @return `ui`, or its all-ODE translation numbered as `state`; `NULL` when
+#'   a dosing parameter needs one and there is none (a derivative-free step
+#'   is used)
+#' @noRd
+.saemNewtonOdeUi <- function(ui, state, free = character(0)) {
   if (!.uiIsMixedLinCmtOde(ui)) {
-    return(ui)
+    if (rxode2::.rxLinNcmt(ui)["numLin"] <= 0L) {
+      return(ui)
+    }
+    .dep <- .linCmtDoseDepends(ui)
+    if (.linCmtDoseLagServed(ui)) {
+      .dep$lag <- NULL
+    }
+    if (!any(free %in% unlist(.dep))) {
+      return(ui)
+    }
+    .ode <- try(rxode2::linToOde(ui), silent = TRUE)
+    if (inherits(.ode, "try-error") || !.linCmtOdeSameCmt(ui, .ode)) {
+      return(NULL)
+    }
+    return(.ode)
   }
   .ode <- try(rxode2::linToOde(ui), silent = TRUE)
   if (inherits(.ode, "try-error")) {

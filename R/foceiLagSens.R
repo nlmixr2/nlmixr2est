@@ -9,16 +9,17 @@
 #' Which `var=expr` lines define a lagged variable
 #'
 #' rxode2 reads a lagged variable assigned more than once through snapshot
-#' lines `rx_lagv<i>_<var>=<var>` (rxode2#1435); they belong with its
-#' definitions.
+#' lines `rx_lagv<i>_<var>=<var>` and `rx_diffv<i>_<var>=diff(<var>)`
+#' (rxode2#1435); they belong with its definitions.
 #' @param lhs `var=expr` lines
 #' @param vars lagged variable names
 #' @return logical, one per line
 #' @noRd
 .foceiIsLagDef <- function(lhs, vars) {
   .n <- sub("=.*$", "", lhs)
-  .snap <- grepl("^rx_lagv[0-9]+_", .n)
-  (.n %in% vars & !.snap) | (.snap & sub("^rx_lagv[0-9]+_", "", .n) %in% vars)
+  .re <- "^rx_(lag|diff|diff0)v[0-9]+_"
+  .snap <- grepl(.re, .n)
+  (.n %in% vars & !.snap) | (.snap & sub(.re, "", .n) %in% vars)
 }
 
 #' The definitions of the lagged calculated variables

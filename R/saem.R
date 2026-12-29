@@ -30,7 +30,6 @@
   .ret$value <- .ret$fval
   return(.ret)
 }
-
 .saemCheckCfg <- function(cfg) {
   checkmate::assertIntegerish(cfg$itmax, lower = 1, len = 1, .var.name = "saem.cfg$itmax")
   checkmate::assertNumeric(cfg$tol, lower = 0, len = 1, .var.name = "saem.cfg$tol")
@@ -163,12 +162,6 @@
   checkmate::assertIntegerish(cfg$resFixed, lower = 0, upper = 1, .var.name = "cfg$resFixed")
 }
 
-#' Is the saem data censored?
-#'
-#' @param data saem data
-#' @return 0 uncensored, 1 censored (`CENS != 0`), 2 a finite `LIMIT` too
-#'   (M2/M4, which also need the transformed limit)
-#' @noRd
 #' Multiplier on the ODE tolerances during the SAEM burn-in
 #'
 #' @param burnRtol burn-in relative tolerance (`NULL` for none)
@@ -961,7 +954,9 @@
   # group the kernel keeps is not well defined -- `saemEtaNames` labels the
   # shared column with the LAST of them while `saemOmegaTrans` maps the FIRST
   # onto it -- so blaming one of the two would name an arbitrary half.
-  .shared <- .tr %in% .tr[duplicated(.tr)]
+  .pairs <- .saemMuRefUse(ui)$pairs
+  # duplicated(.tr) backstops a collision outside mu-referencing
+  .shared <- .etas %in% .pairs$eta[.pairs$nEtaOnTheta >= 2L] | .tr %in% .tr[duplicated(.tr)]
   .etas[is.na(.tr) | .shared]
 }
 
@@ -2349,13 +2344,16 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
   # the fold and the finalizer remove exactly these (.saemPseudoEtaRecord())
   .ret$saemPseudoEtas <- .saemPseudoEtaRecord(env$saemPseudoTransforms)
   nlmixrWithTiming("setup", {
-    .foceiPreProcessData(.data, .ret, .ui, .control$rxControl)
-    .tv <- .nlmixrTimeVaryingCovariates(.ret$dataSav, .ui, .control$rxControl)
+    .tv <- .foceiPreProcessData(.data, .ret, .ui, .control$rxControl)
+    if (is.null(.tv)) {
+      .tv <- .nlmixrTimeVaryingCovariates(.ret$dataSav, .ui, .control$rxControl)
+    }
   })
 
   # a known residual weight scales the endpoint's observations (.saemResidWeightUi())
   .wSpecs <- env$saemResidWeights
   .wData <- .saemResidWeightData(.ret$dataSav, .wSpecs, nrow(.ui$predDf))
+  .ret$nobsCens <- sum(.saemObsCens(.ret$dataSav)$cens != 0)
   .ret$saem <- .saemFitModel(
     .ui,
     .wData$data,
@@ -2468,7 +2466,8 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
 #' (`.nlmixrSetMuRefTimeVarying()`) with mu-referenced covariates on (`muRefCov`).
 #'
 #' A mu7 typical value (`rxBoundedTr.tv = log(tv)`) keeps its log bounds as a
-#' phi1 intercept, so it is listed too.
+#' phi1 intercept, so it is listed too, as are a collapsed IOV rewrite's theta
+#' copies, whose pooled mean the M-step clamps.
 #'
 #' @param ui rxode2 ui
 #' @param timeVarying time-varying covariates (`.saemTimeVaryingCovs()`)
@@ -2480,7 +2479,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
   .mu <- ui$muRefDataFrame$theta
   # a mu-referenced typical value (the intercept) is a phi1 coefficient too (#1797)
   .int <- .iniDf$name[!is.na(.iniDf$ntheta) & !.iniDf$fix & .iniDf$name %in% .mu]
-  .int <- union(intersect(.mu7LogThetas(ui), .mu), .int)
+  .int <- union(intersect(c(.mu7LogThetas(ui), .saemIovCollapsedBoundCopies(ui)), .mu), .int)
   .cov <- character(0)
   if (!isFALSE(control$muRefCov)) {
     .df <- rxUiGet.saemMuRefCovariateDataFrame(list(ui))

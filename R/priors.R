@@ -406,7 +406,7 @@
 #' and fit as if the prior were absent (#1319).  Only the "none" level is
 #' checked this early: a method that takes theta priors may still accept the
 #' rewrite's magnitude theta; saem's penalty reads the prior off the original
-#' ui (`.likPenaltyPriorUi()`), except under `iovMethod = "collapsed"`.
+#' ui (`.likPenaltyPriorUi()`).
 #' @param ui rxode2 ui
 #' @param est estimation method name
 #' @param data unused; the hook signature
@@ -425,14 +425,6 @@
   class(.env) <- est
   if (.nlmixr2PriorSupport(.env) == "none") {
     .nlmixr2AssertPriors(.env)
-  } else if (
-    .likPenaltyPriorViaPenalty(.env) &&
-      identical(control$iovMethod, "collapsed") &&
-      !identical(control$priorMethod, "none") &&
-      length(rxode2::rxUiPriors(ui)$name) > 0L
-  ) {
-    # the collapsed rewrite splits each mu theta per occasion
-    stop("priors need iovMethod=\"twoLevel\" or \"theta\", not \"collapsed\"", call. = FALSE)
   }
   NULL
 }

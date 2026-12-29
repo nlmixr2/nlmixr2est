@@ -74,6 +74,7 @@ nmTest({
     ctl <- function(maxOuter) {
       foceiControl(
         fast = TRUE,
+        outerOpt = "nlminb", # the reference point is where nlminb stops after 5 iterations
         etaPolish = "none",
         print = 0L,
         covMethod = "",

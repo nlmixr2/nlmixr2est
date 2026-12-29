@@ -101,7 +101,7 @@ nmTest({
       .d <- .w[.w$id %in% ids, ]
       .ui <- rxode2::rxUiDecompress(rxode2::assertRxUi(one()))
       .ctl <- vaeControl(nonMuTheta = "grad", print = 0L, calcTables = FALSE, covariateSelection = FALSE)
-      .prep <- .vaeDataPrep(.ui, .d, .ctl)
+      .prep <- suppressWarnings(.vaeDataPrep(.ui, .d, .ctl))
       suppressWarnings(suppressMessages(.vaeInnerSetup(.ui, .d, matrix(0, .prep$N, .prep$zDim), .ctl)))
       on.exit(.vaeInnerFree(), add = TRUE)
       on.exit(.vaeGradReset(), add = TRUE)
