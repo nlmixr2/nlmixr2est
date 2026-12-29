@@ -136,6 +136,10 @@ nlmixr2 <- function(
   }
   ## rxode2::rxUnloadAll() # don't unload everything anymore
   .nlmixr2globalReset()
+  if (is.null(nlmixr2global$etTransMemo)) {
+    nlmixr2global$etTransMemo <- list()
+    on.exit(nlmixr2global$etTransMemo <- NULL, add = TRUE)
+  }
   nlmixr2global$nlmixr2Time <- proc.time()
   nlmixr2global$finalUiCompressed <- FALSE
   nlmixr2global$nlmixrEvalEnv$envir <- envir
