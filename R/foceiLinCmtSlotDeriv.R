@@ -12,14 +12,15 @@
 #' or 3 ([.foceiLinCmtDoseSlots()]).
 #' Columns: `rx_lcSl<k>_` (value), `rx_lcD<k>_<i>_` (d/deta_i), `rx_lcDD<k>_<i>_<j>_` (i <= j), `rx_lcRf_`, `rx_lcRff_`
 #' (dR/dC, d2R/dC2 in the concentration C) and `rx_lcRfs<n>_` (d2R/dC dsigma_n); for a prediction f = h(C) other than
-#' `linCmt()` itself also `rx_lcC_` (C), `rx_lcH1_` and `rx_lcH2_` (dh/dC, d2h/dC2).
+#' `linCmt()` itself also `rx_lcC_` (C), `rx_lcH1_` and `rx_lcH2_` (dh/dC, d2h/dC2), and per estimated lambda n
+#' `rx_lcLh<n>_`, `rx_lcLh1<n>_`, `rx_lcLr<n>_` and `rx_lcLrf<n>_` (d/dlambda of h, dh/dC, R and dR/dC).
 #' @param ui rxode2 ui
 #' @param s pruned symengine env of the build
 #' @param eta eta symbol names (`ETA_<i>_`) of the directions
 #' @param sigTh theta numbers of the residual parameters
 #' @return a reason (character) when the model is out of scope, else list(lines, cols) with `cols` the column
 #'   names (`slot`, `d`, `d2`: for the used slots k in `used`; `rf`, `rff`, `rfs`; `c`, `h1`, `h2`: none when the
-#'   prediction is `linCmt()` itself; `d` is slot-major then eta,
+#'   prediction is `linCmt()` itself; `lam`: four per estimated lambda; `d` is slot-major then eta,
 #'   `d2` slot-major then the pair (i <= j) in column order), `used`, `nEta`
 #' @noRd
 .foceiLinCmtSlotLines <- function(ui, s, eta, sigTh = integer(0)) {
@@ -87,7 +88,8 @@
   # term of R is not part of the sweep)
   .pc <- .rxFoceiCarryPredCall(s)
   .F <- symengine::S("rx_lcF_")
-  .h <- .foceiLinCmtPredOf(ui, .pc, s, .F, eta, c(.tvSyms, .tvFns))
+  .lam <- .foceiAnalyticLamThetas(ui)
+  .h <- .foceiLinCmtPredOf(ui, .pc, s, .F, eta, c(.tvSyms, .tvFns), .lam)
   if (is.character(.h)) {
     return(.h)
   }
@@ -138,6 +140,15 @@
       paste0("rx_lcH2_=", .sub(symengine::D(.h1, .F)))
     )
     .cols[c("c", "h1", "h2")] <- c("rx_lcC_", "rx_lcH1_", "rx_lcH2_")
+  }
+  # d/dlambda of h, dh/dC, R and dR/dC
+  .cols$lam <- character(0)
+  for (.t in if (isTRUE(.pc$bare)) integer(0) else .lam) {
+    .l <- symengine::S(paste0("THETA_", .t, "_"))
+    .e <- vapply(list(.h, .h1, .rF, .rf), function(.x) .sub(symengine::D(.x, .l)), character(1))
+    .n <- paste0("rx_lcL", c("h", "h1", "r", "rf"), .t, "_")
+    .lines <- c(.lines, paste0(.n, "=", .e))
+    .cols$lam <- c(.cols$lam, .n)
   }
   .cols$rf <- "rx_lcRf_"
   .cols$rff <- "rx_lcRff_"
@@ -252,9 +263,10 @@
 #' @param conc symengine symbol of the concentration
 #' @param eta eta symbol names (`ETA_<i>_`)
 #' @param tv symbols and functions that change with time
+#' @param lam theta numbers of the estimated boxCox/yeoJohnson lambdas, which may move the prediction
 #' @return the symengine expression, or a reason (character)
 #' @noRd
-.foceiLinCmtPredOf <- function(ui, pc, s, conc, eta, tv) {
+.foceiLinCmtPredOf <- function(ui, pc, s, conc, eta, tv, lam = integer(0)) {
   if (is.null(pc)) {
     return("a prediction with more than one linCmt() call")
   }
@@ -271,7 +283,7 @@
     return("an eta in the prediction besides linCmt()")
   }
   .df <- ui$iniDf
-  .est <- .df$ntheta[!is.na(.df$ntheta) & !.df$fix]
+  .est <- setdiff(.df$ntheta[!is.na(.df$ntheta) & !.df$fix], lam)
   if (any(.v %in% paste0("THETA_", .est, "_"))) {
     return("an estimated theta in the prediction besides linCmt()")
   }

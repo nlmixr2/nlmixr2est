@@ -40,7 +40,7 @@
   `aob` or the coefficients `a`/`b`/`c`), not only clearances and volumes, which fell back to the forward gradient (#2609).
 
 - `adjointGrad = TRUE` now serves a `linCmt()` model whose prediction is a function of `linCmt()`: a transformed endpoint
-  (`lnorm()`, `logitNorm()`, a fixed `boxCox()` or `yeoJohnson()` lambda) or a scaled one (`linCmt() / WT`) (#2609).
+  (`lnorm()`, `logitNorm()`, `boxCox()` and `yeoJohnson()` with a fixed or estimated lambda) or a scaled one (`linCmt() / WT`) (#2609).
 
 - `adjointGrad = TRUE` on a `linCmt()` model now serves an estimated `f()` and `alag()`, also beside steady-state
   doses.  An eta in `rate()` or `dur()`, or in the `f()` of an infusion given by its rate, needs an inner problem with

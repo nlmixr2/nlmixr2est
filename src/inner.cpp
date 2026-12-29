@@ -9797,6 +9797,7 @@ struct OuterCols {
   // (slot-major, then the pairs i <= j in column order) and the A-level first-order lane value g
   std::vector<int> lcSlot, lcD, lcD2, lcUsed, lcRf, lcRff, lcRfs;   // dR/dC, d2R/dC2, d2R/dC dsigma (R a function of C only)
   std::vector<int> lcC, lcH1, lcH2;   // a prediction f = h(C): the concentration C, dh/dC, d2h/dC2 (none: f = C)
+  std::vector<int> lcLam;   // per estimated lambda, d/dlambda of h, dh/dC, R and dR/dC
   int lcNEta = 0, lcNcmt = 0, lcOral = 0;
   bool lcOn = false;   // the adjoint gradient runs this sweep (adjCbLin), not the ODE companion
 };
@@ -9929,7 +9930,7 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   if (C.hasR && C.rvarf > mx) mx = C.rvarf;
   const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.f3, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr, &C.cs,
                                   &C.lcSlot, &C.lcD, &C.lcD2, &C.lcRf, &C.lcRff, &C.lcRfs,
-                                  &C.lcC, &C.lcH1, &C.lcH2};
+                                  &C.lcC, &C.lcH1, &C.lcH2, &C.lcLam};
   for (size_t v = 0; v < sizeof(vs) / sizeof(vs[0]); ++v) {
     if (!outerColsScan(*vs[v], mx)) return false;
   }
@@ -9984,6 +9985,7 @@ static void colsFromList(List cols, OuterCols &C) {
     if (l.containsElementNamed("rf")) {
       C.lcRf = _ivFrom(l["rf"]); C.lcRff = _ivFrom(l["rff"]); C.lcRfs = _ivFrom(l["rfs"]);
       C.lcC = _ivFrom(l["c"]); C.lcH1 = _ivFrom(l["h1"]); C.lcH2 = _ivFrom(l["h2"]);
+      C.lcLam = _ivFrom(l["lam"]);
       C.lcNcmt = as<int>(l["ncmt"]); C.lcOral = as<int>(l["oral"]);
     }
   }
@@ -10281,6 +10283,8 @@ static void loadGradPooledSetupLc(List st, FoceiGradPooledSetup &G) {
   if (!lcSizesOk(G) || !lcUsedOk(G)) { G.lcBad = true; return; }
   G.adjType = _ivFrom(st["adjType"]); G.adjSrc = _ivFrom(st["adjSrc"]); G.adjScale = _ivFrom(st["adjScale"]);
   G.adjNbase = 0; G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
+  // the swept thetas of this route are the estimated lambdas
+  if (G.adjNp < G.neta || G.lcLam.size() != 4 * (size_t)(G.adjNp - G.neta)) { G.lcBad = true; return; }
   G.lcOn = G.adjOn = true;
 }
 // The sweep Hessian's flag and companion, then the adjoint gradient's layout
@@ -22762,6 +22766,7 @@ struct AdjSub {
   // linCmt() slots (OuterCols::lc*): value [nSlot], d/deta [nSlot][nEta], d2 [nSlot][nEta(nEta+1)/2], all read at the
   // subject's first observation (constant slots), and g [nobs][nSlot]; sized once per read-back
   std::vector<double> lcSlot, lcD, lcD2, lcRf, lcRff, lcRfs, lcC, lcH1, lcH2;
+  arma::mat lcLam;   // the estimated lambdas' columns (OuterCols::lcLam), nobs x 4 nLam
   int lcRows = 0;   // the observation rows outerReadE read back (must agree with the record walk of adjCbLinRun)
   std::vector<double> out;   // the swept thetas' quadratures
   arma::vec lam;             // objective Lagrangian multiplier H^-1 u = mu - 2 H^-1 G (FOCEI)
@@ -25208,6 +25213,7 @@ static void adjReadBackAllocLc(const FoceiGradPooledSetup &G, int nobs, AdjSub &
   S.lcRfs.assign((size_t)nobs * G.lcRfs.size(), 0.0);
   S.lcRf.assign((size_t)nobs, 0.0); S.lcRff.assign((size_t)nobs, 0.0);
   S.lcC.assign((size_t)nobs, 0.0); S.lcH1.assign((size_t)nobs, 1.0); S.lcH2.assign((size_t)nobs, 0.0);
+  S.lcLam.zeros(nobs, G.lcLam.size());
   S.lcRows = 0;
 }
 // one read-back row ko of the linCmt() costate buffers
@@ -25225,6 +25231,8 @@ static void adjReadBackLcRow(const FoceiGradPooledSetup &G, int ko, int nobs, co
   if (!G.lcC.empty()) { S.lcH1[(size_t)ko] = l[G.lcH1[0]]; S.lcH2[(size_t)ko] = l[G.lcH2[0]]; }
   if (G.lcRf.empty()) return;
   const bool flat = l[G.rvarf] < foceiRFloor;   // a floored R is constant (its d2R/df2 may be Inf at f = 0)
+  for (size_t p = 0; p < G.lcLam.size(); ++p)
+    S.lcLam((arma::uword)ko, p) = flat && p % 4 >= 2 ? 0.0 : l[G.lcLam[p]];
   S.lcRf[(size_t)ko] = flat ? 0.0 : l[G.lcRf[0]];
   S.lcRff[(size_t)ko] = flat ? 0.0 : l[G.lcRff[0]];
 }
@@ -25570,7 +25578,8 @@ static int adjLinSeed(void *ctx, const double *g, double *wH, double *wA) {
   AdjLin &L = *(AdjLin *)ctx;
   adjLinFirst(L, g);
   L.seeded = true;
-  if (L.X.mode.kind == adjPop || !adjCbLd(L.cSub, L.nobs, L.X, L.S, false)) return 0;
+  // (the Hessian-row seeds themselves are read by an estimated lambda only)
+  if (L.X.mode.kind == adjPop || !adjCbLd(L.cSub, L.nobs, L.X, L.S, L.S.lcLam.n_cols > 0)) return 0;
   adjLinRows(L, g, wH);
   adjLinGrad(L, g, wA);
   return 1;
@@ -25586,6 +25595,35 @@ static void adjLinSweepTerms(AdjLin &L, const std::vector<double> &H, const std:
       for (int l = 0; l < q; ++l)
         for (int s = 0; s < m; ++s) L.Q(l, j) += L.D(s, l) * H[(size_t)s * m + r] * d;
     }
+}
+// the estimated lambdas' value of every seed set, (q + 1) x nLam: f, R and their eta derivatives h' dC/deta and
+// dR/dC dC/deta move with lambda at a fixed concentration
+static arma::mat adjLinLam(const AdjLin &L) {
+  const int q = L.q, nLam = (int)L.S.lcLam.n_cols / 4;
+  const arma::mat &aC = L.W.aC, &D = L.S.lcLam;
+  arma::mat out(q + 1, nLam, arma::fill::zeros);
+  for (int k = 0; k <= q && nLam > 0; ++k) {
+    const arma::mat &sd = k < q ? L.S.K.seedS.slice(k) : L.S.K.seedA;
+    const arma::vec bf = arma::sum(sd.cols(2, 1 + q) % aC, 1), bR = arma::sum(sd.cols(2 + q, 1 + 2 * q) % aC, 1);
+    for (int r = 0; r < nLam; ++r)
+      out(k, r) = arma::dot(sd.col(0), D.col(4 * r)) + arma::dot(bf, D.col(4 * r + 1)) +
+        arma::dot(sd.col(1), D.col(4 * r + 2)) + arma::dot(bR, D.col(4 * r + 3));
+  }
+  return out;
+}
+// the eta = 0 solve's share of the estimated lambdas: the seeds on the frozen R times dR/dlambda
+static int adjLinPopLam(const AdjMode &M, int cSub, int nobs, int neta, AdjSub &S) {
+  const AdjSub &S0 = (*M.S0)[(size_t)cSub];
+  const int nLam = (int)S.lcLam.n_cols / 4;
+  if ((int)S0.K.R0bar.n_elem != nobs) return 0;
+  const bool rows = (int)S0.Ra.n_rows == nobs && (int)S0.Ra.n_cols == neta;
+  S.out.assign((size_t)nLam, 0.0);
+  if (rows) S.dSth.set_size(neta, nLam); else S.dSth.reset();
+  for (int r = 0; r < nLam; ++r) {
+    S.out[(size_t)r] = arma::dot(S0.K.R0bar, S.lcLam.col(4 * r + 2));
+    if (rows) S.dSth.col(r) = S0.Ra.t() * S.lcLam.col(4 * r + 2);
+  }
+  return 1;
 }
 static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   const FoceiGradPooledSetup &G = *X.G;
@@ -25617,11 +25655,14 @@ static int adjCbLinRun(rx_solving_options_ind *ind, int cSub, const AdjCtx &X) {
   lcAdjObsArgs a = {G.lcNcmt, G.lcOral, 1, th.data(), m, lane.data(), nobs, obsRow.data(), adjLinSeed, &L,
                     H.data(), p.data(), 0, S.lcSlot.data()};
   const int swept = lcAdjObsFn(ind, &a);
-  if (X.mode.kind == adjPop) { ok = L.seeded; return 0; }   // the eta = 0 solve: its a and dR/deta are read, no sweep
+  if (X.mode.kind == adjPop) {   // the eta = 0 solve: its a and dR/deta are read, no sweep
+    ok = L.seeded && (X.mode.S0 == nullptr || adjLinPopLam(X.mode, cSub, nobs, q, S));
+    return 0;
+  }
   if (!swept) return 0;
   adjLinSweepTerms(L, H, p);
-  const arma::mat grad = L.Q.t();   // [set][eta]
-  adjCbReadEta(cSub, q + 1, q, 0, q, grad.memptr(), X, S, ok);
+  const arma::mat lam = adjLinLam(L), grad = arma::join_rows(lam, L.Q).t();   // [set][lambda, then eta]
+  adjCbReadEta(cSub, q + 1, q, (int)lam.n_cols, (int)grad.n_rows, grad.memptr(), X, S, ok);
   return 0;
 }
 static int adjCbLin(rx_solving_options_ind *ind, int cSub, void *ctx) {

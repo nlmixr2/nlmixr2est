@@ -570,8 +570,6 @@
         .ok <- .foceiLinCmtAdjOk(x$ui)
         if (!isTRUE(.ok)) {
           paste0("a linCmt() model is not covered (", attr(.ok, "reason"), ")")
-        } else if (length(x$dir$lamNames)) {
-          "a linCmt() model with an estimated boxCox/yeoJohnson lambda is not covered"
         } else {
           .foceiLinCmtInnerDoseWhy(x$ui, x$facts)
         }
@@ -758,7 +756,8 @@
     }
   }
   .lc <- .foceiUsesLinCmt(ui)
-  if (.lc && any(.type != 0L)) {
+  # (an estimated lambda needs no sweep of its own: its terms are closed form in the concentration)
+  if (.lc && any(.type != 0L & !(dir$thStruct %in% dir$lamNames))) {
     .foceiAdjointWhy$split <- "a linCmt() model with a theta that is not mu-referenced is not covered"
     return(NULL)
   }
@@ -1061,7 +1060,7 @@
       adjNbase = 0L,
       adjMethod = 0L,
       adjNout = as.integer(2L + 2L * length(.a$dirs)),
-      adjNp = as.integer(length(.a$dirs))
+      adjNp = as.integer(length(.a$dirs) + length(.a$adjTheta))
     ))
   }
   # a steady-state dose with a modeled rate() / dur(): rxode2 refuses a subject whose infusion is as long as the
