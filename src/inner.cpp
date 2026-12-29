@@ -20274,7 +20274,17 @@ static void vaeEtaMode1(arma::vec &eta, const arma::vec &priorShift, int id) {
   const int neta = (int)eta.n_elem;
   focei_ind *fInd = &(inds_focei[id]);
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
-  auto objAt = [&](arma::vec &e) { return likInner0(e.memptr(), id) - arma::dot(priorShift, e); };
+  // FOCE+ defines the mode as a root of its truncated score, which is not the gradient of the
+  // likelihood, so there the search lowers the size of the score instead
+  const bool scoreRoot = op_focei.interaction == 0 && op_focei.foceType == 1 && !op_focei.fo &&
+    !op_focei.needOptimHess;
+  auto objAt = [&](arma::vec &e) {
+    if (scoreRoot) {
+      arma::vec s(neta);
+      return focePlusScore(e, s, id) ? arma::accu(arma::square(s - priorShift)) : R_PosInf;
+    }
+    return likInner0(e.memptr(), id) - arma::dot(priorShift, e);
+  };
   double f = objAt(eta);
   if (!R_FINITE(f)) return;
   arma::vec g(neta), step;
@@ -20291,7 +20301,7 @@ static void vaeEtaMode1(arma::vec &eta, const arma::vec &priorShift, int id) {
     auto tryAt = [&](double t) {
       arma::vec e1 = eta0 - t * step;
       const double f1 = objAt(e1);
-      if (!R_FINITE(f1) || !(f1 < f - 1e-4 * (t - tKept) * dec)) return false;
+      if (!R_FINITE(f1) || !(f1 < f - (scoreRoot ? 1e-4 * f : 1e-4 * (t - tKept) * dec))) return false;
       eta = e1;
       f = f1;
       tKept = t;
@@ -20337,6 +20347,10 @@ static void vaeEtaModes(arma::mat &etaMat, const arma::mat &priorCenter, int cor
   if (doParallel) {
     _innerParallel.store(0, std::memory_order_release);
     sortIds(rx, 0);
+  }
+  // the components share the subject's solve, which now holds the last one's
+  if (nMix > 1) {
+    for (int id = 0; id < nid; ++id) inds_focei[id].setup = 0;
   }
 }
 
@@ -32869,12 +32883,23 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
     arma::mat mode = last.muAll.is_empty() ? last.mu : last.muAll;
     mode.each_row() -= base.t();
     vaeEtaModes(mode, priorCenter(base), cores);
+    // Predictions of the closed-form residual estimate.  As the residual update it averages over the
+    // posterior, so its samples move with the means; as a warm start it takes the modes, because one
+    // far sample can start the optimizer where it does not recover.
+    arma::mat sample = mode;
+    std::vector<int> sel(N);
+    for (int i = 0; i < N; ++i) {
+      sel[i] = last.muAll.is_empty() ? i : (last.mixnum[i] - 1) * N + i;
+      if (!residByOpt) sample.row(sel[i]) += last.z.row(i) - last.mu.row(i);
+    }
+    arma::vec obj; arma::mat lp; std::vector<std::vector<double> > pf;
+    vaeInnerLikCore(sample, cores, false, true, obj, lp, pf);
     mode.each_row() += base.t();
-    if (last.muAll.is_empty()) {
-      last.mu = mode;
-    } else {
-      last.muAll = mode;
-      for (int i = 0; i < N; ++i) last.mu.row(i) = mode.row((last.mixnum[i] - 1) * N + i);
+    if (!last.muAll.is_empty()) last.muAll = mode;
+    for (int i = 0; i < N; ++i) {
+      last.z.row(i) += mode.row(sel[i]) - last.mu.row(i);
+      last.mu.row(i) = mode.row(sel[i]);
+      last.preds[i] = pf[sel[i]];
     }
     nEtaRefine++;
   };
