@@ -1004,3 +1004,35 @@ nmTest({
     expect_identical(utils::capture.output(print(.f$saem)), .out)
   })
 })
+
+test_that("a short run averages its estimation-phase information (#2331)", {
+  skip_on_cran()
+  skip_if_not_installed("nlmixr2data")
+  .mod <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.ka ~ 0.6
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      add.sd <- 0.7
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      linCmt() ~ add(add.sd)
+    })
+  }
+  .fit <- suppressMessages(suppressWarnings(nlmixr2(
+    .mod,
+    nlmixr2data::theo_sd,
+    "saem",
+    control = saemControl(print = 0, seed = 2, nBurn = 100, nEm = 100, covMethod = "sa", calcTables = FALSE)
+  )))
+  # against the converged information at the same estimates; the last iteration's
+  # draw alone gave ratios from 0.40 to 1.70
+  .s <- .fit$env$saem
+  expect_lt(max(abs(diag(.s$Ha) / diag(.s$HaSa) - 1)), 0.3)
+})

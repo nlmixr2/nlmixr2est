@@ -383,10 +383,16 @@ test_that("saem SA gains: burn-in at 1, then 1/k continuing past the burn-in", {
   expect_equal(.sa(0L, 3L), c(1, 1 / 2, 1 / 3))
   expect_equal(.sa(2L, 0L), c(1, 1))
   # covariance phase (kiter >= niter): every gain is 0, also with no estimation phase
-  expect_equal(unname(saemGainsTest(0:1, 0L, 0L, 0L, 1, 1)), matrix(0, 2, 4))
-  expect_equal(unname(saemGainsTest(c(5L, 7L), 2L, 5L, 0L, 1, 1)), matrix(0, 2, 4))
+  expect_equal(unname(saemGainsTest(0:1, 0L, 0L, 0L, 1, 1)), matrix(0, 2, 5))
+  expect_equal(unname(saemGainsTest(c(5L, 7L), 2L, 5L, 0L, 1, 1)), matrix(0, 2, 5))
   # running averages: 1 for the first 300 iterations run, then 1/1, 1/2, ...
   expect_equal(saemGainsTest(c(0L, 299L, 300L, 301L, 309L), 200L, 310L, 0L, 1, 1)[, "avg"], c(1, 1, 1, 1 / 2, 1 / 10))
+  # the information: as avg on the default schedule, from halfway through the EM
+  # phase on a shorter one (#2331)
+  .k <- 0:499
+  .d <- saemGainsTest(.k, 200L, 500L, 0L, 1, 1)
+  expect_equal(.d[, "fim"], .d[, "avg"])
+  expect_equal(saemGainsTest(c(0L, 9L, 14L, 15L, 16L, 19L), 10L, 20L, 0L, 1, 1)[, "fim"], c(1, 1, 1, 1, 1 / 2, 1 / 5))
   # annealed mixProb: 1/n^mixExp from the first iteration
   expect_equal(saemGainsTest(0:3, 2L, 10L, 0L, 0.5, 1)[, "mix"], 1 / sqrt(1:4))
   # msaem split: 1 for the first 80% of the iterations, then the SA gain
@@ -439,13 +445,15 @@ test_that("saemControl(emStepExp=) reaches the kernel: same burn-in, a different
 
 test_that("saem SA gains after an nBurn='auto' stop: sa by EM position, averages by iterations run", {
   # 10 burn-in iterations planned, 4 run: kiter jumps 3 -> 10, burnShift = 6 after
-  expect_equal(saemGainsTest(3L, 10L, 15L, 0L, 1, 1)[1, ], c(sa = 1, saSplit = 1, avg = 1, mix = 1 / 4))
+  expect_equal(saemGainsTest(3L, 10L, 15L, 0L, 1, 1)[1, ], c(sa = 1, saSplit = 1, avg = 1, mix = 1 / 4, fim = 1))
   .g <- saemGainsTest(c(10L, 11L, 14L, 15L), 10L, 15L, 6L, 1, 1)
   # the EM phase starts at 1/2 however long the burn-in ran
   expect_equal(.g[, "sa"], c(1 / 2, 1 / 3, 1 / 6, 0))
   # the iterations run are 5, 6, 9 (kiter - burnShift + 1); 0 in the covariance phase
   expect_equal(.g[, "mix"], c(1 / 5, 1 / 6, 1 / 9, 0))
   expect_equal(.g[, "avg"], c(1, 1, 1, 0))
+  # the EM phase (runs 5 to 9) averages the information from its third iteration
+  expect_equal(.g[, "fim"], c(1, 1, 1 / 3, 0))
   # the msaem flat 80% is of the iterations run (9): 1 through the 7th
   expect_equal(.g[, "saSplit"], c(1, 1, 1 / 6, 0))
 })
