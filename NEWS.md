@@ -226,6 +226,27 @@
 
 ## Bug fixes
 
+- `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
+  regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were
+  too low and adding a mu-referenced covariate had no penalty (#2656).
+
+- `fit$fitMergeLeft` now keeps the columns of the fit when the original data have a column of the same name
+  (like a `v` that the model also calculates), as documented.  It kept those of the original data, like
+  `fit$dataMergeLeft`.  In `fit$fitMergeLeft` and `fit$fitMergeFull`, a dosing record keeps its time, dose
+  and other record columns, which were `NA` in `fit$fitMergeFull` (#2652).
+
+- `fit$dataMergeRight`, `fit$dataMergeInner`, `fit$fitMergeRight` and `fit$fitMergeInner` now keep the order of
+  the records.  Their row numbers were sorted as text, so record 10 came before record 2 (#2652).
+
+- In `fit$fitMergeLeft` and `fit$fitMergeFull`, a dose compartment given as a number becomes the compartment
+  name that the fit uses, and with `addDosing = TRUE` the values that the fit does not have (like the `DV` of
+  a dose) come from the original data.  Text columns, including `DVID` and clock times, are returned as in the
+  data.  In all the merges, a subject that is not in the fit keeps its `ID`, which was `NA` (#2652).
+
+- `rxSolve()` of a fit with no covariance matrix no longer says it uses the fit's `thetaMat`.  It warns that the
+  thetas are fixed across studies (`nStud > 1`).
+- `rxSolve(fit, nStud = , sigma = NA)` with `nStud` above 1 put the model's residual error back, so `sim` did not equal
+  `ipredSim` (#2583).
 - rxode2 after 5.1.8 is required: its `etTrans()` accepts its own output (`mtime()` records, and censored data without a
   `DV` column), so the work-arounds that changed the data first are gone.
 
@@ -236,7 +257,21 @@
   error of an endpoint is drawn from the normal distribution truncated at the bound.  Before,
   `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
   `LIMIT` (M3) are unchanged (#2613).
+- A censored observation (`CENS = 1` or `-1`) of an `lnorm()`, `boxCox()`, `yeoJohnson()`, logit or probit endpoint no
+  longer adds the log-Jacobian of the DV transformation to the FOCEi-family, importance sampling and nonparametric
+  objectives: it contributes a probability, which is the same on both scales.  With a fixed transformation only the
+  objective, AIC and BIC change; an estimated `lambda` was biased, so such fits should be repeated (#2577).
+- The objective, AIC and BIC of an `est = "saem"` fit with censored data scored a censored observation as one measured
+  at the limit and ignored `LIMIT`, for every residual error model.  They now use the censored likelihood (M2, M3 and
+  M4), as FOCEi does.  The estimates are unchanged (#2577).
 
+- `nlm`, `nlminb`, `bobyqa`, `optim`, `trust` and the other likelihood optimizers of that family left the
+  log-Jacobian of the DV transformation out of the likelihood for `lnorm()`, `boxCox()`, `yeoJohnson()`, `logitNorm()`
+  and `probitNorm()` (#2576).  The objective, AIC and BIC could not be compared with `add()` or `prop()` fits, and an
+  estimated `boxCox()`/`yeoJohnson()` `lambda` was wrong.  Both now match the likelihood of the observed data.
+- `est = "nls"` had the same problem with a transformed DV (#2576).  It now minimizes residuals divided by the
+  geometric mean of the transformation's derivative, so the objective is that of the observed data and an estimated
+  `lambda` is the maximum-likelihood one.  The residuals in `fit$nls` are on this scale; the reported residual SD is not.
 - R no longer crashes (segfault) when a fit uses a compiled model kept in the session whose library was
   unloaded, e.g. the same `fast = TRUE` fit again after `rxode2::rxClean()`: every model is loaded before the
   C++ set-up binds it.
