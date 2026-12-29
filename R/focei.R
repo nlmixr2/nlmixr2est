@@ -4207,6 +4207,23 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (is.null(.r)) .s else .r
 }
 
+#' The prediction the exact log-likelihood inner Hessian differentiates twice
+#'
+#' A lag of the `linCmt()` doses is in `rx_pred_` only when the model is loaded
+#' with it: the inner model's own gradient adds the lag term separately, which
+#' the second derivatives would miss.
+#' @param x list of (ui, exact)
+#' @return the symengine prediction, or `NULL` for the `rx_pred_` of the inner model
+#' @noRd
+.foceiHdEta2Pred <- function(x) {
+  .llik <- !.getRxPredLlikOption() && .foceiOuterLlik(x[[1]])
+  if (!.llik && !.foceiLinCmtLagServed(x[[1]])) {
+    return(NULL)
+  }
+  .load <- function() get("rx_pred_", .foceiLoadPruneSens(x, linCmtLag = TRUE))
+  if (.llik) .foceiWithLlik(.load()) else .load()
+}
+
 #' Add the second-order eta expansion ([.foceiAddHdEta2]) to an inner-model symengine env
 #' when the fit is a `fast=TRUE` log-likelihood / generalized endpoint, so the inner model
 #' carries `d2(logLik)/deta2` (`rx__d2pred_i_j__`) and `calcEtaHessian` assembles the exact
@@ -4258,9 +4275,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     .s <- tryCatch(
       .foceiAddHdEta2(
         .s,
-        pred = if (!.getRxPredLlikOption() && .foceiOuterLlik(x[[1]])) {
-          get("rx_pred_", .foceiWithLlik(rxUiGet.loadPruneSens(x)))
-        }
+        pred = .foceiHdEta2Pred(x)
       ),
       error = function(e) .s
     )
@@ -5746,7 +5761,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
   ## Version 29: a Laplace fit's Gaussian endpoints keep the zero-variance guard under propZero = "legacy".
-  .cacheFormat <- 29L
+  ## Version 35: the outer model and the exact ll() inner Hessian of a linCmt() model carry the estimated lag.
+  .cacheFormat <- 35L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.

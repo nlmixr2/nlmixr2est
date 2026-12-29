@@ -256,9 +256,10 @@
     assign("..linCmtDoseW", .rxFoceiLinCmtDoseDirTerms(.doseRows, .dirs, .predArgs, .qOf, .accum), envir = s)
   } else if (.lanes) {
     for (.kind in .kinds) {
-      .k <- match(.kind, c("f", "lag", "rate", "dur")) - 1L
       # relative to each dose's own value, except the lag
       .chain <- if (.kind == "lag") function(call, sym) call else function(call, sym) call / sym
+      # the kernel numbers the kinds f, lag, rate, dur within each compartment
+      .k <- match(.kind, c("f", "lag", "rate", "dur")) - 1L
       .addRows(.doseRows[[.kind]], -16, .chain, function(q) 4L * q + .k)
     }
   } else if (!.fd) {

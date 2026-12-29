@@ -254,7 +254,7 @@ nmTest({
     }
     .ode <- .mod(FALSE)
     .lin <- rxode2::rxode2(.mod(TRUE))
-    expect_true(.foceiLinCmtNoSecondOrder(.lin))
+    expect_equal(.foceiLinCmtNoSecondOrder(.lin), !.foceiLinCmtHasLagChain())
     d <- .exactHessData()
     .obj <- function(m) {
       suppressMessages(suppressWarnings(nlmixr2(
