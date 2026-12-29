@@ -81,6 +81,52 @@ attr(nlmixr2Est.focepf, "covPresent") <- TRUE
 attr(nlmixr2Est.focepf, "unbounded") <- .foUnbounded
 attr(nlmixr2Est.focepf, "iov") <- TRUE
 
+## ---- afoceif: focei with the adjoint gradient ----------------------------
+
+#' Force `adjointGrad = TRUE` through `foceiControl()`
+#'
+#' A control built without the flag carries the plain defaults of `fast` and `etaPolish`; those are dropped, so the
+#' constructor defaults them as it does for `foceiControl(adjointGrad = TRUE)`. An explicit `adjointGrad = FALSE` is
+#' overridden, as `fast = FALSE` is by the `*f` methods.
+#' @param control the `getValidNlmixrControl` wrapper list
+#' @return a `foceiControl` object with `adjointGrad = TRUE`
+#' @noRd
+.foceiAdjointCtl <- function(control) {
+  .l <- .foceiDropDefaultOuterOpt(control[[1]])
+  if (!isTRUE(.l$adjointGrad)) {
+    .plain <- foceiControl()
+    for (.n in intersect(c("fast", "etaPolish"), names(.l))) {
+      if (identical(.l[[.n]], .plain[[.n]])) .l[[.n]] <- NULL
+    }
+    if (inherits(control[[1]], "foceiControl")) {
+      # a built control holds every field: record only the arguments that differ from the defaults, as a direct
+      # call does, so the undo rebuild and the deparse never carry derived fields (e.g. `outerOptFun`)
+      .args <- intersect(setdiff(names(formals(foceiControl)), c("...", "adjointGrad", "outerOpt")), names(.l))
+      .keep <- vapply(.args, function(.n) !identical(.l[[.n]], .plain[[.n]]), logical(1))
+      .pass <- .l[.args[.keep]]
+      # a built control stores outerOpt as the C++ index; the optimizer asked for is outerOptTxt
+      if (!is.null(.l$outerOptTxt) && !isTRUE(.l$outerOptDefault)) {
+        .pass$outerOpt <- if (identical(.l$outerOptTxt, "custom")) .l$outerOptFun else .l$outerOptTxt
+      }
+      .l$adjointPassed <- .pass
+    }
+  }
+  .l$adjointGrad <- TRUE
+  do.call(foceiControl, .l)
+}
+
+#' @rdname getValidNlmixrControl
+#' @export
+getValidNlmixrCtl.afoceif <- function(control) .foceiAdjointCtl(control)
+#' @rdname nlmixr2Est
+#' @export
+nlmixr2Est.afoceif <- function(env, ...) nlmixr2Est.focei(env, ...)
+attr(nlmixr2Est.afoceif, "nlmixr2LikPenalty") <- "full"
+attr(nlmixr2Est.afoceif, "nlmixr2Priors") <- "general"
+attr(nlmixr2Est.afoceif, "covPresent") <- TRUE
+attr(nlmixr2Est.afoceif, "unbounded") <- .foUnbounded
+attr(nlmixr2Est.afoceif, "iov") <- TRUE
+
 ## ---- mfoce / mfocep / mfocei (mu-referenced) ----------------------------
 
 #' @rdname getValidNlmixrControl

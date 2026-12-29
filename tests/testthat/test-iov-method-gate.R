@@ -111,6 +111,7 @@ test_that("the shared IOV rewrite runs for ifocei/mfocei (#1083)", {
 test_that("thin delegates match their base method's IOV capabilities", {
   .delegates <- c(
     foceif = "focei",
+    afoceif = "focei",
     focef = "foce",
     focepf = "focep",
     mfoceif = "mfocei",

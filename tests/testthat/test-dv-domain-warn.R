@@ -156,14 +156,67 @@ nmTest({
       "probit + yeoJohnson" = "probitNorm(NA, 0.1, 1) + yeoJohnson(lam)",
       "probit + boxCox" = "probitNorm(NA, 0.1, 1) + boxCox(lam)"
     )
+    # in-bounds DV above the midpoint, so boxCox adds no warning of its own
+    .dHi <- .dB
+    .dHi$DV <- c(0.8, 0, 1, 1.5, 0.95, 0.9)
     for (.tr in names(.comb)) {
       expect_warning(
-        .run(.mkB(paste0("p ~ add(add.sd) + ", .comb[[.tr]])), .dB),
+        .run(.mkB(paste0("p ~ add(add.sd) + ", .comb[[.tr]])), .dHi),
         paste0("^3 DV outside \\(0.1, 1\\) on ", gsub("+", "\\+", .tr, fixed = TRUE), " endpoint 'p'$"),
         info = .tr
       )
     }
     expect_lt(nchar("100000 DV outside (0.001, 1000) on probit + yeoJohnson endpoint 'a_name'"), 75)
+  })
+
+  # boxCox() on a logit/probit value <= 0, i.e. DV at or below the midpoint (#2038)
+  test_that("logit/probit + boxCox warn on DV at or below the midpoint", {
+    .d <- .dB
+    .d$DV <- c(0.2, 0.55, 0.56, 0.9, 0.1, 0.3)
+    for (.tr in c("logit", "probit")) {
+      .ui <- .mkB(paste0("p ~ add(add.sd) + ", .tr, "Norm(NA, 0.1, 1) + boxCox(lam)"))
+      .msg <- paste0("^3 DV <= 0.55 \\(", .tr, " <= 0\\) on ", .tr, " \\+ boxCox endpoint 'p'$")
+      # the DV on the lower bound is only reported as out of bounds
+      expect_warning(
+        expect_warning(.run(.ui, .d), .msg, info = .tr),
+        "^1 DV outside \\(0.1, 1\\)",
+        info = .tr
+      )
+      expect_no_warning(.run(.ui, .d, "rxSolve"))
+    }
+    expect_lt(nchar("100000 DV <= 500.0005 (probit <= 0) on probit + boxCox endpoint 'a_name'"), 75)
+  })
+
+  test_that("logit/probit + boxCox above the midpoint, yeoJohnson or lambda 1 are silent", {
+    .d <- .dB
+    .d$DV <- c(0.2, 0.55, 0.3, 0.9, 0.4, 0.3)
+    .d2 <- .d
+    .d2$DV <- c(0.56, 0.6, 0.9, 0.99, 0.7, 0.8)
+    expect_no_warning(.run(.mkB("p ~ add(add.sd) + logitNorm(NA, 0.1, 1) + boxCox(lam)"), .d2))
+    expect_no_warning(.run(.mkB("p ~ add(add.sd) + probitNorm(NA, 0.1, 1) + yeoJohnson(lam)"), .d))
+    expect_no_warning(.run(.mkB("p ~ add(add.sd) + logitNorm(NA, 0.1, 1) + yeoJohnson(lam)"), .d))
+    .fix1 <- rxode2::rxode2(function() {
+      ini({
+        tp <- 0
+        add.sd <- 0.1
+        lam <- fix(1)
+      })
+      model({
+        p <- expit(tp)
+        p ~ add(add.sd) + logitNorm(NA, 0.1, 1) + boxCox(lam)
+      })
+    })
+    expect_no_warning(.run(.fix1, .d))
+  })
+
+  test_that("censored rows are not counted by the logit + boxCox check", {
+    .d <- .dB
+    .d$DV <- c(0.2, 0.3, 0.9, 0.9, 0.9, 0.9)
+    .d$CENS <- c(1, -1, 0, 0, 0, 0)
+    .ui <- .mkB("p ~ add(add.sd) + logitNorm(NA, 0.1, 1) + boxCox(lam)")
+    expect_no_warning(.run(.ui, .d))
+    .d$CENS[2] <- 0
+    expect_warning(.run(.ui, .d), "^1 DV <= 0.55 \\(logit <= 0\\)")
   })
 
   test_that("logit/probit DV inside the bounds are silent", {

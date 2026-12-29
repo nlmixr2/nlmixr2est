@@ -82,6 +82,7 @@ nmTest({
     .d <- .simModeledResid(mTrue)
     mFit <- do.call(rxode2::ini, c(list(mTrue), .starts, list(add.sd = 1)))
     .f <- .nlmixr(mFit, .d, est = "saem", control = saemControl(seed = 42L, print = 0L))
+    # the explicit + dnorm() takes the temporary-eta path, which is not reported as an eta
     .noTemporaryEta(.f)
     # the temporary eta's exp() is not the reported back-transform or CI
     .pf <- .f$parFixedDf

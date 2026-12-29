@@ -15,6 +15,7 @@
 \alias{getValidNlmixrCtl.foceif}
 \alias{getValidNlmixrCtl.focef}
 \alias{getValidNlmixrCtl.focepf}
+\alias{getValidNlmixrCtl.afoceif}
 \alias{getValidNlmixrCtl.mfoceif}
 \alias{getValidNlmixrCtl.mfocef}
 \alias{getValidNlmixrCtl.mfocepf}
@@ -101,6 +102,8 @@
 \method{getValidNlmixrCtl}{focef}(control)
 
 \method{getValidNlmixrCtl}{focepf}(control)
+
+\method{getValidNlmixrCtl}{afoceif}(control)
 
 \method{getValidNlmixrCtl}{mfoceif}(control)
 

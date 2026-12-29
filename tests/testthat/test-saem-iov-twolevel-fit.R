@@ -224,6 +224,11 @@ test_that("iovMethod='collapsed' imposes both constraints exactly", {
     sqrt(exp(.f$omega$id["eta.cl", "eta.cl"]) - 1) * 100,
     ignore_attr = TRUE
   )
+  # and $shrink the restored etas
+  expect_equal(names(.f$env$shrink), c("id", "occ"))
+  expect_length(grep("^rx[.]", names(.f$env$shrink$id)), 0L)
+  expect_equal(names(.f$env$shrink$occ), "iov.cl")
+  expect_equal(.f$parFixedDf["tcl", "Shrink(SD)%"], .f$env$shrink$id["sd shrinkage (%)", "eta.cl"], ignore_attr = TRUE)
 
   # for K = 2 the deviations are exactly antisymmetric within a subject,
   # because b_i is defined as the subject's mean over occasions
@@ -235,6 +240,74 @@ test_that("iovMethod='collapsed' imposes both constraints exactly", {
   # both variances are positive and finite
   expect_true(is.finite(.f$omega$occ[1, 1]) && .f$omega$occ[1, 1] > 0)
   expect_true(.f$omega$id["eta.cl", "eta.cl"] > 0)
+})
+
+test_that("collapsed IOV on one observed occasion fits as two-level (#2005)", {
+  skip_on_cran()
+  .ctl <- function(m) .twoLevelCtl(nBurn = 15, nEm = 15, iovMethod = m)
+  .d1 <- .twoLevelFitData()
+  .d1$occ <- 1
+  # a second level only on dose records is still one observed occasion
+  .d2 <- .twoLevelFitData()
+  .d2$occ[.d2$EVID != 0] <- 2
+  .d2$occ[.d2$EVID == 0] <- 1
+  for (.d in list(.d1, .d2)) {
+    .fc <- suppressWarnings(
+      nlmixr2(.twoLevelFitModel(), .d, est = "saem", control = .ctl("collapsed"))
+    )
+    expect_true(any(grepl("collapsed IOV needs 2+ observed occasions", .fc$runInfo, fixed = TRUE)))
+    expect_equal(.fc$control$iovMethod, "twoLevel")
+    .ft <- suppressWarnings(
+      nlmixr2(.twoLevelFitModel(), .d, est = "saem", control = .ctl("twoLevel"))
+    )
+    expect_equal(.fc$omega, .ft$omega)
+    expect_equal(.fc$fixef, .ft$fixef)
+  }
+})
+
+test_that("iovMethod='collapsed' keeps a bounded theta inside its bounds (#2006)", {
+  skip_on_cran()
+  .d <- .twoLevelFitData()
+  # unbounded, the collapsed tcl ends near 1.06 -- above 0.9 and below 1.2
+  for (.b in list(c(0.6, 0.8, 0.9), c(1.2, 1.3, 2))) {
+    .f <- suppressWarnings(nlmixr2(
+      .twoLevelFitModel() |> rxode2::ini(tcl = .b),
+      .d,
+      est = "saem",
+      control = .twoLevelCtl(iovMethod = "collapsed")
+    ))
+    # the bound binds, so the pooled mean ends exactly at it
+    .at <- if (.b[3] < 1.06) .b[3] else .b[1]
+    expect_equal(.f$fixef[["tcl"]], .at, tolerance = 1e-8)
+    # the mechanism: the M-step clamps the pooled copies, which stay
+    # mu-referenced rather than going through the bounded transform
+    .ms <- .f$saemMstep
+    expect_equal(.ms$update[.ms$theta == "tcl"], "closed-form")
+    expect_false(any(grepl("rxBoundedTr", names(.f$theta))))
+    # the user's ini() keeps its bounds
+    .ini <- .f$ui$iniDf
+    expect_equal(.ini$lower[.ini$name == "tcl"], .b[1])
+    expect_equal(.ini$upper[.ini$name == "tcl"], .b[3])
+  }
+})
+
+test_that("iovMethod='collapsed' holds each occasion theta to its own bounds (#2006)", {
+  skip_on_cran()
+  # two pooled groups with different bounds check the bounds reach the right
+  # copies; unbounded, tcl ends near 1.05 and tv near 3.42
+  .m <- .twoLevelFitModel() |>
+    rxode2::model(v <- exp(tv + eta.v + iov.v)) |>
+    rxode2::ini(iov.v ~ 0.05 | occ, tcl = c(0.6, 0.8, 0.9), tv = c(3.5, 3.6, 4))
+  .f <- suppressWarnings(nlmixr2(
+    .m,
+    .twoLevelFitData(),
+    est = "saem",
+    control = .twoLevelCtl(iovMethod = "collapsed")
+  ))
+  expect_equal(.f$fixef[["tcl"]], 0.9, tolerance = 1e-8)
+  expect_equal(.f$fixef[["tv"]], 3.5, tolerance = 1e-8)
+  .ms <- .f$saemMstep
+  expect_equal(.ms$update[.ms$theta %in% c("tcl", "tv")], c("closed-form", "closed-form"))
 })
 
 test_that("the collapsed and two-level paths do not contaminate each other", {

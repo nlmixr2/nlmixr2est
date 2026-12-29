@@ -333,6 +333,55 @@ nmTest({
     .d <- .simMixed(.mF)
     .d$CMT[.d$EVID == 1L & .d$TIME == 12] <- "depot"
     .declined(.d, .both)
+    # an eta in rate() of a compartment the data gives a fixed rate: rate() is inert there
+    .fx <- "an eta in a modeled rate or duration with a fixed rate or duration in the data is not covered"
+    .declinedR <- function(dat, mod = .mR, why = .fx) {
+      .msg <- character(0)
+      .f <- withCallingHandlers(
+        suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(TRUE))),
+        message = function(m) {
+          .msg <<- c(.msg, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+      expect_equal(sum(grepl(why, .msg, fixed = TRUE)), 1L)
+      expect_equal(.f$env$nAdjSeeded, 0L)
+    }
+    .d <- .simMixed(.mR)
+    .declinedR(.d)
+    .declinedR(.d[!(.d$EVID == 1L & .d$CMT == "depot"), ])
+    .declinedR(.simMixed(.mD), .mD)
+    # a fixed-rate infusion into depot next to the modeled rate into center is served; the same kinds swapped (the
+    # fixed rate into center) are declined, not served from the first data's cached expansion
+    .mR2 <- .pk(
+      "rate(depot) <- exp(trd); rate(center) <- exp(trate + eta.r)",
+      "trd <- 3.5; trate <- 3",
+      .e3("eta.r")
+    )
+    .dA <- .simMixed(.mR2, rate = -1)
+    .dA$RATE[.dA$EVID == 1L & .dA$TIME == 0] <- 50
+    .checkFd(.mR2, .dA, "trate")
+    .dB <- .dA
+    .dB$CMT[.dB$EVID == 1L] <- ifelse(.dB$CMT[.dB$EVID == 1L] == "depot", "center", "depot")
+    .declinedR(.dB, .mR2)
+    # an eta in rate() of a compartment that gets only boluses: rate() is inert and rxode2 adds no jump, served
+    .dB <- .simMixed(.mR, rate = 0)
+    .dB$CMT[.dB$EVID == 1L] <- "center"
+    .check(.mR, .dB)
+    # an eta in rate() of a compartment whose doses use the modeled duration
+    .mDR <- .pk("rate(center) <- exp(trate + eta.r); dur(center) <- exp(tdur)", "trate <- 3; tdur <- 0.5", .e3("eta.r"))
+    .declinedR(
+      .simMixed(.mDR, rate = -2),
+      .mDR,
+      "an eta in rate() with modeled-duration doses, or in dur() with modeled-rate doses, is not covered"
+    )
+    # an eta in dur() of a compartment whose doses use the modeled rate
+    .mRD <- .pk("rate(center) <- exp(trate); dur(center) <- exp(tdur + eta.d)", "trate <- 3; tdur <- 0.5", .e3("eta.d"))
+    .declinedR(
+      .simMixed(.mRD, rate = -1),
+      .mRD,
+      "an eta in rate() with modeled-duration doses, or in dur() with modeled-rate doses, is not covered"
+    )
     # a dose without a compartment counts for every compartment
     .d <- .simMixed(.mF)
     .d$CMT[.d$EVID == 1L & .d$TIME == 12] <- NA
