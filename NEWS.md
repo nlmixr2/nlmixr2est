@@ -231,6 +231,11 @@
 - `fit$dataMergeRight`, `fit$dataMergeInner`, `fit$fitMergeRight` and `fit$fitMergeInner` now keep the order of
   the records.  Their row numbers were sorted as text, so record 10 came before record 2 (#2652).
 
+- In `fit$fitMergeLeft` and `fit$fitMergeFull`, a dose compartment given as a number becomes the compartment
+  name that the fit uses, and with `addDosing = TRUE` the values that the fit does not have (like the `DV` of
+  a dose) come from the original data.  Text columns, including `DVID` and clock times, are returned as in the
+  data.  In all the merges, a subject that is not in the fit keeps its `ID`, which was `NA` (#2652).
+
 - `rxSolve()` of a fit with no covariance matrix no longer says it uses the fit's `thetaMat`.  It warns that the
   thetas are fixed across studies (`nStud > 1`).
 - `rxSolve(fit, nStud = , sigma = NA)` with `nStud` above 1 put the model's residual error back, so `sim` did not equal
