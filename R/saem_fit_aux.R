@@ -36,6 +36,27 @@
   rep(TRUE, length(ixEndpnt))
 }
 
+#' Censoring of each observation of saem's data
+#'
+#' @param data event table (matrix or data frame) with an `EVID` column
+#' @return list of `cens` (0 without a `CENS` column) and `limit` (`-Inf` where
+#'   there is no `LIMIT`), one value per `EVID == 0` row
+#' @noRd
+.saemObsCens <- function(data) {
+  .nm <- toupper(colnames(data))
+  .obs <- data[, which(.nm == "EVID")[1]] == 0
+  .col <- function(name, none) {
+    .w <- which(.nm == name)
+    if (length(.w) == 0L) {
+      return(rep(none, sum(.obs)))
+    }
+    .v <- as.numeric(data[.obs, .w[1]])
+    .v[is.na(.v)] <- none
+    .v
+  }
+  list(cens = .col("CENS", 0), limit = .col("LIMIT", -Inf))
+}
+
 #' 1-based endpoint index of a residual parameter, aligned to `ix_endpnt`
 #'
 #' `ares`/`bres`/... (and so `ix_endpnt`) are built in `predDf` row order
@@ -256,7 +277,14 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
   # an ll() row's prediction IS its log-density; scoring it as a normal mean
   # would use the placeholder residual (ares=10, bres=1) the M-step never updates
   .isLL <- .saemLlObsMask(saem.cfg, ix_endpnt)
-  .nGauss <- sum(!.isLL)
+  # M3/M4 rows are probabilities: no log(2*pi) and no transform Jacobian (#2577)
+  .cens <- .saemObsCens(saem.cfg$evt)
+  .dens <- !.isLL & .cens$cens == 0
+  .nGauss <- sum(.dens)
+  .isCens <- which(!.isLL & (.cens$cens != 0 | is.finite(.cens$limit)))
+  .lim <- .cens$limit
+  .fin <- is.finite(.lim)
+  .lim[.fin] <- .Call(`_nlmixr2est_powerD`, .lim[.fin], lambda[.fin], as.integer(yj[.fin]), low[.fin], hi[.fin])
 
   phi <- fit$mpost_phi
   Omega <- fit$Gamma2_phi1
@@ -335,6 +363,9 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
       f <- .Call(`_nlmixr2est_powerD`, fsave, lambda, as.integer(yj), as.double(low), as.double(hi))
       g <- .saemResidSd(fsave, ares, bres, saem.cfg$resW, f, cres, addProp, propT, .propZero)
       .dyf <- -0.5 * ((yobs - f) / g)^2 - log(g)
+      # a failed solve (1e99, NaN) keeps the Gaussian loss: its censored one can be 0
+      .ic <- .isCens[is.finite(.dyf[.isCens]) & abs(fsave[.isCens]) < 1.0e99]
+      .dyf[.ic] <- .Call(`_nlmixr2est_censNormalLl`, .cens$cens[.ic], yobs[.ic], .lim[.ic], .dyf[.ic], f[.ic], g[.ic]^2)
       # user_function() writes 1e99 where the solve returned NaN.  On a normal row
       # that is a huge residual, but on an ll() row the prediction IS the
       # log-density, so passing the sentinel through makes a FAILED node the best
@@ -368,7 +399,7 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
     }
   }
   # - 2 * saem.cfg$extraLL
-  # only a Gaussian row's DYF omits its -0.5*log(2*pi); an ll() row already
+  # only an uncensored Gaussian row's DYF omits its -0.5*log(2*pi); an ll() row already
   # carries the constant its own expression supplies.
   #
   # lQ is the likelihood of the TRANSFORMED observations, so the transform's
@@ -377,7 +408,7 @@ calc.2LL <- function(fit, nnodes.gq = 8, nsd.gq = 4, phiM) {
   # it accumulates tbsLik (#903)
   # An ll() row already carries its Jacobian in the log-density (.saemAddTbsJacobian);
   # adding powerL there would count it twice with the kernel's stale starting lambda.
-  .g <- !.isLL
+  .g <- .dens
   ll2 <- 2 *
     sum(.li) -
     .nGauss * log(2 * pi) +
