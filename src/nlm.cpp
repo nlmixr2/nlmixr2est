@@ -113,6 +113,14 @@ struct nlmOptions {
   // contiguous with rx_pred_f_/rx_r_ -- see #979.
   int predNuOffset=-1;
   int gradNuOffset=-1;
+  // nls with a transformed endpoint: the columns of the DV transform's
+  // log-Jacobian (rx_tbsl_) in the pred and the gradient model and of its theta
+  // derivatives, -1 when absent, and their values of the current solve
+  int nlsPredTbsOffset=-1;
+  int nlsGradTbsOffset=-1;
+  std::vector<int> nlsTbsDOffset;
+  arma::vec nlsTbsJ;  // [nobsTot]
+  arma::mat nlsTbsDJ; // [nobsTot, ntheta]
   scaling scale;
   bool loaded=false;
 };
@@ -173,6 +181,23 @@ RObject nlmFree() {
   // calls nlmFree() first, so clearing here also gives it a clean slate.
   odeSwapClearAll();
   return R_NilValue;
+}
+
+// Locate the log-Jacobian columns of an nls problem; none for the other methods
+static void nlsTbsSetup() {
+  bool grad = nlmOp.solveType == solveType_nls;
+  bool pred = nlmOp.solveType == solveType_nls_pred;
+  nlmOp.nlsPredTbsOffset = pred ? odeSwapLhsIndex(odeSlotPred, "rx_tbsl_") : -1;
+  nlmOp.nlsGradTbsOffset = grad ? odeSwapLhsIndex(odeSlotInner, "rx_tbsl_") : -1;
+  nlmOp.nlsTbsDOffset.assign(nlmOp.ntheta, -1);
+  bool on = nlmOp.nlsPredTbsOffset >= 0 || nlmOp.nlsGradTbsOffset >= 0;
+  nlmOp.nlsTbsJ.zeros(on ? nlmOp.nobsTot : 0);
+  nlmOp.nlsTbsDJ.zeros(nlmOp.nlsGradTbsOffset >= 0 ? nlmOp.nobsTot : 0, nlmOp.ntheta);
+  if (nlmOp.nlsGradTbsOffset < 0) return;
+  for (unsigned int i = 0; i < nlmOp.ntheta; ++i) {
+    std::string nm = "rx_tbsl_d" + std::to_string(i + 1) + "_";
+    nlmOp.nlsTbsDOffset[i] = odeSwapLhsIndex(odeSlotInner, nm.c_str());
+  }
 }
 
 //[[Rcpp::export]]
@@ -348,6 +373,7 @@ RObject nlmSetup(Environment e) {
   }
   // An empty cache: no theta, not even an all-zero one, equals +Inf.
   if (nlmOp.thetaSave != NULL) std::fill_n(nlmOp.thetaSave, nlmOp.ntheta, R_PosInf);
+  nlsTbsSetup();
 
   std::copy(&p[0], &p[0] + nlmOp.ntheta, nlmOp.initPar);
 
@@ -557,6 +583,11 @@ static inline bool nlmFixNa(double &x, bool objective) {
   return true;
 }
 
+// a row without a finite log-Jacobian has no finite residual either
+static inline double nlsTbsFinite(double x) {
+  return R_FINITE(x) ? x : 0.0;
+}
+
 // Solve prediction
 void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
   arma::vec ret(retD, nobs, false, true);
@@ -603,6 +634,9 @@ void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
       // a failed solve keeps its large score: the censored -LL of NA f/r is NA
       if (censObs.on && !failed) val = censObs.negLL(val, lhs[po + 1], lhs[po + 2], lhs, nlmOp.predNuOffset);
       ret(k) = val;
+      if (nlmOp.nlsPredTbsOffset >= 0) {
+        nlmOp.nlsTbsJ(nlmOp.idS[id] + k) = nlsTbsFinite(lhs[nlmOp.nlsPredTbsOffset]);
+      }
       if (_hasContrib) {
         int yjC = getIndYj(ind), distC = 0, yj0C = 0;
         _splitYj(&yjC, &distC, &yj0C);
@@ -721,6 +755,16 @@ double nlmSolveR(arma::vec &theta) {
   return arma::sum(ret);
 }
 
+// The log-Jacobian and its scaled theta derivatives of observation `row`
+static inline void nlsTbsReadGrad(const double *lhs, int row) {
+  nlmOp.nlsTbsJ(row) = nlsTbsFinite(lhs[nlmOp.nlsGradTbsOffset]);
+  for (unsigned int i = 0; i < nlmOp.ntheta; ++i) {
+    int o = nlmOp.nlsTbsDOffset[i];
+    if (o < 0) continue;
+    nlmOp.nlsTbsDJ(row, i) = scaleAdjustGradScale(&(nlmOp.scale), nlsTbsFinite(lhs[o]), i);
+  }
+}
+
 // Solve gradient with finite difference thetas This is done for every
 // observation so it could possibly be used in nls types of models
 arma::mat nlmSolveGradId(arma::vec &theta, int id) {
@@ -772,6 +816,7 @@ arma::mat nlmSolveGradId(arma::vec &theta, int id) {
           ret(k, kk) = scaleAdjustGradScale(&(nlmOp.scale), lhs[go + kk], kk-1);
         }
       }
+      if (nlmOp.nlsGradTbsOffset >= 0) nlsTbsReadGrad(lhs, nlmOp.idS[id] + k);
       k++;
     }
     if (k >= getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind)) {
@@ -1035,15 +1080,47 @@ arma::vec nlmSolveGrad1(arma::vec &theta, int id) {
   return (arma::sum(ret0, 0)).t();
 }
 
+// Least squares profiles the residual SD out of the normal likelihood, which
+// leaves n/2*log(RSS) - sum(J) for the transform's log-Jacobian J.  That is
+// n/2*log() of the RSS of the residuals times exp(-mean(J)), so minimizing the
+// scaled residuals maximizes the likelihood of the observed DV.
+static double nlsTbsScaleCur() {
+  return nlmOp.nlsTbsJ.n_elem == 0 ? 1.0 : std::exp(-arma::mean(nlmOp.nlsTbsJ));
+}
+
+// Scales the residuals (column 0) and their gradient (the other columns, if any)
+static void nlsTbsApply(arma::mat &ret) {
+  if (nlmOp.nlsTbsJ.n_elem == 0) return;
+  double s = nlsTbsScaleCur();
+  for (arma::uword i = 1; i < ret.n_cols; ++i) {
+    ret.col(i) = s * (ret.col(i) - ret.col(0) * arma::mean(nlmOp.nlsTbsDJ.col(i - 1)));
+  }
+  ret.col(0) *= s;
+}
+
+// What solveGradNls() multiplies the residuals by at theta (1 without a transform)
+//[[Rcpp::export]]
+double nlsTbsScale(arma::vec &theta) {
+  if (!nlmOp.loaded) stop("'nls' problem not loaded");
+  if (nlmOp.nlsTbsJ.n_elem == 0) return 1.0;
+  if (nlmOp.solveType == solveType_nls_pred) {
+    nlmSolveF(theta);
+  } else {
+    nlmSolveGrad(theta);
+  }
+  return nlsTbsScaleCur();
+}
+
 //[[Rcpp::export]]
 NumericVector solveGradNls(arma::vec &theta, int returnType) {
   if (!nlmOp.loaded) stop("'nls' problem not loaded");
   if (nlmOp.solveType == solveType_nls_pred) {
-    arma::vec resid = nlmSolveF(theta);
+    arma::mat resid = nlmSolveF(theta);
+    nlsTbsApply(resid);
     arma::vec r2 = resid % resid;
     double rss = arma::sum(r2);
     nlmPrintFun(&theta[0], rss);
-    return wrap(resid);
+    return NumericVector(resid.begin(), resid.end());
   }
   if (nlmOp.solveType != solveType_nls) {
     stop(_("incorrect solve type"));
@@ -1055,6 +1132,7 @@ NumericVector solveGradNls(arma::vec &theta, int returnType) {
       nlmOp.naZero.store(1, std::memory_order_relaxed);
       ret0.replace(datum::nan, 0);
     }
+    nlsTbsApply(ret0);
     arma::vec resid =ret0.col(0);
     resid = resid % resid;
     double rss = arma::sum(resid);
