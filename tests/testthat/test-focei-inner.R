@@ -229,7 +229,7 @@ nmTest({
       })
     }
     f <- suppressMessages(ehc())
-    # `SINE > 0` has no exact switch time: the smoothed step (as before
+    # `SINE > 0` has no exact switch time: no exact jump (as before
     # timeSwitch) with one warning, not an error
     .w <- character(0)
     withCallingHandlers(
@@ -245,11 +245,11 @@ nmTest({
     }
   })
 
-  test_that("a switch with no exact switch time fits with the smoothed step", {
+  test_that("a switch with no exact switch time fits and warns", {
     skip_on_cran()
     skip_if(rxode2::rxFromSE("sin((a-b)/c)") == "sin()", "installed rxode2 predates the rxFromSE compound-argument fix")
-    # `SINE > 0` reads time through sin(): its eta.mtime1 sensitivity keeps the
-    # smoothed step, so the fit is the one before timeSwitch, with a warning
+    # `SINE > 0` reads time through sin(): its eta.mtime1 sensitivity has no
+    # exact jump, so the fit is the one before timeSwitch, with a warning
     ehc <- function() {
       ini({
         tKa <- log(1.15)
