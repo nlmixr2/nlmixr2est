@@ -32245,6 +32245,17 @@ static double gVaeThetaObj(const double *r) {
   return R_FINITE(v) ? v : 1e18;   // penalize a non-finite candidate
 }
 
+// Minimize gVaeThetaObj over one theta from its current value.  The bounded Brent of
+// boundedResidOptC() ignores the start, and the objective with re-optimized etas has local minima
+// far from it.
+static double vaeRegLocal1(double x0, double lower, double upper, double tol) {
+  auto fn = [&](double v) {
+    return (v < lower || v > upper) ? 1e18 : gVaeThetaObj(&v);   // false for an infinite bound
+  };
+  const double x = min1D(fn, x0, tol);
+  return fn(x) < fn(x0) ? x : x0;
+}
+
 // Penalized closed-form M-step: the unpenalized update m minimizes
 // sum_a w_a (z_a - m_a)^2 (-2LL scale); with a population likelihood penalty P
 // the entries minimize that plus P(theta), theta = th with th[idx_a] = z_a
@@ -33704,7 +33715,9 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
       }
       double vaeRhoend = control.containsElementNamed("rhoend") ? as<double>(control["rhoend"]) : 1e-4;
       std::vector<double> rx(m1);
-      if (m1 > 0) {
+      if (m1 == 1 && gVaeRegProfile) {
+        rx[0] = vaeRegLocal1(par0[0], lo[0], hi[0], vaeRhoend);
+      } else if (m1 > 0) {
         rx = boundedResidOptC(m1, par0.data(), lo.data(), hi.data(), gVaeThetaObj,
                               vaeRhoend).x;
       }

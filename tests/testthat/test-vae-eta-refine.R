@@ -54,12 +54,55 @@ nmTest({
     ))
     for (.mode in c("regress", "grad")) {
       .f <- .fit(.d, nonMuTheta = .mode)
-      expect_equal(.f$theta[["tkm"]], .ref$theta[["tkm"]], tolerance = 0.35, info = .mode)
-      expect_equal(.f$theta[["tvm"]], .ref$theta[["tvm"]], tolerance = 0.1, info = .mode)
+      expect_equal(.f$theta[["tkm"]], .ref$theta[["tkm"]], tolerance = 0.1, info = .mode)
+      expect_equal(.f$theta[["tvm"]], .ref$theta[["tvm"]], tolerance = 0.02, info = .mode)
       expect_equal(.f$theta[["prop.sd"]], .ref$theta[["prop.sd"]], tolerance = 0.1, info = .mode)
       ## the objective is evaluated at the modes too
       expect_lt(abs(suppressMessages(setOfv(.f, "focei"))$objf - .ref$objf), 10)
     }
+  })
+
+  test_that("a single regressed theta is searched from its current value (#2651)", {
+    skip_on_cran()
+    ## the objective with re-optimized etas has a local minimum near lv = 0.8, which a search over
+    ## the whole bound interval settled in
+    .mod <- function() {
+      ini({
+        lka <- 0.45
+        lcl <- 1
+        lv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        add.err <- 0.7
+      })
+      model({
+        ka <- exp(lka + eta.ka)
+        cl <- exp(lcl + eta.cl)
+        v <- exp(lv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.err)
+      })
+    }
+    .one <- function(est, control) {
+      suppressWarnings(suppressMessages(nlmixr2(.mod, nlmixr2data::theo_sd, est = est, control = control)))
+    }
+    .ref <- .one("focei", foceiControl(print = 0L, calcTables = FALSE, covMethod = ""))
+    .f <- .one(
+      "vae",
+      vaeControl(
+        print = 0L,
+        calcTables = FALSE,
+        covMethod = "",
+        itersBurnIn = 10L,
+        iters = 30L,
+        klWarmup = 5L,
+        gammaIter = 20L
+      )
+    )
+    expect_equal(.f$theta[["lv"]], .ref$theta[["lv"]], tolerance = 0.01)
+    expect_equal(.f$theta[["add.err"]], .ref$theta[["add.err"]], tolerance = 0.1)
   })
 
   test_that("the refinement runs only where a theta is regressed on the outer objective", {
