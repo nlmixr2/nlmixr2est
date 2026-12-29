@@ -1,5 +1,13 @@
 # nlmixr2est (development version)
 
+## Bug fixes
+
+- The FOCEi family no longer reports standard errors for thetas that cannot be told apart, for example clearance,
+  volume and bioavailability estimated together, where round-off made the singular information matrix invertible.
+  Directions are read from the model and then tested on the objective at the ETAs of the estimates: when it does not
+  change, no covariance is computed and a warning names the thetas (#2663, #2664).  Priors, penalties, `ar()`, other
+  endpoints and events are part of that objective.  `covMethod = "sa"` / `"imp"` are not checked.
+
 ## New features
 
 - `foceiControl(sensScale = TRUE)` (off by default) computes a sensitivity direction from the others when the model has

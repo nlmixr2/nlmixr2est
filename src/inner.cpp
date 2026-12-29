@@ -19,6 +19,7 @@
 #include "nmSeqSeed.h"
 #include "nmProgress.h"
 #include <algorithm>
+#include <set>
 #include <cfloat>
 #include <cstdio>
 #include <cstring>
@@ -15817,6 +15818,9 @@ static int foceiCovSelect(Environment e, int req, int rState, int sState,
   return as<int>(r["slot"]);
 }
 
+// Does the covariance step end at its centre f0?  NULL to go on, otherwise the covMethod that says why
+static const char *foceiCovStop(Environment e, double f0, const arma::vec &theta);
+
 NumericMatrix foceiCalcCov(Environment e){
   std::string boundStr = "";
   std::vector<std::string> boundNames;
@@ -15988,11 +15992,9 @@ NumericMatrix foceiCalcCov(Environment e){
           CovStageScope _st(covStCenter);
           f0 = covEtaStartF0(theta.memptr());
         }
-        // foceiOfv0() reports a failed evaluation as 5e100; as a stencil centre it
-        // would make every R diagonal about -1e100
-        if (!R_FINITE(f0) || f0 >= 5e100) {
-          warning(_("covariance failed: objective not evaluable at its tolerances"));
-          e["covMethod"] = CharacterVector::create("failed");
+        const char *stopped = foceiCovStop(e, f0, theta);
+        if (stopped != NULL) {
+          e["covMethod"] = CharacterVector::create(stopped);
           NumericMatrix ret;
           return ret;
         }
@@ -16226,6 +16228,8 @@ NumericMatrix foceiCalcCov(Environment e){
         return ret;
       }
     }
+  } catch (Rcpp::internal::InterruptedException&) {
+    throw;
   } catch (...) {
     warning(_("covariance step failed"));
     e["covMethod"] = CharacterVector::create("failed");
@@ -16450,26 +16454,161 @@ static bool foceiFdParams(Environment e, FdFullCtx &c, CharacterVector &nm) {
 // covFdDirect, and what updateTheta pushed -- each subject's parameters and the
 // mixture proportions.  No R calls, so it is safe in a destructor.
 struct FdFullStateGuard {
-  std::vector<double> fth, mixProb;
+  std::vector<double> fth, mixProb, mixProbGrad;
   arma::mat omegaInv, cholOmegaInv;
   double logDet;
-  FdFullStateGuard() : fth(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta),
+  // direct: the probes write fullTheta themselves (covFdDirect), else they go through updateTheta()
+  explicit FdFullStateGuard(bool direct = true) : fth(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta),
                        omegaInv(op_focei.omegaInv), cholOmegaInv(op_focei.cholOmegaInv),
                        logDet(op_focei.logDetOmegaInv5) {
     if (op_focei.mixIdxN != 0) {
       mixProb.assign(op_focei.mixProb, op_focei.mixProb + op_focei.mixIdxN + 1);
+      mixProbGrad.assign(op_focei.mixProbGrad, op_focei.mixProbGrad + op_focei.mixIdxN);
     }
-    op_focei.covFdDirect = 1;
+    op_focei.covFdDirect = direct;
   }
   ~FdFullStateGuard() {
     std::copy(fth.begin(), fth.end(), op_focei.fullTheta);
     std::copy(mixProb.begin(), mixProb.end(), op_focei.mixProb);
+    std::copy(mixProbGrad.begin(), mixProbGrad.end(), op_focei.mixProbGrad);
     op_focei.omegaInv = omegaInv; op_focei.cholOmegaInv = cholOmegaInv;
     op_focei.logDetOmegaInv5 = logDet;
     op_focei.covFdDirect = 0;
     foceiPushFullTheta();
   }
 };
+
+// Thetas that the data cannot tell apart.  R reads directions from the model (e$.covScaleFind, .scaleUnidentified());
+// one is real when the objective at the ETAs of the estimates does not change along it.
+
+// Everything the test evaluations move, put back on every exit, also by an exception or an interrupt
+struct CovProbeGuard {
+  FdFullStateGuard theta{false}; // thetas, per-subject parameters, mixture proportions
+  FdPhaseStateGuard etaStats;
+  ScopedRestore<std::vector<double> > lik0At{_foceiLik0Theta}, ofvAt{_ofvLastX};
+  ScopedRestore<double> ofvLast{_ofvLastRet};
+  ScopedRestore<int> maxInner{op_focei.maxInnerIterations};
+  std::vector<std::unique_ptr<FdInnerStateGuard> > ind; // etas, lik[], tolerance factor, retries
+  double atol = NA_REAL, rtol = NA_REAL;
+  int solves[spN], nHess, reducedTol, reducedTol2, stickyTol;
+  bool predSolve;
+  CovProbeGuard() : nHess(op_focei.nConditionalInnerHessian.load()), reducedTol(op_focei.reducedTol.load()),
+                    reducedTol2(op_focei.reducedTol2.load()), stickyTol(op_focei.stickyTol.load()),
+                    predSolve(op_focei.didPredSolve.load()) {
+    for (int i = 0; i < spN; ++i) solves[i] = _nSolveBy[i].load();
+    rxGetSolveAtolRtol(&atol, &rtol);
+    for (int id = 0; id < foceiIndSetupN(rx); ++id) {
+      ind.push_back(std::unique_ptr<FdInnerStateGuard>(new FdInnerStateGuard(id)));
+    }
+    op_focei.maxInnerIterations = 0; // the ETAs are held
+  }
+  ~CovProbeGuard() {
+    // (puts every tolerance factor to 1; FdInnerStateGuard puts them back)
+    if (R_FINITE(atol) && R_FINITE(rtol)) rxSetSolveAtolRtol(atol, rtol);
+    const int n = (int)ind.size();
+    ind.clear();
+    for (int id = 0; id < n; ++id) {
+      // the states are a test evaluation's: solve again
+      inds_focei[id].setup = 0;
+      rx_solving_options_ind *indI = getSolvingOptionsInd(rx, getRxId(id));
+      if (indI != NULL) setIndSolve(indI, -1);
+    }
+    for (int i = 0; i < spN; ++i) _nSolveBy[i].store(solves[i]);
+    op_focei.nConditionalInnerHessian.store(nHess);
+    op_focei.reducedTol.store(reducedTol);
+    op_focei.reducedTol2.store(reducedTol2);
+    op_focei.stickyTol.store(stickyTol);
+    op_focei.didPredSolve.store(predSolve);
+  }
+};
+
+// the objective at theta with every subject solved again
+static double foceiCovObjAt(arma::vec theta) {
+  updateTheta(theta.memptr());
+  for (int id = 0; id < getRxNsubAndMix(rx); ++id) inds_focei[id].setup = 0;
+  return foceiOfv0(theta.memptr());
+}
+
+// Is the objective the same at both ends of the direction a, or of the difference a - b?  (Both ends: a prior can give
+// the same value at theta and at one point on the other side of its mean.)  The limit is far above the round-off of the
+// solves (5e-6 at sigdig = 2, 2e-7 at the default) and means a standard error of 10 along a 10% change.  A probe that
+// moves no theta, or that fails, is no evidence.  moved takes the thetas (positions in at) of a flat direction.
+static bool foceiCovFlat(List a, const List *b, const arma::vec &theta, const std::vector<int> &at, double f0,
+                         std::set<int> &moved) {
+  std::set<int> m;
+  for (int way = 0; way < 2; ++way) { // up, down
+    arma::vec th = theta;
+    auto step = [&](List to) {
+      NumericVector mult = as<NumericVector>(to["mult"]), shift = as<NumericVector>(to["shift"]);
+      for (size_t i = 0; i < at.size(); ++i) th[at[i]] = th[at[i]] * mult[i] + shift[i];
+    };
+    step(a[way]);
+    if (b != NULL) step((*b)[1 - way]);
+    bool any = false;
+    for (size_t i = 0; i < at.size(); ++i) {
+      if (std::fabs(th[at[i]] - theta[at[i]]) > 1e-8 * std::fabs(theta[at[i]]) + 1e-12) {
+        m.insert((int)i);
+        any = true;
+      }
+    }
+    if (!any) return false;
+    if (!(std::fabs(foceiCovObjAt(th) - f0) <= 1e-4) || foceiLik0NBad > 0) return false;
+  }
+  moved.insert(m.begin(), m.end());
+  return true;
+}
+
+// The names of the thetas of the flat directions go to e$covUnidentified
+static bool foceiCovUnidentified(Environment e, const arma::vec &theta) {
+  if (!e.exists(".covScaleFind")) return false;
+  IntegerVector vars;
+  std::vector<int> at;
+  for (unsigned int k = 0; k < op_focei.npars; ++k) {
+    if (op_focei.fixedTrans[k] >= (int)op_focei.ntheta) continue;
+    vars.push_back(op_focei.fixedTrans[k] + 1);
+    at.push_back(k);
+  }
+  RObject found = as<Function>(e[".covScaleFind"])(vars);
+  if (found.isNULL()) throw Rcpp::internal::InterruptedException(); // R caught it
+  List dirs = as<List>(found);
+  if (dirs.size() == 0) return false;
+  std::set<int> same;
+  try {
+    CovProbeGuard _probe;
+    const double f0held = foceiCovObjAt(theta);
+    // when no single direction is flat, a difference of two of them may be (a prior on a theta they share)
+    std::vector<List> open;
+    for (int d = 0; d < dirs.size(); ++d) {
+      List dir = dirs[d];
+      if (!foceiCovFlat(dir, NULL, theta, at, f0held, same)) open.push_back(dir);
+    }
+    for (size_t i = 0; i < open.size(); ++i) {
+      for (size_t j = i + 1; j < open.size(); ++j) foceiCovFlat(open[i], &open[j], theta, at, f0held, same);
+    }
+  } catch (std::exception &) {
+    return false; // a failed test says nothing
+  }
+  if (same.empty()) return false;
+  CharacterVector thetaNames = e["thetaNames"];
+  std::set<std::string> names;
+  for (int i : same) names.insert(as<std::string>(thetaNames[vars[i] - 1]));
+  e["covUnidentified"] = CharacterVector(names.begin(), names.end());
+  return true;
+}
+
+static const char *foceiCovStop(Environment e, double f0, const arma::vec &theta) {
+  // foceiOfv0() reports a failed evaluation as 5e100; as a stencil centre it
+  // would make every R diagonal about -1e100
+  if (!R_FINITE(f0) || f0 >= 5e100) {
+    warning(_("covariance failed: objective not evaluable at its tolerances"));
+    return "failed";
+  }
+  if (!foceiCovUnidentified(e, theta)) return NULL;
+  Environment nlmixr2est = Environment::namespace_env("nlmixr2est");
+  as<Function>(nlmixr2est[".foceiCovUnidentifiedWarn"])(e["covUnidentified"]);
+  op_focei.covMethod = 0;
+  return "";
+}
 
 // What the full theta+sigma+Omega stage computed: R = H/2 and, when asked for, the
 // cross-product S, over the parameters c (names nm) at the steps h.

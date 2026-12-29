@@ -383,7 +383,7 @@
   if (!is.list(.ctl) || !checkmate::testIntegerish(.ctl$covMethod, len = 1L)) {
     return(invisible(FALSE))
   }
-  if (is.matrix(.env$cov) && !identical(.env$covMethod, "failed")) {
+  if ((is.matrix(.env$cov) && !identical(.env$covMethod, "failed")) || length(.env$covUnidentified)) {
     return(invisible(FALSE))
   }
   .req <- .covMethodFromSlot(as.integer(.ctl$covMethod), if (is.null(.ctl$covType)) "fd" else .ctl$covType)

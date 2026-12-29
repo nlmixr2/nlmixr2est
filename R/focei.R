@@ -8290,6 +8290,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     }
   }
   .foceiDropMalformedCov(.env)
+  # asked by the covariance step (foceiCovUnidentified(), src/inner.cpp); it goes with this fit
+  .env$.covScaleFind <- function(vars) .scaleUnidentified(ui, .data, vars)
   if (.control$nAGQ > 0) {
     .ag <- .agqRuleGrid(length(ui$eta), .control)
     .env$agqLabel <- .agqRuleLabel(.control)
@@ -8364,7 +8366,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     stop("Could not fit data\n  ", attr(.ret0, "condition")$message, call. = FALSE)
   }
   # the probe's re-fit fills its own environment; finish that one
+  suppressWarnings(rm(".covScaleFind", envir = .env))
   .env <- .ret0
+  suppressWarnings(rm(".covScaleFind", envir = .env))
   .ret <- nlmixrWithTiming("postprocess", {
     .ret <- .ret0
     if (!is.null(method)) {
