@@ -1331,9 +1331,7 @@ postFinalObjectHooksAdd(".saemIovFinalizeCollapsed", .saemIovFinalizeCollapsed)
     # a subject the data do not place uses every copy: exact too, only noisier
     .obs[rowSums(.obs) == 0L, ] <- TRUE
     .k <- rowSums(.obs)
-    .b <- .saemIovBlupWeight(parts$omega[[.i]], parts$psi[[.i]], .k) *
-      rowSums(.m * .obs) /
-      .k
+    .b <- .saemIovBlupWeight(parts$omega[[.i]], parts$psi[[.i]], .k) * rowSums(.m * .obs) / .k
     re[[info$pars$eta[.i]]] <- .b
     .dev <- (.m - .b) * .obs
     .one <- data.frame(
