@@ -137,6 +137,34 @@ nmTest({
     expect_true(any(grepl("from the number of subjects", .acc$msg, fixed = TRUE)))
     expect_equal(length(unique(.sim$sim.id)), 2L)
   })
+
+  test_that("solving a fit without a covariance matrix warns instead of using thetaMat", {
+    skip_if(is.null(one.compartment.fit.saem))
+    .orig <- .simInfo
+    local_mocked_bindings(
+      .simInfo = function(object) {
+        .si <- .orig(object)
+        .si$thetaMat <- NULL
+        .si
+      }
+    )
+    .acc <- new.env(parent = emptyenv())
+    .acc$msg <- character(0)
+    withCallingHandlers(
+      .sim <- rxode2::rxSolve(one.compartment.fit.saem, .simInfoEv(), nStud = 2),
+      message = function(m) {
+        .acc$msg <- c(.acc$msg, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      },
+      warning = function(w) {
+        .acc$warn <- c(.acc$warn, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }
+    )
+    expect_false(any(grepl("population uncertainty", .acc$msg, fixed = TRUE)))
+    expect_true(any(grepl("no covariance matrix", .acc$warn, fixed = TRUE)))
+    expect_equal(length(unique(.sim$sim.id)), 2L)
+  })
 })
 
 test_that(".predictZeroNestedEtas() zeroes every eta of a nested omega", {
@@ -225,4 +253,40 @@ test_that(".nlmixrIpredEtaData() warns only for subjects and pairs it predicts",
   .d$EVID[3] <- 0
   .d$DV[3] <- 1
   expect_identical(capture_warnings(.nlmixrIpredEtaData(.fit, .d)), "1 subject(s) not in the fit get etas of 0")
+})
+
+nmTest({
+  test_that("sigma = NA stays without residual error when nStud > 1 (#2583)", {
+    one.cmt <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        cp <- linCmt()
+        cp ~ add(add.sd)
+      })
+    }
+    fit <- .nlmixr(one.cmt, nlmixr2data::theo_sd, "focei", foceiControl(print = 0, maxOuterIterations = 0L))
+    ev <- rxode2::et(rxode2::et(amt = 300), seq(4, 24, by = 4))
+    sim <- function(...) {
+      rxode2::rxSolve(fit, ev, nSub = 3, nStud = 2, ..., returnType = "data.frame")
+    }
+    rxode2::rxWithSeed(42, {
+      s <- sim(sigma = NA)
+      expect_equal(s$sim, s$ipredSim)
+      # rxode2 warns that there is no omega
+      s <- suppressWarnings(sim(omega = NA, sigma = NA))
+      expect_equal(s$sim, s$ipredSim)
+      # without sigma = NA the model's residual error is still simulated
+      s <- sim()
+      expect_gt(max(abs(s$sim - s$ipredSim)), 0.1)
+    })
+  })
 })

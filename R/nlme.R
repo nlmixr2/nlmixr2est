@@ -263,6 +263,35 @@ nlmeControl <- nlmixr2NlmeControl
   assign("control", .control, envir = .ui)
 }
 
+#' Translated events of the subjects an nlme objective evaluation solves
+#'
+#' nlme asks for the same subjects at nearly every evaluation, so the last table
+#' is kept and the solve does not translate it again.
+#' @param ids subject numbers, in solve order
+#' @param hasMtime does the model have `mtime()`?
+#' @return `rxEtTran` table for the nlme model
+#' @noRd
+.nlmeFitEvents <- function(ids, hasMtime) {
+  .last <- nlmixr2global$nlmeFitEvents
+  if (identical(.last$ids, ids)) {
+    return(.last$et)
+  }
+  .all <- nlmixr2global$nlmeFitDataAll
+  .dat <- do.call(
+    rbind,
+    lapply(seq_along(ids), function(i) {
+      .cur <- .all[.all$ID == ids[i], ]
+      .cur$ID <- i
+      .cur
+    })
+  )
+  .ctl <- nlmixr2global$nlmeFitRxControl
+  .keep <- unique(c(.ctl$keep, if (hasMtime) "nlmixrRowNums"))
+  .et <- .nmEtTransSolve(.dat, nlmixr2global$nlmeFitRxModel, .ctl, keep = as.character(.keep))
+  nlmixr2global$nlmeFitEvents <- list(ids = ids, et = .et)
+  .et
+}
+
 #' A surrogate function for nlme to call for ode solving
 #'
 #' @param pars Parameters that will be estimated
@@ -274,15 +303,8 @@ nlmeControl <- nlmixr2NlmeControl
 #' @keywords internal
 #' @export
 .nlmixrNlmeFun <- function(pars, id) {
-  .ids <- as.character(unique(id))
-  .datF <- do.call(
-    rbind,
-    lapply(seq_along(.ids), function(i) {
-      .datF <- nlmixr2global$nlmeFitDataAll[nlmixr2global$nlmeFitDataAll$ID == .ids[i], ]
-      .datF$ID <- i
-      .datF
-    })
-  )
+  .hasMtime <- isTRUE(nlmixr2global$nlmeFitHasMtime)
+  .datF <- .nlmeFitEvents(as.character(unique(id)), .hasMtime)
   .pars <- as.data.frame(c(pars, list(ID = id)))
   .pars <- .pars[!duplicated(.pars$ID), ]
   .pars$ID <- seq_along(.pars$ID)
@@ -295,7 +317,6 @@ nlmeControl <- nlmixr2NlmeControl
   # subject per mtime, and nlme has no observation to match it to (#919).  Keep
   # the source row number so those rows can be told apart -- dose rows are not
   # in the output, so an NA there is an mtime record.
-  .hasMtime <- isTRUE(nlmixr2global$nlmeFitHasMtime)
   if (.hasMtime) {
     .args$keep <- unique(c(.args$keep, "nlmixrRowNums"))
   }
@@ -326,10 +347,12 @@ nlmeControl <- nlmixr2NlmeControl
 .nlmeFitDataSetup <- function(dataSav) {
   # EVID=2 records (also those with a missing DV) stay: they carry covariates
   nlmixr2global$nlmeFitDataAll <- dataSav
+  nlmixr2global$nlmeFitEvents <- NULL
 }
 
 .nlmeFitModel <- function(ui, dataSav, timeVaryingCovariates) {
   .nlmeFitDataSetup(dataSav)
+  on.exit(nlmixr2global$nlmeFitEvents <- NULL, add = TRUE)
   nlmixr2global$nlmeFitRxModel <- .nlmixr2estRxode2(ui$nlmeRxModel, "rxNlme", ui = ui)
   # read once, not per objective evaluation (see .nlmixrNlmeFun())
   nlmixr2global$nlmeFitHasMtime <-
@@ -607,9 +630,11 @@ nmObjGetFoceiControl.nlme <- function(x, ...) {
   # covMethod, adjObf, objective, extra, method, omega, theta, model, message,
   # est, ofvType (a foceiControl object is also needed downstream)
   .ret$table <- env$table
-  .foceiPreProcessData(.data, .ret, .ui, .control$rxControl)
   # Just like saem, nlme can use mu-referenced covariates
-  .tv <- .nlmixrTimeVaryingCovariates(.ret$dataSav, .ui, .control$rxControl)
+  .tv <- .foceiPreProcessData(.data, .ret, .ui, .control$rxControl)
+  if (is.null(.tv)) {
+    .tv <- .nlmixrTimeVaryingCovariates(.ret$dataSav, .ui, .control$rxControl)
+  }
   .nlme <- .collectWarn(.nlmeFitModel(.ui, .ret$dataSav, timeVaryingCovariates = .tv), lst = TRUE)
   .ret$nlme <- .nlme[[1]]
   .ret$message <- NULL
