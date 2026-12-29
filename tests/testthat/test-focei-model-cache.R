@@ -94,14 +94,15 @@ test_that('the compiled FOCEi cache key follows the outer sensitivity direction 
 test_that('two fits in one session each build the model of their own propZero', {
   skip_on_cran()
   skip_if_not_installed('callr')
-  # the observation at time 0 has prediction 0, so the proportional variance is 0 for it
+  # the observation at time 0 has prediction 0, so the proportional variance is 0 for it; the
+  # rules differ for an endpoint with dnorm() in the model (#2589)
   .run <- function(order) {
     callr::r(
       function(order) {
         library(nlmixr2est)
         m <- function() {
           ini({ tv <- 1; prop.sd <- 0.2; eta.v ~ 0.3 })
-          model({ v <- exp(tv + eta.v); f <- v * (time + 1) - v; f ~ prop(prop.sd) })
+          model({ v <- exp(tv + eta.v); f <- v * (time + 1) - v; f ~ prop(prop.sd) + dnorm() })
         }
         d <- data.frame(
           ID = rep(1:3, each = 3),
