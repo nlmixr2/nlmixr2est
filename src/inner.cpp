@@ -25221,6 +25221,19 @@ static void adjReadBackLcRow(const FoceiGradPooledSetup &G, int ko, int nobs, co
   S.lcRf[(size_t)ko] = flat ? 0.0 : l[G.lcRf[0]];
   S.lcRff[(size_t)ko] = flat ? 0.0 : l[G.lcRff[0]];
 }
+// the DV, CENS and LIMIT of a read-back subject in observation order (and dy/dLam when lambda is estimated)
+static bool adjReadBackDv(const FoceiGradPooledSetup &G, const VaeOuterE &E, int cSub, int nobs, AdjSub &S) {
+  GradPooledBlocks B;
+  B.a.zeros(nobs, G.nd); B.y.zeros(nobs); B.hasLam = false;
+  B.hasCens = hasRxCens(rx) || hasRxLimit(rx);
+  B.cens.zeros(B.hasCens ? nobs : 0); B.lim.set_size(B.hasCens ? nobs : 0);
+  arma::vec jac;
+  const bool lamOn = G.nLam > 0 && G.hasT;
+  if (lamOn) S.dyLam.zeros(nobs, G.lamDir.size()); else S.dyLam.reset();
+  if (!gradPooledStackDv(G, B, E, cSub, 0, nobs, jac, lamOn ? &S.dyLam : nullptr)) return false;
+  S.y = B.y; S.cens = B.cens; S.lim = B.lim;
+  return true;
+}
 // A subject the engine refuses or fails keeps ok = 0.
 // The subject's read-back: E as outerSolveFill reads it, the covariate-scale columns, the raw R and the
 // DV / CENS / LIMIT in observation order.
@@ -25247,15 +25260,7 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   if (nSl && S.lcRows != nobs) return false;   // the read-back and the record walk disagree on the observations
   S.floored = arma::find(S.rawR < foceiRFloor);
   if (X.mode.kind == adjPop) { (*X.pre)[(size_t)cSub] = 1; return true; }
-  GradPooledBlocks B;
-  B.a.zeros(nobs, G.nd); B.y.zeros(nobs); B.hasLam = false;
-  B.hasCens = hasRxCens(rx) || hasRxLimit(rx);
-  B.cens.zeros(B.hasCens ? nobs : 0); B.lim.set_size(B.hasCens ? nobs : 0);
-  arma::vec jac;
-  const bool lamOn = G.nLam > 0 && G.hasT;
-  if (lamOn) S.dyLam.zeros(nobs, G.lamDir.size()); else S.dyLam.reset();
-  if (!gradPooledStackDv(G, B, E, cSub, 0, nobs, jac, lamOn ? &S.dyLam : nullptr)) return false;
-  S.y = B.y; S.cens = B.cens; S.lim = B.lim;
+  if (!adjReadBackDv(G, E, cSub, nobs, S)) return false;
   (*X.pre)[(size_t)cSub] = 1;
   return true;
 }
@@ -25329,13 +25334,31 @@ static arma::vec adjCbScore(const arma::vec &ehat, const arma::mat &Oi, const Va
   return Gs;
 }
 // adjEta read: the exact Hessian H, the mode's sensitivity mu and the swept thetas from the sets' quadratures
+// the sets' quadratures (nSet x np) of an adjEta read
+static arma::mat adjCbQuad(int nSet, int np, const double *grad) {
+  arma::mat Q(nSet, np);
+  for (int k = 0; k < nSet; ++k)
+    for (int p = 0; p < np; ++p) Q(k, p) = grad[(size_t)k * np + p];
+  return Q;
+}
+// lambda = H^-1 u = mu - 2 H^-1 G; foce+ evaluates at its own exact truncated-score root and takes no multiplier
+static bool adjCbMu(const arma::mat &H, const arma::vec &rhs, const arma::vec &ehat, const VaeOuterE &E,
+                    const AdjCtx &X, AdjSub &S) {
+  const AdjMode &M = X.mode;
+  arma::vec Gs;
+  bool lam = _lagMode > 0 && !M.focePlus;
+  if (lam) { Gs = adjCbScore(ehat, *X.Oi, E, M.foce, S); lam = Gs.is_finite(); }
+  if (!foceiAdjMu(S.K, E.a, E.aR, H, rhs, S.floored, M.foce, M.foce && M.E0 != nullptr, M.live, lam ? &Gs : nullptr))
+    return false;
+  S.lam.reset();
+  if (lam && Gs.is_finite()) S.lam = S.K.mu - 2.0 * Gs;
+  return true;
+}
 static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const double *grad, const AdjCtx &X,
                          AdjSub &S, int &ok) {
   const AdjMode &M = X.mode;
   const VaeOuterE &E = (*X.Es)[(size_t)cSub];
-  arma::mat Q(nSet, np);   // the sets' quadratures
-  for (int k = 0; k < nSet; ++k)
-    for (int p = 0; p < np; ++p) Q(k, p) = grad[(size_t)k * np + p];
+  const arma::mat Q = adjCbQuad(nSet, np, grad);
   arma::mat H = *X.Oi + Q.submat(0, nAdj, neta - 1, nAdj + neta - 1);
   if (!M.live) H = 0.5 * (H + H.t());
   if (!H.is_finite()) return;
@@ -25344,14 +25367,7 @@ static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const d
   if (nAdj > 0) S.dSth = Q.submat(0, 0, neta - 1, nAdj - 1); else S.dSth.reset();
   const arma::vec ehat = X.ebes->row(cSub).t();
   const arma::vec rhs = Q.row(neta).cols(nAdj, nAdj + neta - 1).t() + 2.0 * (*X.Oi) * ehat;
-  // lambda = H^-1 u = mu - 2 H^-1 G; foce+ evaluates at its own exact truncated-score root and takes no multiplier
-  arma::vec Gs;
-  bool lam = _lagMode > 0 && !M.focePlus;
-  if (lam) { Gs = adjCbScore(ehat, *X.Oi, E, M.foce, S); lam = Gs.is_finite(); }
-  if (!foceiAdjMu(S.K, E.a, E.aR, H, rhs, S.floored, M.foce, M.foce && M.E0 != nullptr, M.live, lam ? &Gs : nullptr))
-    return;
-  S.lam.reset();
-  if (lam && Gs.is_finite()) S.lam = S.K.mu - 2.0 * Gs;
+  if (!adjCbMu(H, rhs, ehat, E, X, S)) return;
   // the swept thetas: A's quadratures less mu_l times the H sets'
   S.out.assign((size_t)nAdj, 0.0);
   for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(neta, r) - arma::dot(S.K.mu, Q.col(r).head(neta));
