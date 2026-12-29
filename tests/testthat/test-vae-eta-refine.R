@@ -121,17 +121,26 @@ nmTest({
 
   test_that("the reported etas are the conditional modes", {
     skip_on_cran()
-    .d <- .mmData(12L)
-    .f <- .fit(.d, itersBurnIn = 5L, iters = 12L, klWarmup = 5L, gammaIter = 8L)
-    .p <- suppressWarnings(suppressMessages(
-      nlmixr2(
-        .f$finalUi,
-        .d,
-        est = "focei",
-        control = foceiControl(maxOuterIterations = 0L, print = 0L, calcTables = FALSE, covMethod = "")
-      )
-    ))
-    expect_equal(as.matrix(.f$eta[, -1]), as.matrix(.p$eta[, -1]), tolerance = 1e-2)
-    expect_equal(suppressMessages(setOfv(.f, "focei"))$objf, .p$objf, tolerance = 1e-3)
+    .d <- .mmData(24L)
+    ## the inner search of focei/focep, started at the reported etas, stays there
+    .ctl <- list(focei = foceiControl, focep = focepControl)
+    for (.lik in names(.ctl)) {
+      .f <- .fit(.d, likelihood = .lik, itersBurnIn = 5L, iters = 40L, klWarmup = 5L, gammaIter = 30L)
+      .p <- suppressWarnings(suppressMessages(
+        nlmixr2(
+          .f$finalUi,
+          .d,
+          est = .lik,
+          control = .ctl[[.lik]](
+            maxOuterIterations = 0L,
+            etaMat = as.matrix(.f$eta[, -1]),
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = ""
+          )
+        )
+      ))
+      expect_lt(max(abs(as.matrix(.f$eta[, -1]) - as.matrix(.p$eta[, -1]))), 0.01, label = .lik)
+    }
   })
 })

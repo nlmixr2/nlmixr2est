@@ -20268,16 +20268,13 @@ static void vaeInnerLikCore(const arma::mat& etaMat, int cores, bool grad, bool 
   }
 }
 
-// Damped Newton from `eta` to subject id's conditional mode under a prior centered at d, where
-// priorShift = Omega^-1 d.  R-free; a start that does not solve is left as it is.
-static void vaeEtaMode1(arma::vec &eta, const arma::vec &priorShift, int id) {
+// Damped Newton for subject id's conditional mode from `eta`, under a prior centered at d, where
+// priorShift = Omega^-1 d.  scoreRoot: lower the size of the FOCE+ score instead of the objective.
+// R-free; a start that does not solve is left as it is.
+static void vaeEtaNewton(arma::vec &eta, const arma::vec &priorShift, int id, bool scoreRoot) {
   const int neta = (int)eta.n_elem;
   focei_ind *fInd = &(inds_focei[id]);
   rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
-  // FOCE+ defines the mode as a root of its truncated score, which is not the gradient of the
-  // likelihood, so there the search lowers the size of the score instead
-  const bool scoreRoot = op_focei.interaction == 0 && op_focei.foceType == 1 && !op_focei.fo &&
-    !op_focei.needOptimHess;
   auto objAt = [&](arma::vec &e) {
     if (scoreRoot) {
       arma::vec s(neta);
@@ -20312,6 +20309,16 @@ static void vaeEtaMode1(arma::vec &eta, const arma::vec &priorShift, int id) {
     if (tKept == 1.0 && dec > 1e-2) {
       for (double t = 2.0; t <= 64.0 && tryAt(t); t *= 2.0) {}
     }
+  }
+}
+
+// Subject id's conditional mode.  FOCE+ defines it as a root of its truncated score, which is not the
+// gradient of the likelihood: descend the likelihood first, the score alone has stationary points
+// that are not roots.
+static void vaeEtaMode1(arma::vec &eta, const arma::vec &priorShift, int id) {
+  vaeEtaNewton(eta, priorShift, id, false);
+  if (op_focei.interaction == 0 && op_focei.foceType == 1 && !op_focei.fo && !op_focei.needOptimHess) {
+    vaeEtaNewton(eta, priorShift, id, true);
   }
 }
 
