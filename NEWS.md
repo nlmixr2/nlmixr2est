@@ -91,6 +91,10 @@
   bounds, where the transform is `NaN`, e.g.
   `2 DV outside (0, 1) on logit endpoint 'p'` (#1674).
 
+- The one-sweep outer Hessian serves every dosing record that rxode2 forms (steady states, multiply, replace and
+  compartment-off records, a lag) also when `f()`, `alag()`, `rate()` or `dur()` reads an eta or theta, and equations and an `f()` that read the time,
+  with an rxode2 that reports `sweepJumpRule`.  An `mtime()` or time switch that moves with a parameter, and an equation that reads the time with
+  `rxControl(nonmem = TRUE)`, keep the exact Hessian from finite-differenced third-order sensitivities.
 - The exact outer Hessian of `outerOpt = "trust"` (main's and the one-sweep one,
   `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
   `agqLow`/`agqHi`, and with the option the covariance takes its R from the sweep
@@ -103,7 +107,21 @@
   also warns on uncensored DV at or below the midpoint of its bounds, where the
   logit/probit value Box-Cox is applied to is not positive (#2038).
 
+- `est = "laplace"` (and `ll()` models) with `options(nlmixr2est.outerHessianSweep = TRUE)` now get the exact outer
+  Hessian (the observed information of the full Laplace objective, omega block included) from one seeded reverse
+  sweep over the solves, as `est = "focei"` already did: `outerOpt = "trust"` with `outerTrustHessian = "analytic"`
+  uses it, and so does the covariance step (R and S).  It serves every dosing record that rxode2 forms (steady
+  states, infusions, multiply, replace and compartment-off records), also when `f()`, `alag()`, `rate()` or `dur()`
+  reads an eta or a theta.  A model the sweep does not cover says why at set-up; a
+  trust fit then keeps the quasi-Newton approximation.  The objective and the gradient are unchanged.
+
 ## Performance
+
+- The exact outer Hessian of `est = "laplace"` and `ll()` fits (`options(nlmixr2est.outerHessianSweep = TRUE)`) runs on
+  the forward model of the FOCEI one: the solve no longer carries the tangents of the contracted second-order state, nor
+  their third-order equations.  A call takes about half the time for 4 and 8 state models with 4 etas, and the set-up
+  of these models a fraction of what it took.  The matrix is unchanged to the tolerance of the solve.  Needs an rxode2
+  with `.rxAdjointExpand(contract = )`; with another one the fit keeps the quasi-Newton approximation and says so.
 
 - The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
   models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
@@ -366,6 +384,10 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- An M2 or M3 observation (`CENS` / `LIMIT`) whose prediction lies far on the unlikely side of the limit now has
+  its exact derivatives.  More than about 8 SD away the score of the inner problem was infinite (M3) or 0 (M2), and
+  from about 20 SD the second and third derivatives were wrong by orders of magnitude, without a message: the etas
+  could stay at 0 and the `fast = TRUE` gradient was wrong.
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)

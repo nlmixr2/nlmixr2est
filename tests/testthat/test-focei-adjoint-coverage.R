@@ -384,7 +384,8 @@ nmTest({
     .mv <- rxode2::rxModelVars(.am$augMod)
     # the engine forms covers and explicit terms from the output seeds: no covector or Jacobian lhs
     expect_length(grep("^rx_cv[yp]_", .mv$lhs), 0L)
-    expect_lte(length(grep("^rx__adj", .mv$lhs)), 1L)
+    # (one marker line each: the VJP companion, and with rxode2's jump rule the tangent states)
+    expect_lte(length(grep("^rx__adj", setdiff(.mv$lhs, grep("^rx__adjTan", .mv$lhs, value = TRUE)))), 1L)
     expect_length(.mv$state, 2L * (2L + 1L))
     expect_lt(length(.mv$lhs), 25L)
   })

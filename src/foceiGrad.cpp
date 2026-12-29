@@ -1437,6 +1437,19 @@ void foceiHessianSweepSeedsFocePlus(const arma::mat& a, const arma::cube& A, con
   foceiSeedsImpl(a, A, &aR, censv, limv, fv, yv, Rv, Oi, neta, gam, del, alpha);
 }
 
+//' The partials of -logLik of an M2 or M3 row up to order 4 (for testing)
+//'
+//' @param cens,dv,lim the row's CENS, DV and LIMIT (NA for M3)
+//' @param f,r prediction and variance
+//' @return f, r, ff, fr, rr, fff, ffr, frr, rrr, ffff, fffr, ffrr, frrr, rrrr
+//' @noRd
+// [[Rcpp::export]]
+Rcpp::NumericVector censTailPartials_(double cens, double dv, double lim, double f, double r) {
+  Rcpp::NumericVector out(censPartN(4));
+  censTailPartials(cens, dv, lim, f, r, 4, out.begin());
+  return out;
+}
+
 // Batched (f,R) FOCE observed-information R summed over ALL subjects in one OpenMP call.
 // aRe/aRc/ARe/ARc are the per-subject frozen-R0 sensitivities resolved in R (from E/E0),
 // concatenated over observations (obsOffset[i]..obsOffset[i+1]-1 are subject i's rows).

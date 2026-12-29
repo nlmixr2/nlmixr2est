@@ -30,12 +30,12 @@
 #' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
 #' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
 #' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`,
-#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any
-#' change here.
+#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`, `sweepJumpRule`), and that row
+#' stops declining without any change here.
 #' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`,
 #'   `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
-#'   `etaFRateDurTied`
+#'   `etaFRateDurTied`, `sweepJumpRule`
 #' @noRd
 .foceiAdjointDoseCaps <- function() {
   .k <- c(
@@ -52,7 +52,8 @@
     "etaFixedRateF",
     "etaFRateDur",
     "etaLagInfRetrans",
-    "etaFRateDurTied"
+    "etaFRateDurTied",
+    "sweepJumpRule"
   )
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
@@ -449,20 +450,7 @@
     # an event time that moves with a parameter needs a time-jump term rxode2's sweep does not have (rxode2
     # itself refuses one); a fixed one (constants, covariates) is only a stop.  `x$mtime` holds the generated
     # mtime() lines, the time switches rxode2 declares for `t >= g(theta, eta)` included
-    mtime = function(x) {
-      # (the prologue lines that ride with them, rx_time_pk among them, are not event times)
-      .rhs <- sub("^[^~=]*[~=]", "", grep("^\\s*mtime\\(", x$mtime, value = TRUE))
-      if (any(grepl("(^|[^A-Za-z0-9_.])(THETA|ETA)(\\[|_)[0-9]+", .rhs))) {
-        return("an mtime() or time switch moving with a parameter is not covered")
-      }
-      # the fixed value is inlined into the expansion (.foceiAdjointMtimeInline()), which reads it at every step
-      .re <- paste0(
-        "(^|[^A-Za-z0-9_.])(",
-        paste(c("t", "time", "tad", "tafd", "tlast", "tfirst", x$facts$tv), collapse = "|"),
-        ")($|[^A-Za-z0-9_.])"
-      )
-      if (any(grepl(.re, .rhs))) "an mtime() reading time or a time-varying covariate is not covered"
-    },
+    mtime = function(x) .foceiAdjointMtimeWhy(x$mtime, x$facts$tv),
     pkTime = function(x) {
       if (any(grepl("(?<![A-Za-z0-9_.])rx_time_pk(?![A-Za-z0-9_.])", c(x$lines, x$dose), perl = TRUE))) {
         "time in a statement that reads no state is not covered"
@@ -553,18 +541,23 @@
 #' quadrature.
 #' @param ui model UI
 #' @param dir direction set from `.foceiOuterDirs()`
+#' @param sweep `TRUE`: for the Laplace sweep Hessian's model, whatever the fit's gradient route
 #' @return list(dirs, adjTheta, type, src, scale, facts, focei), or NULL when the adjoint does not apply
 #'   (the reason is in `.foceiAdjointWhy$split`)
 #' @noRd
-.foceiAdjointSplit <- function(ui, dir) {
+.foceiAdjointSplit <- function(ui, dir, sweep = FALSE) {
   .foceiAdjointWhy$split <- NULL
-  if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+  if (!sweep && !isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
     return(NULL)
   }
   .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
   .x <- list(ui = ui, dir = dir, facts = .facts)
   # an ll() / est = "laplace" fit has its own table (foceiAdjointLaplace.R)
-  .why <- if (.foceiLapAdjScope(ui)) .foceiLapAdjDecline(.x) else .foceiAdjointDeclines("control", .x)
+  .why <- if (.foceiLapAdjScope(ui)) {
+    if (sweep) .foceiLapSweepDecline(.x) else .foceiLapAdjDecline(.x)
+  } else {
+    .foceiAdjointDeclines("control", .x)
+  }
   if (is.null(.why) && is.null(.facts)) {
     .why <- "the data could not be read"
   }
@@ -729,6 +722,29 @@
     )
   }
   modTxt
+}
+
+#' Why a sweep cannot take these `mtime()` lines
+#'
+#' An event time that moves with a parameter needs a time-jump term rxode2's sweeps do not have (rxode2 itself
+#' refuses one); a fixed one (constants, constant covariates) is only a stop, and its value is inlined into the
+#' expansion (`.foceiAdjointMtimeInline()`), which reads it at every step.
+#' @param mtime the generated `mtime()` lines, the time switches rxode2 declares for `t >= g(theta, eta)`
+#'   included (the prologue lines that ride with them, `rx_time_pk` among them, are not event times)
+#' @param tv covariates that vary within a subject
+#' @return character(1) or `NULL`
+#' @noRd
+.foceiAdjointMtimeWhy <- function(mtime, tv) {
+  .rhs <- sub("^[^~=]*[~=]", "", grep("^\\s*mtime\\(", mtime, value = TRUE))
+  if (any(grepl("(^|[^A-Za-z0-9_.])(THETA|ETA)(\\[|_)[0-9]+", .rhs))) {
+    return("an mtime() or time switch moving with a parameter is not covered")
+  }
+  .re <- paste0(
+    "(^|[^A-Za-z0-9_.])(",
+    paste(c("t", "time", "tad", "tafd", "tlast", "tfirst", tv), collapse = "|"),
+    ")($|[^A-Za-z0-9_.])"
+  )
+  if (any(grepl(.re, .rhs))) "an mtime() reading time or a time-varying covariate is not covered"
 }
 
 #' Replace the augmented model by its adjoint expansion
@@ -1055,18 +1071,26 @@
   invisible(NULL)
 }
 
-#' Did rxode2 refuse a subject of the adjoint solve at run time (the C++ gradient stopped the fit)?
-#' @param x result of `try(.foceiFitInternal())`
+#' Does an error message say that rxode2 refused a subject of the adjoint solve at run time?
+#' @param msg error message
 #' @return logical
 #' @noRd
-.foceiAdjointRefused <- function(x) {
+.foceiAdjointRefusedMsg <- function(msg) {
   grepl(
     paste0(
       "^adjointGrad: (rxode2 declined|the second-order sensitivities of the adjoint solve",
       "|the adjoint gradient was refused)"
     ),
-    conditionMessage(attr(x, "condition"))
+    msg
   )
+}
+
+#' Did rxode2 refuse a subject of the adjoint solve at run time (the C++ gradient stopped the fit)?
+#' @param x result of `try(.foceiFitInternal())`
+#' @return logical
+#' @noRd
+.foceiAdjointRefused <- function(x) {
+  .foceiAdjointRefusedMsg(conditionMessage(attr(x, "condition")))
 }
 
 #' The model text of the event translation of an adjoint fit with dose-jump tangents
