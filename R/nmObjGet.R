@@ -584,15 +584,20 @@ nmObjGet.covLvl <- function(x, ...) {
   .share <- setdiff(intersect(names(.origData), names(.fitData)), c("ID", "nlmixrRowNums"))
   .record <- NULL
   if (preferFit) {
-    .isRecord <- toupper(.share) %in% .dataMergeRecordCols |
-      .share %in% c(obj$ui$allCovs, obj$table$keep)
+    .mv <- rxode2::rxModelVars(obj$ui)
+    .isRecord <- (toupper(.share) %in% .dataMergeRecordCols |
+      .share %in% c(obj$ui$allCovs, obj$table$keep)) &
+      !(.share %in% c(.mv$lhs, .mv$state))
     .record <- .origData[, c("nlmixrRowNums", .share[.isRecord]), drop = FALSE]
     .origData <- .origData[, !(names(.origData) %in% .share)]
   } else {
     .fitData <- .fitData[, !(names(.fitData) %in% .share)]
   }
   if (inherits(.fitData$ID, "factor")) {
-    .origData$ID <- factor(paste(.origData$ID), levels = levels(.fitData$ID))
+    # a subject that is not in the fit keeps its ID
+    .lvl <- union(levels(.fitData$ID), paste(.origData$ID))
+    .origData$ID <- factor(paste(.origData$ID), levels = .lvl)
+    .fitData$ID <- factor(paste(.fitData$ID), levels = .lvl)
   }
   list(.origData, .fitData, .record)
 }
@@ -620,34 +625,36 @@ nmObjGet.covLvl <- function(x, ...) {
   .ret <- .ret[order(.ret$ID, .ret$nlmixrRowNums), ]
   rownames(.ret) <- NULL
   if (preferFit) {
-    .ret <- .dataMergeFillRecord(.ret, .lst[[3]], .lst[[2]]$nlmixrRowNums)
+    .ret <- .dataMergeFillRecord(.ret, .lst[[3]])
   }
   .ret[, names(.ret) != "nlmixrRowNums"]
 }
 
-#' Fill the record columns of the rows that are not in the fit
+#' Fill the record columns where the fit has no value
 #' @param ret merged data, with `nlmixrRowNums`
 #' @param record record columns of the original data, with `nlmixrRowNums`
-#' @param fitRows `nlmixrRowNums` of the fit
 #' @return `ret` with the record columns filled
 #' @noRd
-.dataMergeFillRecord <- function(ret, record, fitRows) {
+.dataMergeFillRecord <- function(ret, record) {
   .m <- match(ret$nlmixrRowNums, record$nlmixrRowNums)
-  .w <- which(!(ret$nlmixrRowNums %in% fitRows))
   for (.col in setdiff(names(record), "nlmixrRowNums")) {
     .val <- record[[.col]][.m]
-    if (is.numeric(ret[[.col]]) && !is.numeric(.val)) {
-      # The fit has kept text as its codes, so use the text.  A clock time is
-      # not the time of the fit, so it does not mix with it.
-      if (!(toupper(.col) %in% .dataMergeRecordCols)) ret[[.col]] <- .val
+    .cur <- ret[[.col]]
+    if (is.numeric(.cur) && !is.numeric(.val)) {
+      # the fit has text as numbers, which do not mix with the text
+      ret[[.col]] <- .val
       next
     }
-    if (is.factor(.val)) .val <- as.character(.val)
-    if (is.factor(ret[[.col]])) {
+    .w <- which(is.na(.cur))
+    if (is.factor(.cur)) {
+      # a compartment number is the position in the compartment names
+      .val <- if (is.numeric(.val)) levels(.cur)[replace(.val, .val < 1, NA)] else as.character(.val)
+      levels(.cur) <- union(levels(.cur), .val[.w][!is.na(.val[.w])])
+    } else if (is.factor(.val)) {
       .val <- as.character(.val)
-      levels(ret[[.col]]) <- union(levels(ret[[.col]]), .val[.w][!is.na(.val[.w])])
     }
-    ret[[.col]][.w] <- .val[.w]
+    .cur[.w] <- .val[.w]
+    ret[[.col]] <- .cur
   }
   ret
 }
@@ -703,7 +710,8 @@ attr(nmObjGetData.dataMergeInner, "rstudio") <- data.frame(
 nmObjGetData.dataMergeFull <- function(x, ...) {
   .dataMergeFit(x[[1]], preferFit = FALSE, all.x = TRUE, all.y = TRUE)
 }
-attr(nmObjGetData.dataMergeFull, "desc") <- "full join between original and fit dataset (prefer columns in original dataset)"
+attr(nmObjGetData.dataMergeFull, "desc") <-
+  "full join between original and fit dataset (prefer columns in original dataset)"
 attr(nmObjGetData.dataMergeFull, "rstudio") <- data.frame(
   data = "prefer original",
   left = "original",
