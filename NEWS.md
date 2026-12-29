@@ -233,6 +233,23 @@
 
 ## Bug fixes
 
+- `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
+  regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were
+  too low and adding a mu-referenced covariate had no penalty (#2656).
+
+- `fit$fitMergeLeft` now keeps the columns of the fit when the original data have a column of the same name
+  (like a `v` that the model also calculates), as documented.  It kept those of the original data, like
+  `fit$dataMergeLeft`.  In `fit$fitMergeLeft` and `fit$fitMergeFull`, a dosing record keeps its time, dose
+  and other record columns, which were `NA` in `fit$fitMergeFull` (#2652).
+
+- `fit$dataMergeRight`, `fit$dataMergeInner`, `fit$fitMergeRight` and `fit$fitMergeInner` now keep the order of
+  the records.  Their row numbers were sorted as text, so record 10 came before record 2 (#2652).
+
+- In `fit$fitMergeLeft` and `fit$fitMergeFull`, a dose compartment given as a number becomes the compartment
+  name that the fit uses, and with `addDosing = TRUE` the values that the fit does not have (like the `DV` of
+  a dose) come from the original data.  Text columns, including `DVID` and clock times, are returned as in the
+  data.  In all the merges, a subject that is not in the fit keeps its `ID`, which was `NA` (#2652).
+
 - `rxSolve()` of a fit with no covariance matrix no longer says it uses the fit's `thetaMat`.  It warns that the
   thetas are fixed across studies (`nStud > 1`).
 - `rxSolve(fit, nStud = , sigma = NA)` with `nStud` above 1 put the model's residual error back, so `sim` did not equal
