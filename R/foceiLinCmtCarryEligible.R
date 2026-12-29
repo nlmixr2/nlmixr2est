@@ -297,15 +297,16 @@
 }
 
 #' The covariates that make this eta's gradient history-dependent: those on
-#' its slot, those in dlnF, and -- for a lag channel -- every covariate on
-#' the kernel; empty when the status quo gradient is already exact
+#' its slot, those in dlnF, and -- for a lag channel without linCmtB()'s own
+#' dose sensitivities -- every covariate on the kernel; empty when the status quo gradient is already exact
 #' @noRd
 .rxFoceiCarryWhy <- function(slot, jump, mods, slotFree, allCovs) {
   .why <- if (is.null(slot)) character(0) else slot$covs
   if (isTRUE(jump$fCov)) {
     .why <- c(.why, intersect(.rxFoceiCarryFreeSyms(mods$f$sym), allCovs))
   }
-  if (!is.null(jump$lagD) && .rxFoceiCarryKernelHasCov(slotFree, allCovs)) {
+  # the dose sensitivities of linCmtB(which1 = -16) follow the kernel's covariates themselves
+  if (!is.null(jump$lagD) && !.rxFoceiLinCmtDoseDirs() && .rxFoceiCarryKernelHasCov(slotFree, allCovs)) {
     .why <- c(.why, unlist(lapply(slotFree, intersect, allCovs)))
   }
   unique(.why)
