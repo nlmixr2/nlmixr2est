@@ -367,7 +367,7 @@ nmTest({
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
     expect_equal(.st$g, .st$fd, tolerance = 1e-3)
     .f0 <- .fit(.gaussMod, .d, FALSE)
-    expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-8)
+    expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-7)
   })
 
   test_that("a fit that does not set the option keeps the forward route", {

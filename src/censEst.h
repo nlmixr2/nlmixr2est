@@ -179,36 +179,11 @@ static inline censJet censJetMul(const censJet &x, const censJet &y) {
            a[5]*b[0] + 2.0*a[2]*b[2] + a[0]*b[5], 0.0, 0.0, 0.0, 0.0}};
 }
 
-// The log-likelihood of an M3/M4 row, or the correction of an M2 row, as a
-// function of (f, r); dLim (may be NULL) takes d/d(limit) through second order.
-//
-//  M2:  -log(Phi(-z))
-//  M3:   log(Phi(a))
-//  M4:   log|Phi(a) - Phi(b)| - log(Phi(-b)), formed in the tail the interval is in
-static inline censJet censNormalJet(double cens, double limDv, double lim,
-                                    double f, double r, censJet *dLim) {
-  double g[4], k[4];
-  if (r <= 0) r = DBL_EPSILON;
-  if (dLim != NULL) *dLim = {{0.0}};
-  // d/d(limit) of s*(lim - f)/sqrt(r)
-  double q = 1.0/sqrt(r);
-  censJet zL = {{q, 0.0, -0.5*q/r, 0.0, 0.0, 0.75*q/(r*r), 0.0, 0.0, 0.0, 0.0}};
-  if (isM2(cens, lim)) {
-    double s = m2Sign(limDv, lim);
-    censJet z = censJetZ(-s, lim, f, r);
-    censLogPhi(z.v[0], g);
-    if (dLim != NULL) {
-      double g1[4] = {s*g[1], s*g[2], s*g[3], 0.0};
-      *dLim = censJetMul(censJetOf(g1, z), zL);
-    }
-    for (int i = 0; i < 4; i++) g[i] = -g[i];
-    return censJetOf(g, z);
-  }
-  if (!hasFiniteLimit(lim)) {
-    censJet z = censJetZ(cens, limDv, f, r);
-    censLogPhi(z.v[0], g);
-    return censJetOf(g, z);
-  }
+// The M4 case of censNormalJet(); zL: d/d(limit) of the scaled distance to the limit
+static inline censJet censIntervalJet(double cens, double limDv, double lim,
+                                      double f, double r, const censJet &zL,
+                                      censJet *dLim) {
+  double k[4];
   // side = 1: lower tails of a and b; side = -1: upper tails
   double za = cens*(limDv - f), zb = cens*(lim - f);
   double side = za + zb > 0 ? -1.0 : 1.0;
@@ -253,6 +228,39 @@ static inline censJet censNormalJet(double cens, double limDv, double lim,
     }
   }
   return ret;
+}
+
+// The log-likelihood of an M3/M4 row, or the correction of an M2 row, as a
+// function of (f, r); dLim (may be NULL) takes d/d(limit) through second order.
+//
+//  M2:  -log(Phi(-z))
+//  M3:   log(Phi(a))
+//  M4:   log|Phi(a) - Phi(b)| - log(Phi(-b)), formed in the tail the interval is in
+static inline censJet censNormalJet(double cens, double limDv, double lim,
+                                    double f, double r, censJet *dLim) {
+  double g[4];
+  if (r <= 0) r = DBL_EPSILON;
+  if (dLim != NULL) *dLim = {{0.0}};
+  // d/d(limit) of s*(lim - f)/sqrt(r)
+  double q = 1.0/sqrt(r);
+  censJet zL = {{q, 0.0, -0.5*q/r, 0.0, 0.0, 0.75*q/(r*r), 0.0, 0.0, 0.0, 0.0}};
+  if (isM2(cens, lim)) {
+    double s = m2Sign(limDv, lim);
+    censJet z = censJetZ(-s, lim, f, r);
+    censLogPhi(z.v[0], g);
+    if (dLim != NULL) {
+      double g1[4] = {s*g[1], s*g[2], s*g[3], 0.0};
+      *dLim = censJetMul(censJetOf(g1, z), zL);
+    }
+    for (int i = 0; i < 4; i++) g[i] = -g[i];
+    return censJetOf(g, z);
+  }
+  if (!hasFiniteLimit(lim)) {
+    censJet z = censJetZ(cens, limDv, f, r);
+    censLogPhi(z.v[0], g);
+    return censJetOf(g, z);
+  }
+  return censIntervalJet(cens, limDv, lim, f, r, zL, dLim);
 }
 
 // Calculate the censoring derivative
