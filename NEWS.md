@@ -2,6 +2,18 @@
 
 ## New features
 
+- `foceiControl(adjointGrad = TRUE)` now serves `linCmt()` models (FOCEI and FOCE; one to three compartments in
+  clearances and volumes, every theta in them with its own eta), which kept the forward gradient before.  All dosing
+  records are covered: bolus and infusion doses into any compartment, several doses at one time, reset, replace and
+  multiply records, `EVID = 2` / missing `DV` / `MDV = 1` records and steady-state doses (`SS = 1` and `2`, without a
+  lag).  It needs an rxode2 and an rxode2lincmt with the costate sweep.
+- `adjointGrad = TRUE` on a `linCmt()` model now serves an estimated `f()` and `alag()` (without steady-state doses).
+  An eta in `rate()` or `dur()`, or in the `f()` of an infusion given by its rate, is declined with a message until the
+  inner problem has the right sensitivity to it; the sweep itself covers these too.  Steady-state doses with `alag()` or an estimated dose
+  parameter are declined with a message, for FOCE as for FOCEI.
+- `adjointGrad = TRUE` on a `linCmt()` model now serves an eta in the residual error, such as `cp ~ prop(sd)` with
+  `sd <- exp(tsd + eta.sd)`, for FOCEI and FOCE; before, such a model kept the forward gradient (#2520).
+
 - A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
   `fit$env$declines`.
 
@@ -222,6 +234,10 @@
   from before at the inner solver's tolerance.  Quadrature (`nAGQ > 1`) is unchanged.
 
 ## Bug fixes
+
+- FOCE with `foce = "nonmem"` and a residual parameter computed in the model (`cp ~ add(add.sd) + prop(sd)` with
+  `sd <- exp(tsd + eta.sd)`, or an `add(sd)` whose eta is correlated with another) had a wrong analytic outer
+  gradient: the variance was taken at the conditional etas instead of at eta = 0 (#2520).
 
 - `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
   regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were
