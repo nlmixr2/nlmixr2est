@@ -2344,13 +2344,16 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
   # the fold and the finalizer remove exactly these (.saemPseudoEtaRecord())
   .ret$saemPseudoEtas <- .saemPseudoEtaRecord(env$saemPseudoTransforms)
   nlmixrWithTiming("setup", {
-    .foceiPreProcessData(.data, .ret, .ui, .control$rxControl)
-    .tv <- .nlmixrTimeVaryingCovariates(.ret$dataSav, .ui, .control$rxControl)
+    .tv <- .foceiPreProcessData(.data, .ret, .ui, .control$rxControl)
+    if (is.null(.tv)) {
+      .tv <- .nlmixrTimeVaryingCovariates(.ret$dataSav, .ui, .control$rxControl)
+    }
   })
 
   # a known residual weight scales the endpoint's observations (.saemResidWeightUi())
   .wSpecs <- env$saemResidWeights
   .wData <- .saemResidWeightData(.ret$dataSav, .wSpecs, nrow(.ui$predDf))
+  .ret$nobsCens <- sum(.saemObsCens(.ret$dataSav)$cens != 0)
   .ret$saem <- .saemFitModel(
     .ui,
     .wData$data,

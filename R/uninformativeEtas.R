@@ -66,7 +66,7 @@ attr(rxUiGet.transUE, "rstudio") <- c(eta.ka = "tka")
 #' Get the low, middle, and hi subject values based on etas
 #'
 #' @param ui user interface function
-#' @param data data.frame that will be used for fitting
+#' @param data data.frame that will be used for fitting, or its `rxEtTran` table
 #' @param alpha The alpha value to scale the interval from -1 to 1
 #'   when choosing the quadrature points
 #' @param saem boolean indicating if the model is a mu-referenced.
@@ -78,7 +78,7 @@ attr(rxUiGet.transUE, "rstudio") <- c(eta.ka = "tka")
 #' @noRd
 #' @author Matthew L. Fidler
 .uninformativeEtasExpand <- function(ui, data, trans, alpha = 0.05, saem = TRUE, q = sqrt(3 / 5)) {
-  .trans <- rxode2::etTrans(data, ui)
+  .trans <- if (inherits(data, "rxEtTran")) data else rxode2::etTrans(data, ui)
   .lst <- attr(class(.trans), ".rxode2.lst")
   .n <- .lst$nid
   .iniDf <- ui$iniDf
@@ -205,6 +205,10 @@ attr(rxUiGet.transUE, "rstudio") <- c(eta.ka = "tka")
       # `mixest` column is not needed, and older rxode2 rejects one next to
       # any other covariate
       data$mymixest <- 1L
+    }
+    if (length(ui$mixProbs) == 0) {
+      # one translation, for the model that is solved
+      data <- .nmEtTransSolve(data, model, .rxControl, dropUnits = TRUE, allTimeVar = TRUE)
     }
     .trans <- rxUiGet.transUE(list(ui))
     .pars <- .uninformativeEtasExpand(ui, data, trans = .trans, alpha = alpha, saem = TRUE, q = q)
