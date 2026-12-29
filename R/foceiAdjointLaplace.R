@@ -163,7 +163,7 @@ NULL
     nlmixr2global$rxCensNuFix <- TRUE
   }
   on.exit(nlmixr2global$rxCensNuFix <- .oCens, add = TRUE)
-  .s <- .foceiWithLlik(rxUiGet.loadPruneSens(list(ui)))
+  .s <- .foceiWithLlik(.foceiLoadPruneSens(list(ui), linCmtLag = TRUE))
   .st <- rxode2::rxStateOde(.s)
   .eta <- split$dirs
   .q <- length(.eta)
