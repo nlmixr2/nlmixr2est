@@ -20268,6 +20268,88 @@ static void vaeInnerLikCore(const arma::mat& etaMat, int cores, bool grad, bool 
   }
 }
 
+// Damped Newton from `eta` to subject id's conditional mode under a prior centered at d, where
+// priorShift = Omega^-1 d.  R-free; a start that does not solve is left as it is.
+static void vaeEtaMode1(arma::vec &eta, const arma::vec &priorShift, int id) {
+  const int neta = (int)eta.n_elem;
+  focei_ind *fInd = &(inds_focei[id]);
+  rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
+  auto objAt = [&](arma::vec &e) { return likInner0(e.memptr(), id) - arma::dot(priorShift, e); };
+  double f = objAt(eta);
+  if (!R_FINITE(f)) return;
+  arma::vec g(neta), step;
+  for (int it = 0; it < 50; ++it) {
+    lpInner(eta.memptr(), g.memptr(), id);
+    arma::mat H(neta, neta, arma::fill::zeros), H0(neta, neta, arma::fill::zeros);
+    if (!g.is_finite() || !calcEtaHessian(eta.memptr(), 0, id, fInd, ind, H, H0)) return;
+    g -= priorShift;
+    if (!arma::solve(step, H, g, arma::solve_opts::no_approx) || !step.is_finite()) return;
+    const double dec = arma::dot(g, step);   // twice the objective decrease Newton predicts
+    if (!(dec > 1e-6)) return;
+    const arma::vec eta0 = eta;
+    double tKept = 0.0;
+    auto tryAt = [&](double t) {
+      arma::vec e1 = eta0 - t * step;
+      const double f1 = objAt(e1);
+      if (!R_FINITE(f1) || !(f1 < f - 1e-4 * (t - tKept) * dec)) return false;
+      eta = e1;
+      f = f1;
+      tKept = t;
+      return true;
+    };
+    if (!newtonBacktrack(1.0, 2.0, 8, tryAt)) return;
+    // far from the mode the Gauss-Newton step is much too short for a proportional error
+    if (tKept == 1.0 && dec > 1e-2) {
+      for (double t = 2.0; t <= 64.0 && tryAt(t); t *= 2.0) {}
+    }
+  }
+}
+
+// Move every row of etaMat (laid out as in vaeInnerLikCore) to its conditional mode at the current
+// theta and Omega.  priorCenter: [nsub, neta] centers of the eta prior, empty for 0.
+static void vaeEtaModes(arma::mat &etaMat, const arma::mat &priorCenter, int cores) {
+  const int nid = (int)etaMat.n_rows;
+  if (nid > nIndsFocei) {
+    stop("vaeEtaModes: %d etas exceed the %d allocated inner slots", nid, nIndsFocei);
+  }
+  rx = getRxSolve_();
+  rx_solving_options *op = getSolvingOptions(rx);
+  cores = min2(cores, getOpCores(op));
+  int nsub = (int)getRxNsub(rx);
+  int nMix = (nsub > 0 && nid % nsub == 0) ? nid / nsub : 0;
+  if (nMix == 0) { nsub = nid; nMix = 1; cores = 1; } // unexpected shape: serial
+  arma::mat shift(nsub, etaMat.n_cols, arma::fill::zeros);
+  if (!priorCenter.is_empty()) shift = priorCenter * curOmegaInv();
+  const bool doParallel = (cores > 1) && solveMethodThreadSafe(op);
+  OdeSwapEsBatch innerEvents(odeSlotInner);
+  if (doParallel) {
+    sortIds(rx, 2);
+    _innerParallel.store(1, std::memory_order_release);
+  }
+  for (int m = 0; m < nMix; ++m) {
+    nmForEachSubject(rx, nsub, cores, doParallel, [&](int base) {
+      const int id = base + m * nsub;
+      arma::vec eta = etaMat.row(id).t();
+      vaeEtaMode1(eta, shift.row(base).t(), id);
+      etaMat.row(id) = eta.t();
+    });
+  }
+  if (doParallel) {
+    _innerParallel.store(0, std::memory_order_release);
+    sortIds(rx, 0);
+  }
+}
+
+// Move the eta prior of the per-id objective `obj` from 0 to priorCenter (empty: nothing to do).
+static void vaePriorRecenter(arma::vec &obj, const arma::mat &etaMat, const arma::mat &priorCenter) {
+  if (priorCenter.is_empty()) return;
+  const arma::mat shift = priorCenter * curOmegaInv();
+  for (arma::uword id = 0; id < etaMat.n_rows; ++id) {
+    const arma::uword i = id % priorCenter.n_rows;
+    obj[id] += arma::dot(shift.row(i), 0.5 * priorCenter.row(i) - etaMat.row(id));
+  }
+}
+
 //[[Rcpp::export]]
 List vaeInnerLik(NumericMatrix etaMat, int cores, bool grad = false, bool preds = false) {
   const int nid = etaMat.nrow();
@@ -31913,6 +31995,10 @@ static arma::vec gVaeRegBaseline;    // population center (zDim) -- inner eta of
 static arma::vec gVaeRegA;           // residual-error params
 static arma::mat gVaeRegOmega;       // omega (full block matrix)
 static arma::mat gVaeRegEtaCentered; // last.mu - baseline  [N, zDim]
+// Re-optimize the etas at every candidate theta.  At etas held fixed, a theta correlated with a
+// mu-referenced one (Km with Vmax) drifts a little every M-step and runs away (#2651).
+static bool gVaeRegProfile = false;
+static arma::mat gVaeRegPriorCenter; // covariate centers of the eta prior, empty for 0
 static int gVaeRegCores;
 static int gVaeRegNMix;
 static arma::vec gVaeRegMixProb;
@@ -32128,9 +32214,11 @@ static double gVaeThetaObj(const double *r) {
   // components
   const int nMix = gVaeRegNMix;
   const int N = (int)gVaeRegEtaCentered.n_rows / (nMix > 1 ? nMix : 1);
-  const arma::mat& etaEval = gVaeRegEtaCentered;
+  arma::mat etaEval = gVaeRegEtaCentered;
+  if (gVaeRegProfile) vaeEtaModes(etaEval, gVaeRegPriorCenter, gVaeRegCores);
   arma::vec obj; arma::mat lp; std::vector<std::vector<double> > pf;
   vaeInnerLikCore(etaEval, gVaeRegCores, false, false, obj, lp, pf, gVaeRegAdjOuter);
+  if (gVaeRegProfile) vaePriorRecenter(obj, etaEval, gVaeRegPriorCenter);
   double v;
   if (nMix > 1) {
     // per-subject mixture -2LL via log-sum-exp (same as vaeElboStepCpp)
@@ -32753,6 +32841,32 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
   arma::mat zPopArg(N, zDim); zPopArg.each_row() = zPop.t();
   bool isCovStep = false;
   arma::vec elboTrace(iters, arma::fill::zeros);
+  // With a regressed theta that is not a residual parameter, the M-step runs at the conditional
+  // modes, started at the encoder's posterior means: the encoder's own error in those means biases
+  // such a theta (#2651).  mStepObjective="elbo" keeps the reference's encoder means.
+  const bool etaRefine = mStepOuter && arma::any(regErrMapV < 0);
+  int nEtaRefine = 0;
+  auto priorCenter = [&](const arma::vec& base) {
+    arma::mat center;
+    if (isCovStep) { center = zPopArg; center.each_row() -= base.t(); }
+    return center;
+  };
+  auto refineMeans = [&]() {
+    if (!etaRefine || last.mu.is_empty()) return;
+    const arma::vec base = isCovStep ? arma::vec(arma::mean(zPopArg, 0).t()) : zPop;
+    vaeInnerUpdateParCore(vaeBuildTh(th, zPopThetaIdx0, base, errThetaIdx0, a), omFull());
+    arma::mat mode = last.muAll.is_empty() ? last.mu : last.muAll;
+    mode.each_row() -= base.t();
+    vaeEtaModes(mode, priorCenter(base), cores);
+    mode.each_row() += base.t();
+    if (last.muAll.is_empty()) {
+      last.mu = mode;
+    } else {
+      last.muAll = mode;
+      for (int i = 0; i < N; ++i) last.mu.row(i) = mode.row((last.mixnum[i] - 1) * N + i);
+    }
+    nEtaRefine++;
+  };
   const double logN = std::log((double)N);
   // covSelectSmooth: regress the SAEM sufficient statistic s1 -- an EMA of the
   // posterior means, s1 += gamma*(mu - s1) -- instead of the current posterior
@@ -32768,6 +32882,7 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
 
   for (int it = 1; it <= iters; ++it) {
     _vaePenOm = omFull();
+    if (it > klWarmup) refineMeans();
     // Smoothing gain: 1 through the EM phase, then a decaying series.
     //   "reference" (default) -- 1/(it - gammaIter), the textbook
     //     Kuhn-Lavielle form the reference implementation uses, so the first
@@ -33435,6 +33550,7 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
     // gamma and clamped to the ini bounds.  Runs once the KL warmup is over (the
     // encoder is informative), matching SAEM's kiter>=niter_phi0 gate.
     if (regIdx.n_elem > 0 && it > klWarmup) {
+    refineMeans();   // the population update above moved the modes
     bool regDone = false;
     // nonMuTheta="grad": one exact analytic outer-gradient solve instead of the
     // bobyqa sweep.  Adam (not a raw step): at realistic encoder etas the
@@ -33537,6 +33653,8 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
       gVaeRegEtaCentered.each_row() -= baseline.t();
       gVaeRegCores = cores; gVaeRegNMix = nMix; gVaeRegMixProb = mixProb;
       gVaeRegAdjOuter = mStepOuter;  // outer objective, or the reference ELBO
+      gVaeRegProfile = etaRefine;
+      gVaeRegPriorCenter = priorCenter(baseline);
       int m = (int)regIdx.n_elem;
       // two-stage: stage 1 optimizes the structural thetas with the residuals
       // held, so restrict the active set here and do the residuals in stage 2
@@ -33706,6 +33824,8 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
     vaeIterPrintRow_(parRow(zPop, omega, a), elboTrace[it - 1], phase);
     Rcpp::checkUserInterrupt();
   }
+  // the reported etas, and the objective evaluated at them
+  if (iters > klWarmup) refineMeans();
   setRxThreadId(-1);
 
   // The proportions each step reports are the ones it USED, i.e. from before
@@ -33755,7 +33875,7 @@ List vaeTrainCpp_(List params, List prep, List control, int nMix, NumericVector 
                       _["parHist"] = parHist, _["mu"] = last.mu, _["zPopMat"] = zPopMatOut,
                       _["mixnum"] = mixnumOut, _["regressTheta"] = regressThetaOut,
                       _["nRegGrad"] = nRegGrad, _["nRegFallback"] = nRegFallback,
-                      _["nStage2"] = nStage2,
+                      _["nStage2"] = nStage2, _["nEtaRefine"] = nEtaRefine,
                       _["mixProb"] = mixProbFinal, _["nMixThetaStep"] = nMixThStep,
                       _["covNearTie"] = nearTieOut,
                       _["nCovHysteresis"] = nHyst,
