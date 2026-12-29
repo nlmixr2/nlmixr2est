@@ -140,6 +140,13 @@
   exact Hessian
   ([\#1835](https://github.com/nlmixr2/nlmixr2est/issues/1835)).
 
+- `options(nlmixr2est.outerHessianSweep = TRUE)` now also serves a fit
+  on any error-controlled ODE solver (`dop853`, `lsoda`, `ros4`,
+  `cvode`, a composite such as `dop853+ros4`, …), not only `liblsoda`:
+  the sweep solves its own model by `liblsoda` at the fit’s tolerances.
+  A fixed-step or GPU solver keeps the existing Hessian
+  ([\#1824](https://github.com/nlmixr2/nlmixr2est/issues/1824)).
+
 - A `logitNorm()`/`probitNorm()` +
   [`boxCox()`](https://nlmixr2.github.io/nlmixr2est/reference/boxCox.md)
   endpoint (lambda not fixed at 1) also warns on uncensored DV at or
@@ -1186,45 +1193,46 @@
   second seeded sweep over the solve at eta = 0), or of a
   `foce = "foce+"` fit, or of an AGQ fit (`nAGQ > 1` with interaction:
   one seeded sweep per quadrature node and one at the mode) or a fit
-  with `innerHessian = "conditional"` (liblsoda) from one seeded reverse
-  sweep over the recorded steps of one solve of the minimal second-order
-  model, with rxode2’s pair quadratures, instead of finite differences
-  of the third-order sensitivities over extra solves of the full
-  second-order model. Such a fit keeps the minimal grid of the fast
-  gradient and so gets both speed-ups. The decision is made once when
-  the model is built and is part of the model cache key. A fit that asks
-  for the sweep and is not covered (the conditional determinant
+  with `innerHessian = "conditional"` from one seeded reverse sweep over
+  the recorded steps of one solve of the minimal second-order model,
+  with rxode2’s pair quadratures, instead of finite differences of the
+  third-order sensitivities over extra solves of the full second-order
+  model. Such a fit keeps the minimal grid of the fast gradient and so
+  gets both speed-ups. The decision is made once when the model is built
+  and is part of the model cache key. A fit that asks for the sweep and
+  is not covered (the conditional determinant
   `detHessian = "conditional"`, AGQ without interaction or with a
-  clamped grid, another solver, a `linCmt()` model (by design: the sweep
-  needs an ODE solve, and solving the model as ODEs instead was no
-  faster for one- and two-compartment models), compartment-off or EVID 7
-  records, a dosing modifier thatw reads an eta or a structural theta
-  together with steady-state doses, multiply records or equations that
-  read time, an rxode2 without the pair quadratures) says why once and
-  keeps the full grid and the existing Hessian. With an rxode2 whose
-  pair rows cross event records (nlmixr2/rxode2#2180) the sweep also
-  serves data with steady-state doses (`ss = 1` and `ss = 2`, boluses
-  and infusions, any number per subject), replace and multiply records,
-  EVID 2, missing-DV and MDV = 1 records, and models whose
-  bioavailability, lag time, rate or duration reads an eta (boluses and
-  infusions; such a model keeps the full second-order grid and the sweep
-  runs on it). If the engine refuses a subject at run time, the Hessian
-  call fails with the reason and `trust` continues with its BFGS update
-  for the rest of the fit (a warning names the reason). The Hessian call
-  does not re-evaluate the objective when it is asked at the theta of
-  the last objective evaluation: the EBEs of that evaluation are reused
-  (the removed inner solves are about half the time of a call on a
-  5-state, 4-eta model). Only the sweep route does this; without the
-  option the Hessian is formed as before. The covariance step takes its
-  R matrix from the same sweep, for FOCEI, both FOCE variants and AGQ:
-  one forward-minimal solve and one backward sweep at the final
-  estimates, with the Omega elements on the natural scale, in place of
-  the `2 * npar + 1` exact gradients of `covGrad = TRUE`, the `npar^2`
-  objective stencil of the default, or the `1 + 2q` augmented solves of
-  `covMethod = "analytic"`; S comes from the exact per-subject scores. A
-  fit the sweep does not cover, or a run-time refusal, keeps the
-  covariance it had and says so once; `fit$env$covRSweep` is `TRUE` and
-  `fit$env$covRSource` is `"sweep"` when it served.
+  clamped grid, a fixed-step or GPU solver, a `linCmt()` model (by
+  design: the sweep needs an ODE solve, and solving the model as ODEs
+  instead was no faster for one- and two-compartment models),
+  compartment-off or EVID 7 records, a dosing modifier thatw reads an
+  eta or a structural theta together with steady-state doses, multiply
+  records or equations that read time, an rxode2 without the pair
+  quadratures) says why once and keeps the full grid and the existing
+  Hessian. With an rxode2 whose pair rows cross event records
+  (nlmixr2/rxode2#2180) the sweep also serves data with steady-state
+  doses (`ss = 1` and `ss = 2`, boluses and infusions, any number per
+  subject), replace and multiply records, EVID 2, missing-DV and MDV = 1
+  records, and models whose bioavailability, lag time, rate or duration
+  reads an eta (boluses and infusions; such a model keeps the full
+  second-order grid and the sweep runs on it). If the engine refuses a
+  subject at run time, the Hessian call fails with the reason and
+  `trust` continues with its BFGS update for the rest of the fit (a
+  warning names the reason). The Hessian call does not re-evaluate the
+  objective when it is asked at the theta of the last objective
+  evaluation: the EBEs of that evaluation are reused (the removed inner
+  solves are about half the time of a call on a 5-state, 4-eta model).
+  Only the sweep route does this; without the option the Hessian is
+  formed as before. The covariance step takes its R matrix from the same
+  sweep, for FOCEI, both FOCE variants and AGQ: one forward-minimal
+  solve and one backward sweep at the final estimates, with the Omega
+  elements on the natural scale, in place of the `2 * npar + 1` exact
+  gradients of `covGrad = TRUE`, the `npar^2` objective stencil of the
+  default, or the `1 + 2q` augmented solves of `covMethod = "analytic"`;
+  S comes from the exact per-subject scores. A fit the sweep does not
+  cover, or a run-time refusal, keeps the covariance it had and says so
+  once; `fit$env$covRSweep` is `TRUE` and `fit$env$covRSource` is
+  `"sweep"` when it served.
 
 - The fast FOCEI/FOCE gradient (`foceiControl(fast = TRUE)`) now
   integrates only the second-order sensitivity rows it reads (eta x
