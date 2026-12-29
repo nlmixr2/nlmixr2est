@@ -11,13 +11,15 @@
 #' An `f()`, `alag()`, `rate()` or `dur()` is a slot like these, with k = 8 + 4 * compartment (depot first) + 0, 1, 2
 #' or 3 ([.foceiLinCmtDoseSlots()]).
 #' Columns: `rx_lcSl<k>_` (value), `rx_lcD<k>_<i>_` (d/deta_i), `rx_lcDD<k>_<i>_<j>_` (i <= j), `rx_lcRf_`, `rx_lcRff_`
-#' (dR/df, d2R/df2) and `rx_lcRfs<n>_` (d2R/df dsigma_n).
+#' (dR/dC, d2R/dC2 in the concentration C) and `rx_lcRfs<n>_` (d2R/dC dsigma_n); for a prediction f = h(C) other than
+#' `linCmt()` itself also `rx_lcC_` (C), `rx_lcH1_` and `rx_lcH2_` (dh/dC, d2h/dC2).
 #' @param ui rxode2 ui
 #' @param s pruned symengine env of the build
 #' @param eta eta symbol names (`ETA_<i>_`) of the directions
 #' @param sigTh theta numbers of the residual parameters
 #' @return a reason (character) when the model is out of scope, else list(lines, cols) with `cols` the column
-#'   names (`slot`, `d`, `d2`: for the used slots k in `used`; `rf`, `rff`, `rfs`; `d` is slot-major then eta,
+#'   names (`slot`, `d`, `d2`: for the used slots k in `used`; `rf`, `rff`, `rfs`; `c`, `h1`, `h2`: none when the
+#'   prediction is `linCmt()` itself; `d` is slot-major then eta,
 #'   `d2` slot-major then the pair (i <= j) in column order), `used`, `nEta`
 #' @noRd
 .foceiLinCmtSlotLines <- function(ui, s, eta, sigTh = integer(0)) {
@@ -81,17 +83,18 @@
   if (!is.null(.why)) {
     return(.why)
   }
-  # R = R(f) only: its eta dependence runs through the concentration (dR/df, d2R/df2 are written out; an explicit eta
+  # R = R(C) only: its eta dependence runs through the concentration (dR/dC, d2R/dC2 are written out; an explicit eta
   # term of R is not part of the sweep)
   .pc <- .rxFoceiCarryPredCall(s)
-  if (is.null(.pc) || !isTRUE(.pc$bare)) {
-    return("a transformed or composite linCmt() prediction")
+  .F <- symengine::S("rx_lcF_")
+  .h <- .foceiLinCmtPredOf(ui, .pc, s, .F, eta, c(.tvSyms, .tvFns))
+  if (is.character(.h)) {
+    return(.h)
   }
   .rvar <- tryCatch(get("rx_r_", envir = s), error = function(e) NULL)
   if (is.null(.rvar)) {
     return("no residual variance expression")
   }
-  .F <- symengine::S("rx_lcF_")
   .rF <- symengine::subs(symengine::S(.rvar), .pc$call, .F)
   if (any(vapply(eta, function(.v) !.rxFoceiCarryIsZero(symengine::D(.rF, symengine::S(.v))), logical(1)))) {
     return("an eta in the residual variance besides the prediction")
@@ -125,6 +128,17 @@
     paste0("rx_lcRff_=", .sub(.rff)),
     paste0(.cols$rfs, "=", .rfs, recycle0 = TRUE)
   )
+  .cols$c <- .cols$h1 <- .cols$h2 <- character(0)
+  if (!isTRUE(.pc$bare)) {
+    .h1 <- symengine::D(.h, .F)
+    .lines <- c(
+      .lines,
+      paste0("rx_lcC_=", .conc),
+      paste0("rx_lcH1_=", .sub(.h1)),
+      paste0("rx_lcH2_=", .sub(symengine::D(.h1, .F)))
+    )
+    .cols[c("c", "h1", "h2")] <- c("rx_lcC_", "rx_lcH1_", "rx_lcH2_")
+  }
   .cols$rf <- "rx_lcRf_"
   .cols$rff <- "rx_lcRff_"
   c(
@@ -226,6 +240,42 @@
 #' @noRd
 .foceiLinCmtTransOk <- function(ncmt, trans) {
   trans %in% c(1L, 2L, 10L, 11L) || (ncmt == 2L && trans %in% 3:5)
+}
+
+#' The prediction of a `linCmt()` model as a function of the concentration
+#'
+#' A transformed endpoint (`lnorm()`, `boxCox()`, ...) or an expression in `linCmt()`.  The sweep differentiates the
+#' concentration only, so nothing else in the prediction may move with a parameter.
+#' @param ui rxode2 ui
+#' @param pc `.rxFoceiCarryPredCall()`
+#' @param s pruned symengine env of the build
+#' @param conc symengine symbol of the concentration
+#' @param eta eta symbol names (`ETA_<i>_`)
+#' @param tv symbols and functions that change with time
+#' @return the symengine expression, or a reason (character)
+#' @noRd
+.foceiLinCmtPredOf <- function(ui, pc, s, conc, eta, tv) {
+  if (is.null(pc)) {
+    return("a prediction with more than one linCmt() call")
+  }
+  if (isTRUE(pc$bare)) {
+    return(conc)
+  }
+  .h <- symengine::subs(symengine::S(get("rx_pred_", envir = s)), pc$call, conc)
+  .e <- str2lang(.foceiEcSe(.h))
+  if (.foceiLinCmtReadsAmount(.e, tv)) {
+    return("a prediction that reads a linCmt() amount besides the concentration")
+  }
+  .v <- all.vars(str2lang(paste(.h)))
+  if (any(.v %in% eta)) {
+    return("an eta in the prediction besides linCmt()")
+  }
+  .df <- ui$iniDf
+  .est <- .df$ntheta[!is.na(.df$ntheta) & !.df$fix]
+  if (any(.v %in% paste0("THETA_", .est, "_"))) {
+    return("an estimated theta in the prediction besides linCmt()")
+  }
+  .h
 }
 
 #' The clearances and volumes of a `linCmt()` call in another parameterization

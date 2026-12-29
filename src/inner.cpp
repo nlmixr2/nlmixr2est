@@ -9795,7 +9795,8 @@ struct OuterCols {
   std::vector<int> cs;          // rx_cs_: per-subject covariate scales (closed-form rows)
   // linCmt() costate sweep (lcSlots build): the used kernel slots' value, d/deta (slot-major, then eta), d2/deta2
   // (slot-major, then the pairs i <= j in column order) and the A-level first-order lane value g
-  std::vector<int> lcSlot, lcD, lcD2, lcUsed, lcRf, lcRff, lcRfs;   // dR/df, d2R/df2, d2R/df dsigma (R a function of f only)
+  std::vector<int> lcSlot, lcD, lcD2, lcUsed, lcRf, lcRff, lcRfs;   // dR/dC, d2R/dC2, d2R/dC dsigma (R a function of C only)
+  std::vector<int> lcC, lcH1, lcH2;   // a prediction f = h(C): the concentration C, dh/dC, d2h/dC2 (none: f = C)
   int lcNEta = 0, lcNcmt = 0, lcOral = 0;
   bool lcOn = false;   // the adjoint gradient runs this sweep (adjCbLin), not the ODE companion
 };
@@ -9927,7 +9928,8 @@ static bool outerColsWithin(const OuterCols &C, int nlhs) {
   int mx = C.predf;
   if (C.hasR && C.rvarf > mx) mx = C.rvarf;
   const std::vector<int> *vs[] = {&C.f1, &C.f2, &C.f3, &C.rvar1, &C.rvar2, &C.rsig, &C.rsig2, &C.tr, &C.cs,
-                                  &C.lcSlot, &C.lcD, &C.lcD2, &C.lcRf, &C.lcRff, &C.lcRfs};
+                                  &C.lcSlot, &C.lcD, &C.lcD2, &C.lcRf, &C.lcRff, &C.lcRfs,
+                                  &C.lcC, &C.lcH1, &C.lcH2};
   for (size_t v = 0; v < sizeof(vs) / sizeof(vs[0]); ++v) {
     if (!outerColsScan(*vs[v], mx)) return false;
   }
@@ -9981,6 +9983,7 @@ static void colsFromList(List cols, OuterCols &C) {
     C.lcUsed = _ivFrom(l["used"]); C.lcNEta = as<int>(l["nEta"]);
     if (l.containsElementNamed("rf")) {
       C.lcRf = _ivFrom(l["rf"]); C.lcRff = _ivFrom(l["rff"]); C.lcRfs = _ivFrom(l["rfs"]);
+      C.lcC = _ivFrom(l["c"]); C.lcH1 = _ivFrom(l["h1"]); C.lcH2 = _ivFrom(l["h2"]);
       C.lcNcmt = as<int>(l["ncmt"]); C.lcOral = as<int>(l["oral"]);
     }
   }
@@ -10257,6 +10260,7 @@ static bool lcSizesOk(const FoceiGradPooledSetup &G) {
   if (G.lcNcmt < 1 || G.lcNcmt > 3 || G.lcOral < 0 || G.lcOral > 1 || G.neta < 1 || G.lcNEta != G.neta) return false;
   const size_t m = G.lcUsed.size(), q = (size_t)G.neta;
   if (G.lcSlot.size() != m || G.lcD.size() != m * q || G.lcD2.size() != m * q * (q + 1) / 2) return false;
+  if (G.lcC.size() > 1 || G.lcH1.size() != G.lcC.size() || G.lcH2.size() != G.lcC.size()) return false;
   return G.lcRf.size() == 1 && G.lcRff.size() == 1 && G.lcRfs.size() <= G.rsig.size();
 }
 // A slot is the kernel's parameter (1 .. 2 ncmt, 7 = ka) or 8 + 4 * compartment + dose parameter; v1 (2) must be there.
@@ -22757,7 +22761,7 @@ struct AdjSub {
   arma::uvec floored;
   // linCmt() slots (OuterCols::lc*): value [nSlot], d/deta [nSlot][nEta], d2 [nSlot][nEta(nEta+1)/2], all read at the
   // subject's first observation (constant slots), and g [nobs][nSlot]; sized once per read-back
-  std::vector<double> lcSlot, lcD, lcD2, lcRf, lcRff, lcRfs;
+  std::vector<double> lcSlot, lcD, lcD2, lcRf, lcRff, lcRfs, lcC, lcH1, lcH2;
   int lcRows = 0;   // the observation rows outerReadE read back (must agree with the record walk of adjCbLinRun)
   std::vector<double> out;   // the swept thetas' quadratures
   arma::vec lam;             // objective Lagrangian multiplier H^-1 u = mu - 2 H^-1 G (FOCEI)
@@ -25203,6 +25207,7 @@ static void adjReadBackAllocLc(const FoceiGradPooledSetup &G, int nobs, AdjSub &
   S.lcSlot.assign(G.lcSlot.size(), 0.0); S.lcD.assign(G.lcD.size(), 0.0); S.lcD2.assign(G.lcD2.size(), 0.0);
   S.lcRfs.assign((size_t)nobs * G.lcRfs.size(), 0.0);
   S.lcRf.assign((size_t)nobs, 0.0); S.lcRff.assign((size_t)nobs, 0.0);
+  S.lcC.assign((size_t)nobs, 0.0); S.lcH1.assign((size_t)nobs, 1.0); S.lcH2.assign((size_t)nobs, 0.0);
   S.lcRows = 0;
 }
 // one read-back row ko of the linCmt() costate buffers
@@ -25216,6 +25221,8 @@ static void adjReadBackLcRow(const FoceiGradPooledSetup &G, int ko, int nobs, co
     for (size_t p = 0; p < G.lcD2.size(); ++p) S.lcD2[p] = l[G.lcD2[p]];
   }
   for (size_t p = 0; p < nSg; ++p) S.lcRfs[(size_t)ko * nSg + p] = l[G.lcRfs[p]];
+  S.lcC[(size_t)ko] = l[G.lcC.empty() ? G.predf : G.lcC[0]];
+  if (!G.lcC.empty()) { S.lcH1[(size_t)ko] = l[G.lcH1[0]]; S.lcH2[(size_t)ko] = l[G.lcH2[0]]; }
   if (G.lcRf.empty()) return;
   const bool flat = l[G.rvarf] < foceiRFloor;   // a floored R is constant (its d2R/df2 may be Inf at f = 0)
   S.lcRf[(size_t)ko] = flat ? 0.0 : l[G.lcRf[0]];
@@ -25401,9 +25408,11 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
 }
 
 // ---- linCmt() costate sweep (rxode2lincmt's linCmtAdjObs): the callback of a pure linCmt() subject ------------------
-// The forward outer model gives f = C = A/v, R(f), the slots s with D = ds/deta and D2, dR/df, d2R/df2 and d2R/dfdsigma;
+// The forward outer model gives C = A/v, f = h(C) with h' and h'', R(C), the slots s with D = ds/deta and D2, dR/dC,
+// d2R/dC2 and d2R/dCdsigma;
 // the solve evaluates linCmt() for its value only.  rxode2lincmt runs the tape forward (g = dA/ds) and, with the
-// weights of adjLinSeed, once backward.  With b_l the seeds on a_l = dC/deta_l (R folded in by dR/df), every set needs
+// weights of adjLinSeed, once backward.  With b_l the seeds on a_l = dC/deta_l (f and R folded in by h' and dR/dC),
+// every set needs
 //   sum_o wC a_m + sum_o,l b_l C_lm,   v C_lm = sum_s,r A_sr D_sl D_rm + sum_s g_s D2_slm - a_m D_vl - a_l D_vm - C D2_vlm:
 // row l of the Hessian has b = w on a_l alone, one weight w for all rows, so H_sr = sum_o w A_sr serves the q of them.
 typedef struct {   // rxode2lincmt's linCmtAdjObsArgs (linCmtAdjApi.h)
@@ -25444,6 +25453,7 @@ static lcAdjValue_t lcAdjValueFn = NULL;
 struct AdjLinWork {   // buffers of one thread, kept between subjects
   std::vector<int> obsRow, lane;
   std::vector<double> th, H, p, kap, gw, aw, wC, b, gb;
+  arma::mat aC;   // dC/deta [nobs][q]
 };
 struct AdjLin {   // one subject's call
   const AdjCtx &X;
@@ -25460,20 +25470,24 @@ struct AdjLin {   // one subject's call
     return S.lcD2[(size_t)s * (q * (q + 1) / 2) + (size_t)j * (j + 1) / 2 + i];
   }
 };
-// a_l, dR/deta_l and d2R/dsigma deta_l of every observation from g (a floored R is constant)
+// dC/deta_l, a_l = df/deta_l, dR/deta_l and d2R/dsigma deta_l of every observation from g (a floored R is constant)
 static void adjLinFirst(AdjLin &L, const double *g) {
   VaeOuterE &E = L.E;
   const size_t nSg = L.X.G->lcRfs.size();
-  const double *f = E.f.memptr(), *rm = L.S.lcRf.data();
+  const double *C = L.S.lcC.data(), *h1 = L.S.lcH1.data(), *rm = L.S.lcRf.data();
+  L.W.aC.set_size(L.nobs, L.q);
   for (int l = 0; l < L.q; ++l) {
-    double *a = E.a.colptr(l), *aR = E.aR.colptr(l);
+    double *a = L.W.aC.colptr(l), *af = E.a.colptr(l), *aR = E.aR.colptr(l);
     const double dv = L.D(L.vp, l) / L.v;
-    for (int o = 0; o < L.nobs; ++o) a[o] = -f[o] * dv;
+    for (int o = 0; o < L.nobs; ++o) a[o] = -C[o] * dv;
     for (int s = 0; s < L.m; ++s) {
       const double d = L.D(s, l) / L.v;
       if (d != 0.0) for (int o = 0; o < L.nobs; ++o) a[o] += g[(size_t)o * L.m + s] * d;
     }
-    for (int o = 0; o < L.nobs; ++o) aR[o] = E.rFloored[o] ? 0.0 : rm[o] * a[o];
+    for (int o = 0; o < L.nobs; ++o) {
+      af[o] = h1[o] * a[o];
+      aR[o] = E.rFloored[o] ? 0.0 : rm[o] * a[o];
+    }
     for (size_t k = 0; k < nSg; ++k) {
       double *rs = E.RsigDir.slice_colptr(k, l);
       for (int o = 0; o < L.nobs; ++o) rs[o] = E.rFloored[o] ? 0.0 : L.S.lcRfs[(size_t)o * nSg + k] * a[o];
@@ -25485,7 +25499,7 @@ static void adjLinGb(const AdjLin &L, const double *g, const double *b, double *
   std::fill(gb, gb + L.m, 0.0);
   for (int o = 0; o < L.nobs; ++o) {
     for (int s = 0; s < L.m; ++s) gb[s] += b[o] * g[(size_t)o * L.m + s];
-    gb[L.vp] -= b[o] * L.E.f[o];
+    gb[L.vp] -= b[o] * L.S.lcC[(size_t)o];
   }
 }
 // the q Hessian rows: row l has the value seed kap a_l and the seed w on a_l, so all but the sweep's part is
@@ -25499,18 +25513,20 @@ static void adjLinRows(AdjLin &L, const double *g, double *w) {
   for (arma::uword o : L.S.floored) kap[o] = 0.0;
   for (int o = 0; o < L.nobs; ++o) {
     const double on = kap[(size_t)o], rm = L.S.lcRf[(size_t)o], r = live ? 0.0 : on * K.rR[o];
-    const double ra = foce || L.E.rFloored[o] ? 0.0 : rm;   // dR/deta = ra a in the inner score
-    w[o] = K.rf[o] + r * rm;
-    kap[(size_t)o] = K.rff[o] + K.rfR[o] * ra + on * (K.rfR[o] + K.rRR[o] * ra) * rm + r * L.S.lcRff[(size_t)o];
+    const double ra = foce || L.E.rFloored[o] ? 0.0 : rm;   // dR/deta = ra dC/deta in the inner score
+    const double h1 = L.S.lcH1[(size_t)o];
+    w[o] = K.rf[o] * h1 + r * rm;
+    kap[(size_t)o] = h1 * (K.rff[o] * h1 + K.rfR[o] * ra) + on * (K.rfR[o] * h1 + K.rRR[o] * ra) * rm +
+      K.rf[o] * L.S.lcH2[(size_t)o] + r * L.S.lcRff[(size_t)o];
   }
   adjLinGb(L, g, w, gw.data());
   for (int l = 0; l < L.q; ++l) {
-    const double *a = L.E.a.colptr(l);
+    const double *a = L.W.aC.colptr(l);
     for (int o = 0; o < L.nobs; ++o) aw[(size_t)l] += w[o] * a[o];
   }
   for (int l = 0; l < L.q; ++l)
     for (int j = 0; j <= l; ++j) {
-      const double *al = L.E.a.colptr(l), *aj = L.E.a.colptr(j);
+      const double *al = L.W.aC.colptr(l), *aj = L.W.aC.colptr(j);
       double v = -(L.D(L.vp, l) * aw[(size_t)j] + aw[(size_t)l] * L.D(L.vp, j));
       for (int s = 0; s < L.m; ++s) v += gw[(size_t)s] * L.D2(s, l, j);
       v /= L.v;
@@ -25523,15 +25539,16 @@ static void adjLinGrad(AdjLin &L, const double *g, double *wA) {
   const int q = L.q, m = L.m, nobs = L.nobs;
   const arma::mat &A = L.S.K.seedA;
   std::vector<double> &wC = L.W.wC, &b = L.W.b, &gb = L.W.gb;
-  wC.assign(A.colptr(0), A.colptr(0) + nobs); b.resize((size_t)nobs); gb.resize((size_t)m);
-  for (int o = 0; o < nobs; ++o) wC[(size_t)o] += A(o, 1) * L.S.lcRf[(size_t)o];
+  const std::vector<double> &h1 = L.S.lcH1, &h2 = L.S.lcH2;
+  wC.resize((size_t)nobs); b.resize((size_t)nobs); gb.resize((size_t)m);
+  for (int o = 0; o < nobs; ++o) wC[(size_t)o] = A(o, 0) * h1[(size_t)o] + A(o, 1) * L.S.lcRf[(size_t)o];
   double bva = 0.0;
   for (int l = 0; l < q; ++l) {
-    const double *s1 = A.colptr(2 + l), *s2 = A.colptr(2 + q + l), *a = L.E.a.colptr(l);
+    const double *s1 = A.colptr(2 + l), *s2 = A.colptr(2 + q + l), *a = L.W.aC.colptr(l);
     const double dv = L.D(L.vp, l) / L.v;
     for (int o = 0; o < nobs; ++o) {
-      b[(size_t)o] = s1[o] + s2[o] * L.S.lcRf[(size_t)o];
-      wC[(size_t)o] += s2[o] * L.S.lcRff[(size_t)o] * a[o] - b[(size_t)o] * dv;
+      b[(size_t)o] = s1[o] * h1[(size_t)o] + s2[o] * L.S.lcRf[(size_t)o];
+      wC[(size_t)o] += (s1[o] * h2[(size_t)o] + s2[o] * L.S.lcRff[(size_t)o]) * a[o] - b[(size_t)o] * dv;
       bva += b[(size_t)o] * a[o];
     }
     for (int s = 0; s < m; ++s) {
@@ -25543,7 +25560,7 @@ static void adjLinGrad(AdjLin &L, const double *g, double *wA) {
       for (int s = 0; s < m; ++s) L.Q(q, j) += gb[(size_t)s] * L.D2(s, l, j) / L.v;
   }
   for (int j = 0; j < q; ++j) {
-    const double *a = L.E.a.colptr(j);
+    const double *a = L.W.aC.colptr(j);
     double v = -bva * L.D(L.vp, j) / L.v;
     for (int o = 0; o < nobs; ++o) v += wC[(size_t)o] * a[o];
     L.Q(q, j) += v;
