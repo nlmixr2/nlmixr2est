@@ -223,6 +223,10 @@
 
 ## Bug fixes
 
+- `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
+  regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were
+  too low and adding a mu-referenced covariate had no penalty (#2656).
+
 - `fit$fitMergeLeft` now keeps the columns of the fit when the original data have a column of the same name
   (like a `v` that the model also calculates), as documented.  It kept those of the original data, like
   `fit$dataMergeLeft`.  In `fit$fitMergeLeft` and `fit$fitMergeFull`, a dosing record keeps its time, dose
