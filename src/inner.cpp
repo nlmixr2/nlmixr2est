@@ -20268,13 +20268,25 @@ static void vaeInnerLikCore(const arma::mat& etaMat, int cores, bool grad, bool 
   }
 }
 
+// Newton step at subject id's `eta` under the prior shift of vaeEtaNewton.
+// Returns twice the objective decrease it predicts, 0 when there is no usable step.
+static double vaeEtaStep(arma::vec &eta, const arma::vec &priorShift, int id, arma::vec &step) {
+  const int neta = (int)eta.n_elem;
+  rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
+  arma::vec g(neta);
+  arma::mat H(neta, neta, arma::fill::zeros), H0(neta, neta, arma::fill::zeros);
+  lpInner(eta.memptr(), g.memptr(), id);
+  if (!g.is_finite() || !calcEtaHessian(eta.memptr(), 0, id, &(inds_focei[id]), ind, H, H0)) return 0.0;
+  g -= priorShift;
+  if (!arma::solve(step, H, g, arma::solve_opts::no_approx) || !step.is_finite()) return 0.0;
+  return arma::dot(g, step);
+}
+
 // Damped Newton for subject id's conditional mode from `eta`, under a prior centered at d, where
 // priorShift = Omega^-1 d.  scoreRoot: lower the size of the FOCE+ score instead of the objective.
 // R-free; a start that does not solve is left as it is.
 static void vaeEtaNewton(arma::vec &eta, const arma::vec &priorShift, int id, bool scoreRoot) {
   const int neta = (int)eta.n_elem;
-  focei_ind *fInd = &(inds_focei[id]);
-  rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
   auto objAt = [&](arma::vec &e) {
     if (scoreRoot) {
       arma::vec s(neta);
@@ -20284,14 +20296,9 @@ static void vaeEtaNewton(arma::vec &eta, const arma::vec &priorShift, int id, bo
   };
   double f = objAt(eta);
   if (!R_FINITE(f)) return;
-  arma::vec g(neta), step;
+  arma::vec step;
   for (int it = 0; it < 50; ++it) {
-    lpInner(eta.memptr(), g.memptr(), id);
-    arma::mat H(neta, neta, arma::fill::zeros), H0(neta, neta, arma::fill::zeros);
-    if (!g.is_finite() || !calcEtaHessian(eta.memptr(), 0, id, fInd, ind, H, H0)) return;
-    g -= priorShift;
-    if (!arma::solve(step, H, g, arma::solve_opts::no_approx) || !step.is_finite()) return;
-    const double dec = arma::dot(g, step);   // twice the objective decrease Newton predicts
+    const double dec = vaeEtaStep(eta, priorShift, id, step);
     if (!(dec > 1e-6)) return;
     const arma::vec eta0 = eta;
     double tKept = 0.0;
