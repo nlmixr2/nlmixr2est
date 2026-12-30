@@ -3578,6 +3578,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (fallback && .foceiHasFixedStep(c(.lines, .rLines, .s2, .foceiDoseHdEta2(.s, .etaVars, .g2)))) {
     stop("a second derivative is a finite difference with a fixed step", call. = FALSE)
   }
+  # a constant that overflowed is printed as `inf`, which a model reads as a parameter
+  if (any(grepl("(^|[^A-Za-z0-9_.])(inf|nan)([.]0)?([^A-Za-z0-9_.]|$)", c(.lines, .rLines)))) {
+    stop("a second derivative of the log-density has a constant that is not finite", call. = FALSE)
+  }
   .s$..HdEta2 <- .lines
   .s$..RdEta2 <- .rLines
   .s$..sens2 <- .s2
