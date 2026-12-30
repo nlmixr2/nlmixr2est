@@ -132,10 +132,7 @@
         .proven <- all(vapply(
           .diff,
           function(.d) {
-            .d <- tryCatch(
-              symengine::expand(.foceiMuRefExpandDeep(.d)),
-              error = function(e) NULL
-            )
+            .d <- tryCatch(symengine::expand(.foceiMuRefExpandDeep(.d)), error = function(e) NULL)
             !is.null(.d) && .isZero(.d)
           },
           logical(1)
