@@ -195,6 +195,9 @@
   if (any(grepl(.call, model))) {
     return(model)
   }
+  if (grepl("^rxSaem", role)) {
+    .modelDoseSaemEta(.lines, ui)
+  }
   paste(c(.modelDoseSplit(model, ui), model, .lines), collapse = "\n")
 }
 
@@ -206,6 +209,25 @@
     return(character(0))
   }
   vapply(Filter(function(.x) grepl(.re, deparse1(.x)), ui$lstExpr), deparse1, character(1))
+}
+
+# saem replaces a mu-referenced eta by its subject's parameter, which a dosing call cannot read
+.modelDoseSaemEta <- function(lines, ui) {
+  .eta <- ui$iniDf$name[!is.na(ui$iniDf$neta1) & ui$iniDf$neta1 == ui$iniDf$neta2]
+  .vars <- unlist(lapply(
+    grep("^rxDoseArg|^rxCaptureId", lines, value = TRUE),
+    function(.l) all.vars(str2lang(sub("^[^~]*~", "", .l)))
+  ))
+  .bad <- setdiff(intersect(.eta, .vars), ui$nonMuEtas)
+  if (length(.bad) > 0L) {
+    stop(
+      "saem cannot give a dose of the model that reads the random effect ",
+      paste0("'", .bad, "'", collapse = ", "),
+      " in the dosing call or its condition; assign the value to a model variable first, or use another method",
+      call. = FALSE
+    )
+  }
+  invisible()
 }
 
 # The dosing calls in an expression

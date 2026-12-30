@@ -415,4 +415,13 @@ nmTest({
     expect_gt(abs(.f$theta[["tka"]] - 0.45), 1e-3)
     expect_gt(abs(.f$theta[["sd1"]] - 0.7), 1e-3)
   })
+
+  test_that("saem says why it cannot give a dose that reads a random effect", {
+    skip_if_not(.resolves)
+    .saem <- saemControl(print = 0L, nBurn = 5, nEm = 5, covMethod = "")
+    .m <- .mk("if (t > 5 & t < 8) bolus(20 * exp(eta.v), depot)")
+    # an rxode2 that leaves such a pair out of the mu-referencing serves the fit
+    skip_if("eta.v" %in% .m()$nonMuEtas)
+    expect_error(.fit(.m, "saem", .saem), "reads the random effect 'eta.v'")
+  })
 })
