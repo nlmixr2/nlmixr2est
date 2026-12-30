@@ -44,9 +44,9 @@
     tm <- th
     tp[[p]] <- tp[[p]] + h
     tm[[p]] <- tm[[p]] - h
-    fd <- (nlmixr2ObjGrad(f, theta = tp, omega = om)$objective -
-      nlmixr2ObjGrad(f, theta = tm, omega = om)$objective) /
-      (2 * h)
+    fp <- nlmixr2ObjGrad(f, theta = tp, omega = om)$objective
+    fm <- nlmixr2ObjGrad(f, theta = tm, omega = om)$objective
+    fd <- (fp - fm) / (2 * h)
     expect_equal(g$gradient[[p]], fd, tolerance = tol, info = p)
   }
 }
