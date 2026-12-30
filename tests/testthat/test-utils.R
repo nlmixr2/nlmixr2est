@@ -117,6 +117,9 @@ nmTest({
     .d <- data.frame(TIME = 1:6, EVID = c(NA, NA, NA, 0, 0, 0), DV = NA, AMT = c(50, -50, 0, 50, -50, 0))
     .ev0 <- !.nmEtTransReadings()$obsAmtDose
     expect_identical(.nmObsRows(.d), c(TRUE, TRUE, FALSE, .ev0, .ev0, FALSE))
+    # that dose reading takes a NaN DV as missing, but not a NaN AMT as a dose
+    .d <- data.frame(TIME = 1:3, EVID = 0, DV = c(NaN, NaN, NA), AMT = c(50, 0, NaN))
+    expect_identical(.nmObsRows(.d), c(.ev0, TRUE, TRUE))
     # DV and TIME are read as FOCEi reads them, so "." is a missing DV
     .d <- data.frame(TIME = c("0", "1", "2"), EVID = 0, DV = c(".", "3", NA))
     expect_identical(.nmObsRows(.d), c(FALSE, TRUE, FALSE))

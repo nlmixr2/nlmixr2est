@@ -399,4 +399,38 @@ nmTest({
     expect_equal(r$nRegFallback, 0L)
     expect_true(is.finite(r$regressTheta[["tv"]]))
   })
+
+  test_that("a step whose gradient fails takes the same two-stage step as 'regress'", {
+    skip_on_cran()
+    ## the pool is as wide as the augmented outer model, the frozen residual
+    ## stage has to read the inner model's states at the width they were solved
+    .fit <- function(nonMuTheta) {
+      suppressWarnings(suppressMessages(
+        nlmixr2(
+          .odeMod(),
+          nlmixr2data::theo_sd,
+          est = "vae",
+          control = vaeControl(
+            nonMuTheta = nonMuTheta,
+            residOptimize = "twoStage",
+            print = 0L,
+            calcTables = FALSE,
+            returnVae = TRUE,
+            itersBurnIn = 10L,
+            iters = 30L,
+            klWarmup = 5L,
+            gammaIter = 20L
+          )
+        )
+      ))
+    }
+    .ref <- .fit("regress")
+    local_mocked_bindings(.vaeGradEval = function(thVals, ebes, omega) NULL)
+    .r <- .fit("grad")
+    expect_equal(.r$nRegGrad, 0L)
+    expect_gt(.r$nRegFallback, 0L)
+    expect_gt(.r$nStage2, 0L)
+    expect_equal(unname(.r$a), unname(.ref$a), tolerance = 1e-3)
+    expect_equal(.r$regressTheta[["tv"]], .ref$regressTheta[["tv"]], tolerance = 1e-3)
+  })
 })

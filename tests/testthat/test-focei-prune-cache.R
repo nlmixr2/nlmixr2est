@@ -94,8 +94,16 @@ test_that(".foceiOuterDirs is memoised per ui and caller, and not kept on the ui
   expect_identical(.a, .b)
   .foceiOuterDirs(.ui, "vae")
   expect_identical(.calls, 2L)
+  # what the set-up writes into the control between the calls is not part of the key
+  assign("control", list(adjointGrad = TRUE, foceiMuModel = "lin", neta = 1L, etaPolish = "none"), envir = .ui)
+  .foceiOuterDirs(.ui, "focei")
+  .n <- .calls
+  assign("control", list(adjointPassed = TRUE, foceiMuGroupTheta = 1L, neta = 2L), envir = .ui)
+  expect_identical(.foceiOuterDirs(.ui, "focei"), .a)
+  expect_identical(.calls, .n)
+  # a control the direction set reads is
   assign("control", list(fo = TRUE), envir = .ui)
   expect_null(.foceiOuterDirs(.ui, "focei"))
-  expect_identical(.calls, 3L)
+  expect_identical(.calls, .n + 1L)
   expect_false(any(grepl("Cache$", ls(.ui, all.names = TRUE))))
 })

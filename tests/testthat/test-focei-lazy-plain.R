@@ -20,7 +20,7 @@ nmTest({
     })
   }
   # an additive Gaussian Laplace fit with fast = FALSE takes the second-order route (.laplaceGaussInScope()), which solves
-  # the plain models; a proportional error leaves that scope, so it solves the closed-form log-density set
+  # the plain models; dnorm() in the model leaves that scope, so it solves the closed-form log-density set
   .modProp <- function() {
     ini({
       tka <- 0.45
@@ -37,7 +37,7 @@ nmTest({
       d/dt(depot) <- -ka * depot
       d/dt(center) <- ka * depot - cl / v * center
       cp <- center / v
-      cp ~ prop(prop.sd)
+      cp ~ prop(prop.sd) + dnorm()
     })
   }
   .nDll <- function(.l) {
@@ -48,7 +48,13 @@ nmTest({
       if (fast) .mod else .modProp,
       nlmixr2data::theo_sd,
       "laplace",
-      laplaceControl(fast = fast, maxOuterIterations = 0L, print = 0L, covMethod = "", calcTables = FALSE)
+      laplaceControl(
+        fast = fast,
+        maxOuterIterations = 0L,
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE
+      )
     ))
   }
   for (.fast in c(TRUE, FALSE)) {
@@ -65,6 +71,8 @@ nmTest({
       if (.fast) {
         expect_s3_class(.raw$innerHess2, "rxode2")
         expect_s3_class(.raw$outer, "rxode2")
+      } else {
+        expect_null(.raw$innerHess2)
       }
       # not built: the plain set the tables read
       for (.n in c("inner", "predOnly", "innerOeta")) {
@@ -104,5 +112,33 @@ nmTest({
     ))
     expect_true(all(c("IPRED", "PRED") %in% names(.fit)))
     expect_true(all(is.finite(.fit$IPRED)))
+  })
+  test_that("the adjoint gradient of a Laplace fit builds no model set a second time", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
+    .asked <- character(0)
+    .build <- .foceiLazyBuild
+    local_mocked_bindings(.foceiLazyBuild = function(spec, name) {
+      .asked <<- c(.asked, name)
+      .build(spec, name)
+    })
+    .fit <- suppressMessages(nlmixr2(
+      .mod,
+      nlmixr2data::theo_sd,
+      "laplace",
+      laplaceControl(
+        fast = TRUE,
+        adjointGrad = TRUE,
+        etaPolish = "none",
+        maxOuterIterations = 1L,
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        rxControl = rxode2::rxControl(method = "liblsoda")
+      )
+    ))
+    expect_gt(unlist(.fit$env$nAdjSeeded)[1], 0)
+    expect_identical(.asked, character(0))
   })
 })

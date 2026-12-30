@@ -205,8 +205,10 @@ nmTest({
     expect_identical(unique(.fit$eta$eta.f), 0)
     .w <- grep("^eta finite differences", .fit$runInfo, value = TRUE)
     expect_length(.w, 1L)
-    # 1136 from the eta gradient, 24 from the eta Hessian (12 subjects, twice)
-    expect_identical(.w, "eta finite differences solved on neither side 1160 times; slope 0")
+    # eta.f's zero Hessian column skips the inner-mode polish (#2235) but reads as a
+    # flat direction, whose search (#1811) evaluates each of the 12 etas once more
+    expect_equal(.fit$env$nEtaRidge, c(flat = 12L, moved = 0L))
+    expect_identical(.w, "eta finite differences solved on neither side 1172 times; slope 0")
   })
 
   test_that("shi21Central() falls back to a backward difference, and to NA when none forms", {
@@ -463,7 +465,8 @@ nmTest({
           hessianMethod = .hm
         )
       ))
-      # the objective comes from an ODE solve at the default tolerances
+      # the objective comes from an ODE solve at the default tolerances; the zero
+      # Hessian column skips the inner-mode polish (#2235)
       expect_equal(.fit$objective, 122.310887878, tolerance = 1e-8, label = .hm)
       expect_identical(
         grep("^eta finite", .fit$runInfo, value = TRUE),

@@ -12,6 +12,24 @@ nmTest({
     })
   }
 
+  # -2 log-likelihood by Laplace of exp(t1 + t2 * t3 * TIME + eta1), each mode solved exactly; p = (t1, t2, t3, var(eta1))
+  .poisLaplace <- function(d, p) {
+    sum(vapply(
+      split(d, d$ID),
+      function(s) {
+        .b <- p[1] + p[2] * p[3] * s$TIME
+        .e <- 0
+        for (i in 1:50) {
+          .l <- exp(.b + .e)
+          .e <- .e + (sum(s$DV - .l) - .e / p[4]) / (sum(.l) + 1 / p[4])
+        }
+        .l <- exp(.b + .e)
+        -2 * sum(stats::dpois(s$DV, .l, log = TRUE)) + .e^2 / p[4] + log(p[4]) + log(sum(.l) + 1 / p[4])
+      },
+      numeric(1)
+    ))
+  }
+
   test_that("a Laplace fit solves no eta = 0 model and seeds the inner optimizer once per subject", {
     skip_on_cran()
     .n <- 20L
@@ -103,9 +121,16 @@ nmTest({
     .R <- .fit$env$.fdFullR
     .v <- c(0, .th[["t2"]], -.th[["t3"]], 0)
     .v <- .v / sqrt(sum(.v^2))
-    # a derivative leg whose inner mode keeps an error of its own leaves a noise of about 4e-3 here
-    # (an eigenvalue of R of about 2000 at the other end); the polished legs leave about 2e-5
-    expect_lt(abs(drop(crossprod(.v, .R %*% .v))), 1e-4)
+    # what the stencil itself leaves along .v (its O(h^2) truncation), from Laplace objectives at exact modes
+    .p <- c(.th[["t1"]], .th[["t2"]], .th[["t3"]], .opt$omega[1, 1])
+    .h <- .fit$env$.fdFullH
+    .f <- function(d2, d3) .poisLaplace(.d, .p + c(0, d2 * .h[2], d3 * .h[3], 0))
+    .d2 <- function(i) (.f(i == 2, i == 3) - 2 * .f(0, 0) + .f(-(i == 2), -(i == 3))) / .h[i]^2
+    .mix <- (.f(1, 1) - .f(1, -1) - .f(-1, 1) + .f(-1, -1)) / (4 * .h[2] * .h[3])
+    .trunc <- drop(crossprod(.v[2:3], matrix(c(.d2(2), .mix, .mix, .d2(3)), 2) / 2) %*% .v[2:3])
+    # a derivative leg whose inner mode keeps an error of its own moves this by about 7e-5
+    # (an eigenvalue of R of about 1000 at the other end); the polished legs by less than 1e-6
+    expect_lt(abs(drop(crossprod(.v, .R %*% .v)) - .trunc), 1e-5)
   })
 
   # two etas, one compartment with an ODE, additive + proportional error
@@ -230,17 +255,28 @@ nmTest({
     expect_equal(.fit$objf, .ref$objf, tolerance = 1e-6)
   })
 
-  test_that("propZero = 'legacy' keeps a proportional endpoint on the log-density form", {
+  test_that("propZero = 'legacy' keeps FOCEi's rule at a zero prediction (#2589)", {
     skip_on_cran()
-    .mod <- rxode2::model(.pkMod, cp ~ prop(prop.sd))
-    .fit <- .nlmixr(
-      .mod,
-      .pkData(),
-      "laplace",
-      laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, propZero = "legacy")
-    )
-    expect_equal(.fit$env$nInnerSolves[["hess2"]], 0L)
-    expect_gt(.fit$env$nInnerSolves[["hessFd"]], 0L)
+    # a non-zero observation before the dose (prediction 0, variance 0) for half the subjects
+    .d <- .pkData()
+    .d$TIME <- .d$TIME + 1
+    .d <- rbind(.d, data.frame(ID = 1:4, TIME = 0, DV = 0.3, AMT = 0, EVID = 0))
+    .d <- .d[order(.d$ID, .d$TIME), ]
+    .fit <- function(mod, est = "laplace", ctlFun = laplaceControl, ...) {
+      .nlmixr(mod, .d, est, ctlFun(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, ...))
+    }
+    .prop <- rxode2::model(.pkMod, cp ~ prop(prop.sd))
+    .pow <- rxode2::ini(rxode2::model(.pkMod, cp ~ pow(prop.sd, pw)), pw = 0.8)
+    for (.mod in list(.prop, .pow)) {
+      .legacy <- .fit(.mod, propZero = "legacy")
+      expect_equal(.legacy$objf, .fit(.mod)$objf, tolerance = 1e-8)
+      expect_gt(.legacy$env$nInnerSolves[["hess2"]], 0L)
+    }
+    # ilaplace always takes the log-density form: the guard must be in its model text
+    .legacy <- .fit(.prop, "ilaplace", ilaplaceControl, propZero = "legacy")
+    expect_equal(.legacy$env$nInnerSolves[["hess2"]], 0L)
+    expect_equal(.legacy$objf, .fit(.prop, "ilaplace", ilaplaceControl)$objf, tolerance = 1e-8)
+    expect_lt(.legacy$objf, 1e6)
   })
 
   test_that("a power endpoint takes the second-order route, the same objective", {

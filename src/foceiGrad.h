@@ -17,6 +17,8 @@ struct FoceiHessianQuadrature {
   // alpha(o, l) on d2(df/deta_l), beta(o, l) on d2(dR/deta_l)) the kernel forms once the nodes are known;
   // returns T = Q - gam A - del AR over the directions (empty function: the arrays hold everything)
   std::function<bool(const arma::vec&, const arma::vec&, const arma::mat&, const arma::mat&, arma::mat&)> mode;
+  // agqLow/agqHi: the clamp of a node's log-weight (a clamped node is a constant)
+  double low = R_NegInf, hi = R_PosInf;
 };
 
 arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::cube& Ath,
@@ -28,7 +30,7 @@ arma::mat foceiRSubjectFR_(const arma::mat& a, const arma::cube& A, const arma::
                          const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
                          int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
                          const FoceiHessianQuadrature *quadrature = nullptr,
-                         const arma::mat *sweep = nullptr);
+                         const arma::mat *sweep = nullptr, arma::mat *etaPOut = nullptr);
 
 // The weights with which foceiRSubjectFR_ reads the second derivatives of the outputs along two
 // directions (it is linear in them): gam on d2f, del on d2R, alpha(o, l) on d2(df/deta_l),
@@ -54,7 +56,8 @@ arma::mat foceiRSubjectFoceFR_(const arma::mat& a, const arma::cube& A, const ar
                              const arma::vec& ehat, const arma::mat& Oi,
                              const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD,
                              int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP,
-                             const arma::mat *sweep = nullptr, const arma::mat *sweep0 = nullptr);
+                             const arma::mat *sweep = nullptr, const arma::mat *sweep0 = nullptr,
+                             arma::mat *etaPOut = nullptr);
 
 // FOCE with the variance frozen at eta = 0 (foceType 0): the weights with which foceiRSubjectFoceFR_ reads
 // the second derivatives along two directions (it is linear in them).  gam on d2f and alpha(o, l) on
@@ -153,6 +156,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
                             const arma::ivec& censv = arma::ivec(),
                             const arma::vec& limv = arma::vec(), int censOpt = 0,
-                            double aqLow = R_NegInf, double aqHi = R_PosInf);
+                            double aqLow = R_NegInf, double aqHi = R_PosInf,
+                            const arma::mat& dvSens = arma::mat());
 #endif
 #endif

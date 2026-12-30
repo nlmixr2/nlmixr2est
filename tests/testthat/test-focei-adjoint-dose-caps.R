@@ -381,6 +381,14 @@ nmTest({
     expect_identical(.kk(), "infusion")
     expect_match(.kk(anySs2 = TRUE), "modeled rate or duration with steady-state doses is not covered")
     expect_match(.k(.fF, modifyList(.fix, list(bolus = TRUE))), "both bolus and infusion")
+    # rate() / dur() with an eta is inert for a fixed-rate or data-duration infusion
+    .why <- "modeled rate or duration with a fixed rate or duration in the data"
+    expect_match(.k("rate(center) <- exp(a + ETA[3])", .fix), .why)
+    expect_match(.k("dur(center) <- exp(a + ETA[3])", .dur), .why)
+    expect_match(.k("rate(center) <- exp(a + ETA[3])", .dur), .why)
+    expect_match(.k("dur(center) <- exp(a + ETA[3])", .fix), .why)
+    expect_match(.k(c(.fF, "rate(center) <- exp(a + ETA[4])"), .fix), .why)
+    expect_identical(.k("rate(center) <- exp(a + ETA[3])", .mod1), "infusion")
   })
 
   test_that("an explicit nlmixr2est.adjointDoseCaps value overrides what rxode2 reports", {
@@ -404,7 +412,14 @@ nmTest({
 
   test_that("classic EVID infusions are read as infusions, not boluses", {
     .k <- function(evid, amt = 10) {
-      .foceiAdjointDoseKinds(data.frame(ID = 1, TIME = c(0, 1), EVID = c(evid, 0), AMT = c(amt, 0), DV = c(NA, 1)))
+      .r <- .foceiAdjointDoseKinds(data.frame(
+        ID = 1,
+        TIME = c(0, 1),
+        EVID = c(evid, 0),
+        AMT = c(amt, 0),
+        DV = c(NA, 1)
+      ))
+      .r[c("bolus", "infDur", "infRate", "infFixed", "infModel")]
     }
     expect_identical(
       .k(101),
@@ -427,6 +442,25 @@ nmTest({
     }
     expect_true(.k(10140)$infFixed)
     expect_true(.k(40101)$bolus)
+    # a modeled rate (9 / 7) and a modeled duration (8 / 6), also from RATE = -1 / -2
+    .km <- function(evid, rate = 0) {
+      .r <- .foceiAdjointDoseKinds(
+        data.frame(ID = 1, TIME = c(0, 1), EVID = c(evid, 0), AMT = c(10, 0), RATE = c(rate, 0), DV = c(NA, 1))
+      )
+      c(rate = .r$infModelRate, dur = .r$infModelDur)
+    }
+    expect_identical(.km(90101), c(rate = TRUE, dur = FALSE))
+    expect_identical(.km(70101), c(rate = TRUE, dur = FALSE))
+    expect_identical(.km(80101), c(rate = FALSE, dur = TRUE))
+    expect_identical(.km(60101), c(rate = FALSE, dur = TRUE))
+    expect_identical(.km(1, -1), c(rate = TRUE, dur = FALSE))
+    expect_identical(.km(1, -2), c(rate = FALSE, dur = TRUE))
+    # a steady-state constant infusion (AMT = 0, a rate, SS = 1) is a fixed-rate infusion
+    .ci <- .foceiAdjointDoseKinds(
+      data.frame(ID = 1, TIME = c(0, 1), EVID = c(1, 0), AMT = 0, RATE = c(5, 0), SS = c(1, 0), II = 0, DV = c(NA, 1))
+    )
+    expect_true(.ci$infFixed)
+    expect_false(.ci$bolus)
   })
 
   test_that("the dose kinds are read over the compartment of the eta, the whole data's with steady state", {
@@ -469,9 +503,11 @@ nmTest({
     }
     .fD <- "f(depot) <- 1 / (1 + exp(-(tf + ETA[3])))"
     expect_identical(.foceiAdjointDoseKind(.facts(.d), .fD), "bolus")
-    expect_identical(.foceiAdjointDoseKind(.facts(.d), "rate(center) <- exp(a + ETA[3])"), "infusion")
+    .dm <- .d
+    .dm$RATE[2] <- -1
+    expect_identical(.foceiAdjointDoseKind(.facts(.dm), "rate(center) <- exp(a + ETA[3])"), "infusion")
     # a dose with no compartment counts for every compartment
-    .du <- .d
+    .du <- .dm
     .du$CMT[1] <- NA
     expect_match(.foceiAdjointDoseKind(.facts(.du), "rate(center) <- exp(a + ETA[3])"), "not covered")
     # an infusion into the compartment of the eta next to a bolus there: declined
@@ -479,5 +515,26 @@ nmTest({
     expect_match(.foceiAdjointDoseKind(.facts(.db), .fD), "both bolus and infusion")
     # steady state anywhere: the whole data's kinds
     expect_match(.foceiAdjointDoseKind(.facts(.d, ss = TRUE), .fD), "steady-state dose with an eta")
+    # rate() / dur() is inert for a record that uses the other modeled one
+    .mis <- "an eta in rate() with modeled-duration doses, or in dur() with modeled-rate doses"
+    expect_match(.foceiAdjointDoseKind(.facts(.dm), "dur(center) <- exp(a + ETA[3])"), .mis, fixed = TRUE)
+    .dd <- .dm
+    .dd$RATE[2] <- -2
+    expect_match(.foceiAdjointDoseKind(.facts(.dd), "rate(center) <- exp(a + ETA[3])"), .mis, fixed = TRUE)
+    expect_identical(.foceiAdjointDoseKind(.facts(.dd), "dur(center) <- exp(a + ETA[3])"), "infusion")
+    # classic EVIDs into center (compartment 2): a fixed rate, a modeled duration
+    .dcl <- function(evid) {
+      data.frame(ID = 1, TIME = c(0, 12, 13), EVID = c(101, evid, 0), AMT = c(100, 50, 0), DV = c(NA, NA, 1))
+    }
+    expect_match(
+      .foceiAdjointDoseKind(.facts(.dcl(10201)), "rate(center) <- exp(a + ETA[3])"),
+      "with a fixed rate or duration in the data"
+    )
+    expect_match(.foceiAdjointDoseKind(.facts(.dcl(80201)), "rate(center) <- exp(a + ETA[3])"), .mis, fixed = TRUE)
+    expect_identical(.foceiAdjointDoseKind(.facts(.dcl(90201)), "rate(center) <- exp(a + ETA[3])"), "infusion")
+    # whether rate() is inert is read over the eta's compartment with steady state too: a fixed rate elsewhere
+    .dx <- rbind(.dm, transform(.d[2, ], CMT = "depot", TIME = 20))
+    .why <- "with a fixed rate or duration in the data"
+    expect_false(grepl(.why, .foceiAdjointDoseKind(.facts(.dx, ss = TRUE), "rate(center) <- exp(a + ETA[3])")))
   })
 })

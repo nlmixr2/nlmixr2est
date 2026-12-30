@@ -181,8 +181,14 @@
 #' @export
 rxUiGet.getSplitMuModel <- function(x, ...) {
   .ui <- x[[1]]
+  # the split depends on the control (muRefCov), so key the cache on the
+  # covariate design it produces
+  .covDataFrame <- .ui$saemMuRefCovariateDataFrame
   if (exists("getSplitModel", .ui)) {
-    return(get("getSplitModel", .ui))
+    .cached <- get("getSplitModel", .ui)
+    if (identical(.cached$covKey, .covDataFrame)) {
+      return(.cached)
+    }
   }
   .pureMuRef <- NULL
   .ret <- .saemDropMuRefFromModel(.ui)
@@ -196,7 +202,6 @@ rxUiGet.getSplitMuModel <- function(x, ...) {
   # Now get the "tainted" mu-referenced values
   .allPars <- .ui$saemParamsToEstimate
   .covInfo <- .ui$saemInParsAndMuRefCovariates
-  .covDataFrame <- .ui$saemMuRefCovariateDataFrame
   if (length(.covDataFrame$theta) > 0 && length(.covInfo$covars) > 0) {
     # drop mu-referenced covariate estimates here..
     .covPar <- .covDataFrame[.covDataFrame$covariate %in% .covInfo$covars, "covariateParameter"]
@@ -217,7 +222,13 @@ rxUiGet.getSplitMuModel <- function(x, ...) {
   })
   assign(
     "getSplitModel",
-    list(muRefDef = .muRefDefFix(.muRef, .ui), pureMuRef = .pureMuRef, taintMuRef = .taintMuRef, modelWithDrop = .ret),
+    list(
+      muRefDef = .muRefDefFix(.muRef, .ui),
+      pureMuRef = .pureMuRef,
+      taintMuRef = .taintMuRef,
+      modelWithDrop = .ret,
+      covKey = .covDataFrame
+    ),
     envir = .ui
   )
   get("getSplitModel", .ui)

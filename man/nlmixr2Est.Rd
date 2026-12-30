@@ -19,6 +19,7 @@
 \alias{nlmixr2Est.foceif}
 \alias{nlmixr2Est.focef}
 \alias{nlmixr2Est.focepf}
+\alias{nlmixr2Est.afoceif}
 \alias{nlmixr2Est.mfoceif}
 \alias{nlmixr2Est.mfocef}
 \alias{nlmixr2Est.mfocepf}
@@ -106,6 +107,8 @@
 \method{nlmixr2Est}{focef}(env, ...)
 
 \method{nlmixr2Est}{focepf}(env, ...)
+
+\method{nlmixr2Est}{afoceif}(env, ...)
 
 \method{nlmixr2Est}{mfoceif}(env, ...)
 

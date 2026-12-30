@@ -28,9 +28,11 @@ nmTest({
     expect_equal(foceiControl()$outerOptTxt, "bobyqa")
     expect_equal(foceiControl(fast = TRUE)$outerOpt, -1L)
     expect_equal(foceiControl(fast = TRUE)$outerOptTxt, "trust")
-    # trust is the fast FOCEi default; FOCE and AGQ keep nlminb
-    expect_equal(foceiControl(fast = TRUE, interaction = FALSE)$outerOptTxt, "nlminb")
+    # trust is the fast FOCEi and FOCE default (#2099); AGQ and adjointGrad keep nlminb
+    expect_equal(foceiControl(fast = TRUE, interaction = FALSE)$outerOptTxt, "trust")
+    expect_equal(foceControl(fast = TRUE)$outerOptTxt, "trust")
     expect_equal(foceiControl(fast = TRUE, nAGQ = 2)$outerOptTxt, "nlminb")
+    expect_equal(foceiControl(fast = TRUE, adjointGrad = TRUE)$outerOptTxt, "nlminb")
     # a defaulted trust goes back to bobyqa when the fit is downgraded
     expect_equal(.foceiDowngradeFast(foceiControl(fast = TRUE))$outerOptTxt, "bobyqa")
     expect_true(foceiControl(fast = TRUE)$fast)

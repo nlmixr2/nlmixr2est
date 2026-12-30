@@ -241,24 +241,20 @@ nmGetDistributionSaemLines.LL <- function(line) {
 
 #' Add the transform's log-Jacobian to a generated likelihood line
 #'
-#' rxode2 scores the transformed DV (`llikNorm(rxTBS(DV, ...), ...)`) and FOCEi adds the
-#' Jacobian afterwards (`tbsLik`).  saem uses the line itself as the observation
-#' log-likelihood, so it has to carry `log|d rxTBS / d DV|`, or a transform parameter
-#' such as a boxCox lambda is estimated from the wrong density.
+#' saem uses the `llik*()` line itself as the observation log-likelihood, so it has
+#' to carry the transform's log-Jacobian (`.tbsJacobianTerm()`).
 #'
 #' @param lines generated error lines
 #' @param pred1 the endpoint's `predDf` row
 #' @return lines with the Jacobian added to the `rx_pred_ ~ llik*()` line
 #' @noRd
 .saemAddTbsJacobian <- function(lines, pred1) {
-  if (paste(pred1$transform) == "untransformed") {
-    return(lines)
-  }
-  if (!(paste(pred1$distribution) %in% c("norm", "dnorm", "t", "cauchy"))) {
+  .jac <- .tbsJacobianTerm(pred1)
+  if (is.null(.jac)) {
     return(lines)
   }
   for (.i in which(vapply(lines, .saemIsLlikLine, logical(1)))) {
-    lines[[.i]][[3]] <- call("+", lines[[.i]][[3]], quote(log(rxTBSd(DV, rx_lambda_, rx_yj_, rx_low_, rx_hi_))))
+    lines[[.i]][[3]] <- call("+", lines[[.i]][[3]], .jac)
   }
   lines
 }
@@ -628,7 +624,7 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
   # The Newton variant puts its state sensitivities inside the matExp() block.
   .matExpNative <- isTRUE(.rxKeepMatExpNative(.s))
   .isMatExp <- .matExpNative || isTRUE(.rxInjectMatExpDdt(.s))
-  .lagDefs <- if (.nlmixr2estUiHasTte(x[[1]])) .foceiLagDefs(.s) else character(0)
+  .lagDefs <- .foceiLagDefs(.s)
   .sensLines <- character(0)
   if (.newton) {
     if (length(.lagDefs) > 0L) {
@@ -668,16 +664,17 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
     }
     .preLhs <- sub("^([^=]+)=", "\\1~", .rxDropMatExpNativeLhs(.lhs, .s))
   }
-  # a tte() endpoint's lag0()-carried variables need their definitions, which
+  # a lag()ged calculated variable needs its definition, which
   # the symengine prune drops (as for nlm, see .foceiLagDefs()); .lagDefs is
-  # computed above
+  # computed above.  They precede the ODEs, which may read an rxode2
+  # `rx_diffv<i>_` snapshot (#2284).
   .ret <- paste(
     c(
       #.s$..stateInfo["state"],
       #.lhs0,
       .preLhs,
-      .ddt,
       .lagDefs,
+      .ddt,
       ## DDE non-constant delay() pre-history: base past(state,tau)<-expr.  SAEM is
       ## gradient-free and builds .s without sensitivities, so re-inject the history
       ## (which the symengine interception dropped) from the stored rx__pastRhs_.
@@ -916,19 +913,20 @@ rxUiGet.saemModelPred <- function(x, ...) {
     .ddt <- ""
   }
 
-  # a tte() endpoint's lag0()-carried variables are defined before rx_pred_
+  # lag()ged calculated variables are defined before the ODEs, which may read an
+  # rxode2 `rx_diffv<i>_` snapshot (#2284)
   .lhs <- .s$..lhs
   .lagDefs <- character(0)
-  if (.nlmixr2estUiHasTte(x[[1]]) && length(.lhs) > 0L) {
+  if (length(.lhs) > 0L) {
     .lagDefs <- .foceiLagDefs(.s)
     .lhs <- .lhs[!(.lhs %in% .lagDefs)]
   }
   .ret <- paste(
     c(
+      .lagDefs,
       .ddt,
       ## DDE non-constant delay() pre-history (base past(state,tau)<-expr)
       rxode2::.rxPastBaseLinesFromEnv(.s),
-      .lagDefs,
       #.yj,
       #.lambda,
       #.hi,

@@ -170,6 +170,7 @@ nlmixr2iovVarSd <- function(val) {
   "laplace",
   "agq",
   "foceif",
+  "afoceif",
   "focef",
   "focepf",
   "agqf",
