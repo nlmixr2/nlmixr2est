@@ -27,6 +27,7 @@
     return(NULL)
   }
   thPos <- as.integer(ini$ntheta[thRows] - 1L) # 0-based position in fullTheta
+  thFree <- thPos # of all free thetas: the order of the gradient's own map (the stage may hold out some of them)
   thNames <- ini$name[thRows]
   Om <- get("omega", e)
   pairs <- .omegaDeclaredPairs(Om, ini) # Omega lower-triangle (a>=b)
@@ -43,10 +44,11 @@
   )
   pairs <- pairs[tie$free, , drop = FALSE]
   if (nrow(pairs) == 0L) {
-    return(list(thPos = thPos, omA = integer(0), omB = integer(0), names = thNames))
+    return(list(thPos = thPos, thFree = thFree, omA = integer(0), omB = integer(0), names = thNames))
   }
   list(
     thPos = thPos,
+    thFree = thFree,
     omA = as.integer(pairs[, 1]),
     omB = as.integer(pairs[, 2]),
     cpA = tie$cpA,
