@@ -255,6 +255,7 @@ foceiLikLoad <- function(
     stop("a general likelihood system is already loaded; call foceiLikUnload() first", call. = FALSE)
   }
   .ui <- rxode2::rxUiDecompress(rxode2::assertRxUi(object))
+  .modelDoseCheck(.ui, est)
   iovXform <- match.arg(iovXform)
   if (identical(scale, "natural")) {
     # identity scale/unscale: scaleType="mult" with scaleTo=0 returns the

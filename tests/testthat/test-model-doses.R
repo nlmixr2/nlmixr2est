@@ -346,4 +346,10 @@ nmTest({
     .data <- .two(rbind(.d, .x))
     expect_equal(.fit2(.m, .two(.d))$objective, .fit2(.b, .data)$objective, tolerance = 1e-6)
   })
+
+  test_that("the likelihood API refuses the records a model adds that are no dose", {
+    skip_if_not(.resolves)
+    .m <- .mk("if (t > 5 & t < 5.2) evid_(t + 0.5, 0, 0, 1)")
+    expect_error(suppressMessages(foceiLikLoad(.m, .d[.d$ID == 1, ])), "records the model adds")
+  })
 })
