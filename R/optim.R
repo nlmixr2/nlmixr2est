@@ -432,9 +432,7 @@ rxUiDeparse.optimControl <- function(object, var) .deparseControl(object, var, o
     return(invisible())
   }
   .iniDf <- ui$iniDf
-  .w <- which(
-    !is.na(.iniDf$ntheta) & is.na(.iniDf$err) & (is.finite(.iniDf$lower) | is.finite(.iniDf$upper))
-  )
+  .w <- which(!is.na(.iniDf$ntheta) & is.na(.iniDf$err) & (is.finite(.iniDf$lower) | is.finite(.iniDf$upper)))
   if (length(.w) > 0L) {
     warning(
       "'",
