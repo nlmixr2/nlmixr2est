@@ -47,15 +47,7 @@ nmTest({
     .ctl <- switch(
       est,
       # a lag() model has no exact Newton step; the column model takes its optimizer
-      saem = saemControl(
-        print = 0,
-        nBurn = 30,
-        nEm = 30,
-        seed = 42,
-        covMethod = "",
-        nonMuThetaOpt = "nelderMead",
-        ...
-      ),
+      saem = saemControl(print = 0, nBurn = 30, nEm = 30, seed = 42, covMethod = "", nonMuThetaOpt = "nelderMead", ...),
       focei = foceiControl(print = 0, covMethod = ""),
       nlme = nlmeControl(verbose = FALSE, returnObject = TRUE)
     )
@@ -112,11 +104,7 @@ nmTest({
     .d <- rbind(.d, .d2)
     .d <- .d[order(.d$id, .d$time, -.d$evid, .d$cmt), ]
     .d$lw <- ave(.d$wt / 70, .d$id, FUN = function(x) c(0, head(x, -1)))
-    .expectLagIsColumn(
-      .d,
-      "ef <- 2 * cp\ncp ~ add(add.sd)\nef ~ add(b.sd)",
-      "add.sd <- 0.5; b.sd <- 0.5"
-    )
+    .expectLagIsColumn(.d, "ef <- 2 * cp\ncp ~ add(add.sd)\nef ~ add(b.sd)", "add.sd <- 0.5; b.sd <- 0.5")
   })
 
   test_that("saem mix() with a lag()ged calculated variable", {
@@ -173,7 +161,9 @@ nmTest({
     }
     .d <- .lagCalcData()
     .s <- rxode2::rxSolve(
-      rxode2::rxode2("cl <- exp(tcl)\nd/dt(central) <- -cl / 6.7 * central\nc0 <- central / 6.7\ncp <- c0 + 0.5 * lag0(c0)"),
+      rxode2::rxode2(
+        "cl <- exp(tcl)\nd/dt(central) <- -cl / 6.7 * central\nc0 <- central / 6.7\ncp <- c0 + 0.5 * lag0(c0)"
+      ),
       data.frame(id = 1:12, tcl = 0.2 + 0.3 * sin(5 * (1:12))),
       .d[, c("id", "time", "evid", "amt", "cmt")],
       returnType = "data.frame",
