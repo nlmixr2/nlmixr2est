@@ -370,7 +370,9 @@ nmTest({
     .l <- "splitBolus(depot, depot, center)\n if (t > 0.9 & t < 1.2) bolus(20, depot)"
     .check(.l)
     .check(.l, "nlm", nlmControl(print = 0L, covMethod = ""), eta = FALSE)
-    .check(.l, "saem", saemControl(print = 0L, nBurn = 5, nEm = 5, covMethod = ""))
+    # (the tables of a saem fit are solved by another model than the fit)
+    .f <- .check(.l, "saem", saemControl(print = 0L, nBurn = 5, nEm = 5, covMethod = ""))
+    expect_equal(as.data.frame(.f)$IPRED, .ref(.mk(.l), .f), tolerance = 1e-5)
   })
 
   test_that("a state given as the amount of the model's dose is differenced", {

@@ -192,13 +192,15 @@
     model <- rxode2::rxNorm(rxode2::rxModelVars(model))
   }
   .call <- paste0("(^|[^[:alnum:]_.])(", paste(.modelDoseFns(), collapse = "|"), ")\\(")
+  # (rxode2 writes the calls of some models itself, without the split)
+  .split <- .modelDoseSplit(model, ui)
   if (any(grepl(.call, model))) {
-    return(model)
+    return(paste(c(.split, model), collapse = "\n"))
   }
   if (grepl("^rxSaem", role)) {
     .modelDoseSaemEta(.lines, ui)
   }
-  paste(c(.modelDoseSplit(model, ui), model, .lines), collapse = "\n")
+  paste(c(.split, model, .lines), collapse = "\n")
 }
 
 # The data's doses are split before the fit, but a dose the model gives is split by the model that solves, so it has to
