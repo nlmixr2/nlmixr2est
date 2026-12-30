@@ -585,8 +585,7 @@ nmObjGet.covLvl <- function(x, ...) {
   .record <- NULL
   if (preferFit) {
     .mv <- rxode2::rxModelVars(obj$ui)
-    .isRecord <- (toupper(.share) %in% .dataMergeRecordCols |
-      .share %in% c(obj$ui$allCovs, obj$table$keep)) &
+    .isRecord <- (toupper(.share) %in% .dataMergeRecordCols | .share %in% c(obj$ui$allCovs, obj$table$keep)) &
       !(.share %in% c(.mv$lhs, .mv$state))
     .record <- .origData[, c("nlmixrRowNums", .share[.isRecord]), drop = FALSE]
     .origData <- .origData[, !(names(.origData) %in% .share)]
