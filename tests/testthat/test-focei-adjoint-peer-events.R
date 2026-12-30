@@ -6,8 +6,7 @@ nmTest({
   .skipDisc <- function() {
     skip_on_cran()
     skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
-    skip_if_not("liblsodaadj" %in% names(rxode2::odeMethodToInt(NULL)), "this rxode2 has no discrete adjoint engine")
-    skip_if_not(!is.null(.nmRxFun(".rxAdjointDoseTangents")), "this rxode2 does not jump the tangents at a dose")
+    skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not jump the adjoint's tangent states")
     .h <- system.file("include", "rxode2ptr.h", package = "rxode2")
     skip_if_not(
       nzchar(.h) && any(grepl("ind_solve_peer", readLines(.h, warn = FALSE), fixed = TRUE)),
@@ -132,52 +131,14 @@ nmTest({
     }
   })
 
-  # an eta in a modeled duration with a repeated (ADDL) or a steady-state (SS) dose, the adjoint model a peer of the exact-Hessian pool:
-  # the adjoint fit either gives the forward gradient or declines with its message; never a wrong gradient
-  .checkOrDecline <- function(mod, dat, hess = "conditional") {
-    .f0 <- .fit(mod, dat, FALSE, hess, 1e-10, 1L, 12)
-    .msg <- character(0)
-    .f1 <- withCallingHandlers(
-      suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(TRUE, hess, 1e-10, 1L, 12))),
-      message = function(m) {
-        .msg <<- c(.msg, conditionMessage(m))
-        invokeRestart("muffleMessage")
-      }
-    )
-    .g0 <- .foceiGradDirect(.f0)
-    .g1 <- .foceiGradDirect(.f1)
-    expect_false(is.null(.g1))
-    .declined <- any(grepl("with steady-state doses is not covered", .msg))
-    if (.declined) {
-      expect_equal(.f1$env$nAdjSeeded, 0L)
-    } else {
-      expect_gt(.f1$env$nAdjSeeded, 0L)
-    }
-    # declined: the forward gradient is used; not declined: the adjoint one is the forward one
-    expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-7)
-    invisible(.declined)
-  }
-
-  test_that("an eta in a modeled duration with ADDL doses, the adjoint model a peer", {
+  test_that("an eta in a modeled duration with ADDL or steady-state doses, the adjoint model a peer", {
     .skipDisc()
     .mD <- .pk("dur(depot) <- exp(tdur + eta.d)", "tdur <- log(1.3)", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.d ~ 0.05")
     .d <- .sim(.mD)
-    .d$RATE <- ifelse(.d$EVID == 1L, -2, 0)
-    .d$II <- ifelse(.d$EVID == 1L, 6, 0)
-    .d$ADDL <- ifelse(.d$EVID == 1L, 2L, 0L)
-    # covered: the adjoint gradient is the forward one (about 1e-10 here)
-    expect_false(.checkOrDecline(.mD, .d))
-  })
-
-  test_that("an eta in a modeled duration with steady-state doses, the adjoint model a peer", {
-    .skipDisc()
-    .mD <- .pk("dur(depot) <- exp(tdur + eta.d)", "tdur <- log(1.3)", "eta.cl ~ 0.1; eta.v ~ 0.08; eta.d ~ 0.05")
-    .d <- .sim(.mD)
-    .d$RATE <- ifelse(.d$EVID == 1L, -2, 0)
-    .d$II <- ifelse(.d$EVID == 1L, 12, 0)
-    .d$SS <- ifelse(.d$EVID == 1L, 1L, 0L)
-    # covered when rxode2 reports etaRateDurSs and ssInfusionThreads (the adjoint gradient is the forward one), else declined
-    expect_identical(.checkOrDecline(.mD, .d), !all(.foceiAdjointDoseCaps()[c("etaRateDurSs", "ssInfusionThreads")]))
+    .dose <- .d$EVID == 1L
+    .d$RATE <- ifelse(.dose, -2, 0)
+    .check(.mD, transform(.d, II = ifelse(.dose, 6, 0), ADDL = ifelse(.dose, 2L, 0L)), tol = 1e-10, sigdig = 12)
+    .check(.mD, transform(.d, II = ifelse(.dose, 12, 0), SS = ifelse(.dose, 1L, 0L)), tol = 1e-10, sigdig = 12)
   })
 
   test_that("an eta in an initial condition, two endpoints and a record covariate, adjoint model a peer", {

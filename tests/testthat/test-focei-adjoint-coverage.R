@@ -94,6 +94,7 @@ nmTest({
 
   test_that("an eta in a duration is covered", {
     .skipDisc()
+    skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not jump the adjoint's tangent states")
     .mR <- function() {
       ini({ tcl <- -1; tv <- 1.5; tdur <- -0.5; eta.cl ~ 0.1; eta.v ~ 0.08; eta.d ~ 0.05; add.sd <- 0.2; prop.sd <- 0.1 })
       model({
@@ -142,13 +143,9 @@ nmTest({
     .check(.mc, .d)
   })
 
-  test_that("without rxode2's dose tangents an eta in a bioavailability is declined and named, as before", {
+  test_that("without rxode2's event jumps an eta in a bioavailability is declined and named, once", {
     .skipDisc()
-    # (an rxode2 that has .rxAdjointDoseTangents() is made to look like one that has not)
-    .nmRxFunOrig <- .nmRxFun
-    testthat::local_mocked_bindings(
-      .nmRxFun = function(name) if (identical(name, ".rxAdjointDoseTangents")) NULL else .nmRxFunOrig(name)
-    )
+    testthat::local_mocked_bindings(.foceiAdjointTanJump = function() FALSE)
     .mFe <- .pk("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", ini = "tf <- 0.4; eta.f ~ 0.1")
     .msg <- character(0)
     .f <- withCallingHandlers(
@@ -158,19 +155,10 @@ nmTest({
         invokeRestart("muffleMessage")
       }
     )
-    expect_equal(
-      sum(grepl(
-        "adjointGrad: an eta in a bioavailability or lag is not covered; fitting as with adjointGrad = FALSE",
-        .msg
-      )),
-      1L
-    )
+    expect_equal(sum(grepl("needs an rxode2 whose event jumps move the tangent states; fitting as with", .msg)), 1L)
     expect_equal(.f$env$nAdjSeeded, 0L)
   })
 
-  # What the engine's pair rows get wrong is declined at set-up, from the model's dose lines and the data (each against the
-  # forward analytic gradient and finite differences in the review): SS = 2, a lag with steady-state or ADDL doses, a modeled
-  # rate or duration with steady-state doses, an eta in a modeled rate or duration of an infusion.  The rest is right.
   .doseCols <- function(d, ...) {
     .a <- list(...)
     for (.n in names(.a)) {
@@ -178,28 +166,6 @@ nmTest({
     }
     d
   }
-  # declined and named while the installed rxode2 lacks the fix of that case (`.foceiAdjointDoseCaps()`), served by the adjoint
-  # with the forward gradient's value once it has it
-  .declined <- function(mod, dat, why, cap) {
-    if (all(.foceiAdjointDoseCaps()[cap])) {
-      return(.check(mod, dat))
-    }
-    .msg <- character(0)
-    .f <- withCallingHandlers(
-      suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(TRUE))),
-      message = function(m) {
-        .msg <<- c(.msg, conditionMessage(m))
-        invokeRestart("muffleMessage")
-      }
-    )
-    expect_equal(
-      sum(grepl(paste0("adjointGrad: ", why, "; fitting as with adjointGrad = FALSE"), .msg, fixed = TRUE)),
-      1L,
-      info = why
-    )
-    expect_equal(.f$env$nAdjSeeded, 0L, info = why)
-  }
-
   test_that("steady state (SS = 1), alone and with a modeled bioavailability or ADDL, is covered", {
     .skipDisc()
     .m <- .pk("")
@@ -215,64 +181,33 @@ nmTest({
     .check(.m, .doseCols(.d, RATE = 50, SS = 1L, II = 24))
   })
 
-  test_that("SS = 2, a lag with steady-state or ADDL doses, a modeled rate or duration with steady state are declined", {
+  test_that("SS = 2, a lag with steady-state or ADDL doses", {
     .skipDisc()
     .m <- .pk("")
-    .declined(.m, .doseCols(.sim(.m), SS = 2L, II = 24), "steady-state doses with SS = 2 are not covered", "ss2")
+    .check(.m, .doseCols(.sim(.m), SS = 2L, II = 24))
     .mL <- .pk("alag(depot) <- exp(tlag)", ini = "tlag <- -1")
     .dL <- .sim(.mL)
-    .declined(.mL, .doseCols(.dL, SS = 1L, II = 24), "a lag with steady-state doses is not covered", "lagSs")
-    .declined(.mL, .doseCols(.dL, ADDL = 2L, II = 12), "a lag with additional doses (ADDL) is not covered", "lagAddl")
-    .mR <- .pk("rate(depot) <- exp(trate)", ini = "trate <- log(80)")
-    .declined(
-      .mR,
-      .doseCols(.sim(.mR), RATE = -1, SS = 1L, II = 24),
-      "a modeled rate or duration with steady-state doses is not covered",
-      "rateDurSs"
-    )
-    .mD <- .pk("dur(depot) <- exp(tdur)", ini = "tdur <- log(1.3)")
-    .declined(
-      .mD,
-      .doseCols(.sim(.mD), RATE = -2, SS = 1L, II = 24),
-      "a modeled rate or duration with steady-state doses is not covered",
-      "rateDurSs"
-    )
+    .check(.mL, .doseCols(.dL, SS = 1L, II = 24))
+    .check(.mL, .doseCols(.dL, ADDL = 2L, II = 12))
   })
 
-  test_that("a modeled rate or duration of an infusion is covered without an eta, declined with one", {
+  test_that("a modeled rate or duration of an infusion, without and with an eta, also at steady state", {
     .skipDisc()
     .mR <- .pk("rate(depot) <- exp(trate)", ini = "trate <- log(80)")
-    .check(.mR, .doseCols(.sim(.mR), RATE = -1))
+    .dR <- .sim(.mR)
+    .check(.mR, .doseCols(.dR, RATE = -1))
     .mD <- .pk("dur(depot) <- exp(tdur)", ini = "tdur <- log(1.3)")
-    .check(.mD, .doseCols(.sim(.mD), RATE = -2))
+    .dD <- .sim(.mD)
+    .check(.mD, .doseCols(.dD, RATE = -2))
+    skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not jump the adjoint's tangent states")
+    .check(.mR, .doseCols(.dR, RATE = -1, SS = 1L, II = 24))
+    .check(.mD, .doseCols(.dD, RATE = -2, SS = 1L, II = 24))
     .mRe <- .pk("rate(depot) <- exp(trate + eta.r)", ini = "trate <- log(80); eta.r ~ 0.05")
-    .declined(
-      .mRe,
-      .doseCols(.sim(.mRe), RATE = -1),
-      "an eta in a modeled rate or duration of an infusion is not covered",
-      "etaRateDur"
-    )
-    # with steady-state doses an eta in a rate or duration is served when rxode2 reports ssInfusionThreads and etaRateDurSs
-    # (and etaRateDurSs2 for SS = 2 doses), else declined
-    .declined(
-      .mRe,
-      .doseCols(.sim(.mRe), RATE = -1, SS = 1L, II = 24),
-      "an eta in a modeled rate or duration with steady-state doses is not covered",
-      c("etaRateDurSs", "ssInfusionThreads")
-    )
-    .declined(
-      .mRe,
-      .doseCols(.sim(.mRe), RATE = -1, SS = 2L, II = 24),
-      "an eta in a modeled rate or duration with steady-state doses is not covered",
-      c("etaRateDurSs", "etaRateDurSs2", "ssInfusionThreads")
-    )
+    for (.ss in 0:2) {
+      .check(.mRe, .doseCols(.sim(.mRe), RATE = -1, SS = .ss, II = if (.ss > 0L) 24 else 0))
+    }
     .mDe <- .pk("dur(depot) <- exp(tdur + eta.d)", ini = "tdur <- log(1.3); eta.d ~ 0.05")
-    .declined(
-      .mDe,
-      .doseCols(.sim(.mDe), RATE = -2),
-      "an eta in a modeled rate or duration of an infusion is not covered",
-      "etaRateDur"
-    )
+    .check(.mDe, .doseCols(.sim(.mDe), RATE = -2))
   })
 
   test_that("an eta in an initial condition and several endpoints are covered", {
@@ -384,7 +319,8 @@ nmTest({
     .mv <- rxode2::rxModelVars(.am$augMod)
     # the engine forms covers and explicit terms from the output seeds: no covector or Jacobian lhs
     expect_length(grep("^rx_cv[yp]_", .mv$lhs), 0L)
-    expect_lte(length(grep("^rx__adj", .mv$lhs)), 1L)
+    # (rx__adjTan__ = 0 is rxode2's mark of a model with tangent states, not a table)
+    expect_lte(length(grep("^rx__adj(?!Tan(Plain)?__$)", .mv$lhs, perl = TRUE)), 1L)
     expect_length(.mv$state, 2L * (2L + 1L))
     expect_lt(length(.mv$lhs), 25L)
   })
@@ -459,8 +395,9 @@ nmTest({
     expect_gt(abs(.g1[["tsd"]]), 1)
   })
 
-  test_that("replace and multiply records keep the forward gradient", {
+  test_that("replace and multiply records keep the forward gradient without the event jumps", {
     .skipDisc()
+    testthat::local_mocked_bindings(.foceiAdjointTanJump = function() FALSE)
     .m <- .pk("")
     .d <- .sim(.m)
     for (.ev in c(5L, 6L)) {
@@ -474,30 +411,9 @@ nmTest({
     }
   })
 
-  test_that("several endpoints with an eta in a bioavailability keep the forward gradient", {
-    .skipDisc()
-    .m <- function() {
-      ini({ tka <- 0.3; tcl <- -1; tv <- 1.5; tf <- 0.4; te <- 1
-        eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1; add.sd <- 0.2; e.sd <- 0.3 })
-      model({
-        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
-        f(depot) <- 1 / (1 + exp(-(tf + eta.f)))
-        d/dt(depot) <- -ka * depot
-        d/dt(center) <- ka * depot - cl / v * center
-        cp <- center / v; eff <- te * cp / (1 + cp)
-        cp ~ add(add.sd) | cpc
-        eff ~ add(e.sd) | effc
-      })
-    }
-    .d <- .sim(.m, list(list(var = "cp", sd = 0.2, cmt = "cpc"), list(var = "eff", sd = 0.3, cmt = "effc")))
-    .f0 <- .fit(.m, .d, FALSE)
-    .f1 <- .fit(.m, .d, TRUE)
-    expect_equal(.f1$env$nAdjSeeded, 0L)
-    expect_equal(.foceiGradDirect(.f1), .foceiGradDirect(.f0), tolerance = 1e-10)
-  })
-
   test_that("data without an EVID column: the infusions are read from AMT and MDV", {
     .skipDisc()
+    skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not jump the adjoint's tangent states")
     .m <- function() {
       ini({ tcl <- -1; tv <- 1.5; tf <- 0.2; eta.cl ~ 0.1; eta.v ~ 0.08; eta.f ~ 0.1; add.sd <- 0.2; prop.sd <- 0.1 })
       model({
@@ -513,7 +429,9 @@ nmTest({
     .noEvid$MDV <- ifelse(.noEvid$EVID == 1L, 1L, 0L)
     .noEvid$EVID <- NULL
     .g0 <- .foceiGradDirect(.fit(.m, .noEvid, FALSE))
-    .g1 <- .foceiGradDirect(.fit(.m, .noEvid, TRUE))
+    .f1 <- .fit(.m, .noEvid, TRUE)
+    expect_gt(.f1$env$nAdjSeeded, 0L)
+    .g1 <- .foceiGradDirect(.f1)
     expect_lt(max(abs(.g1 - .g0)) / max(abs(.g0)), 1e-7)
   })
 })

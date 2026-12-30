@@ -204,10 +204,12 @@ private:
   rx_solving_options *_op = NULL;
   rx_solving_options_ind *_ind = NULL;
   bool _on = false;
-  int _poolBase = 0, _poolSens = 0, _slotBase = 0, _slotSens = 0;   // rxode2's own _CMT thresholds and offsets
+  int _fromBase = 0, _fromSens = 0, _slotBase = 0, _slotSens = 0;   // rxode2's own _CMT thresholds and offsets
+  const rx_solving_options_ind *_prevInd = NULL;                    // the enclosing scope's subject and model
+  int _prevSlot = -1;
   void shift();
   void unshift();                                  // restore what shift() overwrote
-  std::vector<std::pair<int,int> > _saved;         // (row, pool-basis CMT) shift() wrote
+  std::vector<std::pair<int,int> > _saved;         // (row, CMT before) of each row shift() wrote
 };
 SEXP odeSwapModelSEXP(int slot); // R_NilValue when unloaded
 
