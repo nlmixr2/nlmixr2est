@@ -245,7 +245,8 @@
       if (.foceiAdjointEtaDose(x$dose)) {
         return("an eta in a dosing modifier needs an rxode2 whose event jumps move the tangent states")
       }
-      if (isTRUE(x$facts$anySs) && any(grepl("^\\s*(rate|dur)\\(", x$dose))) {
+      # (one that reads thetas alone moves no tangent: the reverse of the jumps serves it, in the Laplace model too)
+      if (!.foceiAdjointTanJump() && isTRUE(x$facts$anySs) && any(grepl("^\\s*(rate|dur)\\(", x$dose))) {
         return("a modeled rate or duration with steady-state doses is not covered")
       }
       if (.moves(x$dose)) {
