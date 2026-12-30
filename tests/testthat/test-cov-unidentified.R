@@ -309,7 +309,7 @@ nmTest({
     expect_identical(f$env$covUnidentified, c("ta", "tb"))
   })
 
-  test_that("a theta that moves nothing is named, before the step search", {
+  test_that("a theta that moves nothing is held out of the covariance", {
     .flat <- function() {
       ini({
         tka <- 0.45
@@ -332,15 +332,21 @@ nmTest({
       })
     }
     d <- nlmixr2data::theo_sd
-    d <- d[d$ID <= 4, ]
     d$FLAG <- 0
-    f <- .fit(.flat, d, maxOuterIterations = 0, covMethod = "r")
-    expect_null(f$cov)
-    expect_identical(as.vector(f$env$covUnidentified), c("tmt", "tu"))
-    expect_true(any(grepl("no covariance: tmt, tu uninformed", f$runInfo, fixed = TRUE)))
-    # the step search never saw them: it doubled the step of tmt to a model time of 4.6e8 h
-    expect_equal(sum(f$env$covEvals[c("gill", "r", "fullGill", "fullR")]), 0)
-    # thetas that start at 0 and do act keep the covariance
+    .fixed <- suppressMessages(rxode2::ini(rxode2::rxode2(.flat), tmt <- fix(log(2.5)), tu <- fix(0.5)))
+    for (.m in c("r", "analytic")) {
+      f <- .fit(.flat, d, maxOuterIterations = 0, covMethod = .m)
+      g <- .fit(.fixed, d, maxOuterIterations = 0, covMethod = .m)
+      expect_true("no standard error: tmt, tu do not change the objective" %in% f$runInfo)
+      expect_equal(unname(f$parFixedDf$SE), unname(g$parFixedDf$SE), tolerance = 1e-6)
+      expect_equal(f$cov, g$cov, tolerance = 1e-6)
+      expect_true(all(is.na(f$parFixedDf[c("tmt", "tu"), "SE"])))
+    }
+    # a mu-referenced fit takes its covariance from a second fit, and says so too
+    f <- .fit(.flat, d, est = "mfocei", maxOuterIterations = 0, covMethod = "r")
+    expect_true("no standard error: tmt, tu do not change the objective" %in% f$runInfo)
+    expect_true(all(is.na(f$parFixedDf[c("tmt", "tu"), "SE"])))
+    # thetas that start at 0 and do act keep their standard errors
     d$FLAG <- as.numeric(d$ID <= 2)
     .acts <- function() {
       ini({
@@ -362,7 +368,29 @@ nmTest({
       })
     }
     f <- .fit(.acts, d, maxOuterIterations = 0, covMethod = "r")
-    expect_false(is.null(f$cov))
-    expect_null(f$env$covUnidentified)
+    expect_false(anyNA(f$parFixedDf$SE))
+    expect_null(f$env$.covFlat)
+  })
+
+  test_that("a flat theta beside a scale relation: no covariance", {
+    .m <- function() {
+      ini({
+        ta <- -1
+        tb <- -1
+        tu <- 0.5
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ke <- exp(ta + eta.cl + 0 * tu) * exp(tb)
+        d/dt(center) <- -ke * center
+        cp <- center / exp(tv)
+        cp ~ add(add.sd)
+      })
+    }
+    f <- .fit(.m, nlmixr2data::theo_sd, maxOuterIterations = 0, covMethod = "r")
+    expect_null(f$cov)
+    expect_identical(f$env$covUnidentified, c("ta", "tb"))
   })
 })

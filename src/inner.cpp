@@ -15819,7 +15819,8 @@ static int foceiCovSelect(Environment e, int req, int rState, int sState,
 }
 
 // Does the covariance step end at its centre f0?  NULL to go on, otherwise the covMethod that says why
-static const char *foceiCovStop(Environment e, double f0, const arma::vec &theta);
+// flat takes the thetas (numbers in fullTheta) to hold out of this covariance
+static const char *foceiCovStop(Environment e, double f0, const arma::vec &theta, std::set<int> &flat);
 
 NumericMatrix foceiCalcCov(Environment e){
   std::string boundStr = "";
@@ -15992,11 +15993,23 @@ NumericMatrix foceiCalcCov(Environment e){
           CovStageScope _st(covStCenter);
           f0 = covEtaStartF0(theta.memptr());
         }
-        const char *stopped = foceiCovStop(e, f0, theta);
+        std::set<int> flat;
+        const char *stopped = foceiCovStop(e, f0, theta, flat);
         if (stopped != NULL) {
           e["covMethod"] = CharacterVector::create(stopped);
           NumericMatrix ret;
           return ret;
+        }
+        if (!flat.empty()) {
+          // thetas that move nothing are held out, as fixed ones are, of this covariance
+          for (int i : flat) skipCov[i] = true;
+          std::copy(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta, fullT2.begin());
+          foceiSetupTheta_(op_focei.mvi, fullT2, skipCov, 0, false);
+          covHandoffInstall(e);
+          op_focei.scaleType=10;
+          theta.set_size(op_focei.npars);
+          for (k = op_focei.npars; k--;) theta[k] = op_focei.fullTheta[op_focei.fixedTrans[k]];
+          std::copy(&theta[0], &theta[0] + op_focei.npars, &op_focei.theta[0]);
         }
         op_focei.lastOfv = f0;
         // The covariance-stage step search: run once, and only before something that uses
@@ -16568,68 +16581,90 @@ static List foceiCovSingle(const arma::vec &theta, const std::vector<int> &at, s
                       List::create(_["mult"] = mult, _["shift"] = down));
 }
 
-// each theta by itself; true when one is flat
-static bool foceiCovFlatAlone(const arma::vec &theta, const std::vector<int> &at, double f0, std::set<int> &moved) {
-  bool alone = false;
-  for (size_t i = 0; i < at.size(); ++i) {
-    alone = foceiCovFlat(foceiCovSingle(theta, at, i), NULL, theta, at, f0, moved) || alone;
-  }
-  return alone;
+static CharacterVector foceiCovThetaNames(Environment e, const std::set<int> &which) {
+  CharacterVector thetaNames = e["thetaNames"];
+  CharacterVector ret;
+  for (int i : which) ret.push_back(as<std::string>(thetaNames[i]));
+  return ret;
 }
 
-// The names of the flat thetas, or else of the thetas of the flat directions, go to e$covUnidentified
-static bool foceiCovUnidentified(Environment e, const arma::vec &theta) {
+// First each theta by itself: flat takes those that move nothing.  Then the directions read from the model among the
+// rest: true when one is flat, and e$covUnidentified names its thetas.
+static bool foceiCovUnidentified(Environment e, const arma::vec &theta, std::set<int> &flat) {
   if (!e.exists(".covScaleFind")) return false;
-  IntegerVector vars;
   std::vector<int> at;
   for (unsigned int k = 0; k < op_focei.npars; ++k) {
-    if (op_focei.fixedTrans[k] >= (int)op_focei.ntheta) continue;
-    vars.push_back(op_focei.fixedTrans[k] + 1);
-    at.push_back(k);
+    if (op_focei.fixedTrans[k] < (int)op_focei.ntheta) at.push_back(k);
   }
-  RObject found = as<Function>(e[".covScaleFind"])(vars);
-  if (found.isNULL()) throw Rcpp::internal::InterruptedException(); // R caught it
-  List dirs = as<List>(found);
-  std::set<int> same;
-  bool alone = false; // a theta that moves nothing by itself
+  double f0held;
+  std::set<int> alone, same; // positions in at / rest
   try {
     CovProbeGuard _probe;
-    const double f0held = foceiCovObjAt(theta);
-    alone = foceiCovFlatAlone(theta, at, f0held, same);
-    // when no single direction is flat, a difference of two of them may be (a prior on a theta they share)
-    std::vector<List> open;
-    for (int d = 0; !alone && d < dirs.size(); ++d) {
-      List dir = dirs[d];
-      if (!foceiCovFlat(dir, NULL, theta, at, f0held, same)) open.push_back(dir);
-    }
-    for (size_t i = 0; i < open.size(); ++i) {
-      for (size_t j = i + 1; j < open.size(); ++j) foceiCovFlat(open[i], &open[j], theta, at, f0held, same);
-    }
+    f0held = foceiCovObjAt(theta);
+    for (size_t i = 0; i < at.size(); ++i) foceiCovFlat(foceiCovSingle(theta, at, i), NULL, theta, at, f0held, alone);
   } catch (std::exception &) {
     return false; // a failed test says nothing
   }
+  IntegerVector vars;
+  std::vector<int> rest;
+  for (size_t i = 0; i < at.size(); ++i) {
+    const int j = op_focei.fixedTrans[at[i]];
+    if (alone.count((int)i)) {
+      flat.insert(j);
+    } else {
+      vars.push_back(j + 1);
+      rest.push_back(at[i]);
+    }
+  }
+  if (rest.empty()) return false;
+  RObject found = as<Function>(e[".covScaleFind"])(vars);
+  if (found.isNULL()) throw Rcpp::internal::InterruptedException(); // R caught it
+  List dirs = as<List>(found);
+  if (dirs.size() == 0) return false;
+  try {
+    CovProbeGuard _probe;
+    // when no single direction is flat, a difference of two of them may be (a prior on a theta they share)
+    std::vector<List> open;
+    for (int d = 0; d < dirs.size(); ++d) {
+      List dir = dirs[d];
+      if (!foceiCovFlat(dir, NULL, theta, rest, f0held, same)) open.push_back(dir);
+    }
+    for (size_t i = 0; i < open.size(); ++i) {
+      for (size_t j = i + 1; j < open.size(); ++j) foceiCovFlat(open[i], &open[j], theta, rest, f0held, same);
+    }
+  } catch (std::exception &) {
+    return false;
+  }
   if (same.empty()) return false;
-  CharacterVector thetaNames = e["thetaNames"];
-  std::set<std::string> names;
-  for (int i : same) names.insert(as<std::string>(thetaNames[vars[i] - 1]));
-  CharacterVector flat(names.begin(), names.end());
-  if (alone) flat.attr("kind") = "zero"; // .covSingularWhy(): "uninformed", not "collinear"
-  e["covUnidentified"] = flat;
+  std::set<int> which;
+  for (int i : same) which.insert(vars[i] - 1);
+  CharacterVector names = foceiCovThetaNames(e, which);
+  names.sort();
+  e["covUnidentified"] = names;
   return true;
 }
 
-static const char *foceiCovStop(Environment e, double f0, const arma::vec &theta) {
+static const char *foceiCovStop(Environment e, double f0, const arma::vec &theta, std::set<int> &flat) {
   // foceiOfv0() reports a failed evaluation as 5e100; as a stencil centre it
   // would make every R diagonal about -1e100
   if (!R_FINITE(f0) || f0 >= 5e100) {
     warning(_("covariance failed: objective not evaluable at its tolerances"));
     return "failed";
   }
-  if (!foceiCovUnidentified(e, theta)) return NULL;
+  if (e.exists(".covFlat")) e.remove(".covFlat");
+  const bool verdict = foceiCovUnidentified(e, theta, flat);
   Environment nlmixr2est = Environment::namespace_env("nlmixr2est");
-  as<Function>(nlmixr2est[".foceiCovUnidentifiedWarn"])(e["covUnidentified"]);
-  op_focei.covMethod = 0;
-  return "";
+  if (verdict) {
+    as<Function>(nlmixr2est[".foceiCovUnidentifiedWarn"])(e["covUnidentified"]);
+    op_focei.covMethod = 0;
+    return "";
+  }
+  if (flat.empty()) return NULL;
+  e[".covFlat"] = foceiCovThetaNames(e, flat);
+  as<Function>(nlmixr2est[".foceiCovFlatWarn"])(e[".covFlat"]);
+  if (flat.size() < op_focei.npars) return NULL;
+  op_focei.covMethod = 0; // no theta is left
+  return "failed";
 }
 
 // What the full theta+sigma+Omega stage computed: R = H/2 and, when asked for, the

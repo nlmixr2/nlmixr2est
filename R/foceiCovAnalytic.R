@@ -1608,6 +1608,9 @@
       }
       fullNm <- c(thStruct, .sgNm, .foceiOmegaCovNames(pairs, onm), iovVars)
       dimnames(Rfull) <- list(fullNm, fullNm)
+      # a theta that moves nothing has a zero row and column: held out
+      fullNm <- fullNm[!fullNm %in% get0(".covFlat", envir = e)]
+      Rfull <- Rfull[fullNm, fullNm, drop = FALSE]
 
       # full natural-scale cov -> fit$cov; theta SEs flow through the native path
       .covNat <- .foceiAnalyticSolve(Rfull)

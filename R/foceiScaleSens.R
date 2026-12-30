@@ -600,12 +600,25 @@
 }
 
 #' The warning of a covariance that is left out because thetas cannot be told apart
-#' @param names the thetas; attribute `kind` is `"zero"` when each moves nothing by itself
+#' @param names the thetas
 #' @return nothing
 #' @noRd
 .foceiCovUnidentifiedWarn <- function(names) {
-  .kind <- if (is.null(attr(names, "kind"))) "collinear" else attr(names, "kind")
-  .covWarn(paste0("no covariance: ", .covSingularWhy(list(kind = .kind, names = names))))
+  .covWarn(paste0("no covariance: ", .covSingularWhy(list(kind = "collinear", names = names))))
+  invisible()
+}
+
+#' The warning for thetas held out of a covariance because they move nothing
+#' @param names the thetas
+#' @return nothing
+#' @noRd
+.foceiCovFlatWarn <- function(names) {
+  .s <- paste(utils::head(names, 3L), collapse = ", ")
+  if (length(names) > 3L) {
+    .s <- paste0(.s, ", +", length(names) - 3L)
+  }
+  .does <- if (length(names) == 1L) "does" else "do"
+  .covWarn(paste0("no standard error: ", .s, " ", .does, " not change the objective"))
   invisible()
 }
 

@@ -857,6 +857,9 @@
     return(list(what = .what))
   }
   .env2 <- .fit2$env
+  if (length(.env2$.covFlat) > 0L) {
+    .foceiCovFlatWarn(.env2$.covFlat)
+  }
   # The base-model re-fit rendered a correct parameter table (SEs computed from its
   # cov) for the SAME parameters at the SAME estimates, so carry its cov + already-
   # rendered tables (popDf/popDfSig/parFixed/se + skipCov and cov diagnostics) over --

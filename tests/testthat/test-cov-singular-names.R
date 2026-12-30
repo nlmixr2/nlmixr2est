@@ -2,7 +2,7 @@
 nmTest({
   skip_on_cran()
 
-  test_that("a theta the data cannot inform is named and no covariance is computed", {
+  test_that("a theta the data cannot inform is named and held out of the covariance", {
     # tz never enters the prediction
     .one <- function() {
       ini({
@@ -27,8 +27,9 @@ nmTest({
       "focei",
       control = foceiControl(print = 0, covMethod = "s", covFull = FALSE, calcTables = FALSE)
     )))
-    expect_null(.fit$cov)
-    expect_true("no covariance: tz uninformed" %in% .fit$runInfo)
+    expect_identical(rownames(.fit$cov), c("tcl", "tv", "add.sd"))
+    expect_true(is.na(.fit$parFixedDf["tz", "SE"]))
+    expect_true("no standard error: tz does not change the objective" %in% .fit$runInfo)
   })
 
   test_that("too few subjects for the S matrix is said, and a healthy fit is unchanged", {
