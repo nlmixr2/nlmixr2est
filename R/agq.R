@@ -197,8 +197,8 @@ agqControl <- function(
   nAGQ = 2,
   ...,
   interaction = TRUE,
-  agqLow = -Inf,
-  agqHi = Inf,
+  llikLow = -Inf,
+  llikHi = Inf,
   agqRule = c("hermite", "legendre", "stieltjes"),
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
@@ -215,8 +215,8 @@ agqControl <- function(
     ...,
     nAGQ = nAGQ,
     interaction = interaction,
-    agqLow = agqLow,
-    agqHi = agqHi,
+    llikLow = llikLow,
+    llikHi = llikHi,
     agqRule = agqRule,
     agqNsd = agqNsd,
     agqGrid = agqGrid,
@@ -240,7 +240,7 @@ getValidNlmixrCtl.agq <- function(control) {
   .getValidCtl(
     control,
     "agqControl",
-    convert = c("foceiControl", "foceControl", "laplaceControl", "foControl", "foiControl"),
+    convert = c(.foceiFamilyControlConvertible, "foControl", "foiControl"),
     convertFun = .foceiFamilyControlAs
   )
 }
