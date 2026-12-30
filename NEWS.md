@@ -9,7 +9,8 @@
   `ar()` beside another, and with `ar()` on two endpoints used an eta gradient without the correlation.  This needs
   the matching rxode2 repair, which keeps each endpoint's previous residual; with an older rxode2 a model with
   `ar()` and several endpoints now stops and asks for an update (`saem` still fits it).
-- `ar()` on a transformed endpoint (e.g. `lnorm()`): the eta gradient used the untransformed prediction.
+- `ar()` on a transformed endpoint (e.g. `lnorm()`): the eta gradient used the untransformed prediction, with
+  `laplace` too, and with a random effect on a `linCmt()` dose parameter.
 - `ar()` with the FOCEi family: the eta gradient at an observation after a dose or `evid=2` record used the previous
   record's prediction instead of the previous observation's, so the individual estimates were off (ODE models too).
 
@@ -18,6 +19,11 @@
   gave wrong individual estimates and a wrong objective.  Such a model is now solved as ODEs, with a message.  One rule
   decides this, and which dose parameters need the ODEs, for every estimation method (`"foceif"` as `fast = TRUE`).
 
+- `linCmt()` with a covariate that changes within a subject: a random effect on a parameter with that covariate and also
+  on one of two `f()` or on an initial amount lost the second part of its sensitivity, and beside `ar()`, a replace or a
+  multiply record its sensitivity was wrong, without a message.  The two parts are now added, or the model is solved as
+  ODEs, with a message.  So is a model with steady-state or `evid=2` records, which kept `linCmt()` with an approximate
+  gradient.  The Newton step of `saem` takes the ODE form of a model that changes within a subject.
 - `foceiControl(fast = TRUE)`: the gradient of a typical value or covariate effect was wrong when `dosenum()`, `tlast()`
   or a similar function stood in the parameter (ODE models too): it was taken as constant within a subject.
 
