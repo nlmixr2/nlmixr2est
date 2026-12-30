@@ -32,7 +32,12 @@ nmTest({
 
     # saem rewrote a bounded p1 to a transform that mix() refused
     saem <- suppressMessages(suppressWarnings(
-      nlmixr2(mod, nlmixr2data::theo_sd, "saem", saemControl(print = 0L, nBurn = 5, nEm = 5, covMethod = ""))
+      nlmixr2(
+        mod,
+        nlmixr2data::theo_sd,
+        "saem",
+        saemControl(print = 0L, nBurn = 5, nEm = 5, covMethod = "")
+      )
     ))
     expect_s3_class(saem, "nlmixr2FitCore")
   })
@@ -42,11 +47,18 @@ nmTest({
     b <- .foceiMixBounds(ui, c("tka", "p1"), c(-Inf, 0.2), c(Inf, 0.6))
     expect_equal(b$lower, c(-Inf, stats::qlogis(0.2)))
     expect_equal(b$upper, c(Inf, stats::qlogis(0.6)))
-    expect_equal(.foceiMixBounds(ui, "p1", 0, 1), list(lower = -Inf, upper = Inf))
+    expect_equal(
+      .foceiMixBounds(ui, "p1", 0, 1),
+      list(lower = -Inf, upper = Inf)
+    )
     ui <- list(mixProbs = c("p1", "p2"))
     expect_silent(.foceiMixBounds(ui, c("p1", "p2"), c(0, 0), c(1, 1)))
-    expect_warning(.foceiMixBounds(ui, c("p1", "p2"), c(0.1, 0), c(1, 1)), "two components")
+    expect_warning(
+      .foceiMixBounds(ui, c("p1", "p2"), c(0.1, 0), c(1, 1)),
+      "two components"
+    )
   })
+
   test_that("bounds of a mixture proportion that are not used warn and are dropped", {
     skip_on_cran()
     mod <- function() {
@@ -77,16 +89,24 @@ nmTest({
     )
     for (est in names(ctl)) {
       w <- testthat::capture_warnings(
-        fit <- suppressMessages(nlmixr2(mod, nlmixr2data::theo_sd, est, ctl[[est]]))
+        fit <- suppressMessages(
+          nlmixr2(mod, nlmixr2data::theo_sd, est, ctl[[est]])
+        )
       )
-      expect_true(any(grepl("bounds on mixture proportions", c(w, fit$runInfo))), info = est)
+      expect_true(
+        any(grepl("bounds on mixture proportions", c(w, fit$runInfo))),
+        info = est
+      )
       p1 <- fit$theta[["p1"]]
       # the case under test: the estimate ends outside the bounds
       expect_true(p1 < 0.495 || p1 > 0.505, info = est)
       row <- fit$ui$iniDf[which(fit$ui$iniDf$name == "p1"), ]
       expect_equal(c(row$lower, row$upper), c(0, 1), info = est)
       # a bound that was never applied is not one the estimate ended at
-      expect_false(any(grepl("estimate at its bound", c(w, fit$runInfo))), info = est)
+      expect_false(
+        any(grepl("estimate at its bound", c(w, fit$runInfo))),
+        info = est
+      )
       # the fit can be evaluated again
       expect_error(suppressMessages(suppressWarnings(setOfv(fit, "focei"))), NA)
     }

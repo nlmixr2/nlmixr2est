@@ -45,7 +45,10 @@
   .lo <- .iniDf$lower[.w]
   .hi <- .iniDf$upper[.w]
   if (any(is.finite(.lo) & .lo > 0) || any(is.finite(.hi) & .hi < 1)) {
-    warning("bounds on mixture proportions are not applied with this method", call. = FALSE)
+    warning(
+      "bounds on mixture proportions are not applied with this method",
+      call. = FALSE
+    )
   }
   .mix
 }
