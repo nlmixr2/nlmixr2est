@@ -126,7 +126,7 @@
 #' @return character vector of symengine names
 #' @noRd
 .foceiSEname <- function(x) {
-  vapply(x, function(.n) rxode2::rxToSE(.n), character(1), USE.NAMES = FALSE)
+  unname(rxode2:::.rxSEres(x))
 }
 
 #' The symengine symbol of a model name
