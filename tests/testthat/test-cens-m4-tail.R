@@ -1,6 +1,24 @@
 # An M4 row whose two cdfs are both near 0 or both near 1 (#2338)
 nmTest({
-  .part <- c("ll", "f", "r", "ff", "fr", "rr", "fff", "ffr", "frr", "rrr", "dv", "L", "fL", "rL", "ffL", "frL", "rrL")
+  .part <- c(
+    "ll",
+    "f",
+    "r",
+    "ff",
+    "fr",
+    "rr",
+    "fff",
+    "ffr",
+    "frr",
+    "rrr",
+    "dv",
+    "L",
+    "fL",
+    "rL",
+    "ffL",
+    "frL",
+    "rrL"
+  )
 
   test_that("the M4 log-likelihood and its partials match 110-digit arithmetic in both tails", {
     # mpmath: cens, dv, lim, f, r, then the log-likelihood and its partials
@@ -30,9 +48,8 @@ nmTest({
       # the log-likelihood and its first two orders keep their digits however small they are
       expect_lt(max(abs(got[1:6] / want[1:6] - 1)), 1e-6)
       .l <- want[12:17] != 0
-      expect_true(all(
-        abs(got[12:17] - want[12:17])[.l] < 1e-5 * pmax(abs(want[12:17]), 1e-3 * max(abs(want[12:17])))[.l]
-      ))
+      .tol <- 1e-5 * pmax(abs(want[12:17]), 1e-3 * max(abs(want[12:17])))
+      expect_true(all(abs(got[12:17] - want[12:17])[.l] < .tol[.l]))
     }
   })
 
@@ -78,7 +95,11 @@ nmTest({
       expect_equal(a$dll, b$dll, tolerance = 1e-4)
     }
     # bounds that round to the same z: the width times the hazard, about z / (1 + z^2 / nu)
-    expect_equal(censRowPartials_(1, 2e-11, 0, -5e5, 1, 1e12)$ll, log(2e-11 * 5e5 / 1.25), tolerance = 1e-3)
+    expect_equal(
+      censRowPartials_(1, 2e-11, 0, -5e5, 1, 1e12)$ll,
+      log(2e-11 * 5e5 / 1.25),
+      tolerance = 1e-3
+    )
   })
 
   test_that("a failed solve's NaN reaches the M4 partials", {
@@ -96,7 +117,8 @@ nmTest({
         .ll <- function(f, r) censRowPartials_(cens, dv, lim, f, r, 0)$ll
         p <- censRowPartials_(cens, dv, lim, f, 1, 0)
         h <- 1e-4
-        fd <- c(.ll(f + h, 1) - .ll(f - h, 1), .ll(f, 1 + h) - .ll(f, 1 - h)) / (2 * h)
+        fd <- c(.ll(f + h, 1) - .ll(f - h, 1), .ll(f, 1 + h) - .ll(f, 1 - h))
+        fd <- fd / (2 * h)
         expect_true(all(is.finite(p$rho)) && all(p$rho[1:2] != 0))
         expect_equal(p$dll, fd, tolerance = 1e-5)
       }
@@ -109,8 +131,16 @@ nmTest({
       p <- censRowPartials_(1, w, 0, f, 1, 0)
       c(p$ll - log(w), p$rho)
     }
-    expect_equal(.rho(1e-3 * (1 - 1e-9), 0.3), .rho(1e-3 * (1 + 1e-9), 0.3), tolerance = 1e-8)
-    expect_equal(.rho(0.5, 7.5 - 1e-10), .rho(0.5, 7.5 + 1e-10), tolerance = 1e-8)
+    expect_equal(
+      .rho(1e-3 * (1 - 1e-9), 0.3),
+      .rho(1e-3 * (1 + 1e-9), 0.3),
+      tolerance = 1e-8
+    )
+    expect_equal(
+      .rho(0.5, 7.5 - 1e-10),
+      .rho(0.5, 7.5 + 1e-10),
+      tolerance = 1e-8
+    )
   })
 
   test_that("the LIMIT partials are 0 once the interval is the whole tail", {
@@ -157,7 +187,13 @@ nmTest({
       m,
       d,
       "focei",
-      foceiControl(print = 0L, covMethod = "", maxOuterIterations = 0L, calcTables = FALSE, fast = TRUE)
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        maxOuterIterations = 0L,
+        calcTables = FALSE,
+        fast = TRUE
+      )
     )))
     .ob <- function(th) nlmixr2ObjGrad(f, theta = th, omega = f$omega)
     th <- f$theta
@@ -180,7 +216,9 @@ nmTest({
     # the row moves the subject's eta, as it does with its interval widened into an M3 row
     d3 <- d
     d3$LIMIT <- NA
-    f3 <- suppressMessages(suppressWarnings(nlmixr2(m, d3[d3$ID == 1, ], "focei", f$control)))
+    f3 <- suppressMessages(suppressWarnings(
+      nlmixr2(m, d3[d3$ID == 1, ], "focei", f$control)
+    ))
     expect_equal(f$eta$eta.v[1], f3$eta$eta.v[1], tolerance = 0.02)
   })
 })
