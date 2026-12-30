@@ -85,13 +85,15 @@ nmTest({
 
   # solver rounding alone moves these ODE objectives by up to 1e-6 (relative) between machines
   .lhsStoreOdeTol <- 1e-5
+  # at the default tolerances one subject's search may end 2e-3 from its mode
+  .lhsStoreRx <- rxode2::rxControl(atol = 1e-11, rtol = 1e-11)
 
   # n: subject solves that read the stored rows
-  .lhsStoreCheck <- function(model, fast, objf, tolerance = 1e-7) {
-    .r <- .lhsStoreFocei(model, nlmixr2data::theo_sd, fast)
+  .lhsStoreCheck <- function(model, fast, objf, ...) {
+    .r <- .lhsStoreFocei(model, nlmixr2data::theo_sd, fast, ...)
     skip_if(.r$n < 0, "rxode2 without the lhs store rows FOCEi needs")
     expect_gt(.r$n, 0)
-    expect_equal(.r$objf, objf, tolerance = tolerance)
+    expect_equal(.r$objf, objf, tolerance = 1e-7)
   }
 
   test_that("linCmt() FOCEi reads the stored lhs rows", {
@@ -102,10 +104,10 @@ nmTest({
 
   test_that("ODE FOCEi reads the stored lhs rows", {
     skip_on_cran()
-    .lhsStoreCheck(.lhsStoreOde, FALSE, 199.6218687218, .lhsStoreOdeTol)
+    .lhsStoreCheck(.lhsStoreOde, FALSE, 199.6219265131, rxControl = .lhsStoreRx)
     # the fast fit solves the inner model on a re-based CMT table: no rows are read
-    .r <- .lhsStoreFocei(.lhsStoreOde, nlmixr2data::theo_sd, TRUE)
-    expect_equal(.r$objf, 199.6204222184, tolerance = .lhsStoreOdeTol)
+    .r <- .lhsStoreFocei(.lhsStoreOde, nlmixr2data::theo_sd, TRUE, rxControl = .lhsStoreRx)
+    expect_equal(.r$objf, 199.6204285047, tolerance = 1e-7)
   })
 
   test_that("a lagged dose with two endpoints gives the objective computed without the store", {
