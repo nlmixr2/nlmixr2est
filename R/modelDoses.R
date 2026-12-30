@@ -78,6 +78,20 @@
   eval(call("$", quote(ui), as.name(.n)))
 }
 
+# Which argument of a dosing call names the compartment (0 without one)
+.modelDoseCmtPos <- function(x) {
+  # (replace(), multiply() and reset() are not exported)
+  .marked <- x
+  for (.i in seq_along(x)[-1]) {
+    .marked[[.i]] <- as.name(paste0(".rxArg", .i))
+  }
+  .cmt <- tryCatch(
+    match.call(utils::getFromNamespace(as.character(x[[1]])[1], "rxode2"), .marked)$cmt,
+    error = function(e) NULL
+  )
+  if (is.null(.cmt)) 0L else as.integer(sub(".rxArg", "", as.character(.cmt), fixed = TRUE))
+}
+
 # Give the values a dosing call reads their own variables, assigned right before
 # the call, so that symengine expands them into what the generated model knows
 .modelDoseArgs <- function(x, assigned, env) {
@@ -86,12 +100,11 @@
   }
   if (as.character(x[[1]])[1] %in% env$fns) {
     .fn <- as.character(x[[1]])[1]
-    # (replace(), multiply() and reset() are not exported)
-    .cmt <- tryCatch(match.call(utils::getFromNamespace(.fn, "rxode2"), x)$cmt, error = function(e) NULL)
+    .cmt <- .modelDoseCmtPos(x)
     .pre <- list()
     for (.i in seq_along(x)[-1]) {
-      # a compartment name is no value; a state inside an expression (or as an amount) is
-      if (is.name(x[[.i]]) && identical(x[[.i]], .cmt) && !(as.character(.cmt) %in% assigned)) {
+      # a compartment name is no value; the same name as an amount is one (`bolus(a, a)`)
+      if (identical(.i, .cmt) && is.name(x[[.i]]) && !(as.character(x[[.i]]) %in% assigned)) {
         next
       }
       if (!any(all.vars(x[[.i]]) %in% c(assigned, env$state))) {
