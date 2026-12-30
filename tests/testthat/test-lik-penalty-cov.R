@@ -126,10 +126,10 @@ nmTest({
       )))
     }
     for (.f in list(.fit(.mod, likPenalty = list(.pen)), .fit(nlmixr2LikPenaltyAdd(.mod, .pen)))) {
-      .se <- .f$parFixedDf$SE
-      suppressMessages(getVarCov(.f, force = TRUE, covMethod = "r"))
-      # the unpenalized covariance is off by a factor of 2 or more
-      expect_equal(.f$parFixedDf$SE, .se, tolerance = 0.01)
+      # the refit getVarCov() runs; its result, as a rejected one leaves the fit untouched
+      .r <- suppressMessages(.setCovRefit(.f, force = TRUE, covMethod = "r"))
+      # the unpenalized standard errors are off by a factor of up to 4
+      expect_equal(.r$parFixedDf$SE, .f$parFixedDf$SE, tolerance = 0.01)
       expect_equal(.likPenaltyInfo()[["n"]], 0L)
       expect_null(nlmixr2global$likPenaltyActive)
     }

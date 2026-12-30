@@ -701,7 +701,7 @@
   .control$skipCov <- obj$skipCov
   .control$etaMat <- .mat
   # the covariance is that of the penalized objective
-  if (.likPenaltyActivateRefit(obj, .ui)) {
+  if (.control$covMethod != 0L && .likPenaltyActivateRefit(obj, .ui)) {
     on.exit(.likPenaltyDeactivate(), add = TRUE)
   }
   .ret <- nlmixr2CreateOutputFromUi(
