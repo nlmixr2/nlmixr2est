@@ -16568,6 +16568,15 @@ static List foceiCovSingle(const arma::vec &theta, const std::vector<int> &at, s
                       List::create(_["mult"] = mult, _["shift"] = down));
 }
 
+// each theta by itself; true when one is flat
+static bool foceiCovFlatAlone(const arma::vec &theta, const std::vector<int> &at, double f0, std::set<int> &moved) {
+  bool alone = false;
+  for (size_t i = 0; i < at.size(); ++i) {
+    alone = foceiCovFlat(foceiCovSingle(theta, at, i), NULL, theta, at, f0, moved) || alone;
+  }
+  return alone;
+}
+
 // The names of the flat thetas, or else of the thetas of the flat directions, go to e$covUnidentified
 static bool foceiCovUnidentified(Environment e, const arma::vec &theta) {
   if (!e.exists(".covScaleFind")) return false;
@@ -16586,9 +16595,7 @@ static bool foceiCovUnidentified(Environment e, const arma::vec &theta) {
   try {
     CovProbeGuard _probe;
     const double f0held = foceiCovObjAt(theta);
-    for (size_t i = 0; i < at.size(); ++i) {
-      alone = foceiCovFlat(foceiCovSingle(theta, at, i), NULL, theta, at, f0held, same) || alone;
-    }
+    alone = foceiCovFlatAlone(theta, at, f0held, same);
     // when no single direction is flat, a difference of two of them may be (a prior on a theta they share)
     std::vector<List> open;
     for (int d = 0; !alone && d < dirs.size(); ++d) {
