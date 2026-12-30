@@ -67,7 +67,7 @@ nmTest({
     expect_identical(.on$objf, .off$objf)
   })
   # the gradients of an optimizer's calls in an unusual order: twice at one point, after a trial at another point
-  .grads <- function(keep, cores, d, interaction = TRUE) {
+  .grads <- function(keep, cores, d, interaction = TRUE, mod = .mod) {
     withr::local_options(list(nlmixr2est.adjKeepLast = keep))
     .g <- list()
     .opt <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
@@ -86,7 +86,7 @@ nmTest({
       list(x = par, convergence = 0L, message = "")
     }
     .f <- suppressMessages(suppressWarnings(nlmixr2(
-      .mod,
+      mod,
       d,
       "focei",
       foceiControl(
@@ -227,45 +227,19 @@ nmTest({
     .run(.one)
     expect_true(is.finite(.run(.two)$objf))
   })
-  test_that("a covariate that changes within a subject: no record is kept, and the gradient is the forward one", {
+  test_that("a covariate that changes within a subject: no record is kept, the gradient is the solved-again one", {
     .skipAdj()
-    .d2 <- .d
-    .d2$WT <- ifelse(.d2$TIME < 20, 60, 80) + .d2$ID
-    .d3 <- .d2
-    .d3$WT <- 60 + .d2$ID
     .m <- .mod |> rxode2::model(cl <- exp(tcl + eta.cl) * (WT / 70)^0.75)
-    .one <- function(adj, d) {
-      .g <- NULL
-      .opt <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
-        .x <- par + 0.02 * rep_len(c(1, -1), length(par))
-        fn(.x)
-        .g <<- as.numeric(gr(.x))
-        list(x = par, convergence = 0L, message = "")
-      }
-      .f <- suppressMessages(suppressWarnings(nlmixr2(
-        .m,
-        d,
-        "focei",
-        foceiControl(
-          print = 0L,
-          covMethod = "",
-          calcTables = FALSE,
-          fast = TRUE,
-          adjointGrad = adj,
-          etaPolish = "none",
-          outerOpt = .opt,
-          sigdig = 8,
-          rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
-        )
-      )))
-      list(g = .g, keep = .f$env$nAdjKeep[["replayed"]])
-    }
-    .a <- .one(TRUE, .d2)
-    .b <- .one(FALSE, .d2)
-    # (with the records of the inner solves the difference was 1e-4 to 1e-3)
-    expect_lt(max(abs(.a$g - .b$g)) / max(abs(.b$g)), 1e-6)
-    expect_equal(.a$keep, 0)
-    expect_gt(.one(TRUE, .d3)$keep, 0)
+    # (the solver stops at the last record: replayed, the gradient was wrong by 1e-4 to 1e-3 there)
+    .d$WT <- ifelse(.d$TIME < 20, 60, 80) + .d$ID
+    .on <- .grads(TRUE, 1L, .d, mod = .m)
+    .off <- .grads(FALSE, 1L, .d, mod = .m)
+    expect_gt(.on$seeded[1], 0)
+    expect_equal(.on$g, .off$g, tolerance = 1e-8)
+    expect_equal(.on$keep[["replayed"]], 0)
+    # constant within each subject: kept
+    .d$WT <- 60 + .d$ID
+    expect_gt(.grads(TRUE, 1L, .d, mod = .m)$keep[["replayed"]], 0)
   })
   test_that("no subject at steady state is replayed", {
     .skipAdj()
