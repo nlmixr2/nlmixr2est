@@ -59,15 +59,16 @@
 #' columns are central differences of the pred model (`impThetaSensCollect()`).  With a lag, rate or duration next to
 #' the model's doses it is every structural theta.
 #' @param ui rxode2 ui
-#' @return 0-based theta indices
+#' @return 0-based theta indices; `NULL` when nothing of the model is differenced, so that the inner model can hold the
+#'   columns (combSens)
 #' @noRd
 .impmapFdTheta <- function(ui) {
   if (!any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = c(.modelDoseFns(), "delay")))) {
-    return(integer(0))
+    return(NULL)
   }
   .fd <- .foceiFdParams(rxUiGet.loadPruneSens(list(ui)), ui)
   if (!.fd$any) {
-    return(integer(0))
+    return(NULL)
   }
   .struct <- .impmapEstTheta(ui)$struct
   as.integer(if (.fd$modified) .struct else intersect(.struct, .fd$theta)) - 1L

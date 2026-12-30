@@ -6848,12 +6848,14 @@ attr(rxUiGet.foceiSkipCov, "rstudio") <- c(FALSE, TRUE)
     isTRUE(rxode2::rxGetControl(ui, "thetaSensLoad", FALSE))
   # npag / npb take the columns from their inner model (combSens), unless it cannot have them
   .npSens <- isTRUE(rxode2::rxGetControl(ui, "npRegressNewton", FALSE))
-  .fdTheta <- if (.wantThetaSens || .npSens) .impmapFdTheta(ui) else integer(0)
-  if (length(.fdTheta) > 0L) {
-    .wantThetaSens <- TRUE
+  .fdTheta <- if (.wantThetaSens || .npSens) .impmapFdTheta(ui)
+  if (!is.null(.fdTheta)) {
+    .wantThetaSens <- .wantThetaSens || length(.fdTheta) > 0L
     if (isTRUE(rxode2::rxGetControl(ui, "combSens", FALSE))) {
-      # the combined build is not made for such a model: the columns come from the separate one
+      # the combined build is not made for such a model: the columns come from the separate one, also without a theta
+      # to difference (the dose's theta may be mu-referenced)
       rxode2::rxAssignControlValue(ui, "combSens", FALSE)
+      .wantThetaSens <- TRUE
     }
   }
   if (.wantThetaSens && !isTRUE(rxode2::rxGetControl(ui, "combSens", FALSE)) && is.null(env$model$thetaSens)) {

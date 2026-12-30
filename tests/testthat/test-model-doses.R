@@ -404,4 +404,15 @@ nmTest({
     }
     expect_equal(.grad(TRUE), .grad(FALSE), tolerance = 1e-5)
   })
+
+  test_that("impmap with combSens moves the thetas when the dose reads a mu-referenced parameter", {
+    skip_if_not(.resolves)
+    .f <- .fit(
+      .mk("if (t > 5 & t < 8) bolus(5 * cl, depot)"),
+      "impmap",
+      impmapControl(print = 0L, nIter = 3L, covMethod = "", combSens = TRUE)
+    )
+    expect_gt(abs(.f$theta[["tka"]] - 0.45), 1e-3)
+    expect_gt(abs(.f$theta[["sd1"]] - 0.7), 1e-3)
+  })
 })
