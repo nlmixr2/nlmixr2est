@@ -287,11 +287,28 @@ nmTest({
       expect_match(.a$covMethod, "analytic", info = .n)
       expect_equal(sqrt(diag(.a$cov)), sqrt(diag(.r$cov)), tolerance = 0.01, info = .n)
       expect_true(any(grepl("conditional on the ETAs", .a$runInfo)), info = .n)
-      if (.n != "iov") {
-        # after the fit too (setCov() and foceiCovAnalytic() declines IOV there)
-        suppressMessages(suppressWarnings(setCov(.r, "analytic")))
-        expect_equal(.r$cov, .a$cov, tolerance = 1e-6, info = .n)
-      }
     }
+    # setCov() after the fit, at a point whose information is positive definite
+    .quiet <- function(x) suppressMessages(suppressWarnings(x))
+    .m <- .quiet(nlmixr2(.one, .d, "focei", foceiControl(print = 0L, covMethod = "", calcTables = FALSE)))
+    .held <- function(covMethod) {
+      .quiet(nlmixr2(
+        .m$finalUi,
+        .d,
+        "focei",
+        foceiControl(
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = covMethod,
+          maxInnerIterations = 0L,
+          maxOuterIterations = 0L,
+          etaMat = as.matrix(.m$eta[, -1])
+        )
+      ))
+    }
+    .a <- .held("analytic")
+    .r <- .held("r")
+    .quiet(setCov(.r, "analytic"))
+    expect_equal(.r$cov, .a$cov[rownames(.r$cov), rownames(.r$cov)], tolerance = 1e-6)
   })
 })
