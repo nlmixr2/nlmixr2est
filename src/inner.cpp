@@ -16478,8 +16478,9 @@ struct FdFullStateGuard {
   }
 };
 
-// Thetas that the data cannot tell apart.  R reads directions from the model (e$.covScaleFind, .scaleUnidentified());
-// one is real when the objective at the ETAs of the estimates does not change along it.
+// Thetas that the data cannot tell apart.  Each theta by itself, and the directions that R reads from the model
+// (e$.covScaleFind, .scaleUnidentified()); one is flat when the objective at the ETAs of the estimates does not change
+// along it.  This comes before the step search (gill83), which doubles the step of a flat parameter without end.
 
 // Everything the test evaluations move, put back on every exit, also by an exception or an interrupt
 struct CovProbeGuard {
@@ -16558,7 +16559,16 @@ static bool foceiCovFlat(List a, const List *b, const arma::vec &theta, const st
   return true;
 }
 
-// The names of the thetas of the flat directions go to e$covUnidentified
+// theta i (position in at) by itself, the two ways, as foceiCovFlat() takes a direction: a 10% step, 0.1 below 1
+static List foceiCovSingle(const arma::vec &theta, const std::vector<int> &at, size_t i) {
+  NumericVector mult((int)at.size(), 1.0), up((int)at.size()), down((int)at.size());
+  up[i] = 0.1 * std::max(std::fabs(theta[at[i]]), 1.0);
+  down[i] = -up[i];
+  return List::create(List::create(_["mult"] = mult, _["shift"] = up),
+                      List::create(_["mult"] = mult, _["shift"] = down));
+}
+
+// The names of the flat thetas, or else of the thetas of the flat directions, go to e$covUnidentified
 static bool foceiCovUnidentified(Environment e, const arma::vec &theta) {
   if (!e.exists(".covScaleFind")) return false;
   IntegerVector vars;
@@ -16571,14 +16581,17 @@ static bool foceiCovUnidentified(Environment e, const arma::vec &theta) {
   RObject found = as<Function>(e[".covScaleFind"])(vars);
   if (found.isNULL()) throw Rcpp::internal::InterruptedException(); // R caught it
   List dirs = as<List>(found);
-  if (dirs.size() == 0) return false;
   std::set<int> same;
+  bool alone = false; // a theta that moves nothing by itself
   try {
     CovProbeGuard _probe;
     const double f0held = foceiCovObjAt(theta);
+    for (size_t i = 0; i < at.size(); ++i) {
+      alone = foceiCovFlat(foceiCovSingle(theta, at, i), NULL, theta, at, f0held, same) || alone;
+    }
     // when no single direction is flat, a difference of two of them may be (a prior on a theta they share)
     std::vector<List> open;
-    for (int d = 0; d < dirs.size(); ++d) {
+    for (int d = 0; !alone && d < dirs.size(); ++d) {
       List dir = dirs[d];
       if (!foceiCovFlat(dir, NULL, theta, at, f0held, same)) open.push_back(dir);
     }
@@ -16592,7 +16605,9 @@ static bool foceiCovUnidentified(Environment e, const arma::vec &theta) {
   CharacterVector thetaNames = e["thetaNames"];
   std::set<std::string> names;
   for (int i : same) names.insert(as<std::string>(thetaNames[vars[i] - 1]));
-  e["covUnidentified"] = CharacterVector(names.begin(), names.end());
+  CharacterVector flat(names.begin(), names.end());
+  if (alone) flat.attr("kind") = "zero"; // .covSingularWhy(): "uninformed", not "collinear"
+  e["covUnidentified"] = flat;
   return true;
 }
 

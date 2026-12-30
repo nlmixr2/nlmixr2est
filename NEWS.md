@@ -7,6 +7,9 @@
   Directions are read from the model and then tested on the objective at the ETAs of the estimates: when it does not
   change, no covariance is computed and a warning names the thetas (#2663, #2664).  Priors, penalties, `ar()`, other
   endpoints and events are part of that objective.  `covMethod = "sa"` / `"imp"` are not checked.
+  Each theta is tested by itself too: one that moves nothing (an `mtime()` that nothing reads, the effect of a
+  covariate that is 0) is named as uninformed before the step search of the covariance, which doubled the step of
+  such a parameter until a solve failed and was retried (8 minutes for 2 subjects).
 
 ## New features
 

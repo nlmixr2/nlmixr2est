@@ -308,4 +308,61 @@ nmTest({
     expect_null(f$cov)
     expect_identical(f$env$covUnidentified, c("ta", "tb"))
   })
+
+  test_that("a theta that moves nothing is named, before the step search", {
+    .flat <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tmt <- log(2.5)
+        tu <- 0.5
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + tu * FLAG)
+        v <- exp(tv)
+        mtime(t1) <- exp(tmt)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    d <- nlmixr2data::theo_sd
+    d <- d[d$ID <= 4, ]
+    d$FLAG <- 0
+    f <- .fit(.flat, d, maxOuterIterations = 0, covMethod = "r")
+    expect_null(f$cov)
+    expect_identical(as.vector(f$env$covUnidentified), c("tmt", "tu"))
+    expect_true(any(grepl("no covariance: tmt, tu uninformed", f$runInfo, fixed = TRUE)))
+    # the step search never saw them: it doubled the step of tmt to a model time of 4.6e8 h
+    expect_equal(sum(f$env$covEvals[c("gill", "r", "fullGill", "fullR")]), 0)
+    # thetas that start at 0 and do act keep the covariance
+    d$FLAG <- as.numeric(d$ID <= 2)
+    .acts <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tu <- 0
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + tu * FLAG)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    f <- .fit(.acts, d, maxOuterIterations = 0, covMethod = "r")
+    expect_false(is.null(f$cov))
+    expect_null(f$env$covUnidentified)
+  })
 })
