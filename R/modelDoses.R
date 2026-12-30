@@ -46,13 +46,18 @@
       call. = FALSE
     )
   }
-  if (
-    any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = .modelDoseFns())) &&
-      is.null(.nmRxFun(".rxPushedDoseResolve"))
-  ) {
+  .own <- any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = .modelDoseFns()))
+  if (.own && is.null(.nmRxFun(".rxPushedDoseResolve"))) {
     stop(
       "this model gives its own doses (bolus(), evid_(), reset(), ...) and the installed rxode2 cannot ",
       "solve a subject again after them: it is missing '.rxPushedDoseResolve', update rxode2",
+      call. = FALSE
+    )
+  }
+  if (.own && isTRUE(nrow(ui$predDf) > 1L) && is.null(.nmRxFun(".rxCmtByDataRow"))) {
+    stop(
+      "this model gives its own doses and has more than one endpoint, and the installed rxode2 reads the ",
+      "endpoint of a record at the wrong place after such a dose: it is missing '.rxCmtByDataRow', update rxode2",
       call. = FALSE
     )
   }

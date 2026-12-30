@@ -293,4 +293,57 @@ nmTest({
     }
     expect_equal(.run("laplace", .ctlL(TRUE)), .run("laplace", .ctlL(FALSE)), tolerance = 1e-6)
   })
+
+  test_that("the model's own doses keep the endpoints right when CMT is not the first covariate", {
+    skip_if_not(.resolves)
+    .m <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45; twt <- 0.1
+        eta.ka ~ 0.2; eta.cl ~ 0.2; eta.v ~ 0.1
+        sd1 <- 0.7; sd2 <- 1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl) * (WT / 70)^twt
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        if (t > 5 & t < 8) bolus(20, depot)
+        cp <- center / v
+        eff <- 2 * center / v + 1
+        cp ~ add(sd1)
+        eff ~ add(sd2)
+      })
+    }
+    .two <- function(x) {
+      x$CMT <- ifelse(x$EVID == 0, "cp", "depot")
+      .obs <- x[x$EVID == 0, ]
+      .obs$DV <- 2 * .obs$DV + 1
+      .obs$CMT <- "eff"
+      x <- rbind(x, .obs)
+      x <- x[order(x$ID, x$TIME, x$EVID == 0), ]
+      # WT after CMT
+      x[, c(setdiff(names(x), "WT"), "WT")]
+    }
+    .fit2 <- function(model, data) {
+      suppressWarnings(suppressMessages(
+        nlmixr2(model, data, "impmap", impmapControl(print = 0L, nIter = 3L, covMethod = ""))
+      ))
+    }
+    if (is.null(nlmixr2est:::.nmRxFun(".rxCmtByDataRow"))) {
+      expect_error(.fit2(.m, .two(.d)), "rxCmtByDataRow")
+      skip("the installed rxode2 cannot keep the endpoints right after a pushed dose")
+    }
+    # the same doses in the data, just after the observation that gives them
+    .x <- .d[.d$TIME > 5 & .d$TIME < 8 & .d$EVID == 0, ]
+    .x$TIME <- .x$TIME + 1e-7
+    .x$EVID <- 1
+    .x$AMT <- 20
+    .x$DV <- 0
+    # (no dosing call is left for the fit to run)
+    .txt <- sub("if (t > 5 & t < 8) bolus(20, depot)", "", paste(deparse(.m), collapse = "\n"), fixed = TRUE)
+    .b <- eval(parse(text = .txt))
+    .data <- .two(rbind(.d, .x))
+    expect_equal(.fit2(.m, .two(.d))$objective, .fit2(.b, .data)$objective, tolerance = 1e-6)
+  })
 })
