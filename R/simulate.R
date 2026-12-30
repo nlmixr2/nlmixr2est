@@ -92,10 +92,7 @@
 .simModelAssertAr <- function(model) {
   .names <- .simModelUnboundedNames(model)
   if (any(startsWith(.names, "rx.arRes.")) && !("rx__isObs__" %in% .names)) {
-    stop(
-      "simulating an 'ar()' residual error needs a newer 'rxode2' (see nlmixr2/rxode2#3087)",
-      call. = FALSE
-    )
+    stop("simulating an 'ar()' residual error needs a newer 'rxode2' (see nlmixr2/rxode2#3087)", call. = FALSE)
   }
   invisible()
 }

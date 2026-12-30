@@ -165,10 +165,7 @@
   if (!.isCall(.sum, quote(`+`)) || !.isCall(.sum[[3]], quote(`*`)) || !identical(.sum[[3]][[3]], .eps)) {
     return(NULL)
   }
-  list(
-    mean = if (.ar) bquote(rx_pred_ + .(.sum[[2]])) else .sum[[2]],
-    sd = .sum[[3]][[2]]
-  )
+  list(mean = if (.ar) bquote(rx_pred_ + .(.sum[[2]])) else .sum[[2]], sd = .sum[[3]][[2]])
 }
 
 #' Truncate the residual error of a simulation model
