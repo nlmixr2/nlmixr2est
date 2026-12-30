@@ -15819,6 +15819,20 @@ static int foceiCovSelect(Environment e, int req, int rState, int sState,
 }
 
 // Does the covariance step end at its centre f0?  NULL to go on, otherwise the covMethod that says why
+// Thetas that move nothing are held out of this covariance as fixed ones are; theta becomes that of the rest
+static void foceiCovHoldOut(Environment e, const std::set<int> &flat, LogicalVector skipCov, NumericVector fullT2,
+                            arma::vec &theta) {
+  if (flat.empty()) return;
+  for (int i : flat) skipCov[i] = true;
+  std::copy(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta, fullT2.begin());
+  foceiSetupTheta_(op_focei.mvi, fullT2, skipCov, 0, false);
+  covHandoffInstall(e);
+  op_focei.scaleType = 10;
+  theta.set_size(op_focei.npars);
+  for (unsigned int k = op_focei.npars; k--;) theta[k] = op_focei.fullTheta[op_focei.fixedTrans[k]];
+  std::copy(&theta[0], &theta[0] + op_focei.npars, &op_focei.theta[0]);
+}
+
 // flat takes the thetas (numbers in fullTheta) to hold out of this covariance
 static const char *foceiCovStop(Environment e, double f0, const arma::vec &theta, std::set<int> &flat);
 
@@ -16000,17 +16014,7 @@ NumericMatrix foceiCalcCov(Environment e){
           NumericMatrix ret;
           return ret;
         }
-        if (!flat.empty()) {
-          // thetas that move nothing are held out, as fixed ones are, of this covariance
-          for (int i : flat) skipCov[i] = true;
-          std::copy(op_focei.fullTheta, op_focei.fullTheta + op_focei.ntheta, fullT2.begin());
-          foceiSetupTheta_(op_focei.mvi, fullT2, skipCov, 0, false);
-          covHandoffInstall(e);
-          op_focei.scaleType=10;
-          theta.set_size(op_focei.npars);
-          for (k = op_focei.npars; k--;) theta[k] = op_focei.fullTheta[op_focei.fixedTrans[k]];
-          std::copy(&theta[0], &theta[0] + op_focei.npars, &op_focei.theta[0]);
-        }
+        foceiCovHoldOut(e, flat, skipCov, fullT2, theta);
         op_focei.lastOfv = f0;
         // The covariance-stage step search: run once, and only before something that uses
         // its steps (the finite-difference R, the S matrix); an analytic R needs none.
@@ -16588,16 +16592,15 @@ static CharacterVector foceiCovThetaNames(Environment e, const std::set<int> &wh
   return ret;
 }
 
-// First each theta by itself: flat takes those that move nothing.  Then the directions read from the model among the
-// rest: true when one is flat, and e$covUnidentified names its thetas.
-static bool foceiCovUnidentified(Environment e, const arma::vec &theta, std::set<int> &flat) {
-  if (!e.exists(".covScaleFind")) return false;
+// Each theta of the covariance (positions at) by itself: flat takes those that move nothing, rest and vars (their
+// numbers, from 1) the others, f0held is the objective at the held ETAs.  False when the test failed.
+static bool foceiCovAlone(const arma::vec &theta, std::set<int> &flat, std::vector<int> &rest, IntegerVector &vars,
+                          double &f0held) {
   std::vector<int> at;
   for (unsigned int k = 0; k < op_focei.npars; ++k) {
     if (op_focei.fixedTrans[k] < (int)op_focei.ntheta) at.push_back(k);
   }
-  double f0held;
-  std::set<int> alone, same; // positions in at / rest
+  std::set<int> alone; // positions in at
   try {
     CovProbeGuard _probe;
     f0held = foceiCovObjAt(theta);
@@ -16605,8 +16608,6 @@ static bool foceiCovUnidentified(Environment e, const arma::vec &theta, std::set
   } catch (std::exception &) {
     return false; // a failed test says nothing
   }
-  IntegerVector vars;
-  std::vector<int> rest;
   for (size_t i = 0; i < at.size(); ++i) {
     const int j = op_focei.fixedTrans[at[i]];
     if (alone.count((int)i)) {
@@ -16616,11 +16617,22 @@ static bool foceiCovUnidentified(Environment e, const arma::vec &theta, std::set
       rest.push_back(at[i]);
     }
   }
-  if (rest.empty()) return false;
+  return true;
+}
+
+// First each theta by itself, then the directions read from the model among the rest: true when one of those is flat,
+// and e$covUnidentified names its thetas.
+static bool foceiCovUnidentified(Environment e, const arma::vec &theta, std::set<int> &flat) {
+  if (!e.exists(".covScaleFind")) return false;
+  std::vector<int> rest;
+  IntegerVector vars;
+  double f0held;
+  if (!foceiCovAlone(theta, flat, rest, vars, f0held) || rest.empty()) return false;
   RObject found = as<Function>(e[".covScaleFind"])(vars);
   if (found.isNULL()) throw Rcpp::internal::InterruptedException(); // R caught it
   List dirs = as<List>(found);
   if (dirs.size() == 0) return false;
+  std::set<int> same; // positions in rest
   try {
     CovProbeGuard _probe;
     // when no single direction is flat, a difference of two of them may be (a prior on a theta they share)
