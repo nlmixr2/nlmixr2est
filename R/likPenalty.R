@@ -496,6 +496,9 @@ nlmixr2LikPenaltyUdf <- function(spec) {
 #' @return list of specs, or `NULL`
 #' @noRd
 .likPenaltyRefitSpecs <- function(fit) {
+  if (!is.environment(fit$env)) {
+    return(NULL)
+  }
   get0("likPenaltySpecs", envir = fit$env, inherits = FALSE)
 }
 
