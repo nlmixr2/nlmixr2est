@@ -5497,7 +5497,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## them keep the standard gradient), so all three key the cache, as do
   ## whether rxode2lincmt takes the eta-carry stride sentinel, how many
   ## directions that carry takes and whether the model reads a steady state's
-  ## own part (which1 = -15, only for data with a steady state).  Steady-state data without a
+  ## own part (which1 = -15, only for a linCmt() model and data with a steady state).  Steady-state data without a
   ## direction carry for it has no outer model.
   ## covsInterpolation gates the substitution ("linear" skips it), so it must
   ## key the cache too, else a locf build would be reused for a linear fit
@@ -5512,7 +5512,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     ",",
     .foceiEcDirMax(),
     ",",
-    .rxFoceiLinCmtCarrySsPartOn(.ui),
+    .foceiUsesLinCmt(.ui) && .rxFoceiLinCmtCarrySsPartOn(.ui),
     ",",
     isTRUE(rxode2::rxGetControl(.ui, "foceiLinCmtSsNoGrad", FALSE)),
     ",",
