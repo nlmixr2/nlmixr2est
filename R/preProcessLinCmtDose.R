@@ -96,8 +96,7 @@
   # individual values are estimated for an eta with a fixed variance too
   .inner <- est %in% .linCmtFoceiEstFamily
   .eta <- if (.inner) .ini$name[!is.na(.ini$neta1) & .ini$neta1 == .ini$neta2]
-  .est <- !(.ini$fix %in% TRUE) & is.na(.ini$err)
-  list(theta = .theta, eta = .eta, inner = if (.inner) .ini$name[.est])
+  list(theta = .theta, eta = .eta, inner = if (.inner) .foceiMovingPars(ui))
 }
 
 #' Does this fit differentiate the estimated lag of the `linCmt()` doses?
@@ -144,6 +143,40 @@
   unique(.kind)
 }
 
+#' Records whose effect no `linCmt()` sensitivity was shown to follow
+#'
+#' A compartment turned off, `SS` = 3 and an unknown classic id; reset, replace and multiply are followed.
+#' @param d `.rxFoceiCarryPlainEvid()`
+#' @return logical
+#' @noRd
+.linCmtDoseUnusual <- function(d) {
+  .off <- "CMT" %in% names(d) && any(startsWith(as.character(d$CMT[d$EVID != 0]), "-"), na.rm = TRUE)
+  .off || !all(d$EVID %in% 0:6) || any(d$SS == 3)
+}
+
+#' Why the eta carry of the `linCmt()` parameters does not follow these data
+#'
+#' The one answer for the choice between `linCmt()` and ODEs and for the fit that keeps `linCmt()`.
+#' @param pairs `.foceiLinCmtCarryPairs()`
+#' @param data the fit's data
+#' @return the reason, or `NULL`
+#' @noRd
+.linCmtCarryDataWhy <- function(pairs, data) {
+  .d <- .rxFoceiCarryPlainEvid(data)
+  if (any(.d$SS != 0 | .d$EVID == 2)) {
+    return("ss/evid=2 rows")
+  }
+  if (.linCmtDoseUnusual(.d)) {
+    return("unusual dose records")
+  }
+  # it advances over a multiplied amount with the wrong covariates or f(), an older kernel over a replaced one and a
+  # modeled infusion too
+  if (any(.d$EVID == 6 | (.d$EVID == 5 | .d$RATE < 0) & !.rxFoceiLinCmtDoseDirs())) {
+    return("replace or multiply records or modeled infusions")
+  }
+  .rxFoceiCarryJumpDataProblem(pairs, data, attr(pairs, "oral0"))
+}
+
 #' Are the closed-form terms wrong for the etas of f() or alag()?
 #'
 #' @param ui rxode2 ui
@@ -152,9 +185,10 @@
 #' @param depends names it depends on, `.linCmtDoseDepends()`
 #' @param data the fit's data
 #' @param control control list of the fit
+#' @param cmt the compartments with it
 #' @return the reason, for the warning, or `NULL`
 #' @noRd
-.linCmtDoseWrongEta <- function(ui, mod, eta, depends, data, control) {
+.linCmtDoseWrongEta <- function(ui, mod, eta, depends, data, control, cmt = NULL) {
   .kinds <- .linCmtDoseKinds(data)
   .varies <- Filter(function(.cv) .linCmtCarryMayVary(.cv, data), ui$allCovs)
   # an infusion given by its rate changes its length with f(), not its height
@@ -174,10 +208,10 @@
   # the sensitivity carry follows plain boluses into the one compartment
   .pairs <- .foceiLinCmtCarryPairs(ui)
   .row <- .pairs[.pairs$etaName %in% eta & !is.na(.pairs[[if (mod == "f") "fD" else "lagD"]]), ]
-  if (nrow(.row) == 0L) {
+  if (nrow(.row) == 0L && !(length(cmt) > 1L && any(depends %in% .foceiVaryNames(.varies)))) {
     return(NULL)
   }
-  if (any(.kinds != "bolus") || !is.null(.rxFoceiCarryJumpDataProblem(.pairs, data, attr(.pairs, "oral0")))) {
+  if (nrow(.row) == 0L || any(.kinds != "bolus") || !is.null(.linCmtCarryDataWhy(.pairs, data))) {
     return("a covariate changes within a subject")
   }
   NULL
@@ -187,8 +221,9 @@
 #'
 #' With the capability `"doseDirs"` of rxode2lincmt ([.rxFoceiLinCmtDoseDirs()]) the inner model reads the exact
 #' derivative of every dose parameter, whatever compartment the doses go into.  What is left is a derivative taken on
-#' another row than the solve's own: a covariate that changes between a dose and its landing, or during its infusion;
-#' and the eta carry of the other parameters, which does not follow steady-state records.  A log-density
+#' another row than the solve's own: a covariate that changes between a dose and its landing, or during its infusion.
+#' An eta that moves a changing `linCmt()` parameter too has that part from the eta carry ([.linCmtSlotWhy()]).
+#' A log-density
 #' (`llik`) reads `linCmt()` twice per record, after which a lagged infusion at steady state has no value; its Hessian
 #' takes differences, which one infusion ending at the record of an `ss = 2` one makes meaningless.
 #' @inheritParams .linCmtDoseWrongEta
@@ -201,9 +236,7 @@
   .d <- .d[.d$EVID != 0, ]
   .inf <- .d$RATE != 0
   .ss <- .d$SS != 0
-  # reset, replace and multiply are followed; not a compartment turned off, SS = 3 and an unknown classic id
-  .off <- "CMT" %in% names(.d) && any(startsWith(as.character(.d$CMT), "-"), na.rm = TRUE)
-  if (any(!(.d$EVID %in% 1:6)) || any(.d$SS == 3) || .off) {
+  if (.linCmtDoseUnusual(.d)) {
     return("a compartment turned off or an unusual dose record in the data")
   }
   # rxode2 does not compare CMT, the endpoint selector, between a dose and the row where it acts
@@ -227,14 +260,9 @@
   .slot <- any(.linCmtDoseSlotNames(.extra) %in% .varies)
   # past the kernel's number of directions the inner model reads one derivative for all doses
   .one <- mod != "f" || !isTRUE(attr(.extra, "dirs"))
-  if ((any(depends %in% .varies) && (.one || any(.inf | .ss))) || (.slot && (mod != "f" || any(.ss)))) {
+  # (an infusion that lasts over the change of a linCmt() parameter reads NA: its stop moves with f())
+  if ((any(depends %in% .varies) || .slot) && (.one || any(.inf | .ss))) {
     return("it changes within a subject, or a linCmt() parameter does")
-  }
-  # f() beside a changing parameter goes through the eta carry, which follows doses into its own compartment
-  .pairs <- if (.slot) .foceiLinCmtCarryPairs(ui)
-  .row <- .pairs[.pairs$etaName %in% eta & !is.na(.pairs$fD), ]
-  if (!is.null(.row) && !is.null(.rxFoceiCarryJumpDataProblem(.row, data, attr(.pairs, "oral0")))) {
-    return("a covariate changes within a subject")
   }
   NULL
 }
@@ -334,17 +362,21 @@
     return(NULL)
   }
   .carry <- if (is.null(control$linCmtSensCarry)) "auto" else control$linCmtSensCarry
-  .on <- length(par$eta) > 0L && length(.cov) > 0L
-  .pairs <- if (.on && .rxFoceiLinCmtCarryOn(.carry, control$rxControl$covsInterpolation)) {
-    .foceiLinCmtCarryPairs(ui)
+  .on <- length(par$eta) > 0L &&
+    length(.cov) > 0L &&
+    .rxFoceiLinCmtCarryOn(.carry, control$rxControl$covsInterpolation)
+  # the etas whose part through a changing parameter the build carries; the previous residual of ar() has no carry
+  .carried <- if (.on && !.foceiUsesAr(ui)) {
+    .pairs <- .foceiLinCmtCarryPairs(ui)
+    .ok <- isTRUE(attr(.pairs, "modelOk")) && is.null(.linCmtCarryDataWhy(.pairs, data))
+    .pairs$etaName[.ok & !is.na(.pairs$slot)]
   }
   for (.n in .p) {
     .w <- which(.ini$name == .n)
     .sym <- if (is.na(.ini$ntheta[.w])) paste0("ETA_", .ini$neta1[.w], "_") else paste0("THETA_", .ini$ntheta[.w], "_")
     .d <- lapply(.a[9:15], function(.e) symengine::D(.e, symengine::S(.sym)))
     .d <- lapply(Filter(function(.e) !.rxFoceiCarryIsZero(.e), .d), function(.e) str2lang(.foceiEcSe(.e)))
-    # an eta without a carry pair (two linCmt() parameters, or a form the carry does not know)
-    .tv <- if (!is.null(.pairs) && .n %in% par$eta && !(.n %in% .pairs$etaName[!is.na(.pairs$slot)])) .cov
+    .tv <- if (.on && .n %in% par$eta && !(.n %in% .carried)) .cov
     if (any(vapply(.d, .foceiVaries, logical(1), tv = .tv))) {
       return(stats::setNames("it moves a linCmt() parameter that changes within a subject", paste0("'", .n, "'")))
     }
@@ -368,7 +400,7 @@
   # a copy: the note is kept in the control of the ui
   .noted <- rxode2::rxUiDecompress(rxode2::rxUiCompress(ui))
   .foceiNoteConstCovs(.noted, data)
-  .served <- .linCmtDoseLagServed(.noted, est, control)
+  .served <- .linCmtDoseLagServed(.noted, est, control) && !.linCmtDoseUnusual(.rxFoceiCarryPlainEvid(data))
   .fast <- isTRUE(control$fast) && length(.par$inner) > 0L
   .dirs <- .rxFoceiLinCmtDoseDirs()
   .llik <- .linCmtDoseLlik(ui, est, control)
@@ -398,7 +430,7 @@
     if (.mod %in% c("rate", "dur")) {
       return("linCmt() has none")
     }
-    .linCmtDoseWrongEta(ui, .mod, .eta, .dep[[.mod]], data, control)
+    .linCmtDoseWrongEta(ui, .mod, .eta, .dep[[.mod]], data, control, attr(.dep, "cmt")[[.mod]])
   })
   c(unlist(.why[!vapply(.why, is.null, logical(1))]), .slot)
 }

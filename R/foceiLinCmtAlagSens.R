@@ -252,6 +252,9 @@
     }
   }
   .dirs <- intersect(etaVars, unlist(lapply(.doseRows, function(r) lapply(r, `[[`, "drivers"))))
+  # the amounts are linear in the initial amounts: d(pred)/d(A0_q) is -11
+  .addRows(.iniRows, -11, function(call, sym) call)
+  .ini <- .acc$extra[!vapply(.acc$extra, is.null, logical(1))]
   if (.lanes && length(.dirs) %in% 1:16) {
     assign("..linCmtDoseW", .rxFoceiLinCmtDoseDirTerms(.doseRows, .dirs, .predArgs, .qOf, .accum), envir = s)
   } else if (.lanes) {
@@ -266,8 +269,6 @@
     .addRows(.doseRows$lag, -9, function(call, sym) call)
     .addRows(.doseRows$f, -10, function(call, sym) call / sym)
   }
-  # the amounts are linear in the initial amounts: d(pred)/d(A0_q) is -11
-  .addRows(.iniRows, -11, function(call, sym) call)
   .extra <- .acc$extra[!vapply(.acc$extra, is.null, logical(1))]
   if (length(.extra) == 0L) {
     return(NULL)
@@ -279,6 +280,14 @@
   # what a quantity embedding the call directly (rx_r_) chains through
   attr(.ret, "call") <- .call$call
   attr(.ret, "callExtra") <- .extra
+  # what a row of the eta carry still needs: it has its own f() and alag() terms where which1 = -16 does not
+  attr(.ret, "beside") <- if (.lanes) {
+    .ret[names(.ret)]
+  } else if (.call$bare) {
+    .ini
+  } else {
+    .rxFoceiLinCmtEventChain(.pred, .call$call, .ini)
+  }
   .ret
 }
 

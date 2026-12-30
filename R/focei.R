@@ -3441,6 +3441,7 @@ rxUiGet.foceiHdEta <- function(x, ...) {
   }
   # (the closed-form llik route: the text of all the derivatives on one shared graph, see .foceiShareNew())
   .shr <- if (is.null(.lag)) .foceiShareNew("rx_expr_e")
+  .beside <- attr(.linCmtExtraPred, "beside")
   .ret <- apply(.grd, 1, function(x) {
     .l <- x["calc"]
     if (is.null(.lag)) {
@@ -3464,6 +3465,10 @@ rxUiGet.foceiHdEta <- function(x, ...) {
         .ret <- .rxFoceiLinCmtCarryEmit(.carryPairs, .w, .s, x["dfe"])
         if (!is.null(.lagCarry) && !(.lagCarry[[.p]] %in% c("0", "0.0"))) {
           .ret <- paste0(.ret, "+(", .lagCarry[[.p]], ")")
+        }
+        if (!is.null(.beside[[.p]])) {
+          .term <- .beside[[.p]]
+          .ret <- paste0(.ret, "+(", rxode2::rxFromSE(.term), ")")
         }
       }
     }
@@ -3976,7 +3981,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     c("dose", "dose0", "lag", "lag0", "lead", "diff", "first", "last", "mtime")
   )
   # rxS(pkTime = TRUE) loads a PK-type `t` as rx_time_pk
-  unique(c("t", "time", .rxFoceiCarryTimeSyms, "newind", "NEWIND", "rxFlag", paste0(.fn, "()"), tv))
+  # (tlast is the one that rxode2 reads without parentheses too)
+  unique(c("t", "time", "tlast", .rxFoceiCarryTimeSyms, "newind", "NEWIND", "rxFlag", paste0(.fn, "()"), tv))
 }
 
 #' Does an expression change between the records of a subject?
@@ -5746,7 +5752,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
   ## Version 29: a Laplace fit's Gaussian endpoints keep the zero-variance guard under propZero = "legacy".
   ## Version 35: the outer model and the exact ll() inner Hessian of a linCmt() model carry the estimated lag.
-  .cacheFormat <- 35L
+  ## Version 41: the dose terms beside the linCmt() eta carry; ar() from the residual's own line.
+  .cacheFormat <- 41L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -8386,27 +8393,12 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       )
       return(invisible(NULL))
     }
-    .rdUp <- .rd
-    names(.rdUp) <- toupper(names(.rdUp))
-    .bad <- ("SS" %in% names(.rdUp) && any(.rdUp[["SS"]] > 0, na.rm = TRUE)) ||
-      ("EVID" %in% names(.rdUp) && any(.rdUp[["EVID"]] == 2L, na.rm = TRUE))
     # only warn when the model would actually have used the carry
     .pairs <- tryCatch(.foceiLinCmtCarryPairs(ui), error = function(e) NULL)
     if (is.null(.pairs) || nrow(.pairs) == 0L) {
       return(invisible(NULL))
     }
-    .why <- if (.bad) "ss/evid=2 rows" else NULL
-    if (is.null(.why)) {
-      # a jump (f()/alag()) channel needs every dose in the modified
-      # compartment and, for alag()/covariate f(), a bolus-only regimen
-      # oral0 rides on the cached pairs so a warm cache never rebuilds the
-      # symengine environment just for the dose-compartment check
-      .oral0 <- attr(.pairs, "oral0")
-      if (is.null(.oral0)) {
-        .oral0 <- .rxFoceiLinCmtCarryShape(ui$foceiEtaS)$oral0
-      }
-      .why <- .rxFoceiCarryJumpDataProblem(.pairs, .rd, .oral0)
-    }
+    .why <- .linCmtCarryDataWhy(.pairs, .rd)
     if (!is.null(.why)) {
       rxode2::rxAssignControlValue(ui, "linCmtSensCarry", "none")
       warning(.why, ": linCmt() carry gradient off for this fit", call. = FALSE)
