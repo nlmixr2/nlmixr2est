@@ -281,6 +281,14 @@ static double foceiThetaDPhi(const arma::vec& rf, const arma::vec& rR, const Cen
 }
 bool foceiEtasHeld = false;
 
+// foceiCovAnalytic() and setCov() assemble after the fit, whose own scope is closed
+//[[Rcpp::export]]
+bool foceiSetEtasHeld_(bool held) {
+  const bool was = foceiEtasHeld;
+  foceiEtasHeld = held;
+  return was;
+}
+
 void foceiGradSubjectFR_(const arma::mat& a, const arma::cube& A,
                          const arma::mat& aR, const arma::cube& AR,
                          const arma::mat& Rsig, const arma::cube& RsigDir,

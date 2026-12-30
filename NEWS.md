@@ -1,5 +1,10 @@
 # nlmixr2est (development version)
 
+## Held ETAs: covariance after the fit
+
+- `setCov(fit, "analytic")` on a fit with `maxInnerIterations = 0` gives the covariance at the held ETAs, as
+  `covMethod = "analytic"` of the fit does; it gave the one for re-optimized ETAs.
+
 ## New features
 
 - A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in

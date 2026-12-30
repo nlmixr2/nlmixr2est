@@ -287,6 +287,11 @@ nmTest({
       expect_match(.a$covMethod, "analytic", info = .n)
       expect_equal(sqrt(diag(.a$cov)), sqrt(diag(.r$cov)), tolerance = 0.01, info = .n)
       expect_true(any(grepl("conditional on the ETAs", .a$runInfo)), info = .n)
+      if (.n != "iov") {
+        # after the fit too (setCov() and foceiCovAnalytic() declines IOV there)
+        suppressMessages(suppressWarnings(setCov(.r, "analytic")))
+        expect_equal(.r$cov, .a$cov, tolerance = 1e-6, info = .n)
+      }
     }
   })
 })

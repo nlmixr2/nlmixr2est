@@ -5108,6 +5108,10 @@
     return(.foceiAnalyticFallback(.foceiLikPenaltyReason))
   }
   interaction <- .foceiFitInteraction(fit, ui) # 1 FOCEI / 0 FOCE
+  # The assembly reads the fit's held-ETA rule from C++, where the fit's scope has ended.  The rule
+  # is of the control the user gave: saem and emvi set maxInnerIterations = 0 for their tables only.
+  .wasHeld <- foceiSetEtasHeld_(.foceiEtasHeld(fit$control))
+  on.exit(foceiSetEtasHeld_(.wasHeld), add = TRUE)
   # FOCE variance mode (0 "nonmem" frozen R0, 1 "foce+" live R); FOCEI ignores it
   foceType <- if (interaction == 0L) as.integer(rxode2::rxGetControl(ui, "foceType", 0L)) else 0L
   # AGQ needs interaction=1 -- see .foceiCalcRanalytic for why this gate is load-bearing.
