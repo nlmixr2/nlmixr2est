@@ -353,7 +353,8 @@ nmTest({
     .x$AMT <- 20
     .x$DV <- 0
     # (no dosing call is left for the fit to run)
-    .txt <- sub("if (t > 5 & t < 8) bolus(20, depot)", "", paste(deparse(.m), collapse = "\n"), fixed = TRUE)
+    .txt <- sub("bolus(20, depot)", "zz <- 0", paste(deparse(.m), collapse = "\n"), fixed = TRUE)
+    expect_false(grepl("bolus", .txt))
     .b <- eval(parse(text = .txt))
     .data <- .two(rbind(.d, .x))
     expect_equal(.fit2(.m, .two(.d))$objective, .fit2(.b, .data)$objective, tolerance = 1e-6)
