@@ -142,6 +142,7 @@
   .ctl$xform <- .iterPrintXParFromUi(ui, names(par))
   .env$control <- .ctl
   .env$data <- nlmixr2global$nlmEnv$data
+  .nlmixr2estLoadModels(list(.env$predOnly, .env$thetaGrad))
   .nlmixr2estSetModelBand(list(.env$predOnly, .env$thetaGrad), .env$rxControl)
   .Call(`_nlmixr2est_nlmSetup`, .env)
   .nlmLikPenaltySetup(ui, names(par))
@@ -459,7 +460,7 @@
 #' @author Matthew L. Fidler
 #' @noRd
 .nlmixrTimeVaryingCovariates <- function(dataSav, ui, rxControl) {
-  .et <- rxode2::etTrans(
+  .et <- .nmEtTransOnce(
     dataSav,
     ui$mv0,
     addCmt = TRUE,
@@ -467,12 +468,7 @@
     addlDropSs = rxControl$addlDropSs,
     ssAtDoseTime = rxControl$ssAtDoseTime
   )
-  .nTv <- attr(class(.et), ".rxode2.lst")$nTv
-  # nTv == 0 means no time-varying covariates; otherwise they follow the first 6 columns
-  if (!is.null(.nTv) && .nTv == 0L) {
-    return(character(0))
-  }
-  names(.et)[-seq_len(6)]
+  .nmEtTimeVarying(.et)
 }
 
 #' Stage the mu-referenced covariate split (time-varying vs not) into the ui env
