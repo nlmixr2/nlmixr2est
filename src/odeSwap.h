@@ -160,6 +160,7 @@ int  odeSwapNeq(int slot);       // 0 when unloaded; matches rxode2's op->neq
 int  odeSwapNlhs(int slot);      // 0 when unloaded
 // Does the model read the dose history (tad(), podo(), ...)?  true when unloaded
 bool odeSwapDoseHist(int slot);
+bool odeSwapLinCarry(int slot);  // does the model have the states of a linCmt() sensitivity carry?
 int  odeSwapNSens(int slot);     // length($sens): sensitivity compartments
 bool odeSwapAnyNdiffSet();       // true if any registered slot declared an ndiff (see odeSwap.cpp)
 

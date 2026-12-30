@@ -3104,6 +3104,15 @@ static void lhsStoreFoceiEnsure(rx_solve *rx) {
   }
 }
 
+// Is a record (rxode2's classic EVID) a steady-state dose?
+static inline bool lhsStoreSsRecord(int evid) {
+  if (evid < 100) return false;
+  switch (evid % 100) {
+  case 9: case 10: case 11: case 12: case 13: case 19: case 20: case 40: return true;
+  default: return false;
+  }
+}
+
 // The rows of the subject's plain inner solve, or NULL when the walk must run calc_lhs.
 // The walk reads rx_yj_/rx_lambda_/rx_hi_/rx_low_ (set by calc_lhs) from the individual: the
 // rows are used only when every observation had the values the individual holds now.
@@ -3115,8 +3124,11 @@ static const double *lhsStoreRows(rx_solve *rx, rx_solving_options_ind *ind, int
   if (s == NULL || w != lhsStoreWidth(rx)) return NULL;
   const int nall = getIndNallTimes(ind);
   const double cur[4] = {(double)getIndYj(ind), getIndLambda(ind), getIndLogitHi(ind), getIndLogitLow(ind)};
+  // a linCmt() sensitivity carry has a steady state only after the solve: the rows written during it lack it
+  const bool carry = odeSwapLinCarry(odeSlotInner);
   for (int j = 0; j < nall; ++j) {
     int kk = getIndIx(ind, j);
+    if (carry && lhsStoreSsRecord(getIndEvid(ind, kk))) return NULL;
     if (getIndEvid(ind, kk) != 0) continue;
     if (std::memcmp(s + (size_t)nall * w + (size_t)j * 4, cur, 4 * sizeof(double)) != 0) return NULL;
   }
