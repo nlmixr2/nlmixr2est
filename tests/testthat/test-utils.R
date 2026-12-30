@@ -120,10 +120,7 @@ nmTest({
     # whether a NaN DV takes part in that dose reading, and a NaN AMT is missing,
     # follow the installed rxode2; a NaN AMT is never a dose
     .d <- data.frame(TIME = 1:3, EVID = 0, DV = c(NaN, NaN, NA), AMT = c(50, 0, NaN))
-    expect_identical(
-      .nmObsRows(.d),
-      c(!.nmEtTransReadings()$nanDvDose, TRUE, !.nmEtTransReadings()$nanAmtNoObs)
-    )
+    expect_identical(.nmObsRows(.d), c(!.nmEtTransReadings()$nanDvDose, TRUE, !.nmEtTransReadings()$nanAmtNoObs))
     # DV and TIME are read as FOCEi reads them, so "." is a missing DV
     .d <- data.frame(TIME = c("0", "1", "2"), EVID = 0, DV = c(".", "3", NA))
     expect_identical(.nmObsRows(.d), c(FALSE, TRUE, FALSE))
