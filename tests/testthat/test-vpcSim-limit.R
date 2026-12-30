@@ -5,12 +5,7 @@ nmTest({
     .d <- do.call(
       rbind,
       lapply(1:12, function(i) {
-        data.frame(
-          ID = i,
-          TIME = c(0, 1, 4, 8, 12, 24),
-          EVID = c(1, 0, 0, 0, 0, 0),
-          AMT = c(100, 0, 0, 0, 0, 0)
-        )
+        data.frame(ID = i, TIME = c(0, 1, 4, 8, 12, 24), EVID = c(1, 0, 0, 0, 0, 0), AMT = c(100, 0, 0, 0, 0, 0))
       })
     )
     .s <- rxode2::rxSolve(mod, .d, returnType = "data.frame", seed = 42)
@@ -67,11 +62,7 @@ nmTest({
     .fit <- .posthoc(
       .add,
       .censData(.add, 0.5, 0),
-      table = tableControl(
-        npde = TRUE,
-        censMethod = "truncated-normal",
-        nsim = 300
-      )
+      table = tableControl(npde = TRUE, censMethod = "truncated-normal", nsim = 300)
     )
     expect_true(all(is.finite(.fit$NPDE)))
     expect_true(all(.fit$DV > 0))

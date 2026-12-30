@@ -43,10 +43,11 @@ nmTest({
   test_that("ar() simulation models are refused when doses advance the residual", {
     .old <- quote(rx.arRes.cp <- rx.arPhi.cp * lag0(rx.arRes.cp, 1) + rxerr.cp)
     expect_error(.simModelAssertAr(.old), "newer 'rxode2'")
-    expect_no_error(.simModelAssertAr(quote({
+    .new <- quote({
       rx.arNew.cp <- rx.arPhi.cp * lag0(rx.arRes.cp, 1) + rxerr.cp
       rx.arRes.cp <- rx.arRes.cp + rx__isObs__ * (rx.arNew.cp - rx.arRes.cp)
-    })))
+    })
+    expect_no_error(.simModelAssertAr(.new))
     expect_no_error(.simModelAssertAr(quote(sim <- rx_pred_ + rxerr.cp)))
   })
 
