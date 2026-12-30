@@ -106,6 +106,8 @@ nmTest({
     .skipAdj()
     # an eta in a lag with steady-state doses is not covered (decided from the model text and the data)
     .dss <- .d
+    # (a classic EVID 101 ignores SS and RATE)
+    .dss$EVID <- ifelse(.dss$EVID != 0, 1L, 0L)
     .dss$SS <- ifelse(.dss$EVID != 0, 1L, 0L)
     .dss$II <- ifelse(.dss$EVID != 0, 24, 0)
     .dss$RATE <- ifelse(.dss$EVID != 0, 50, 0)
@@ -131,14 +133,14 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    # (EVID 1: a steady-state INFUSION, declined with or without rxode2's etaDoseSs)
+    # a steady-state INFUSION, declined with or without rxode2's etaDoseSs
     .inf <- .dss
-    .inf$EVID <- ifelse(.inf$EVID == 101, 1L, .inf$EVID)
     .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L), .inf)
     expect_equal(sum(grepl("adjointGrad: .* not covered; fitting as with adjointGrad = FALSE", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
-    # the classic EVID 101 does not read RATE: a steady-state bolus, which rxode2's etaDoseSs covers
+    # without its RATE: a steady-state bolus, which rxode2's etaDoseSs covers
+    .dss$RATE <- 0
     if (isTRUE(.foceiAdjointDoseCaps()[["etaDoseSs"]])) {
       .g0 <- .foceiGradDirect(.fitMsg(.lag, .ctl(FALSE, etaPolish = "none"), .dss)$fit)
       .r <- .fitMsg(.lag, .ctl(TRUE), .dss)

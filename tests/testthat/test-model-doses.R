@@ -282,8 +282,20 @@ nmTest({
 
   test_that("a rate() that reads a state gives the fast = FALSE objective with fast = TRUE", {
     .x <- .d
+    # (classic EVIDs ignore RATE) and a second infusion, given while center holds drug
+    .x$EVID <- ifelse(.x$EVID != 0, 1, 0)
+    .y <- .x[.x$EVID == 1, ]
+    .y$TIME <- 6.5
+    .x <- rbind(.x, .y)
+    .x <- .x[order(.x$ID, .x$TIME, -.x$EVID), ]
     .x$RATE <- ifelse(.x$EVID != 0, -1, 0)
     .m <- .mk("rate(depot) <- 100 * (1 + 0.004 * center)")
+    # the infusion is one: the rate that reads a state is not the constant one
+    expect_false(isTRUE(all.equal(
+      suppressWarnings(suppressMessages(nlmixr2(.m, .x, "focei", .ctl())))$objective,
+      suppressWarnings(suppressMessages(nlmixr2(.mk("rate(depot) <- 100"), .x, "focei", .ctl())))$objective,
+      tolerance = 1e-6
+    )))
     .run <- function(est, control) {
       suppressWarnings(suppressMessages(nlmixr2(.m, .x, est, control)))$objective
     }
