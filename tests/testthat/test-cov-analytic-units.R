@@ -503,12 +503,7 @@ nmTest({
     .f <- function(x, c, s = 1) cbind(exp(x), exp(x) + 0.2 * (s * x > c), 1 + x + 0.5 * pmax(s * x - c, 0))
     .at <- function(x, f) do.call(rbind, lapply(seq_along(f), function(.i) f[[.i]](x)))
     # no event, one just above the centre, one between h/2 and h, one just below
-    .fs <- list(
-      function(x) .f(x, 1),
-      function(x) .f(x, 1e-7),
-      function(x) .f(x, 0.007),
-      function(x) .f(x, 1e-7, -1)
-    )
+    .fs <- list(function(x) .f(x, 1), function(x) .f(x, 1e-7), function(x) .f(x, 0.007), function(x) .f(x, 1e-7, -1))
     .v <- lapply(c(0, .h, -.h, .h / 2, -.h / 2), .at, f = .fs)
     .d <- foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], .h, 1e-7, .v[[4]], .v[[5]])
     expect_equal(.d, matrix(1, 4, 3), tolerance = 1e-4)

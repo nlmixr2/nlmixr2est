@@ -452,14 +452,7 @@ test_that("second derivatives that are all 0 at the centre are judged: FOCE cova
   skip_on_cran()
   for (type in c("nonmem", "foce+")) {
     se <- function(near) {
-      f <- movingStopLinearFit(
-        near,
-        "foce",
-        fast = FALSE,
-        covMethod = "analytic",
-        maxOuterIterations = 0L,
-        foce = type
-      )
+      f <- movingStopLinearFit(near, "foce", fast = FALSE, covMethod = "analytic", maxOuterIterations = 0L, foce = type)
       expect_match(f$covMethod, "analytic")
       sqrt(diag(as.matrix(f$cov)))
     }
