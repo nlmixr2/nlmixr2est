@@ -86,11 +86,7 @@ nmTest({
     .o <- .fit(.bc)
     .pred <- .f(.o$theta)
     .r <- 2 * (sqrt(.d$DV) - sqrt(.pred)) / .pred
-    expect_equal(
-      .o$objf,
-      .n * log(sum(.r^2) / .n) + .n + 2 * sum(log(.pred)) + sum(log(.d$DV)),
-      tolerance = 1e-6
-    )
+    expect_equal(.o$objf, .n * log(sum(.r^2) / .n) + .n + 2 * sum(log(.pred)) + sum(log(.d$DV)), tolerance = 1e-6)
   })
 
   test_that("nls: the log weights of an ODE model follow its predictions (#2646)", {
