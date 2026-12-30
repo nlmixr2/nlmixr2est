@@ -45,8 +45,7 @@ nmTest({
     }
     .th <- c(-0.7, 0.4, 0.6)
     .om <- c(0.3, 0.05, 0.2)
-    .y <- .ev(.f, .th + c(0.2, -0.15, 0)) +
-      c(0.05, -0.08, 0.03, 0.06, -0.04, 0.05)
+    .y <- .ev(.f, .th + c(0.2, -0.15, 0)) + c(0.05, -0.08, 0.03, 0.06, -0.04, 0.05)
     .Om <- function(w) matrix(w[c(1, 2, 2, 3)], 2)
     .mode <- function(p) {
       .Oi <- solve(.Om(p[4:6]))
@@ -58,8 +57,7 @@ nmTest({
         .r <- .y - .F$v
         .rf <- -.r / .R$v
         .rR <- 0.5 * (1 / .R$v - .r^2 / .R$v^2)
-        .g <- drop(.Oi %*% .e) +
-          drop(crossprod(.F$a[, 1:2], .rf) + crossprod(.R$a[, 1:2], .rR))
+        .g <- drop(.Oi %*% .e) + drop(crossprod(.F$a[, 1:2], .rf) + crossprod(.R$a[, 1:2], .rR))
         .J <- .F$a[, 1:2]
         .S <- .R$a[, 1:2]
         .H <- .Oi + crossprod(.J / .R$v, .J) + 0.5 * crossprod(.S / .R$v^2, .S)
@@ -98,9 +96,7 @@ nmTest({
     .d2LD <- matrix(0, 3, 3)
     for (.a in 1:3) {
       for (.b in 1:3) {
-        .d2Oi[,, (.a - 1) * 3 + .b] <- .Oi %*%
-          (.E[[.a]] %*% .Oi %*% .E[[.b]] + .E[[.b]] %*% .Oi %*% .E[[.a]]) %*%
-          .Oi
+        .d2Oi[,, (.a - 1) * 3 + .b] <- .Oi %*% (.E[[.a]] %*% .Oi %*% .E[[.b]] + .E[[.b]] %*% .Oi %*% .E[[.a]]) %*% .Oi
         .d2LD[.a, .b] <- -sum(diag(.Oi %*% .E[[.a]] %*% .Oi %*% .E[[.b]]))
       }
     }
