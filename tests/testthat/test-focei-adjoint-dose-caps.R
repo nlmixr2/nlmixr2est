@@ -248,7 +248,6 @@ nmTest({
       expect_match(.why(.d), "needs an rxode2 whose event jumps move the tangent states", fixed = TRUE)
       expect_null(.why(.d, TRUE))
     }
-    expect_match(.why("dur(center)=THETA_3_", anySs = TRUE), "with steady-state doses is not covered", fixed = TRUE)
     expect_null(.why("dur(center)=THETA_3_", anySs = FALSE))
     expect_match(.why("f(center)=THETA_3_*WT", tv = "WT"), "reading time or a time-varying covariate", fixed = TRUE)
     expect_null(.why("f(center)=THETA_3_*WT"))
@@ -260,6 +259,7 @@ nmTest({
     expect_match(.foceiAdjointTable$control$events(list(facts = list(evBad = TRUE))), "replace, multiply", fixed = TRUE)
     testthat::local_mocked_bindings(.nmRxFun = function(name) function() c(ss2 = TRUE))
     expect_false(.foceiAdjointTanJump())
+    expect_match(.why("dur(center)=THETA_3_", anySs = TRUE), "with steady-state doses is not covered", fixed = TRUE)
     expect_identical(.foceiAdjointEngine("liblsoda"), "liblsodaadj")
     expect_true(is.na(.foceiAdjointEngine("dop853")))
   })
