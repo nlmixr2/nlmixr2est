@@ -223,6 +223,10 @@
 
 ## Bug fixes
 
+- `getVarCov(fit, force = TRUE)` and the covariances that `setCov()` recomputes by finite differences now
+  include the likelihood penalty of the fit.  They left it out, giving other standard errors without a
+  message (#2665).
+
 - `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
   regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were
   too low and adding a mu-referenced covariate had no penalty (#2656).
