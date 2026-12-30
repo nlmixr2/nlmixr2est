@@ -182,7 +182,17 @@
   if (any(grepl(.call, model))) {
     return(model)
   }
-  paste(c(model, .lines), collapse = "\n")
+  paste(c(.modelDoseSplit(model, ui), model, .lines), collapse = "\n")
+}
+
+# The data's doses are split before the fit, but a dose the model gives is split by the model that solves, so it has to
+# declare splitBolus() and its relatives
+.modelDoseSplit <- function(model, ui) {
+  .re <- "^\\s*split(Bolus|Infusion|InfusionBolus|BolusInfusion)\\("
+  if (any(grepl(.re, unlist(strsplit(model, "\n", fixed = TRUE))))) {
+    return(character(0))
+  }
+  vapply(Filter(function(.x) grepl(.re, deparse1(.x)), ui$lstExpr), deparse1, character(1))
 }
 
 # The dosing calls in an expression

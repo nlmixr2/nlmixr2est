@@ -352,4 +352,12 @@ nmTest({
     .m <- .mk("if (t > 5 & t < 5.2) evid_(t + 0.5, 0, 0, 1)")
     expect_error(suppressMessages(foceiLikLoad(.m, .d[.d$ID == 1, ])), "records the model adds")
   })
+
+  test_that("a dose of the model is split by the model's splitBolus()", {
+    skip_if_not(.resolves)
+    .l <- "splitBolus(depot, depot, center)\n if (t > 0.9 & t < 1.2) bolus(20, depot)"
+    .check(.l)
+    .check(.l, "nlm", nlmControl(print = 0L, covMethod = ""), eta = FALSE)
+    .check(.l, "saem", saemControl(print = 0L, nBurn = 5, nEm = 5, covMethod = ""))
+  })
 })
