@@ -335,7 +335,7 @@ nmTest({
     d$FLAG <- 0
     .fixed <- suppressMessages(rxode2::ini(rxode2::rxode2(.flat), tmt <- fix(log(2.5)), tu <- fix(0.5)))
     for (.m in c("r", "analytic")) {
-      f <- .fit(.flat, d, maxOuterIterations = 0, covMethod = .m)
+      f <- .covSite(".foceiCovFlatWarn", .fit(.flat, d, maxOuterIterations = 0, covMethod = .m))
       g <- .fit(.fixed, d, maxOuterIterations = 0, covMethod = .m)
       expect_true("no standard error: tmt, tu do not change the objective" %in% f$runInfo)
       expect_equal(unname(f$parFixedDf$SE), unname(g$parFixedDf$SE), tolerance = 1e-6)
