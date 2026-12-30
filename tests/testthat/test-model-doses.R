@@ -368,4 +368,40 @@ nmTest({
     expect_equal(suppressMessages(.ui$foceiModel)$eventEta[2], 1L)
     .check("if (t > 0.9 & t < 1.2) bolus(center, center)")
   })
+
+  test_that("adjointGrad keeps the forward gradient for an eta in f() next to an infusion of the model", {
+    skip_if_not(.resolves)
+    skip_on_cran()
+    .m <- function() {
+      ini({ tcl <- -2.3; eta.f ~ 0.1; sd1 <- 0.7 })
+      model({
+        f(center) <- exp(eta.f)
+        d/dt(center) <- -exp(tcl) * center
+        if (t > 0.9 & t < 1.2) infuseDur(20, 2, center)
+        cp <- center / 30
+        cp ~ add(sd1)
+      })
+    }
+    .obs <- .d[.d$EVID == 0, ]
+    .grad <- function(adjointGrad) {
+      .f <- suppressMessages(suppressWarnings(nlmixr2(
+        .m,
+        .obs,
+        "focei",
+        foceiControl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          adjointGrad = adjointGrad,
+          etaPolish = "none",
+          outerOpt = "nlminb",
+          maxOuterIterations = 0L,
+          rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, cores = 1L)
+        )
+      )))
+      nlmixr2est:::.foceiGradDirect(.f)
+    }
+    expect_equal(.grad(TRUE), .grad(FALSE), tolerance = 1e-5)
+  })
 })

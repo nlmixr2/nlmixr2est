@@ -262,6 +262,19 @@
   )
 }
 
+# Does the model give itself an infusion?
+.modelDoseInfuses <- function(ui) {
+  .calls <- unlist(lapply(ui$lstExpr, .modelDoseCalls), recursive = FALSE)
+  any(vapply(
+    .calls,
+    function(.c) {
+      .r <- .modelDoseRecord(.c)
+      !is.null(.r) && (.r$RATE != 0 || .r$DUR != 0)
+    },
+    logical(1)
+  ))
+}
+
 #' The dose records of a fit: those of the data and those the model gives
 #'
 #' Every rule that asks what kind of records there are reads them here.  A record of the model stands for the call that

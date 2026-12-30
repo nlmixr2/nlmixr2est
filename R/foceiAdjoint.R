@@ -98,6 +98,7 @@
   .f$addl <- is.null(.rd) ||
     ("ADDL" %in% names(.rd) && any(suppressWarnings(as.numeric(.rd[["ADDL"]])) > 0, na.rm = TRUE))
   .f$dose <- .foceiAdjointDoseKinds(data)
+  .f$ownInfusion <- .modelDoseInfuses(ui)
   .f$states <- tryCatch(rxode2::rxModelVars(ui)$state, error = function(e) character(0))
   .f$doseCmt <- .foceiAdjointDoseKindsByCmt(data, .f$states)
   .f$nEndpoints <- tryCatch(nrow(ui$predDf), error = function(e) NA_integer_)
@@ -641,6 +642,10 @@
   .d <- dose[grepl("^\\s*(f|alag|lag|rate|dur)\\(", dose)]
   if (!any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) {
     return(list(lines = character(0)))
+  }
+  # the tangent copies are doses of the translated data: an infusion of the model has none
+  if (isTRUE(facts$ownInfusion)) {
+    return("an eta in a bioavailability next to an infusion the model gives itself is not covered")
   }
   .kind <- .foceiAdjointDoseKind(facts, dose)
   if (!.kind %in% c("bolus", "infusion")) {
