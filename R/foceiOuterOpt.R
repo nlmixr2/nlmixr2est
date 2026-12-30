@@ -39,7 +39,14 @@
 #'
 #' ctl <- foceiControl(outerOpt = "nlminbFd")
 #'
-foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires = character(0), hessian = FALSE) {
+foceiOuterOptRegister <- function(
+  name,
+  fun,
+  gradient,
+  bounded = TRUE,
+  requires = character(0),
+  hessian = FALSE
+) {
   .foceiOuterOptInit()
   checkmate::assertString(name, min.chars = 1)
   checkmate::assertFunction(fun)
@@ -60,7 +67,14 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
   if (name %in% c("none", "custom", "stats::optimize")) {
     stop("'", name, "' is reserved and cannot name an outer optimizer", call. = FALSE)
   }
-  .foceiOuterOptAdd(name, fun, gradient, requires, bounded = bounded, hessian = hessian)
+  .foceiOuterOptAdd(
+    name,
+    fun,
+    gradient,
+    requires,
+    bounded = bounded,
+    hessian = hessian
+  )
   invisible(.foceiOuterOptNames())
 }
 
@@ -127,7 +141,7 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
 #' @param name `outerOptTxt` of a fit's control
 #' @noRd
 .foceiOuterOptLookup <- function(name) {
-  if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(name)) {
+  if (!checkmate::test_string(name, min.chars = 1)) {
     return(NULL)
   }
   get0(name, envir = .foceiOuterOptRegistry(), inherits = FALSE)
@@ -198,7 +212,11 @@ foceiOuterOptRegister <- function(name, fun, gradient, bounded = TRUE, requires 
 #' @noRd
 .foceiOuterHessianFun <- function(name, hessian) {
   .e <- .foceiOuterOptLookup(name)
-  if (is.null(.e) || isTRUE(.foceiOuterOptEnv$builtin[name]) || isTRUE(.e$hessian)) {
+  if (
+    is.null(.e) ||
+      isTRUE(.foceiOuterOptEnv$builtin[name]) ||
+      isTRUE(.e$hessian)
+  ) {
     return(hessian)
   }
   function(theta, relStep = 1e-3) {

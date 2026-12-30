@@ -1004,8 +1004,8 @@
   .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
   .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
   # "auto" is BFGS (for trust unless .foceiOuterAutoExact()), "bfgs" and "fd" read no exact Hessian, the
-  # hybrid reseeds from it; a custom optimizer (or one
-  # registered with hessian = TRUE) is handed control$hessian whatever outerTrustHessian says
+  # hybrid reseeds from it; a custom optimizer (or one registered with hessian = TRUE) is handed
+  # control$hessian whatever outerTrustHessian says
   # (a NULL setting is the Hessian for .nlminb() and "auto" for .trustOuterMethod())
   if (is.null(.cur)) {
     .cur <- if (.opt == "nlminb") "analytic" else "auto"
