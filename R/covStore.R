@@ -77,7 +77,7 @@
     .inner <- control$covMaxInnerIterations
   }
   # the sweep's R is another estimate of R: a store taken with it is not one taken without
-  if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))) {
+  if (.foceiSweepOn()) {
     .settings$covSweep <- TRUE
   }
   .settings$covEtaLegs <- if (checkmate::testNumber(.inner, lower = 1)) as.integer(.inner) else 0L

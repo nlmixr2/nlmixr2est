@@ -1,6 +1,44 @@
 # nlmixr2est (development version)
 
+## Bug fixes
+
+- The covariance from the exact gradient (`covGrad`) now serves models with an estimated `boxCox()` or
+  `yeoJohnson()` lambda; they used the finite-difference covariance before.
+- The covariance from the exact gradient (`covGrad`) now serves models with priors on `theta` or `omega`;
+  they used the finite-difference covariance before.
+
+- The covariance from the exact gradient (`covGrad`, on by default with `fast = TRUE`) now serves models with a
+  fixed `omega` and models with inter-occasion variability; both used the finite-difference covariance before.
+
 ## New features
+
+- User-visible change: the default covariance of a `fast = FALSE` FOCEi/FOCE fit (`covMethod = "r,s"`, `"r"`, `"s"`)
+  now comes from the exact route instead of the finite-difference stencil, whose SEs were off by up to 9 percent
+  (warfarin omega) against a tight Richardson reference; the exact route is within 0.06 percent.  The fit's own
+  stencil step is left out; after the fit the covariance is computed at the converged estimates on the analytic
+  gradient model (the exact sweep Hessian where it serves, else the central difference of the exact gradient).  A
+  model it does not cover (`covFull = FALSE`, an explicit `covGrad = FALSE`, an `invWishart()` omega prior,
+  `fo = TRUE`, a model the gradient model declines such as a mixture or, in some cases, fixed parameters,
+  Laplace until its sweep Hessian serves it) gets the stencil afterwards and says why in one message
+  (`fit$env$covExactNote`).  `setCov()` takes the same route with the same message, also on a fit made with
+  `covMethod = ""` or `covFull = FALSE`.  A `linCmt()` model with a steady-state infusion at least as long as `II`
+  keeps the stencil, also with `fast = TRUE`, unless rxode2lincmt has nlmixr2/rxode2lincmt#58.  The label of a full
+  covariance says `|r|` or `r+` only when the full R was repaired.  AGQ fits (`est = "agq"`) take the same route; an `agqCenter = "start"` or
+  `"prior"` grid (also with `nAGQ = 1`) keeps the fit's own step, and the analytic gradient no longer serves such a
+  grid with `nAGQ = 1`: it differentiated a grid that moves with the ETA modes (standard error 0.61 instead of
+  0.35 on a random-intercept model).  The priors' curvature is added in closed form (a narrow prior's was
+  differenced on the parameter's scale), and a singular full R says that the Omega standard errors are missing.  `foceiControl(covExact
+  = FALSE)` restores the previous behaviour.  The gradient model is compiled once per model, which adds a few seconds
+  to a small model and saves the stencil time (warfarin fit 26 to 22 s).  The mu-referenced FOCEi families
+  (`mfocei`, `ifocei`, ...), whose covariance is recomputed after the fit, take the same route.
+
+- With `fast = TRUE` the covariance step takes R from the exact outer Hessian of one backward sweep when the
+  installed rxode2 has the sweep engine and the fit is one it serves (FOCEi/FOCE on an error-controlled ODE solver;
+  not a `linCmt()`, mixture or prior model, an estimated lambda, compartment-off or `EVID = 7` records, or a lagged
+  steady-state dose on an rxode2 that does not report `sweepLagSs`).  The optimizer does not change: `outerTrustHessian = "auto"` stays the
+  damped-BFGS update, and reads the sweep's exact Hessian only with `options(nlmixr2est.outerHessianSweep = TRUE)`.
+  `options(nlmixr2est.outerHessianSweep = FALSE)` leaves the sweep out altogether.  A requested
+  `covMethod = "analytic"` stays analytic; only `options(nlmixr2est.outerHessianSweep = TRUE)` replaces it.
 
 - A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
   `fit$env$declines`.
@@ -254,6 +292,21 @@
   error of an endpoint is drawn from the normal distribution truncated at the bound.  Before,
   `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
   `LIMIT` (M3) are unchanged (#2613).
+
+
+- The covariance recomputed after a fit (the mu-referenced FOCEi families, `nlme`, `imp`,
+  `npag`) now finds a `backTransform()` function defined where the fit was called; the
+  parameter table silently showed `exp()` values instead.
+
+- `adjointGrad = TRUE`, the sweep Hessian and the Laplace adjoint read classic `EVID`
+  flags 11, 12 and 13 (`SS = 3`) as the steady-state doses they are.  Before, an eta in
+  `alag()` of a lagged `SS = 3` infusion written that way gave a silently wrong adjoint
+  gradient.  The adjoint also counts an `SS = 3` constant infusion (`AMT = 0`) as a dose.
+- The outer Hessian sweep declines lagged steady-state doses written with an `SS` column, as it
+  already did their classic `EVID` form.  rxode2's pair rows ignore the lag in the steady-state
+  period (nlmixr2/rxode2#2224), so with a constant `alag()` the Hessian was wrong by up to 28%.
+  The fit keeps the other exact Hessian.
+
 - A censored observation (`CENS = 1` or `-1`) of an `lnorm()`, `boxCox()`, `yeoJohnson()`, logit or probit endpoint no
   longer adds the log-Jacobian of the DV transformation to the FOCEi-family, importance sampling and nonparametric
   objectives: it contributes a probability, which is the same on both scales.  With a fixed transformation only the

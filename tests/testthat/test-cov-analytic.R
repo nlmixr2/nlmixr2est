@@ -223,6 +223,7 @@ nmTest({
   })
 
   test_that("finite-difference covMethod='r,s' covFull=TRUE installs the true full FD sandwich", {
+    withr::local_options(list(nlmixr2est.covExact = FALSE)) # the stencil route is the subject
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # the full theta+sigma+Omega covariance over the SAME parameter set as the analytic engine
@@ -296,6 +297,7 @@ nmTest({
   })
 
   test_that("finite-difference covMethod='s' covFull=TRUE installs solve(Sfull)", {
+    withr::local_options(list(nlmixr2est.covExact = FALSE)) # the stencil route is the subject
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     fit <- suppressMessages(nlmixr(
@@ -719,6 +721,8 @@ nmTest({
   })
 
   test_that("estimated boxCox lambda: analytic cov (FOCEI/FOCE/foce+) matches the r estimator", {
+    # the analytic covariance is the route under test: the sweep (on by default) takes R ahead of it
+    withr::local_options(nlmixr2est.outerHessianSweep = FALSE)
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # compare against covMethod="r" (the FD observed information, the same estimand as the
@@ -803,6 +807,8 @@ nmTest({
   })
 
   test_that("lnorm and logitNorm transforms run the analytic cov (FOCEI and FOCE)", {
+    # the analytic covariance is the route under test: the sweep (on by default) takes R ahead of it
+    withr::local_options(nlmixr2est.outerHessianSweep = FALSE)
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # needs the rxode2 .rxFromSEnum empty-operand fix (nlmixr2/rxode2#1109) for the 2nd-order
@@ -853,6 +859,8 @@ nmTest({
   })
 
   test_that("mu-referenced covariate coefficients reuse eta sensitivities (bare + algebraic)", {
+    # the analytic covariance is the route under test: the sweep (on by default) takes R ahead of it
+    withr::local_options(nlmixr2est.outerHessianSweep = FALSE)
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # A subject-constant mu-ref covariate coefficient's sensitivities are the linked eta's scaled
@@ -897,6 +905,8 @@ nmTest({
   })
 
   test_that("a mu-referenced parameter with a shared eta stays analytic (own direction)", {
+    # the analytic covariance is the route under test: the sweep (on by default) takes R ahead of it
+    withr::local_options(nlmixr2est.outerHessianSweep = FALSE)
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # eta.cl is shared across cl and v, so df/dtcl (cl only) != df/deta.cl (cl and v).  The mu-ref
@@ -924,6 +934,8 @@ nmTest({
   })
 
   test_that("a theta shared by two random effects stays analytic (own direction)", {
+    # the analytic covariance is the route under test: the sweep (on by default) takes R ahead of it
+    withr::local_options(nlmixr2est.outerHessianSweep = FALSE)
     skip_on_cran()
     # tx is the mu-reference of BOTH eta.cl (in cl) and eta.v (in v), so df/dtx is the SUM
     # df/d(eta.cl) + df/d(eta.v).  The direction map cannot reuse a single eta column for that
@@ -1090,6 +1102,8 @@ nmTest({
   })
 
   test_that("covMethod='analytic' reuses the structural theta for a covariate on an eta-less parameter", {
+    # the analytic covariance is the route under test: the sweep (on by default) takes R ahead of it
+    withr::local_options(nlmixr2est.outerHessianSweep = FALSE)
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # v has a covariate (wt_v) but NO eta: the coefficient's sensitivities are the structural
@@ -1942,6 +1956,8 @@ nmTest({
   })
 
   test_that("covMethod='analytic' SEs do not depend on foceiControl(fast=)", {
+    # the analytic covariance is the route under test: the sweep (on by default) takes R ahead of it
+    withr::local_options(nlmixr2est.outerHessianSweep = FALSE)
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # The augmented solves are run at solveTol (covSolveTol, else tightened from sigdig)

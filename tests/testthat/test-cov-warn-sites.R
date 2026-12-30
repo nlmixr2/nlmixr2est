@@ -291,3 +291,22 @@ test_that(".covBoundaryWarn() names the thetas at a boundary on one line", {
   expect_identical(.w, paste0("\"", strrep("t", 29), "...", .tail))
   expect_identical(cli::ansi_nchar(.w, type = "width"), .covWarnWidth)
 })
+
+test_that("the exact-covariance recompute records its fallback and a failed stencil with whole lines", {
+  .tried <- data.frame(method = c("r,s", "r"), outcome = c("S not PD: 1 subjects < 4 parameters", "used"))
+  .env <- new.env()
+  .w <- .covSite(".foceiExactCovRecord", {
+    .covSiteWarning(.foceiExactCovRecord(.env, list(what = "r,s", cov = diag(2), covMethod = "r", covTried = .tried)))
+  })
+  expect_match(.w, "installed \"r\"", fixed = TRUE)
+  expect_identical(.env$covTried, .tried)
+  .env <- new.env()
+  .env$covExactDeferred <- TRUE
+  testthat::local_mocked_bindings(.foceiRecomputeCov = function(...) list(what = "r,s", cov = NULL))
+  .w2 <- .covSite(".foceiExactCovStencil", {
+    .covSiteWarning(.foceiExactCovStencil(NULL, "focei", .env, list()))
+  })
+  expect_identical(.env$covMethod, "failed")
+  expect_match(.w2, "covariance step failed", fixed = TRUE)
+  expect_true(.covSiteWhole(c(.w, .w2)))
+})

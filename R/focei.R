@@ -987,15 +987,6 @@ is.latex <- function() {
   .ret
 }
 
-#' Does `outerTrustHessian = "auto"` read the exact outer Hessian?
-#'
-#' Only when `options(nlmixr2est.outerHessianSweep = TRUE)` makes the exact Hessian cheap (one reverse sweep).
-#' @return logical(1)
-#' @noRd
-.foceiOuterAutoExact <- function() {
-  isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))
-}
-
 #' Which curvature source `outerOpt="trust"` starts from
 #'
 #' `"auto"` is the damped-BFGS update; the exact Hessian is `"analytic"`.
@@ -1019,8 +1010,13 @@ is.latex <- function() {
     if (.method %in% c("analytic", "hybrid", "auto")) .method <- "bfgs"
   } else if (.method == "auto") {
     # BFGS reached the exact-Hessian optimum in less time than the hybrid; the one-sweep exact Hessian
-    # (an opt-in option) is cheap, so it serves every iteration
-    .method <- if (.foceiOuterAutoExact()) "analytic" else "bfgs"
+    # is cheap, so with the option set it serves every iteration
+    # (a fit records whether it does; a fit the sweep declines keeps BFGS)
+    .exact <- control$outerAutoExact
+    if (is.null(.exact)) {
+      .exact <- .foceiSweepExplicit()
+    }
+    .method <- if (isTRUE(.exact)) "analytic" else "bfgs"
   }
   .method
 }
@@ -3933,6 +3929,19 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .foceiLinCmtDoseModeled(ui, c("alag", "lag", "rate", "dur"))
 }
 
+#' The dosing modifiers a `linCmt()` model assigns, as `alag(depot)`
+#' @param ui rxode2 ui
+#' @return character, empty without `linCmt()`
+#' @noRd
+.foceiLinCmtDoseLines <- function(ui) {
+  if (!.foceiUsesLinCmt(ui)) {
+    return(character(0))
+  }
+  .txt <- tryCatch(rxode2::rxModelVars(ui)$model[["normModel"]], error = function(e) "")
+  .l <- strsplit(.txt, "\n", fixed = TRUE)[[1]]
+  unique(regmatches(.l, regexpr("^(f|alag|lag|rate|dur)[(][^)]*[)]", .l)))
+}
+
 #' Does a `linCmt()` model assign one of these dosing modifiers?
 #' @param ui rxode2 ui
 #' @param fns modifier names as the normalized model writes them (`F()` is `f()`)
@@ -5615,7 +5624,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     {
       .plan <- .foceiHessianSweepPlan(.ui)
       # the dose kinds decide whether the companion accepts a parameter-dependent dosing modifier
-      c(.plan$ask, .plan$why, if (.plan$ask) .foceiHessianSweepDoses(.ui))
+      # ("auto" trust keeps the minimal model when the companion does not build, an exact Hessian the full grid)
+      c(.plan$ask, .plan$why, if (.plan$ask) c(.foceiHessianSweepDoses(.ui), .foceiOuterAutoTrust(.ui)))
     },
     # the adjoint route builds another outer model, from the data facts
     if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
@@ -7898,6 +7908,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .control$covMethod <- 1L
   }
   .control <- .foceiEtaPriorWeightControl(.ui, .control, noOuter = noOuter)
+  if (!.foceiInvWishartPrior(.ui)) {
+    .control <- .foceiExactCovDefer(.control, type, noOuter = noOuter)
+  }
   assign("control", .control, envir = .ui)
 }
 
@@ -8147,6 +8160,16 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
   .foceiAdjointPrepare(ui, env$data)
   .foceiHessianSweepPrepare(ui, env$data)
+  # (a restart finds covGrad already FALSE on the ui, with covGradDefault still TRUE)
+  if (
+    isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
+      (isTRUE(rxode2::rxGetControl(ui, "covGrad", FALSE)) || isTRUE(rxode2::rxGetControl(ui, "covGradDefault", FALSE)))
+  ) {
+    env$covGradWhy <- .foceiExactScoresWhy(ui, env$data)
+    if (!is.null(env$covGradWhy)) {
+      rxode2::rxAssignControlValue(ui, "covGrad", FALSE)
+    }
+  }
   # data whose events need rxode2's full-grid event jumps stays unpruned
   if (isTRUE(rxode2::rxGetControl(ui, "sensPrune", FALSE))) {
     .foceiSensPruneDeclines(ui, env$data)
@@ -8233,6 +8256,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .data <- env$data
   .env$ui <- ui
   .env$est <- est
+  .env$covGradWhy <- env$covGradWhy
   if (.asyncOwn) {
     .env$compileAsyncOwn <- TRUE
   }
@@ -8624,6 +8648,16 @@ attr(nlmixr2Est.focei, "nlmixr2Priors") <- "general"
 attr(nlmixr2Est.focei, "covPresent") <- TRUE
 attr(nlmixr2Est.focei, "unbounded") <- .foUnbounded
 attr(nlmixr2Est.focei, "iov") <- TRUE
+
+#' Are the ETAs held at the values given (`maxInnerIterations = 0`, and no marginal legs asked for)?
+#' @param control the fit's `foceiControl()`
+#' @return logical(1)
+#' @noRd
+.foceiEtasHeld <- function(control) {
+  !isTRUE(as.logical(control$fo)) &&
+    identical(as.integer(control$maxInnerIterations), 0L) &&
+    is.null(control$covMaxInnerIterations)
+}
 
 #' Warn that a fit's finite-difference covariance held its ETAs fixed
 #'

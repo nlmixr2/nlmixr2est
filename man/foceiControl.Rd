@@ -46,6 +46,7 @@ foceiControl(
   covGrad = fast,
   corWarn = 0.95,
   covFull = TRUE,
+  covExact = getOption("nlmixr2est.covExact", TRUE),
   fast = FALSE,
   sensPrune = getOption("nlmixr2est.sensPrune", fast),
   outerShare = TRUE,
@@ -497,6 +498,25 @@ theta-only stage runs separately (with them) for a mixture, a mu-referenced
 model, a generalized log-likelihood, \code{gillKcov = 0} or
 \code{covDerivMethod = "forward"}.}
 
+\item{covExact}{\code{TRUE} (default; \code{options(nlmixr2est.covExact = FALSE)} changes
+the default): a \code{fast = FALSE} fit whose covariance
+would come from the finite-difference stencil (\code{covMethod} \code{"r,s"},
+\code{"r"} or \code{"s"}, \code{covFull = TRUE}) gets its covariance from the
+exact route instead: after the fit, the covariance is recomputed at the
+converged estimates with the analytic gradient model (the same route
+\code{fast = TRUE} uses: the exact one-sweep Hessian where it serves, else the
+central difference of the exact gradient, see \code{covGrad}).  The fit's own
+stencil step is left out, so the stencil is not computed twice.  The stencil's
+omega entries carry a bias of up to several percent that the exact route does not.
+The recompute builds the analytic gradient model, a one-time compile.  A model
+the exact route does not cover (\code{covFull = FALSE}, an explicit
+\code{covGrad = FALSE}, an \code{invWishart()} omega prior, \code{fo = TRUE}, a model the gradient model
+declines such as a mixture, a \code{linCmt()} model with a steady-state infusion at least as long as its
+interval on an rxode2lincmt without nlmixr2/rxode2lincmt#58, or Laplace) keeps the
+stencil covariance and says why in one message.  \code{FALSE} keeps the stencil
+covariance of the fit itself.
+\code{fit$env$covExactNote} holds the reason when the exact route did not serve.}
+
 \item{fast}{When \code{TRUE}, compute the outer (population) gradient
 analytically from Almquist (2015) sensitivity equations instead of by
 finite differences, and use the Eq-48 random-effect extrapolation for the
@@ -518,8 +538,9 @@ the outer optimizer defaults to \code{"trust"} for FOCEi and FOCE and
 \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
 \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
 \code{foceif}) default this to \code{TRUE}.  With the default
-\code{outerOpt="trust"} the curvature comes from the damped-BFGS update
-(\code{outerTrustHessian="auto"}); the exact outer Hessian is
+\code{outerOpt="trust"} the curvature (\code{outerTrustHessian="auto"}) is the damped-BFGS update;
+\code{options(nlmixr2est.outerHessianSweep=TRUE)} makes it the exact outer Hessian from one backward sweep
+on a fit the sweep serves.  The exact outer Hessian is
 \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.}
 
 \item{sensPrune}{When \code{TRUE}, the inner and outer
@@ -1087,7 +1108,8 @@ of each solve.}
 For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
 curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
 For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}, which reached
-the exact-Hessian optimum in less time.  \code{"hybrid"} is the
+the exact-Hessian optimum in less time (with \code{options(nlmixr2est.outerHessianSweep=TRUE)}
+it is the exact Hessian from one backward sweep on a fit the sweep serves).  \code{"hybrid"} is the
 damped-BFGS update reseeded from the analytical outer Hessian on its first
 curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 uses the analytical outer Hessian at every iteration.  Both require
