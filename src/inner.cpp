@@ -9893,6 +9893,7 @@ struct FoceiGradPooledSetup : OuterCols {
   t_dydt adjJacFn = nullptr;   // the Jacobian companion
   // a trust fit served by the sweep Hessian: its gradient is the sweep's, the adjoint companion is never built
   bool adjSweepOnly = false;
+  bool adjCovVaries = false;   // a covariate varies within a subject (adjKeepEligible)
   // the Laplace adjoint (an ll() fit with adjointGrad = TRUE): the adjoint model is the contracted model (x, S, sigma)
   // with the outputs (L, a_1 .. a_q, kappa); the weights W_kl (k <= l, l outer) are its last parameters (private to
   // a subject's solve, odeSwap.h), lapKap is the lhs column of kappa
@@ -10313,6 +10314,7 @@ static void loadGradPooledSetupAdj(List st, FoceiGradPooledSetup &G) {
   loadGradPooledSetupAdjChk(st, G);
   loadGradPooledSetupAdjBlk(st, G);
   G.adjSweepOnly = adjSweepOnlyOf(st, G);
+  G.adjCovVaries = st.containsElementNamed("adjCovVaries") && as<bool>(st["adjCovVaries"]);
   G.adjOn = (G.adjJacFn != nullptr || G.adjSweepOnly) && !G.adjJacRow.empty() && !G.adjH2.empty() &&
     G.adjH2Dim.size() == 3;
   loadGradPooledSetupAdjLap(st, G);
@@ -25399,6 +25401,9 @@ static bool adjKeepEligible(const FoceiGradPooledSetup &G) {
   // only the outer optimizer asks for gradients: not the final objective, nor the covariance step
   if (!op_foceiUseAnalyticGrad || _finalObfCalc || _covStage >= 0) return false;
   if (!G.ok || !G.adjOn || G.adjSweepOnly || G.isLL || G.adjMethod != 202) return false;
+  // the solver stops at a dose and at the last record: there liblsoda reads a covariate as inside the interval that ends,
+  // the sweep of liblsodaadj as at the record, so a record kept by the one is not reversed exactly by the other
+  if (G.adjCovVaries) return false;
   // (the kept arrays are sized from the setup and filled with the fit's etas)
   if (G.neta <= 0 || G.neta != op_focei.neta || op_focei.covFdDirect) return false;
   return adjKeepOneModel();
