@@ -1562,25 +1562,11 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
   .np <- if (is.null(mixInfo)) 0L else nrow(mixInfo)
   # keep the thetas' correction, with the variance block and then the
   # probabilities apart (#2308)
-  .tries <- unique(list(
-    c(.nv > 0L, .np > 0L),
-    c(FALSE, .np > 0L),
-    c(.nv > 0L, FALSE),
-    c(FALSE, FALSE)
-  ))
+  .tries <- unique(list(c(.nv > 0L, .np > 0L), c(FALSE, .np > 0L), c(.nv > 0L, FALSE), c(FALSE, FALSE)))
   for (.try in .tries) {
-    .drop <- c(
-      if (!.try[1]) ncol(X) + seq_len(.nv),
-      if (!.try[2]) ncol(X) + .nv + seq_len(.np)
-    )
+    .drop <- c(if (!.try[1]) ncol(X) + seq_len(.nv), if (!.try[2]) ncol(X) + .nv + seq_len(.np))
     .lv <- if (length(.drop) == 0L) labelVar else labelVar[-.drop, -.drop, drop = FALSE]
-    .ret <- .saemLinFimLabelCov0(
-      X,
-      .lv,
-      cov,
-      if (.try[2]) mixInfo,
-      if (.try[1]) varInfo
-    )
+    .ret <- .saemLinFimLabelCov0(X, .lv, cov, if (.try[2]) mixInfo, if (.try[1]) varInfo)
     if (!is.null(.ret)) {
       break
     }

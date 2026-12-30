@@ -1948,12 +1948,7 @@
   } else {
     .cross <- NULL
   }
-  list(
-    cov = .cov,
-    label = if (.rep$sqrtm) "|linFim|" else "linFim",
-    varCov = attr(.covm, "varCov"),
-    crossCov = .cross
-  )
+  list(cov = .cov, label = if (.rep$sqrtm) "|linFim|" else "linFim", varCov = attr(.covm, "varCov"), crossCov = .cross)
 }
 
 #' Covariance from the theta block of SAEM's estimation-phase information `Ha`

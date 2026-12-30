@@ -305,16 +305,10 @@ nmTest({
     expect_equal(.lv, matrix(0, 2, 2))
     .X <- diag(2)
     expect_equal(.saemLinFimLabelCov(.X, diag(c(0.5, 0.5)), diag(2)), diag(c(2, 2)))
-    expect_warning(
-      .r <- .saemLinFimLabelCov(.X, diag(2), diag(2)),
-      "label variance left out"
-    )
+    expect_warning(.r <- .saemLinFimLabelCov(.X, diag(2), diag(2)), "label variance left out")
     expect_equal(.r, diag(2))
     # an indefinite information is not inverted into negative variances
-    expect_warning(
-      .r <- .saemLinFimLabelCov(.X, diag(c(0.5, 1.5)), diag(2)),
-      "not positive definite"
-    )
+    expect_warning(.r <- .saemLinFimLabelCov(.X, diag(c(0.5, 1.5)), diag(2)), "not positive definite")
     expect_equal(.r, diag(2))
     # a linear shared-eta mixture, y = tcl_k + eta + eps: the corrected
     # information is the exact marginal mixture likelihood's observed information
@@ -685,10 +679,7 @@ nmTest({
     .X <- diag(sqrt(10), 2)
     # the theta-probability label covariance leaves the joint block indefinite
     .lv <- matrix(c(1, 0, 4.9, 0, 1, 0, 4.9, 0, 4), 3)
-    expect_warning(
-      .cov <- .saemLinFimLabelCov(.X, .lv, solve(crossprod(.X)), matrix(5)),
-      "probabilities not joint"
-    )
+    expect_warning(.cov <- .saemLinFimLabelCov(.X, .lv, solve(crossprod(.X)), matrix(5)), "probabilities not joint")
     expect_equal(.cov, diag(1 / 9, 2))
     # with a variance block, it stays joint with the thetas
     .vi <- list(C = matrix(0.5, 2, 1), B = matrix(4))
