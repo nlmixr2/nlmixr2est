@@ -22,8 +22,17 @@ nmTest({
       cp ~ add(add.sd) + prop(prop.sd)
     })
   }
-  hess <- function(opt, data, tol = 1e-11, mod = one, meth = "focei", ctl = foceiControl, solver = "liblsoda",
-                   cores = 1L, ...) {
+  hess <- function(
+    opt,
+    data,
+    tol = 1e-11,
+    mod = one,
+    meth = "focei",
+    ctl = foceiControl,
+    solver = "liblsoda",
+    cores = 1L,
+    ...
+  ) {
     .h <- NULL
     # the plan of each fit: the sweep serves the Hessian when it was asked for and gives no reason
     .plan <- list()
