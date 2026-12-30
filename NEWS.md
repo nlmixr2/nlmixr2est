@@ -5,6 +5,16 @@
 - A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
   `fit$env$declines`.
 
+- The FOCE/FOCEi `adjointGrad = TRUE` gradient (`liblsoda`) replays the last inner solve's recorded steps instead of
+  solving each subject again.  Needs an rxode2 with `rxode2AdjKeepCtl`; `options(nlmixr2est.adjKeepLast = FALSE)` solves
+  again, with the same gradient.
+
+- With an rxode2 that has the one-pass adjoint sweep (`rxode2AdjXComb`), the FOCEi adjoint gradient
+  (`adjointGrad = TRUE`, the Laplace one included) declares which states of its model repeat the layout of the
+  model's own states, so rxode2 sweeps adjoints of the model states only instead of inverting the iteration matrix
+  of the whole augmented model.  The values do not change.  An older rxode2 works as before;
+  `options(nlmixr2est.adjointBlocks = FALSE)` switches the declaration off.
+
 - Fitting the last fitted model with a `dnorm()`, `t()` or `cauchy()` endpoint again reuses the models its
   tables need instead of building them again.
 
@@ -254,6 +264,11 @@
   error of an endpoint is drawn from the normal distribution truncated at the bound.  Before,
   `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
   `LIMIT` (M3) are unchanged (#2613).
+
+
+- `adjointGrad = TRUE`: the eta tangents of a state whose `x(0)` is an expression are set
+  again at a steady-state dose, as the state is.  With `ssReset = FALSE` they kept the value
+  of the preceding doses, and the gradient could be wrong without a message.
 - A censored observation (`CENS = 1` or `-1`) of an `lnorm()`, `boxCox()`, `yeoJohnson()`, logit or probit endpoint no
   longer adds the log-Jacobian of the DV transformation to the FOCEi-family, importance sampling and nonparametric
   objectives: it contributes a probability, which is the same on both scales.  With a fixed transformation only the

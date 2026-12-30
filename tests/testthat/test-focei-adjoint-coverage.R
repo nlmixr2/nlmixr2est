@@ -51,7 +51,7 @@ nmTest({
     .d <- do.call(rbind, .rows)
     .d[order(.d$ID, .d$TIME, -.d$EVID), ]
   }
-  .ctl <- function(adj, interaction = TRUE) {
+  .ctl <- function(adj, interaction = TRUE, tol = 1e-10) {
     foceiControl(
       print = 0L,
       covMethod = "",
@@ -66,13 +66,15 @@ nmTest({
       sigdig = 8,
       maxOuterIterations = 0L,
       maxInnerIterations = 300L,
-      rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
+      rxControl = rxode2::rxControl(atol = tol, rtol = tol)
     )
   }
   .fit <- function(mod, dat, ...) suppressMessages(suppressWarnings(nlmixr2(mod, dat, "focei", .ctl(...))))
-  .check <- function(mod, dat, interaction = TRUE) {
-    .f0 <- .fit(mod, dat, FALSE, interaction)
-    .f1 <- .fit(mod, dat, TRUE, interaction)
+  # (tol: the ODE solver's atol and rtol; the adjoint and the forward gradient each carry about 1e-7 of solver error at 1e-10,
+  # which shrinks in proportion to the tolerance: an eta in a modeled rate or duration is checked at 1e-12)
+  .check <- function(mod, dat, interaction = TRUE, tol = 1e-10) {
+    .f0 <- .fit(mod, dat, FALSE, interaction, tol)
+    .f1 <- .fit(mod, dat, TRUE, interaction, tol)
     .g0 <- .foceiGradDirect(.f0)
     .g1 <- .foceiGradDirect(.f1)
     expect_false(is.null(.g1))
@@ -180,9 +182,9 @@ nmTest({
   }
   # declined and named while the installed rxode2 lacks the fix of that case (`.foceiAdjointDoseCaps()`), served by the adjoint
   # with the forward gradient's value once it has it
-  .declined <- function(mod, dat, why, cap) {
+  .declined <- function(mod, dat, why, cap, tol = 1e-10) {
     if (all(.foceiAdjointDoseCaps()[cap])) {
-      return(.check(mod, dat))
+      return(.check(mod, dat, tol = 1e-12))
     }
     .msg <- character(0)
     .f <- withCallingHandlers(
@@ -271,7 +273,9 @@ nmTest({
       .mDe,
       .doseCols(.sim(.mDe), RATE = -2),
       "an eta in a modeled rate or duration of an infusion is not covered",
-      "etaRateDur"
+      "etaRateDur",
+      # at 1e-10 the forward reference itself is off by 1.5e-7
+      tol = 1e-12
     )
   })
 

@@ -234,6 +234,10 @@ vaeOuterSolve_ <- function(thVals, ebes, cols, cores, tol = NA_real_) {
     .Call(`_nlmixr2est_vaeOuterSolve_`, thVals, ebes, cols, cores, tol)
 }
 
+foceiGradShareSweep <- function(on) {
+    invisible(.Call(`_nlmixr2est_foceiGradShareSweep`, on))
+}
+
 #' Analytic outer gradient at a caller-supplied theta / eta / omega
 #'
 #' The same C++ core the fit's own gradient uses (`gradPooledCore`), but with the point
