@@ -604,7 +604,20 @@ nmObjGet.covLvl <- function(x, ...) {
 
 # Shared columns that describe a data record, not something the model calculates
 .dataMergeRecordCols <- c(
-  "TIME", "DV", "AMT", "EVID", "CMT", "RATE", "DUR", "II", "ADDL", "SS", "MDV", "CENS", "LIMIT", "DVID"
+  "TIME",
+  "DV",
+  "AMT",
+  "EVID",
+  "CMT",
+  "RATE",
+  "DUR",
+  "II",
+  "ADDL",
+  "SS",
+  "MDV",
+  "CENS",
+  "LIMIT",
+  "DVID"
 )
 
 #' Merge the original data and the fit
