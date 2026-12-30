@@ -20,7 +20,16 @@ test_that("msaem fits a combined residual model in a mixture (#2341)", {
         )
       })
     )
-    d <- rbind(data.frame(ID = seq_len(nSub), TIME = 0, AMT = 320, EVID = 1, DV = NA_real_), obs)
+    d <- rbind(
+      data.frame(
+        ID = seq_len(nSub),
+        TIME = 0,
+        AMT = 320,
+        EVID = 1,
+        DV = NA_real_
+      ),
+      obs
+    )
     d[order(d$ID, d$TIME, -d$EVID), ]
   })
 
@@ -45,7 +54,14 @@ test_that("msaem fits a combined residual model in a mixture (#2341)", {
     })
   }
 
-  ctl <- saemControl(print = 0, nBurn = 150L, nEm = 100L, calcTables = FALSE, covMethod = "", mixSampleMethod = "msaem")
+  ctl <- saemControl(
+    print = 0,
+    nBurn = 150L,
+    nEm = 100L,
+    calcTables = FALSE,
+    covMethod = "",
+    mixSampleMethod = "msaem"
+  )
   fit <- suppressWarnings(nlmixr2(mixmod, dat, est = "saem", ctl))
   th <- fit$theta
   expect_true(th[["add.sd"]] > 0.14 && th[["add.sd"]] < 0.27)
@@ -53,9 +69,17 @@ test_that("msaem fits a combined residual model in a mixture (#2341)", {
 
   # a negligible prop() sends add() through the optimizer; it has to agree with
   # the closed-form add-only estimate
-  addOnly <- suppressWarnings(nlmixr2(mixmod |> model(linCmt() ~ add(add.sd)), dat, est = "saem", ctl))
-  fixProp <- suppressWarnings(nlmixr2(mixmod |> ini(prop.sd <- fix(1e-6)), dat, est = "saem", ctl))
-  expect_equal(fixProp$theta[["add.sd"]] / addOnly$theta[["add.sd"]], 1, tolerance = 0.05)
+  addOnly <- suppressWarnings(
+    nlmixr2(mixmod |> model(linCmt() ~ add(add.sd)), dat, est = "saem", ctl)
+  )
+  fixProp <- suppressWarnings(
+    nlmixr2(mixmod |> ini(prop.sd <- fix(1e-6)), dat, est = "saem", ctl)
+  )
+  expect_equal(
+    fixProp$theta[["add.sd"]] / addOnly$theta[["add.sd"]],
+    1,
+    tolerance = 0.05
+  )
 })
 
 test_that("msaem weights combined residual rows by soft memberships (#2341)", {
@@ -80,7 +104,16 @@ test_that("msaem weights combined residual rows by soft memberships (#2341)", {
         )
       })
     )
-    d <- rbind(data.frame(ID = seq_len(nSub), TIME = 0, AMT = 320, EVID = 1, DV = NA_real_), obs)
+    d <- rbind(
+      data.frame(
+        ID = seq_len(nSub),
+        TIME = 0,
+        AMT = 320,
+        EVID = 1,
+        DV = NA_real_
+      ),
+      obs
+    )
     d[order(d$ID, d$TIME, -d$EVID), ]
   })
 
@@ -112,15 +145,23 @@ test_that("msaem weights combined residual rows by soft memberships (#2341)", {
     mixSampleMethod = "msaem",
     mixProbMethod = "regularized"
   )
-  addOnly <- suppressWarnings(nlmixr2(mixmod |> model(linCmt() ~ add(add.sd)), dat, est = "saem", ctl))
-  fixProp <- suppressWarnings(nlmixr2(mixmod |> ini(prop.sd <- fix(1e-6)), dat, est = "saem", ctl))
-  expect_equal(fixProp$theta[["add.sd"]] / addOnly$theta[["add.sd"]], 1, tolerance = 0.05)
+  addOnly <- suppressWarnings(
+    nlmixr2(mixmod |> model(linCmt() ~ add(add.sd)), dat, est = "saem", ctl)
+  )
+  fixProp <- suppressWarnings(
+    nlmixr2(mixmod |> ini(prop.sd <- fix(1e-6)), dat, est = "saem", ctl)
+  )
+  expect_equal(
+    fixProp$theta[["add.sd"]] / addOnly$theta[["add.sd"]],
+    1,
+    tolerance = 0.05
+  )
 
   # the other optimized residual forms run too
-  for (mod in list(
-    mixmod |> model(linCmt() ~ pow(prop.sd, pw)) |> ini(pw <- 1),
-    mixmod |> model(linCmt() ~ add(add.sd) + boxCox(lambda)) |> ini(lambda <- 0.5)
-  )) {
+  powMod <- mixmod |> model(linCmt() ~ pow(prop.sd, pw)) |> ini(pw <- 1)
+  boxMod <- mixmod |> model(linCmt() ~ add(add.sd) + boxCox(lambda))
+  boxMod <- boxMod |> ini(lambda <- 0.5)
+  for (mod in list(powMod, boxMod)) {
     fit <- suppressWarnings(nlmixr2(mod, dat, est = "saem", ctl))
     expect_true(all(is.finite(fit$theta)))
   }
