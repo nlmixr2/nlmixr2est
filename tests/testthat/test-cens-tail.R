@@ -58,11 +58,7 @@ nmTest({
     # the censored row's own contribution is ~0 (not the log of the smallest
     # number); it adds only its Gaussian weight to the log|H| term
     .w <- exp(1 + .ref)^2 / 0.04
-    expect_equal(
-      .f$objective - .fit(.d[1:2, ])$objective,
-      log((3 * .w + 10) / (2 * .w + 10)),
-      tolerance = 1e-3
-    )
+    expect_equal(.f$objective - .fit(.d[1:2, ])$objective, log((3 * .w + 10) / (2 * .w + 10)), tolerance = 1e-3)
   })
 
   test_that("nlm censors a transformed endpoint on the transformed scale", {
