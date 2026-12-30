@@ -116,7 +116,7 @@ nmTest({
     expect_equal(.on$g, .fwd$g, tolerance = 1e-5)
   })
 
-  test_that("an eta direction without tangent states gets no block, and a physical state named like a tangent is no tangent", {
+  test_that("a pruned eta direction gets no block; a state named like a tangent is no tangent", {
     skip_if_not(.rxode2Optional()[["adjXComb"]], "this rxode2 has no rxode2AdjXComb slot")
     # eta.v enters the prediction only: its tangents are pruned
     .pruned <- function() {
