@@ -14,7 +14,11 @@
   .walk <- function(e) {
     if (symengine::get_type(e) == "FunctionSymbol") {
       .a <- as.list(symengine::get_args(e))
-      if (sub("\\(.*$", "", as.character(e)) %in% .foceiHistFn && length(.a) >= 1L && as.character(.a[[1]]) %in% vars) {
+      if (
+        sub("\\(.*$", "", as.character(e)) %in% .foceiHistFn &&
+          length(.a) >= 1L &&
+          as.character(.a[[1]]) %in% vars
+      ) {
         .acc$hist[[as.character(e)]] <- e
         return(invisible())
       }
