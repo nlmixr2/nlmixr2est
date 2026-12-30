@@ -107,10 +107,7 @@ nmTest({
       om.eta.a = f$omega$id[1, 1]
     )
     se <- .closedSe(d, p, function(q, x) {
-      list(
-        z = cbind(1, x$occ == 1, x$occ == 2),
-        g = diag(c(q[["om.eta.a"]], q[["iov.a"]]^2, q[["iov.a"]]^2))
-      )
+      list(z = cbind(1, x$occ == 1, x$occ == 2), g = diag(c(q[["om.eta.a"]], q[["iov.a"]]^2, q[["iov.a"]]^2)))
     })
     expect_equal(sqrt(diag(f$cov))[names(se)], se, tolerance = 1e-5)
   })
