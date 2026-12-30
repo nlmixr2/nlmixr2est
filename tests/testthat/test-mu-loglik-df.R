@@ -21,7 +21,12 @@ nmTest({
   .muDfData$logWT <- log(.muDfData$WT / 70)
 
   .muDfFit <- function(model, est) {
-    .nlmixr(model, .muDfData, est, control = list(print = 0, maxOuterIterations = 0, covMethod = ""))
+    .nlmixr(
+      model,
+      .muDfData,
+      est,
+      control = list(print = 0, maxOuterIterations = 0, covMethod = "")
+    )
   }
 
   .expectDf <- function(fit, df) {
