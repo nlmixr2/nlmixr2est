@@ -142,9 +142,7 @@
   .rate[is.na(.rate)] <- 0
   .ss <- .col("SS")
   # (a steady-state constant infusion, SS = 1 or 3: AMT = 0 with a rate)
-  .dose <- !is.na(.evid) &
-    (.evid == 1 | .evid == 4 | .evid > 100) &
-    (.col("AMT") != 0 | (.rate > 0 & .ss %in% c(1, 3)))
+  .dose <- !is.na(.evid) & (.evid == 1 | .evid == 4 | .evid > 100) & (.col("AMT") != 0 | (.rate > 0 & .ss %in% c(1, 3)))
   .dur <- .col("DUR")
   .dur[is.na(.dur)] <- 0
   # classic EVIDs (> 100) carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
