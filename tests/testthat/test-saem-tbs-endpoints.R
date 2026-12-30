@@ -16,9 +16,17 @@
       .e[.j, ] <- .p * .e[.j - 1, ] + sqrt(1 - .p^2) * .e[.j, ]
     }
     .pca <- log(.e0 * (1 - 0.1 * .cp))
-    .pca <- .pca + (if (pcaProp) 0.05 * .pca else 0.05) * rxode2::rxnorm(0, 1, 4 * .n)
+    .sdPca <- if (pcaProp) 0.05 * .pca else 0.05
+    .pca <- .pca + .sdPca * rxode2::rxnorm(0, 1, 4 * .n)
     .one <- function(dv, dvid) {
-      data.frame(ID = rep(seq_len(.n), each = 4), TIME = .tt, AMT = 0, EVID = 0, DV = dv, DVID = dvid)
+      data.frame(
+        ID = rep(seq_len(.n), each = 4),
+        TIME = .tt,
+        AMT = 0,
+        EVID = 0,
+        DV = dv,
+        DVID = dvid
+      )
     }
     .d <- rbind(
       .one(.cp * exp(0.15 * as.vector(.e)), "cp"),
@@ -87,8 +95,14 @@ test_that("an estimated boxCox() leaves another endpoint's ar() correlation alon
   skip_on_cran()
   .d <- .tbsData(cor = 0.7)
   .cr <- "; cr <- c(0, 0.5, 1)"
-  .ref <- .tbsFit(.tbsMod("lnorm(s1) + ar(cr)", "add(s2)", paste0(.tbsAdd, .cr)), .d)
-  .lam <- .tbsFit(.tbsMod("lnorm(s1) + ar(cr)", "add(s2) + boxCox(lam)", paste0(.tbsLam, .cr)), .d)
+  .refMod <- .tbsMod("lnorm(s1) + ar(cr)", "add(s2)", paste0(.tbsAdd, .cr))
+  .lamMod <- .tbsMod(
+    "lnorm(s1) + ar(cr)",
+    "add(s2) + boxCox(lam)",
+    paste0(.tbsLam, .cr)
+  )
+  .ref <- .tbsFit(.refMod, .d)
+  .lam <- .tbsFit(.lamMod, .d)
   expect_equal(.lam[["s1"]], .ref[["s1"]], tolerance = 0.05)
   expect_lt(abs(.lam[["cr"]] - .ref[["cr"]]), 0.05)
 })
@@ -97,7 +111,12 @@ test_that("an estimated boxCox() leaves a transformed prop() endpoint's SD alone
   skip_on_cran()
   .d <- .tbsData(pcaProp = TRUE)
   .ref <- .tbsFit(.tbsMod("add(s1)", "lnorm(NA) + prop(s2)", "s2 <- 0.1"), .d)
-  .lam <- .tbsFit(.tbsMod("add(s1) + boxCox(lam)", "lnorm(NA) + prop(s2)", "s2 <- 0.1; lam <- 1"), .d)
+  .lamMod <- .tbsMod(
+    "add(s1) + boxCox(lam)",
+    "lnorm(NA) + prop(s2)",
+    "s2 <- 0.1; lam <- 1"
+  )
+  .lam <- .tbsFit(.lamMod, .d)
   expect_equal(.ref[["s2"]], 0.05, tolerance = 0.2)
   expect_equal(.lam[["s2"]], .ref[["s2"]], tolerance = 0.1)
 })
