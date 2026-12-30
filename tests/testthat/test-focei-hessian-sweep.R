@@ -592,8 +592,18 @@ nmTest({
     })
   }
   # est, the control function and its arguments; returns the Hessian at the start, the messages and which grids were built
-  .sweepProbe <- function(sweep, est, ctl, tol = 1e-11, sigdig = 8L, cores = 1L, model = .sweepModel,
-                          method = "liblsoda", hmin = 0, ...) {
+  .sweepProbe <- function(
+    sweep,
+    est,
+    ctl,
+    tol = 1e-11,
+    sigdig = 8L,
+    cores = 1L,
+    model = .sweepModel,
+    method = "liblsoda",
+    hmin = 0,
+    ...
+  ) {
     .h <- NULL
     .m <- character(0)
     .grid <- logical(0)
