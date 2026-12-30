@@ -250,8 +250,8 @@ nmTest({
     .bounded <- function() {
       ini({
         tka <- log(1.5)
-        tcl <- c(-Inf, log(2.7), log(2.0))   # upper bound below the truth
-        tv <- c(-Inf, log(31), log(25))      # so both intercepts clamp
+        tcl <- c(-Inf, log(1.9), log(2.0))   # upper bound below the truth
+        tv <- c(-Inf, log(24), log(25))      # so both intercepts clamp
         eta.ka ~ 0.3
         eta.cl + eta.v ~ c(0.09,
                            0.07, 0.09)
