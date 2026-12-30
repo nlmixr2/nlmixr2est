@@ -1,5 +1,11 @@
 # nlmixr2est (development version)
 
+## `foceiLikLoad()` and fits
+
+- Calling `foceiLikLoad()` or `foceiLikUnload()` while a fit is running (for example from an `outerOpt`
+  function) is an error; it crashed R.  A fit replaces a system loaded before it, so `foceiLikRun()` after a fit
+  now stops and asks for a reload; it crashed R or evaluated the fit's problem.
+
 ## New features
 
 - A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
