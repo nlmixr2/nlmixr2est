@@ -255,3 +255,34 @@ test_that("foceiLikLoad(est=) tolerates an unregistered method name (#939)", {
   expect_equal(h$npars, 4L)
   expect_true(all(is.finite(foceiLikRun(h$initPar, matrix(0, 4, 1)))))
 })
+
+test_that("foceiLikLoad() / foceiLikUnload() inside a running fit stop, a fit replaces a loaded system", {
+  skip_on_cran()
+  d <- .foceiLikData()
+  h <- foceiLikLoad(.foceiLikMod, d, "focei")
+  on.exit(foceiLikUnload(), add = TRUE)
+  eta <- matrix(0, h$nid, h$neta)
+  seen <- character()
+  opt <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+    fn(par)
+    msg <- function(expr) {
+      tryCatch(
+        {
+          expr
+          "no error"
+        },
+        error = conditionMessage
+      )
+    }
+    seen <<- c(msg(foceiLikUnload()), msg(foceiLikLoad(.foceiLikMod, d, "focei")))
+    list(x = par, convergence = 0, message = "done")
+  }
+  suppressMessages(suppressWarnings(
+    nlmixr2(.foceiLikMod, d, "focei", foceiControl(print = 0L, outerOpt = opt, covMethod = "", calcTables = FALSE))
+  ))
+  expect_length(seen, 2L)
+  expect_match(seen, "while a fit is running")
+  expect_error(foceiLikRun(h$initPar, eta), "a fit replaces one")
+  expect_true(foceiLikUnload())
+  expect_error(foceiLikLoad(.foceiLikMod, d, "focei"), NA)
+})

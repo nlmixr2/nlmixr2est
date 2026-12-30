@@ -12036,6 +12036,26 @@ static void foceiRequireFdPred() {
   }
 }
 
+// There is one FOCEi inner problem: a setup replaces a system loaded by
+// foceiLikLoad_(), and neither may be loaded or freed while a fit is using it
+static bool foceiLikLoaded = false;
+static const char *foceiLikNone =
+  "no general likelihood system loaded (a fit replaces one): call foceiLikUnload(), then foceiLikLoad()";
+static int foceiNFitRunning = 0;
+
+//[[Rcpp::export]]
+bool foceiFitRunning_() {
+  return foceiNFitRunning > 0;
+}
+
+// Counts a fit from its set-up to its table step, also when it leaves by an error
+struct FoceiFitRunning {
+  bool on = true;
+  FoceiFitRunning() { ++foceiNFitRunning; }
+  void done() { if (on) { on = false; --foceiNFitRunning; } }
+  ~FoceiFitRunning() { done(); }
+};
+
 NumericVector foceiSetup_(const RObject &obj,
                           const RObject &data,
                           NumericVector theta,
@@ -12061,6 +12081,7 @@ NumericVector foceiSetup_(const RObject &obj,
     mvi = rxode2::rxModelVars_(obj);
   }
   rxOptionsFreeFocei();
+  foceiLikLoaded = false;
   _foceiLik0Theta.clear(); // a point from a previous fit cannot validate this setup
   // Register the inner model as the first peer solver.  Done here (rather than in
   // foceiSetupTheta_, which only sees the model vars) so the whole registry -- and
@@ -19137,6 +19158,7 @@ static void lagModeFromOption() {
 //' @export
 //[[Rcpp::export]]
 Environment foceiFitCpp_(Environment e){
+  FoceiFitRunning fitRunning;
   focei_wall_clock::time_point wallT0 = focei_wall_clock::now();
   _foceiProgInPlace = nmProgressInPlace();
   _etaPolish = 0;
@@ -19901,6 +19923,7 @@ Environment foceiFitCpp_(Environment e){
     }
   }
   aqStartGridSave(e);
+  fitRunning.done(); // the table step's hooks are free to load again
   foceiFinalizeTables(e);
   // NumericVector scaleC(op_focei.ntheta+op_focei.omegan);
   // std::copy(&op_focei.scaleC[0], &op_focei.scaleC[0]+op_focei.ntheta+op_focei.omegan, scaleC.begin());
@@ -29593,8 +29616,6 @@ RObject vaeInnerFree_() {
 // npEvalCondLik / vaeInnerFree_), for MCMC/SAMBA-style callers that need
 // individual log-likelihoods outside a fit.  The single-load guard lives here
 // (not in vaeInnerSetup_) so the internal advi/vae/npag paths are unaffected.
-static bool foceiLikLoaded = false;
-
 //[[Rcpp::export]]
 RObject foceiLikLoad_(Environment e) {
   if (foceiLikLoaded)
@@ -29617,7 +29638,7 @@ RObject foceiLikUnload_() {
 // updateTheta() so the complete (possibly non-diagonal) Omega block is handled.
 //[[Rcpp::export]]
 RObject foceiLikSetTheta_(NumericVector theta) {
-  if (!foceiLikLoaded) stop("no general likelihood system loaded; call foceiLikLoad() first");
+  if (!foceiLikLoaded) stop(foceiLikNone);
   if ((int)theta.size() != (int)op_focei.npars)
     stop("theta length %d != number of estimated parameters %d",
          (int)theta.size(), (int)op_focei.npars);
@@ -29641,7 +29662,7 @@ RObject foceiLikSetTheta_(NumericVector theta) {
 // rxode2 solve slot, serial-outer mixture components, no R API in the loop).
 //[[Rcpp::export]]
 NumericVector foceiLikEval_(NumericMatrix etaMat, int cores, int retType) {
-  if (!foceiLikLoaded) stop("no general likelihood system loaded; call foceiLikLoad() first");
+  if (!foceiLikLoaded) stop(foceiLikNone);
   const int nid = etaMat.nrow();
   const int neta = etaMat.ncol();
   NumericVector out(nid);
@@ -29692,7 +29713,7 @@ NumericVector foceiLikEval_(NumericMatrix etaMat, int cores, int retType) {
 // NaN) that has no meaning for a standalone caller.
 //[[Rcpp::export]]
 double foceiLikInnerObjective_(NumericVector theta) {
-  if (!foceiLikLoaded) stop("no general likelihood system loaded; call foceiLikLoad() first");
+  if (!foceiLikLoaded) stop(foceiLikNone);
   if ((int)theta.size() != (int)op_focei.npars)
     stop("theta length %d != number of estimated parameters %d",
          (int)theta.size(), (int)op_focei.npars);
@@ -30110,7 +30131,7 @@ RObject foceiLikIterPrintStart_(int every, NumericVector initPar,
                                 CharacterVector names,
                                 RObject iterPrintControl = R_NilValue,
                                 RObject xform = R_NilValue) {
-  if (!foceiLikLoaded) stop("no general likelihood system loaded; call foceiLikLoad() first");
+  if (!foceiLikLoaded) stop(foceiLikNone);
   // The print vector is CALLER-defined, not the internal focei parameter
   // vector: the internal vector's omega tail is chol(Omega^-1) diagXform
   // values, which a Bayesian sampler neither uses nor understands.  The
