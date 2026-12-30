@@ -2340,6 +2340,59 @@
   get(".rxSeShare", envir = asNamespace("rxode2"), inherits = FALSE)(...)
 }
 
+#' Sensitivity lines of `.rxSens(share = TRUE)` with each right-hand side replaced by a token
+#'
+#' rxode2 shares the sub-expressions within one order only; the right-hand sides are read back from the model
+#' so that they can be written from one graph with everything else.  Its temporaries are dropped.
+#' @param lines character, the lines of one `.rxSens()` call
+#' @param s symengine env the call filled
+#' @param tok function of an expression giving its token
+#' @return the lines
+#' @noRd
+.foceiShareRetok <- function(lines, s, tok) {
+  if (!length(lines)) {
+    return(lines)
+  }
+  vapply(
+    strsplit(as.character(lines), "\n", fixed = TRUE),
+    function(.l) {
+      .l <- .l[!grepl("^rx_expr_s[0-9]+_[0-9]+__~", .l)]
+      .w <- grep("^d/dt\\(rx__sens_[^)]*\\)=", .l)
+      for (.i in .w) {
+        .n <- sub("^d/dt\\(([^)]*)\\)=.*$", "\\1", .l[.i])
+        .l[.i] <- paste0("d/dt(", .n, ")=", tok(get(paste0("rx__d_dt_", .n, "__"), envir = s)))
+      }
+      paste(.l, collapse = "\n")
+    },
+    ""
+  )
+}
+
+#' Put the shared text of the tokens into the model lines
+#'
+#' All expressions are written from one graph, in the order the lines read them, and each temporary goes just
+#' before the first line that needs it: rxode2 then leaves those of the output lines out of `dydt()`.
+#' @param lines model lines holding `rxShTok<k>q` tokens, each token the end of a line of text
+#' @param exprs the tokens' expressions
+#' @return the lines, temporaries included
+#' @noRd
+.foceiShareLines <- function(lines, exprs) {
+  lines <- unlist(strsplit(as.character(lines), "\n", fixed = TRUE))
+  .w <- grep("rxShTok[0-9]+q$", lines)
+  .k <- as.integer(sub("^.*rxShTok([0-9]+)q$", "\\1", lines[.w]))
+  .sh <- .foceiSeShare(exprs[.k], prefix = "rx_expr_sf_")
+  lines[.w] <- paste0(sub("rxShTok[0-9]+q$", "", lines[.w]), .sh$text)
+  # temporaries are numbered in the order they are first read
+  .need <- vapply(
+    regmatches(lines, gregexpr("rx_expr_sf_[0-9]+__", lines)),
+    function(.m) max(0L, as.integer(sub("^rx_expr_sf_([0-9]+)__$", "\\1", .m))),
+    integer(1)
+  )
+  .have <- cummax(.need)
+  .from <- c(0L, .have[-length(.have)])
+  unlist(Map(function(.l, .a, .b) c(.sh$defs[seq_len(.b - .a) + .a], .l), lines, .from, .have), use.names = FALSE)
+}
+
 # Is the model one whose state sensitivities carry more than the right-hand sides, initial values and
 # dosing modifiers: a delay(), mtime(), an event-time variable or matExp()/indLin()?
 .foceiSensExotic <- function(s) {
@@ -3147,7 +3200,7 @@
       }
       .baseOde <- vapply(
         .st,
-        function(.x) paste0("d/dt(", .x, ")=", .toRx(get(paste0("rx__d_dt_", .x, "__"), .s))),
+        function(.x) paste0("d/dt(", .x, ")=", .toRxS(get(paste0("rx__d_dt_", .x, "__"), .s))),
         character(1)
       )
       # State initial conditions (state(0) <- expr).  Emit the base IC AND its
@@ -3232,50 +3285,38 @@
         .pastLines <- character(0)
       }
       .predfL <- paste0("rx_predf_=", .toRxS(.pred))
-      .fDefs <- character(0)
-      if (.shr && length(.shBox$expr) > 0L) {
-        # write every collected right-hand side from one graph, then put the text in place of the tokens
-        .sh <- .foceiSeShare(.shBox$expr, prefix = "rx_expr_sf_")
-        .fDefs <- .sh$defs
-        .resTok <- function(.x) {
-          .w <- grep("rxShTok", .x, fixed = TRUE)
-          if (length(.w) > 0L) {
-            .k <- as.integer(sub("^.*rxShTok([0-9]+)q$", "\\1", .x[.w]))
-            .x[.w] <- paste0(sub("rxShTok[0-9]+q$", "", .x[.w]), .sh$text[.k])
-          }
-          .x
-        }
-        .predfL <- .resTok(.predfL)
-        .fL1 <- .resTok(.fL1)
-        .fL2 <- .resTok(.fL2)
-        .f3L <- .resTok(.f3L)
-        .rvarL <- .resTok(.rvarL)
-        .sigL <- .resTok(.sigL)
+      # shared text: the right-hand sides join the output lines in one expression graph, so a factor shared by
+      # the model's ODEs, the sensitivity ODEs and the outputs is computed once per call.  (rxode2 writes these
+      # unshared, with terms of their own, for a delay() or a modeled alag() moving tad().)
+      if (.shr && is.null(get0("..tlSens", envir = .s)) && !length(.s$..delayedStates)) {
+        .s1 <- .foceiShareRetok(.s1, .s, .toRxS)
+        .s2 <- .foceiShareRetok(.s2, .s, .toRxS)
+        .s3 <- .foceiShareRetok(.s3, .s, .toRxS)
       }
-      .modTxt <- paste(
-        c(
-          .baseOde,
-          .dose,
-          .s1,
-          .s2,
-          .s3,
-          .icL,
-          .pastLines,
-          .lcc$lines,
-          .foceiLinCmtCarryPad(ui, .s),
-          .fDefs,
-          .predfL,
-          .fL1,
-          .fL2,
-          .f3L,
-          .lapL,
-          .rvarL,
-          .sigL,
-          .tvarL,
-          if (length(.csMap)) paste0("rx_cs_", .csTh, "_=", vapply(.csMap, function(.m) .m$scale, ""))
-        ),
-        collapse = "\n"
+      .lines <- c(
+        .baseOde,
+        .dose,
+        .s1,
+        .s2,
+        .s3,
+        .icL,
+        .pastLines,
+        .lcc$lines,
+        .foceiLinCmtCarryPad(ui, .s),
+        .predfL,
+        .fL1,
+        .fL2,
+        .f3L,
+        .lapL,
+        .rvarL,
+        .sigL,
+        .tvarL,
+        if (length(.csMap)) paste0("rx_cs_", .csTh, "_=", vapply(.csMap, function(.m) .m$scale, ""))
       )
+      if (.shr && length(.shBox$expr) > 0L) {
+        .lines <- .foceiShareLines(.lines, .shBox$expr)
+      }
+      .modTxt <- paste(.lines, collapse = "\n")
       # shared text writes `pi` as M_PI (.nlmixr2estRxode2()); the reverse routes read this text before that
       if (.shr) {
         .modTxt <- .nlmixr2estModelPi(.modTxt)
