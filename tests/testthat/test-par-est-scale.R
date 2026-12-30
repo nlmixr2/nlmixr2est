@@ -14,7 +14,8 @@
     "central ~ add(add.sd)\n",
     "})"
   )
-  suppressMessages(rxode2::rxode2(eval(str2lang(paste0("function() {", .txt, "}")))))
+  .fn <- eval(str2lang(paste0("function() {", .txt, "}")))
+  suppressMessages(rxode2::rxode2(.fn))
 }
 
 .mixCovT <- function(nm) {
@@ -68,7 +69,7 @@ test_that("without a covariance the estimate stays and the SE is NA", {
   expect_true(all(is.na(.r$se)))
 })
 
-test_that("each iovXform names its scale, and a negative magnitude is reported positive", {
+test_that("each iovXform names its scale; a negative magnitude is positive", {
   .user <- function() {
     ini({
       tcl <- 1
@@ -87,7 +88,8 @@ test_that("each iovXform names its scale, and a negative magnitude is reported p
   on.exit(.uiIovEnvRestore(.old))
   .want <- c(sd = 0.3, var = 0.09, logsd = log(0.3), logvar = log(0.09))
   for (.x in names(.want)) {
-    .rw <- .uiApplyIov(.user, "focei", data.frame(occ = 1:2), foceiControl(iovXform = .x))$ui
+    .ctl <- foceiControl(iovXform = .x)
+    .rw <- .uiApplyIov(.user, "focei", data.frame(occ = 1:2), .ctl)$ui
     .env <- new.env()
     .env$ui <- .user
     .sign <- if (.x %in% c("sd", "var")) -1 else 1

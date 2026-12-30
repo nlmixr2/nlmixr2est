@@ -76,7 +76,8 @@
     }
     .m <- which(.est$name == v & !is.na(.est$ntheta) & !.est$fix)
     if (length(.m) == 1L) {
-      .scale <- tolower(sub("^nlmixr2iov(.*)(Cv|Sd)$", "\\1", .est$backTransform[.m]))
+      .tr <- .est$backTransform[.m]
+      .scale <- tolower(sub("^nlmixr2iov(.*)(Cv|Sd)$", "\\1", .tr))
       .val <- .cur$theta[[v]]
       if (.scale %in% c("sd", "var")) {
         # the model uses its magnitude only
@@ -112,14 +113,16 @@
   .nm <- .mix$names[.free]
   .cov <- env$cov
   if (isTRUE(env$mixProbNatural)) {
-    return(.parEstScaleDf(.nm, "mix", "prob", .mix$p[.free], .parEstScaleSe(.cov, .nm)))
+    .se <- .parEstScaleSe(.cov, .nm)
+    return(.parEstScaleDf(.nm, "mix", "prob", .mix$p[.free], .se))
   }
   .est <- log(.mix$p) - log(.mix$pi[length(.mix$pi)])
   .se <- rep(NA_real_, length(.nm))
   .in <- which(.nm %in% rownames(.cov))
   if (is.matrix(.cov) && length(.in) > 0L) {
     # a proportion missing from $cov was held fixed, as .mixCovToProbScale() has it
-    .j <- .mixProbJacobian(.mix$p)[.free, .free, drop = FALSE][.in, .in, drop = FALSE]
+    .jf <- .mixProbJacobian(.mix$p)[.free, .free, drop = FALSE]
+    .j <- .jf[.in, .in, drop = FALSE]
     .ji <- tryCatch(solve(.j), error = function(e) NULL)
     if (!is.null(.ji)) {
       .t <- .ji %*% .cov[.nm[.in], .nm[.in], drop = FALSE] %*% t(.ji)
@@ -166,4 +169,10 @@ nmObjGet.parEstScale <- function(x, ...) {
   .parEstScale(x[[1]]$env)
 }
 attr(nmObjGet.parEstScale, "desc") <- "IOV variances and mixture probabilities on their estimation scale"
-attr(nmObjGet.parEstScale, "rstudio") <- data.frame(name = "iov.cl", type = "iov", scale = "sd", est = 0.3, se = 0.1)
+attr(nmObjGet.parEstScale, "rstudio") <- data.frame(
+  name = "iov.cl",
+  type = "iov",
+  scale = "sd",
+  est = 0.3,
+  se = 0.1
+)

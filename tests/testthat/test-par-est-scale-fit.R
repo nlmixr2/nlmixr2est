@@ -54,21 +54,31 @@ skip_on_cran()
 }
 
 test_that("focei: IOV magnitude on its iovXform scale", {
-  .f <- .fitQ(.iovMod, .dat, "focei", foceiControl(print = 0, covMethod = "r", iovXform = "logvar"))
+  .ctl <- foceiControl(print = 0, covMethod = "r", iovXform = "logvar")
+  .f <- .fitQ(.iovMod, .dat, "focei", .ctl)
   .expectRaw(.f, "iov.cl")
   expect_equal(.f$parEstScale$scale, "logvar")
-  expect_equal(exp(.f$parEstScale$est), .f$omega$occ["iov.cl", "iov.cl"], tolerance = 1e-6)
+  expect_equal(
+    exp(.f$parEstScale$est),
+    .f$omega$occ["iov.cl", "iov.cl"],
+    tolerance = 1e-6
+  )
 })
 
 test_that("focei: mixture probability on the mlogit scale", {
   .f <- .fitQ(.mixMod, .dat, "focei", foceiControl(print = 0, covMethod = "r"))
   .expectRaw(.f, "p1")
   expect_equal(.f$parEstScale$scale, "mlogit")
-  expect_equal(rxode2::mexpit(.f$parEstScale$est), .f$parFixedDf["p1", "Estimate"][[1]], tolerance = 1e-6)
+  expect_equal(
+    rxode2::mexpit(.f$parEstScale$est),
+    .f$parFixedDf["p1", "Estimate"][[1]],
+    tolerance = 1e-6
+  )
 })
 
 test_that("iovMethod = \"omega\": the variance is estimated itself", {
-  .f <- .fitQ(.iovMod, .dat, "focei", foceiControl(print = 0, covMethod = "r", iovMethod = "omega"))
+  .ctl <- foceiControl(print = 0, covMethod = "r", iovMethod = "omega")
+  .f <- .fitQ(.iovMod, .dat, "focei", .ctl)
   .r <- .f$parEstScale
   expect_equal(.r$scale, "var")
   expect_equal(.r$est, .f$omega$occ["iov.cl", "iov.cl"])
