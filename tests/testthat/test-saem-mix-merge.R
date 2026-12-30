@@ -130,12 +130,7 @@ nmTest({
     }
     for (.m in list(list("split eta", .split, 1), list("two parameters", .two, 2))) {
       .fit <- .mixMergeFit(.m[[2]], .d, .m[[3]])
-      expect_equal(
-        sort(unname(.fit$theta[c("tcl1", "tcl2")])),
-        log(c(1.2, 6)),
-        tolerance = 0.1,
-        label = .m[[1]]
-      )
+      expect_equal(sort(unname(.fit$theta[c("tcl1", "tcl2")])), log(c(1.2, 6)), tolerance = 0.1, label = .m[[1]])
     }
   })
 })
