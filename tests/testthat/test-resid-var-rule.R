@@ -82,7 +82,7 @@ nmTest({
     )
   }
 
-  test_that("the theta score follows the residual-variance rule of the likelihood (#1794)", {
+  test_that("theta score follows the likelihood's variance rule (#1794)", {
     for (.cens in c(0, 1)) {
       # an ordinary, an exactly zero and a tiny variance at TIME = 0
       for (.tint in c(0.5, 0, 1e-21)) {
@@ -112,7 +112,7 @@ nmTest({
     expect_equal(.g$grad[, match("tint", .g$names)], .r$tint, tolerance = 1e-6)
   })
 
-  test_that("propZero = 'legacy' leaves a zero-variance row out of the theta score (#1794)", {
+  test_that("propZero = 'legacy' skips zero variances in the score (#1794)", {
     .g <- .ruleGrad(0, propZero = "legacy")
     .r <- .ruleRef(0, skipZero = TRUE)
     expect_equal(.g$grad[, match("tint", .g$names)], .r$tint, tolerance = 1e-6)
