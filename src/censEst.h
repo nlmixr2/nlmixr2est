@@ -264,7 +264,7 @@ struct CensJet4 {
   CensJet4() { for (int i = 0; i < 5; ++i) for (int j = 0; j < 5; ++j) c[i][j] = 0.0; }
 };
 static inline CensJet4 censJetConst(double v) { CensJet4 s; s.c[0][0] = v; return s; }
-static inline CensJet4 censJetVar(double v, int which) {
+static inline CensJet4 censJet4Var(double v, int which) {
   CensJet4 s;
   s.c[0][0] = v;
   if (which == 0) s.c[1][0] = 1.0; else s.c[0][1] = 1.0;
@@ -355,12 +355,12 @@ static inline void censNormalPartials4(double cens, double limDv, double lim, do
   const int hasFin = (R_FINITE(lim) && !ISNA(lim));
   for (int k = 0; k < 5; ++k) out[k] = R_NaN;
   if (!(r > 0.0) || !R_FINITE(r) || !R_FINITE(f)) return;
-  const CensJet4 rr = censJetVar(r, 1);
+  const CensJet4 rr = censJet4Var(r, 1);
   const double sr = sqrt(r), r2 = r * r;
   // 1/sqrt(r + dr) and the shifted prediction f + df
   const double hs[5] = {1.0 / sr, -0.5 / (sr * r), 0.75 / (sr * r2), -1.875 / (sr * r2 * r), 6.5625 / (sr * r2 * r2)};
   const CensJet4 ir = censJetCompose(rr, hs);
-  const CensJet4 fS = censJetAdd(censJetConst(f), censJetVar(0.0, 0));
+  const CensJet4 fS = censJetAdd(censJetConst(f), censJet4Var(0.0, 0));
   CensJet4 rho;
   if (cens == 0.0 && hasFin) {
     rho = censRho4M2(limDv, lim, r, fS, rr, ir);
