@@ -133,7 +133,9 @@ nmTest({
     # a tolerance that makes it correct Ht moves the nodes: chol(Ht) is then the wrong function
     .fc <- .fitAt(cholSEOpt = TRUE, cholSEtol = 0.9)
     expect_gt(abs(.fc$objf - .f0$objf), 1e-3)
-    expect_null(.foceiGradDirect(.fc))
+    .r <- .foceiObjGradRefit(.fc, .fc$ui, forceFast = TRUE)
+    expect_equal(.r$objective, .fc$objf, tolerance = 1e-5)
+    expect_equal(.r$nAnalyticGradDirect, 0L)
   })
 
   test_that("an active llikLow/llikHi clamp: the analytic AGQ gradient matches central differences", {
