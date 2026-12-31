@@ -4,7 +4,8 @@
 
 - `getVarCov(fit, force = TRUE)` and the covariances that `setCov()` recomputes by finite differences now work on fits
   with inter-occasion variability.  They stopped with "can only have random effects on ID for the estimation routine
-  'output'" (#2676).
+  'output'" (#2676).  The printed parameter table of an IOV fit now rounds the occasion CV to `sigdigTable`, like
+  its other rows, instead of `sigdig`.
 
 - An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
   model returned a wrong objective).  The subject takes finite differences and the fit says so.
