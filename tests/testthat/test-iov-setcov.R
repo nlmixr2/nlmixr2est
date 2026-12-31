@@ -102,7 +102,8 @@ nmTest({
       )
       .new <- suppressMessages(suppressWarnings(getVarCov(.fit, force = TRUE, covMethod = "r")))
       expect_true(all(.iovCovTheta %in% rownames(.new)), info = .m)
-      expect_equal(rownames(.fit$parFixedDf), .rows, info = .m)
+      expect_true(all(.rows %in% rownames(.fit$parFixedDf)), info = .m)
+      expect_false(any(grepl("^rx[.]", rownames(.fit$parFixedDf))), info = .m)
     }
   })
 })

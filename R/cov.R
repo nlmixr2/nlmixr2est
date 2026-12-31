@@ -578,8 +578,13 @@
   .pt <- proc.time()
   .env <- .setCovEnv(obj)
   .fit2 <- .setCovRefit(obj, ...)
-  .tabs <- .setCovRefitTables(obj, .fit2)
-  .ok <- .covInstall(.env, .fit2$cov, .fit2$covMethod, extras = .tabs$extras, refresh = .tabs$refresh)
+  .ok <- .covInstall(
+    .env,
+    .fit2$cov,
+    .fit2$covMethod,
+    extras = list(parFixedDf = .fit2$parFixedDf, parFixed = .fit2$parFixed),
+    refresh = "none"
+  )
   if (.ok) {
     .parent <- parent.frame(2)
     .bound <- do.call(
@@ -616,21 +621,6 @@
   as.integer(formals(foceiControl)$maxInnerIterations)
 }
 
-#' The parameter tables a `.setCovRefit()` covariance is installed with
-#'
-#' An IOV fit's refit reports the expanded model, so the fit keeps its own
-#' tables and has their SEs refreshed.
-#' @param obj nlmixr2 fit
-#' @param refit the refit
-#' @return list(extras, refresh) for `.covInstall()`
-#' @noRd
-.setCovRefitTables <- function(obj, refit) {
-  if (.uiHasIov(obj$ui)) {
-    return(list(extras = NULL, refresh = "all"))
-  }
-  list(extras = list(parFixedDf = refit$parFixedDf, parFixed = refit$parFixed), refresh = "none")
-}
-
 #' Refit at the converged estimates with a covariance request
 #'
 #' A zero-iteration `est = "none"` output pass; nothing is installed on `obj`.
@@ -653,11 +643,14 @@
   .dat <- getData(obj)
   .ui <- obj$ui
   .skipCov <- obj$skipCov
+  .iniDf0 <- obj$iniDf0
   if (.uiHasIov(.ui)) {
-    # the refit does not run nlmixr2()'s hooks; the covariance step reads their state
+    # the refit does not run nlmixr2()'s pre-process hooks; its covariance step
+    # and .uiFinalizeIov() read their state
     .state <- .preProcessHookState()
     on.exit(.preProcessHookStateRestore(.state), add = TRUE)
     .ui <- .iovRefitUi(.ui, .dat, .control)
+    .iniDf0 <- data.frame(.ui$iniDf)
     # saem's own IOV handling has no magnitude thetas to skip
     if (length(.skipCov) != length(.ui$foceiSkipCov)) {
       .skipCov <- NULL
@@ -665,8 +658,8 @@
   }
   .env2 <- new.env(parent = emptyenv())
   # obj$ui already holds the estimates; keep the fit's own original model
-  if (is.data.frame(obj$iniDf0)) {
-    .env2$iniDf0 <- obj$iniDf0
+  if (is.data.frame(.iniDf0)) {
+    .env2$iniDf0 <- .iniDf0
   }
   # what the refit's covariance step starts from (.covStoreFitStart() unpacks it): the
   # fit's covariance starting parameters, to the last bit (installed by the C++ covariance
@@ -1586,8 +1579,14 @@ setCov.imp <- function(fit, method, control = impCovControl(), ...) {
     .covWarn(.covInsteadMsg(.label, method))
     assign(".setCovFallback", .label, envir = env)
   }
-  .tabs <- .setCovRefitTables(fit, .fit2)
-  .ok <- .covInstall(env, .fit2$cov, .label, warn = FALSE, extras = .tabs$extras, refresh = .tabs$refresh)
+  .ok <- .covInstall(
+    env,
+    .fit2$cov,
+    .label,
+    warn = FALSE,
+    extras = list(parFixedDf = .fit2$parFixedDf, parFixed = .fit2$parFixed),
+    refresh = "none"
+  )
   if (!.ok) {
     .setCovFail(method, attr(.ok, "reason"))
   }
