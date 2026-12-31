@@ -130,11 +130,13 @@
 
 #' Why an S matrix is singular whatever the data, or `""`
 #'
-#' S is a sum of one outer product per subject, and at the optimum the subjects'
-#' scores sum to zero, so it is singular unless more subjects add a score than it
-#' has parameters.  `foceiSNScore()` in src/inner.cpp counts them (not a zero or a
-#' substituted score) and sends the number with S as `attr(S, "nScore")`; C++
-#' applies this rule to the theta-only S.
+#' S is a sum of one outer product per subject, so it is singular when fewer
+#' subjects add a score than it has parameters.  At the optimum the subjects'
+#' scores sum to zero, and then as many subjects as parameters are too few as
+#' well; with a prior or population penalty they do not (`attr(S, "sumZero")` is
+#' `FALSE`).  `foceiSScored()` in src/inner.cpp says which scores count (not a
+#' zero or a substituted one) and sends the number with S as `attr(S, "nScore")`;
+#' C++ applies this rule to the theta-only S.
 #' @param S an S matrix
 #' @param nsub the number of subjects, when S carries no count
 #' @return the text
@@ -144,7 +146,11 @@
   if (is.null(.n)) {
     .n <- nsub
   }
-  if (isTRUE(.n <= nrow(S))) sprintf("%d subjects <= %d parameters", as.integer(.n), nrow(S)) else ""
+  .zero <- !isFALSE(attr(S, "sumZero"))
+  if (!isTRUE(.n - .zero < nrow(S))) {
+    return("")
+  }
+  sprintf("%d subjects %s %d parameters", as.integer(.n), if (.zero) "<=" else "<", nrow(S))
 }
 
 #' Why a FOCEi R or S matrix is not positive definite, naming the parameters

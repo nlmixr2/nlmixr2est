@@ -116,6 +116,27 @@
   symengine::S(x)
 }
 
+#' Parse the right side of a lagged definition for symengine
+#'
+#' A model variable called `tad`, `podo`, ... stays that variable and is
+#' not read as the dose history: rxToSE() is told which of those names the model
+#' binds.  It then writes a history call's variable as `symengine::Symbol("x")`.
+#' @param x rxode2 expression text
+#' @param s symengine environment
+#' @return symengine object
+#' @noRd
+.foceiLagToSE <- function(x, s) {
+  .own <- intersect(sub("=.*$", "", s$..lhs), sub("\\(\\)$", "", .foceiVaryNames()))
+  if (length(.own) == 0L) {
+    return(.foceiSEparse(rxode2::rxToSE(x))) # rxToSE() is NSE: a plain variable
+  }
+  .env <- new.env(parent = emptyenv())
+  for (.v in .own) {
+    assign(.v, 1, envir = .env)
+  }
+  .foceiSEparse(gsub("symengine::Symbol\\(\"([^\"]*)\"\\)", "\\1", rxode2::rxToSE(x, envir = .env)))
+}
+
 #' The symengine name of a model name
 #'
 #' A state, parameter or variable called `e`, `E`, `I`, ... stands in the
@@ -174,7 +195,7 @@
   .sym <- .foceiSEparse
   .nm <- .foceiSEsym
   .exprs <- lapply(exprs[vapply(exprs, exists, logical(1), envir = s)], get, envir = s)
-  .rhsSE <- lapply(.defRhs, function(x) .sym(rxode2::rxToSE(x)))
+  .rhsSE <- lapply(.defRhs, .foceiLagToSE, s = s)
   # history calls of a lagged variable, taken from the symengine trees: a
   # text round trip does not keep them identical (`lag(c0, 1)` vs `1.0`)
   .acc <- new.env(parent = emptyenv())

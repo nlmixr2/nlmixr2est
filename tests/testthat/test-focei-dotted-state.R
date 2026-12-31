@@ -38,6 +38,10 @@ nmTest({
     expect_equal(.a$objf, .b$objf, tolerance = 1e-6)
     expect_equal(.a$theta, .b$theta, tolerance = 1e-4)
     expect_equal(.a$env$covMethod, .b$env$covMethod)
+    expect_equal(is.matrix(.a$cov), is.matrix(.b$cov))
+    if (is.matrix(.a$cov)) {
+      expect_equal(unname(.a$cov), unname(.b$cov), tolerance = 1e-3)
+    }
     expect_equal(.a$env$extra, .b$env$extra)
     expect_match(.a$env$extra, "grad: analytic", fixed = TRUE)
     expect_false(any(grepl("restarting interrupted promise", .a$runInfo, fixed = TRUE)))
@@ -51,6 +55,7 @@ nmTest({
       foceiControl(print = 0, maxOuterIterations = 8, fast = TRUE, covMethod = "analytic")
     )
     expect_match(.f$env$covMethod, "analytic")
+    expect_true(is.matrix(.f$cov)) # .same() compared it
   })
 
   test_that("a log-likelihood endpoint and Laplace with a dot in a state name", {

@@ -15163,32 +15163,42 @@ RObject nlmixr2Hess_(RObject thetaT, RObject fT, RObject e,
 ////////////////////////////////////////////////////////////////////////////////
 // Covariance functions
 
-// S = G'G/4 is formed from one score row per subject.  A row adds to its rank when it
-// is not zero (a penalized subject's is) and is the subject's own (not substituted by
-// the pooled gradient, _sSubst).  At the optimum the rows sum to about zero, so S of p
-// parameters is singular unless more than p rows add: the rule of .covSFewSubjects()
-// in R/covSelect.R.  The number travels with S as attr "nScore".
+// S = G'G/4 is formed from one score row per subject.  A row adds to the rank of a block
+// of S when it is not zero in that block's columns and is the subject's own (not
+// substituted by the pooled gradient, _sSubst).  At the optimum the rows sum to about
+// zero unless the objective has a term outside the subjects (a prior or a population
+// penalty): the rule of .covSFewSubjects() in R/covSelect.R.  The number travels with S
+// as attr "nScore", the premise as attr "sumZero".
 static std::vector<char> _sSubst;
-static int _sNScore = 0;
+static arma::umat _sScored;  // of the full covariance stage: which entries add a score
 
-static int foceiSNScore(const arma::mat &G) {
+static arma::umat foceiSScored(const arma::mat &G) {
+  arma::umat s = (G != 0.0);
+  for (arma::uword i = 0; i < s.n_rows; ++i) {
+    if (i < _sSubst.size() && _sSubst[i]) s.row(i).zeros();
+  }
+  return s;
+}
+
+static int foceiSNScore(const arma::umat &scored) {
   int n = 0;
-  for (arma::uword i = 0; i < G.n_rows; ++i) {
-    if (arma::any(G.row(i) != 0.0) && !(i < _sSubst.size() && _sSubst[i])) ++n;
+  for (arma::uword i = 0; i < scored.n_rows; ++i) {
+    if (arma::any(scored.row(i))) ++n;
   }
   return n;
 }
 
-// S from the score rows of the full covariance stage; its count stays in _sNScore
+// S from the score rows of the full covariance stage; what each adds stays in _sScored
 static arma::mat foceiSFromScores(const arma::mat &G) {
   _sSubst.clear();
-  _sNScore = foceiSNScore(G);
+  _sScored = foceiSScored(G);
   return 0.25 * (G.t() * G);
 }
 
 static NumericMatrix foceiSWithCount(const arma::mat &S, int nScore) {
   NumericMatrix ret = wrap(S);
   ret.attr("nScore") = nScore;
+  ret.attr("sumZero") = op_focei.priorSpec == NULL && nlmixrPenNPop() == 0;
   return ret;
 }
 
@@ -15229,11 +15239,13 @@ static bool foceiCovUsable(Environment e, const std::string &X, const arma::mat 
   return true;
 }
 
-// The S twin of foceiCovUsable().  Too few scores (see foceiSNScore()) make S
+// The S twin of foceiCovUsable().  Too few scores (see foceiSScored()) make S
 // singular, whatever the factorization makes of the noise.
 static bool foceiSUsable(Environment e, std::string &lab, bool &checkSandwich) {
   const arma::mat S0 = as<arma::mat>(e["S0"]);
-  return foceiSCount(e["S0"]) > (int)S0.n_rows && foceiCovUsable(e, "S", S0, lab, checkSandwich);
+  RObject s(e["S0"]);
+  const int sumZero = s.hasAttribute("sumZero") ? (int)as<bool>(s.attr("sumZero")) : 1;
+  return foceiSCount(e["S0"]) - sumZero >= (int)S0.n_rows && foceiCovUsable(e, "S", S0, lab, checkSandwich);
 }
 
 // X^{-1} from X = U'U (U upper triangular), through the pseudo-inverse of U, with a
@@ -15831,7 +15843,7 @@ int foceiS(double *theta, Environment e, bool &hasZero){
   // S matrix = S/4
   // According to https://github.com/cran/nmw/blob/59478fcc91f368bb3bbc23e55d8d1d5d53726a4b/R/Objs.R
   S=S*0.25;
-  e["S0"] = foceiSWithCount(S, foceiSNScore(G));
+  e["S0"] = foceiSWithCount(S, foceiSNScore(foceiSScored(G)));
   sInfoPer = sInfoPer / (npars * getRxNsub(rx));
   e["Sper"] = sInfoPer;
   // fixme hard coded
@@ -17082,9 +17094,9 @@ static bool foceiFdFullStoreAtPoint(FdFullResult &res, const NumericMatrix &Rs,
 static bool foceiFdFullStoreS(List st, int np, arma::mat &S) {
   if (!st.containsElementNamed("S") || Rf_isNull(st["S"])) return false;
   NumericMatrix Ss = as<NumericMatrix>(st["S"]);
-  if (Ss.nrow() != np || Ss.ncol() != np) return false;
+  if (Ss.nrow() != np || Ss.ncol() != np || !Ss.hasAttribute("scored")) return false;
   S = as<arma::mat>(Ss);
-  _sNScore = foceiSCount(st["S"]);
+  _sScored = as<arma::umat>(Ss.attr("scored"));
   return true;
 }
 
@@ -17152,7 +17164,8 @@ static bool foceiFdFullStash(Environment e, const FdFullResult &res) {
     e[".fdFullPrecursor"] = rec;
   }
   if (res.okS) {
-    NumericMatrix Sout = foceiSWithCount(res.S, _sNScore);
+    NumericMatrix Sout = foceiSWithCount(res.S, foceiSNScore(_sScored));
+    Sout.attr("scored") = wrap(_sScored);  // for a theta block of a stored S
     Sout.attr("dimnames") = List::create(res.nm, res.nm);
     e[".fdFullS"] = Sout;                        // Sfull (feeds "s" and the sandwich)
   }
@@ -17198,7 +17211,7 @@ static void foceiFdFullInstallTheta(Environment e, const FdFullResult &res, cons
   foceiCovChol(e, R0, "R");
   if (res.okS) {
     arma::mat S0 = res.S.submat(idx, idx);
-    e["S0"] = foceiSWithCount(S0, _sNScore);
+    e["S0"] = foceiSWithCount(S0, foceiSNScore(_sScored.cols(idx)));
     e["Sper"] = 1.0;
     foceiCovChol(e, S0, "S");
   }

@@ -96,11 +96,77 @@ nmTest({
     }
   })
 
+  # subject 3 moves no theta (only Omega): the theta-only S has two scores for two thetas
+  test_that("a subject that adds to Omega alone does not count for the theta-only S", {
+    .m <- function() {
+      ini({
+        a <- 5
+        b <- 2
+        add.sd <- fix(1)
+        eta ~ 2.1666666666666667
+      })
+      model({
+        cp <- a * X + b * Z + eta
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- data.frame(
+      ID = rep(1:3, each = 2),
+      TIME = rep(0:1, 3),
+      X = c(1, 1, 1, 1, 0, 0),
+      Z = c(-1, 1, -1, 1, 0, 0),
+      DV = c(1, 5, 5, 9, 0, 0)
+    )
+    for (.fast in c(TRUE, FALSE)) {
+      .f <- suppressWarnings(suppressMessages(nlmixr2(
+        .m,
+        .d,
+        "focei",
+        foceiControl(print = 0, calcTables = FALSE, maxOuterIterations = 0, covMethod = "s", fast = .fast)
+      )))
+      expect_identical(attr(.f$env$S0, "nScore"), 2L)
+      expect_identical(.f$covMethod, "failed")
+    }
+  })
+
+  # the prior is not in S, so the scores do not sum to zero at the penalized optimum
+  test_that("with a prior one subject gives S for one parameter", {
+    .m <- function() {
+      ini({
+        a <- 0.5
+        add.sd <- fix(1)
+        eta ~ fix(1)
+        prior(a) ~ dnorm(0, 1)
+      })
+      model({
+        cp <- a + eta
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- data.frame(ID = 1, TIME = 0, DV = 3)
+    for (.fast in c(TRUE, FALSE)) {
+      .f <- suppressWarnings(suppressMessages(nlmixr2(
+        .m,
+        .d,
+        "focei",
+        foceiControl(print = 0, calcTables = FALSE, covMethod = "s", fast = .fast)
+      )))
+      expect_equal(.f$theta[["a"]], 1, tolerance = 1e-3)
+      expect_match(.f$covMethod, "^s")
+      # score of the data term: -(3 - a) / (sd^2 + omega) = -1, and S = 1
+      expect_equal(.f$cov["a", "a"], 1, tolerance = 1e-3)
+    }
+  })
+
   test_that(".covSFewSubjects() counts the subjects that add a score", {
     .S <- diag(3)
     expect_identical(.covSFewSubjects(.S, 4L), "")
     expect_identical(.covSFewSubjects(.S, 3L), "3 subjects <= 3 parameters")
     attr(.S, "nScore") <- 2L
     expect_identical(.covSFewSubjects(.S, 10L), "2 subjects <= 3 parameters")
+    attr(.S, "sumZero") <- FALSE
+    expect_identical(.covSFewSubjects(.S, 10L), "2 subjects < 3 parameters")
+    attr(.S, "nScore") <- 3L
+    expect_identical(.covSFewSubjects(.S, 10L), "")
   })
 })

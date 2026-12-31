@@ -38,9 +38,7 @@
     if (.var[k] %in% .skip) {
       next
     }
-    # rxToSE() is NSE: hand it a plain variable
-    .txt <- .rhs[k]
-    .new <- .foceiSEparse(rxode2::rxToSE(.txt))
+    .new <- .foceiLagToSE(.rhs[k], s)
     for (v in names(.def)) {
       .new <- symengine::subs(.new, .foceiSEsym(v), .def[[v]])
     }
