@@ -23776,6 +23776,11 @@ static inline double lapObsLimit(rx_solving_options_ind *ind, int kk) {
   const double lim = hasRxLimit(rx) ? getIndLimit(ind, kk) : R_NegInf;
   return ISNA(lim) ? R_NegInf : lim;
 }
+// True when a censored row has no usable density: unsupported distribution, a
+// censored record without a limit, or a non-positive residual SD.
+static bool lapCensSkip(bool normal, bool isT, int cens, double lim, double r) {
+  return !(normal || isT) || (cens == 0 && !R_FINITE(lim)) || !R_FINITE(r) || r <= 0.0;
+}
 // One observation of lapCensObs(): record kk, row ko of S.cz
 static void lapCensRow(int neta, rx_solving_options_ind *ind, int kk, int ko, VaeOuterE &E, AdjSub &S) {
   const int cT = 4 + 2 * neta;
@@ -23788,7 +23793,7 @@ static void lapCensRow(int neta, rx_solving_options_ind *ind, int kk, int ko, Va
   const bool normal = dist == rxDistributionNorm || dist == rxDistributionDnorm;
   const double nu = S.cz(ko, cT + 4);
   const bool isT = (dist == rxDistributionT || dist == rxDistributionCauchy) && R_FINITE(nu) && nu > 0.0;
-  if (!(normal || isT) || (cens == 0 && !R_FINITE(lim)) || !R_FINITE(r) || r <= 0.0) return;
+  if (lapCensSkip(normal, isT, cens, lim, r)) return;
   const double lam = S.cz(ko, cT + 1), lo = S.cz(ko, cT + 2), hi = S.cz(ko, cT + 3);
   const double dv = _powerD(getIndDv(ind, kk), lam, yj, lo, hi);
   if (R_FINITE(lim)) lim = _powerD(lim, lam, yj, lo, hi);
