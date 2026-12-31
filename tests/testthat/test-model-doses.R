@@ -206,6 +206,32 @@ nmTest({
     expect_identical(.foceiDoseData(.ui, .d), .d)
   })
 
+  test_that("the rules for linCmt() read the doses the model gives as those of the data", {
+    skip_if_not(.resolves)
+    .lin <- function(dose) {
+      .txt <- paste0(
+        "function() {\n ini({\n tka <- 0.45; tcl <- 1; tv <- 3.45\n eta.cl ~ 0.3\n sd1 <- 0.7\n })\n",
+        " model({\n ka <- exp(tka)\n cl <- exp(tcl + eta.cl) * WT / 70\n v <- exp(tv)\n ",
+        dose,
+        "\n cp <- linCmt()\n cp ~ add(sd1)\n })\n}"
+      )
+      rxode2::rxUiDecompress(rxode2::rxode2(eval(parse(text = .txt))))
+    }
+    .x <- .d
+    .x$WT <- .x$WT + 5 * (.x$TIME > 3)
+    .why <- function(dose, data) .linCmtDoseNoSens(.lin(dose), "focei", data)
+    expect_null(.why("", .x))
+    # the eta carry does not follow a multiplied amount
+    .y <- .x[.x$TIME > 5 & .x$TIME < 8, ]
+    .y$EVID <- 6
+    .y$AMT <- 0.5
+    .y$CMT <- 2
+    .x$CMT <- 1
+    .want <- .why("", rbind(.x, .y))
+    expect_named(.want, "'eta.cl'")
+    expect_equal(.why("if (t > 5 & t < 8) multiply(0.5, central)", .x), .want)
+  })
+
   test_that("lag() on the right hand side is no lag modifier", {
     skip_if_not(.resolves)
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.mk("w0 <- lag(WT)\n if (t > 5 & t < 8) bolus(20, depot)")))

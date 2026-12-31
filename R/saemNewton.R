@@ -136,8 +136,10 @@
 #' The saem model keeps the analytic `linCmt()` (compartments last), whose
 #' data CMT numbers a sensitivity state ahead of them would take over.  A pure
 #' `linCmt()` model is translated when a phi0 enters `f()`, `alag()`, `rate()`
-#' or `dur()`: `linCmt()` has no sensitivity to it, so it never moved.  Only
-#' this model changes; the MCMC and the fit keep `linCmt()`.
+#' or `dur()`: `linCmt()` has no sensitivity to it, so it never moved; and when
+#' the model changes within a subject: the sensitivities of `linCmt()` are those
+#' of constant parameters.  Only this model changes; the MCMC and the fit keep
+#' `linCmt()`.
 #'
 #' @param ui rxode2 ui
 #' @param state states of the saem model, in its order
@@ -155,7 +157,8 @@
     if (.linCmtDoseLagServed(ui)) {
       .dep$lag <- NULL
     }
-    if (!any(free %in% unlist(.dep))) {
+    .cov <- setdiff(ui$allCovs, rxode2::rxGetControl(ui, "foceiConstCovs", NULL))
+    if (!any(free %in% unlist(.dep)) && !any(vapply(ui$lstExpr, .foceiVaries, logical(1), tv = .cov))) {
       return(ui)
     }
     .ode <- try(rxode2::linToOde(ui), silent = TRUE)
