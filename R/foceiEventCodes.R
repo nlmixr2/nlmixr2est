@@ -40,5 +40,13 @@
   .cmt <- if ("CMT" %in% names(rd)) as.character(rd[["CMT"]]) else rep(NA_character_, nrow(rd))
   .cmt[.cls] <- (.evid[.cls] %/% 1e5) * 100 + (.evid[.cls] %/% 100) %% 100
   .st <- .foceiMultCmt(ui, .cmt[.dose])
-  length(.lag) > 0L && (is.na(.st) || any(strsplit(.st, ",", fixed = TRUE)[[1]] %in% .lag))
+  if (length(.lag) == 0L || is.na(.st)) {
+    return(length(.lag) > 0L)
+  }
+  .st <- strsplit(.st, ",", fixed = TRUE)[[1]]
+  # the model's split directives move a dose into their targets, where the lag applies
+  for (.s in .mv[c("splitBolus", "splitInfusion", "splitInfusionBolus", "splitBolusInfusion")]) {
+    if (length(.s) > 1L && .mv$state[.s[1]] %in% .st) .st <- c(.st, .mv$state[.s[-1]])
+  }
+  any(.st %in% .lag)
 }

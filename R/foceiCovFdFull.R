@@ -356,14 +356,18 @@
   } else {
     "finite-difference"
   }
-  if (!.foceiSweepOn()) {
+  # no R (covMethod = "", a boundary): there is no source to name
+  if (!.foceiSweepOn() || (.src != "analytic" && !exists("R", envir = .ret, inherits = FALSE))) {
     return(invisible(.src))
   }
   if (isTRUE(.ret$covRSweep)) {
     .src <- "sweep"
     # an explicit covMethod = "analytic" is replaced on a fit the sweep serves (covSweepTakesR)
     if (identical(.control$covType, "analytic") && isTRUE(.control$covMethodExplicit)) {
-      message("covMethod = \"analytic\": R is from the exact sweep Hessian instead (\"r,s\" shape)")
+      message(sprintf(
+        "covMethod = \"analytic\": R is from the exact sweep Hessian instead (\"%s\" shape)",
+        sub(" (full)", "", .ret$covMethod, fixed = TRUE)
+      ))
     }
   } else if (
     !(is.numeric(.control$covMethod) && identical(as.integer(.control$covMethod), 0L)) &&

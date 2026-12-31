@@ -16984,6 +16984,7 @@ static bool foceiFdFullFromStore(Environment e, bool needS, FdFullResult &res) {
   // whether the exact gradient gave the stored R (covGrad), carried to this fit
   const bool grad = st.containsElementNamed("grad") && as<bool>(st["grad"]);
   if (grad) e["covRGrad"] = true;
+  if (st.containsElementNamed("sweep") && as<bool>(st["sweep"])) e["covRSweep"] = true;
   res.okS = foceiFdFullStoreS(st, np, res.S);
   if (needS && !res.okS) {
     FdFullStateGuard _restore;
@@ -34223,8 +34224,10 @@ static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g) {
     (int)g.hsDirSrc.size() == g.nd && odeSwapNeq(odeSlotOuter) == g.hsNeq;
 }
 // direction s of the layout = scale x sweep direction: a covariate direction is its eta's times the covariate
-// (from df/d and dR/d together: an eta only in the variance has df/deta = 0)
-static arma::vec hsDirScale(const FoceiGradPooledSetup &g, const arma::mat &a, const arma::mat &aR, int ndir) {
+// (from df/d and dR/d together: an eta only in the variance has df/deta = 0; where both vanish, from the
+// second derivatives along the source's own direction, which scale by the same multiplier)
+static arma::vec hsDirScale(const FoceiGradPooledSetup &g, const arma::mat &a, const arma::mat &aR,
+                            const arma::cube &A, const arma::cube &AR, int ndir) {
   arma::vec sc(ndir, arma::fill::ones);
   const bool useR = aR.n_rows == a.n_rows && aR.n_cols == a.n_cols;
   const bool own = (int)g.hsDirOwn.size() == g.nd;
@@ -34240,6 +34243,13 @@ static arma::vec hsDirScale(const FoceiGradPooledSetup &g, const arma::mat &a, c
     if (m == s) continue;
     double den = arma::dot(a.col(m), a.col(m)), num = arma::dot(a.col(s), a.col(m));
     if (useR) { den += arma::dot(aR.col(m), aR.col(m)); num += arma::dot(aR.col(s), aR.col(m)); }
+    if (!(den > 0.0)) {
+      for (const arma::cube *C : {&A, &AR}) {
+        if (C->n_rows != a.n_rows || (int)C->n_cols <= s || (int)C->n_slices <= m) continue;
+        den += arma::dot(C->slice(m).col(m), C->slice(m).col(m));
+        num += arma::dot(C->slice(m).col(s), C->slice(m).col(m));
+      }
+    }
     sc[s] = den > 0.0 ? num / den : 0.0;
   }
   return sc;
@@ -34328,7 +34338,7 @@ static bool hsCorrectionPop(const FoceiGradPooledSetup &g, int id, const std::ve
     return false;
   }
   const arma::vec cw = hsCurvWeight(g, p0, nullptr, &del, nullptr, nullptr, (int)src.size());
-  hsCorrection(corr0, hsDirScale(g, p0.a, p0.aR, (int)src.size()), Q0, src, p0.nobs, nullptr, nullptr, &del, &p0.AR,
+  hsCorrection(corr0, hsDirScale(g, p0.a, p0.aR, p0.A, p0.AR, (int)src.size()), Q0, src, p0.nobs, nullptr, nullptr, &del, &p0.AR,
                &curv, &cw);
   return true;
 }
@@ -34403,7 +34413,7 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
     }
     const arma::vec *dl = pop != nullptr ? nullptr : &del[(size_t)id];
     const arma::vec cw = hsCurvWeight(g, e, &gam[(size_t)id], dl, &alv[(size_t)id], &bev[(size_t)id], ndir);
-    hsCorrection(corr[(size_t)id], hsDirScale(g, e.a, e.aR, ndir), Q[(size_t)id], src, e.nobs, &gam[(size_t)id], &e.A,
+    hsCorrection(corr[(size_t)id], hsDirScale(g, e.a, e.aR, e.A, e.AR, ndir), Q[(size_t)id], src, e.nobs, &gam[(size_t)id], &e.A,
                  dl, &e.AR, &curv, &cw);
     if (pop != nullptr && !hsCorrectionPop(g, id, ok2, pre2, (*pop)[(size_t)id], Q0[(size_t)id], src, del[(size_t)id],
                                            curv, corr0[(size_t)id])) return false;
@@ -34442,7 +34452,7 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
   }
   const arma::mat curv = hsCurvMat(g, theta, ndir);
   const arma::vec cw = hsCurvWeight(g, e, &gam[(size_t)id], &del[(size_t)id], &alv[(size_t)id], &bev[(size_t)id], ndir);
-  hsCorrection(T, hsDirScale(g, e.a, e.aR, ndir), Q[(size_t)id], hsSrc(g, nmf, ndir), e.nobs, &gam[(size_t)id], &e.A,
+  hsCorrection(T, hsDirScale(g, e.a, e.aR, e.A, e.AR, ndir), Q[(size_t)id], hsSrc(g, nmf, ndir), e.nobs, &gam[(size_t)id], &e.A,
                &del[(size_t)id], &e.AR, &curv, &cw);
   Eout = e;
   return true;

@@ -77,8 +77,9 @@
     .inner <- control$covMaxInnerIterations
   }
   # the sweep's R is another estimate of R: a store taken with it is not one taken without
+  # (asked for by the option it also serves covGrad = FALSE: not the store of the default)
   if (.foceiSweepOn()) {
-    .settings$covSweep <- TRUE
+    .settings$covSweep <- if (.foceiSweepExplicit()) "asked" else "default"
   }
   .settings$covEtaLegs <- if (checkmate::testNumber(.inner, lower = 1)) as.integer(.inner) else 0L
   # a saved fit reloaded under other versions computes with other numerics
@@ -174,7 +175,8 @@
       x0 = .x0,
       S = .S,
       precursor = get0(".fdFullPrecursor", envir = src, inherits = FALSE),
-      grad = isTRUE(get0("covRGrad", envir = src, inherits = FALSE))
+      grad = isTRUE(get0("covRGrad", envir = src, inherits = FALSE)),
+      sweep = isTRUE(get0("covRSweep", envir = src, inherits = FALSE))
     )
   }
   .steps <- get0("covSteps", envir = src, inherits = FALSE)
