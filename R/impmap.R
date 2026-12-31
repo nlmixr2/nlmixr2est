@@ -1236,7 +1236,8 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   # Where the theta-sensitivity columns live (#958, #1704); see
   # .impmapResolveCombSens().  Resolved from what the user asked for, so a
   # control taken off a fit re-resolves on another model (as gammaMethodUser).
-  .control$impThetaSensDensity <- .impmapThetaSensDensityOk(ui)
+  .control$impThetaSensDensity <- .impmapThetaSensDensityOk(ui) &&
+    !identical(as.logical(.control$interaction), FALSE)
   .csUser <- .control$combSensUser
   if (is.null(.csUser)) {
     .csUser <- if (is.null(.control$combSens)) NA else .control$combSens

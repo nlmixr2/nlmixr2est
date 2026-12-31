@@ -2,6 +2,10 @@
 
 ## Bug fixes
 
+- `imp`, `impmap` and `qrpem` with `ar()` gave a wrong objective and wrong estimates when the correlation was modeled or
+  fixed: the importance weights left it out.  Models with `delay()` ignored `past()` in the weights.  Both now take the
+  weights from the full model, as does `interaction = FALSE` (#1704).
+
 - An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
   model returned a wrong objective).  The subject takes finite differences and the fit says so.
 

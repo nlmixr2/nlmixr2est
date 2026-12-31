@@ -69,7 +69,8 @@
 #' The E-step can take a weight from the separate theta-sensitivity model only
 #' when its `rx_pred_`/`rx_r_` are the inner model's: every endpoint an
 #' untransformed Gaussian, no `ar()` or lagged variable (the separate model is
-#' not whitened) and no `matExp()` (it carries no matrix-exponential states).
+#' not whitened), no `delay()` (it has no `past()` lines) and no `matExp()` (it
+#' carries no matrix-exponential states).
 #' @param ui rxode2 ui object
 #' @return logical
 #' @noRd
@@ -84,11 +85,14 @@
   ) {
     return(FALSE)
   }
-  if (any(ui$iniDf$err %in% "ar")) {
+  if (.foceiUsesAr(ui)) {
     return(FALSE)
   }
   .mv <- tryCatch(rxode2::rxModelVars(ui), error = function(e) NULL)
   if (is.null(.mv) || (is.list(.mv$indLin) && length(.mv$indLin) == 4L)) {
+    return(FALSE)
+  }
+  if (isTRUE(.mv$flags[["hasDelay"]] == 1L)) {
     return(FALSE)
   }
   !isTRUE(.foceiUsesLagVar(ui))
