@@ -113,6 +113,10 @@
         if (is.null(.fs) || .isZero(.cw) || !all(.fs %in% .okSyms)) {
           next
         }
+        # a function of the dose history (dosenum(), tlast(), ...) has no symbol but changes within a subject
+        if (.foceiVaries(str2lang(.foceiEcSe(.cw)))) {
+          next
+        }
         # a pole of the scale inside the parameter domain turns the reused column into Inf * 0
         if (!.foceiMuRefExtPoleFree(.cw, constCovs, .thBounds)) {
           next
