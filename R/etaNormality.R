@@ -63,13 +63,37 @@
   .ret
 }
 
+#' Which occasion rows belong to an occasion the subject has
+#'
+#' `$iov` lists every subject with every occasion; a subject without records
+#' on an occasion has no deviation there to summarize.
+#'
+#' @param data the fit's original data
+#' @param id,occ subject labels and occasion values of the rows to test
+#' @param occVar name of the occasion variable
+#' @return logical, one per row; all `TRUE` when the data do not say
+#' @noRd
+.iovPresentRows <- function(data, id, occ, occVar) {
+  # a compressed fit holds its data serialized
+  if (is.raw(data)) {
+    data <- .deserializeRaw(data)
+  }
+  .id <- which(toupper(names(data)) == "ID")
+  if (length(.id) != 1L || !(occVar %in% names(data))) {
+    return(rep(TRUE, length(id)))
+  }
+  .key <- function(i, o) paste(as.character(i), as.integer(as.character(o)))
+  .key(id, occ) %in% .key(data[[.id]], data[[occVar]])
+}
+
 #' The ETA estimates behind each `$shrink` column
 #'
+#'
 #' @param fit fit environment, or a list with `ranef` and optionally `ui`,
-#'   `iov` and `mixNum`
+#'   `iov`, `origData` and `mixNum`
 #' @return list with `eta` (one vector per subject or occasion ETA, occasion
-#'   ETAs pooled over occasions) and `occ` (one vector per `rx.<eta>.<occasion>`
-#'   column of an IOV fit's `$shrink`)
+#'   ETAs pooled over the occasions each subject has) and `occ` (one vector per
+#'   `rx.<eta>.<occasion>` column of an IOV fit's `$shrink`)
 #' @author Matthew L. Fidler
 #' @noRd
 .etaNormalityValues <- function(fit) {
@@ -101,9 +125,11 @@
     for (.v in names(.iov)) {
       .d <- .iov[[.v]]
       .rows <- .etaNormalityCols(.d, rows = .etaNormalityMixRows(.ui, .d, .mixNum), drop = .v)
+      .has <- .iovPresentRows(.get("origData"), .d$ID, .d[[.v]], .v)
       for (.e in names(.rows)) {
-        .x <- .d[[.e]][.rows[[.e]]]
-        .lvl <- .d[[.v]][.rows[[.e]]]
+        .w <- .rows[[.e]] & .has
+        .x <- .d[[.e]][.w]
+        .lvl <- .d[[.v]][.w]
         .eta[[.e]] <- .x
         for (.l in unique(.lvl)) {
           .occ[[paste0("rx.", .e, ".", .l)]] <- .x[.lvl == .l]

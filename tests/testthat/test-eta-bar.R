@@ -189,3 +189,46 @@ nmTest({
     expect_identical(.msg, .runInfoNameMsg("eta mean differs from 0 (p<0.05): ", .etaBarSigEtas(.f$etaBar)))
   })
 })
+
+nmTest({
+  test_that("$etaBar and the IOV $shrink count only the occasions a subject has (#2570)", {
+    d <- nlmixr2data::theo_md
+    d$occ <- ifelse(d$TIME < 144, 1, 2)
+    d <- d[!(as.integer(as.character(d$ID)) <= 8 & d$occ == 2), ]
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        iov.cl ~ 0.1 | occ
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + iov.cl)
+        v <- exp(tv)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    fit <- .nlmixr(one, d, "focei", foceiControl(print = 0, maxOuterIterations = 0, covMethod = ""))
+    .iov <- fit$iov$occ
+    .has <- paste(.iov$ID, .iov$occ) %in% paste(d$ID, d$occ)
+    .x <- .iov$iov.cl[.has]
+    expect_length(.x, 16L)
+    .bar <- fit$etaBar[fit$etaBar$eta == "iov.cl", ]
+    expect_equal(.bar$n, 16L)
+    expect_equal(.bar$mean, mean(.x))
+    .occ <- fit$shrink$occ
+    expect_equal(.occ["mean", "rx.iov.cl.2"], mean(.iov$iov.cl[.has & .iov$occ == 2]))
+    expect_equal(.occ["mean", "iov.cl"], mean(.x))
+    expect_equal(fit$etaNormality$n[fit$etaNormality$eta == "iov.cl"], 16L)
+    # saem's default (compressed) fit
+    fit <- .nlmixr(one, d, "saem", saemControl(print = 0, nBurn = 5, nEm = 5, calcTables = FALSE))
+    .iov <- fit$iov$occ
+    .has <- paste(.iov$ID, .iov$occ) %in% paste(d$ID, d$occ)
+    .bar <- fit$etaBar[fit$etaBar$eta == "iov.cl", ]
+    expect_equal(.bar$n, 16L)
+    expect_equal(.bar$mean, mean(.iov$iov.cl[.has]))
+  })
+})
