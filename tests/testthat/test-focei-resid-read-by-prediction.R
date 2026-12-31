@@ -14,7 +14,8 @@ nmTest({
     })
   )
   .model <- function(sd) {
-    eval(bquote(function() {
+    # without the source reference, which still reads .(sd)
+    utils::removeSource(eval(bquote(function() {
       ini({
         tcl <- 1
         tv <- 3.4
@@ -24,22 +25,22 @@ nmTest({
       model({
         cl <- exp(tcl + eta.cl)
         v <- exp(tv)
-        f(central) <- exp(-0.05 * add.sd)
         d/dt(central) <- -cl / v * central
+        f(central) <- exp(-0.05 * add.sd)
         cp <- central / v + 0.2 * add.sd
         cp ~ add(add.sd)
       })
-    }))
+    })))
   }
-  .fit <- function(sd, ..., data = .data) {
+  .fit <- function(sd, ..., ui = .model(sd), outer = 0L) {
     suppressMessages(suppressWarnings(nlmixr2(
-      .model(sd),
-      data,
+      ui,
+      .data,
       "focei",
       foceiControl(
         print = 0L,
         calcTables = FALSE,
-        maxOuterIterations = 0L,
+        maxOuterIterations = outer,
         rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11),
         ...
       )
@@ -60,8 +61,10 @@ nmTest({
 
   test_that("and so do its analytic standard errors", {
     skip_on_cran()
-    an <- .fit(0.7, fast = TRUE, covMethod = "analytic")
-    num <- .fit(0.7, fast = FALSE, covMethod = "r", hessEps = 1e-4)
+    # at the optimum, where the information is positive definite
+    opt <- .fit(0.7, fast = FALSE, covMethod = "", outer = 500L)$finalUi
+    an <- .fit(0.7, fast = TRUE, covMethod = "analytic", ui = opt)
+    num <- .fit(0.7, fast = FALSE, covMethod = "r", hessEps = 1e-4, ui = opt)
     expect_equal(an$covMethod, "analytic (full)")
     n <- intersect(rownames(an$cov), rownames(num$cov))
     expect_true("add.sd" %in% n)
