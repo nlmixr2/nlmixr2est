@@ -339,6 +339,26 @@
   NULL
 }
 
+#' The arguments of the model's `linCmtB()` call
+#'
+#' A calculated variable that `lag0()` reads stays a symbol in `rx_pred_`: the call is then in its definition.
+#' @param ui rxode2 ui
+#' @param s symengine environment
+#' @return list of symengine expressions, or `NULL` without one distinct call
+#' @noRd
+.linCmtSlotArgs <- function(ui, s) {
+  .a <- .rxFoceiCarryPredArgs(ui, s)
+  if (!is.null(.a)) {
+    return(.a)
+  }
+  .def <- unique(sub("^[^=]*=", "", grep("linCmtB(", .foceiLagDefs(s), fixed = TRUE, value = TRUE)))
+  .calls <- unlist(lapply(.def, function(.d) .rxFoceiCarryFindLinCmtB(symengine::S(rxode2::rxToSE(.d)))))
+  if (length(unique(vapply(.calls, paste, character(1)))) != 1L) {
+    return(NULL)
+  }
+  symengine::get_args(.calls[[1L]])
+}
+
 #' Which estimated parameters move a `linCmt()` parameter differently from record to record?
 #'
 #' The `linCmt()` sensitivities are those of its parameters over the whole history; the chain rule multiplies them by
@@ -358,7 +378,7 @@
     return(NULL)
   }
   .s <- tryCatch(ui$loadPruneSens, error = function(e) NULL)
-  .a <- if (!is.null(.s)) .rxFoceiCarryPredArgs(ui, .s)
+  .a <- if (!is.null(.s)) .linCmtSlotArgs(ui, .s)
   if (is.null(.a)) {
     return(NULL)
   }

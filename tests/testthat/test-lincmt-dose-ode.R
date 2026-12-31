@@ -924,6 +924,16 @@ test_that("a theta without an eta on a linCmt() parameter that changes with a co
     expect_null(.why(.ui(.cl), "bobyqa"), info = .cl)
   }
   expect_equal(.why(.ui("exp(tcl) * WT / 70", "add(add.sd) + ar(0.3)"), "nlm"), "'tcl'")
+  # neither has a prediction that reads a lagged variable
+  .lag <- suppressMessages(rxode2::rxode2(eval(parse(
+    text = sub(
+      "cp <- linCmt(cl, v)",
+      "c0 <- linCmt(cl, v); cp <- c0 + 0.2 * lag0(c0, 1)",
+      deparse1(.mod("exp(tcl) * WT / 70"), collapse = "\n"),
+      fixed = TRUE
+    )
+  ))))
+  expect_equal(.why(.lag, "nlm"), "'tcl'")
   # the theta-sensitivity model of the other methods carries none
   .eta <- .ui(.pow, v = "exp(tv + eta.v)", eta = TRUE)
   for (.est in c("impmap", "emvi")) {
@@ -948,6 +958,28 @@ test_that("a theta without an eta on a linCmt() parameter that changes with a co
   .o <- .fit(rxode2::linToOde(.ui(.pow)))
   expect_equal(rxode2::.rxLinNcmt(.l$ui)[["numLin"]], 0)
   expect_equal(.l$objf, .o$objf, tolerance = 1e-6)
+})
+
+test_that("a prediction that lags the concentration of a changing linCmt() equals the ODE model", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  .mod <- function(lin) {
+    eval(parse(
+      text = sub(
+        "cp ~ add",
+        "y <- cp + 0.2 * lag0(cp, 1)\n y ~ add",
+        deparse1(.lcVaryModel("exp(tcl + eta.cl) * WT / 70", lin = lin), collapse = "\n"),
+        fixed = TRUE
+      )
+    ))
+  }
+  .d <- .lcVaryData(wt = TRUE)
+  .l <- .lcVaryFit(.mod(TRUE), .d)
+  .o <- .lcVaryFit(.mod(FALSE), .d)
+  expect_equal(rxode2::.rxLinNcmt(.l$ui)[["numLin"]], 0)
+  expect_equal(.l$objf, .o$objf, tolerance = 1e-5)
+  # a covariate that is constant keeps linCmt()
+  expect_null(.linCmtDoseNoSens(suppressMessages(rxode2::rxode2(.mod(TRUE))), "focei", .lcVaryData()))
 })
 
 test_that("time and dose-history functions in a dose parameter or beside one need the ODEs", {

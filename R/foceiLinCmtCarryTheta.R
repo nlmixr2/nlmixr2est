@@ -142,16 +142,16 @@
   if (rxode2::.rxLinNcmt(ui)["numLin"] <= 0L) {
     return(NULL)
   }
-  # the once-per-row stepping is only validated for pure linCmt() models
-  if (length(.rxode2stateOdeNoOutput(s)) > 0L) {
-    return(NULL)
-  }
   .rxCarryThetaCall(s)
 }
 
 #' The factored call when the carry has its parameterization, else NULL
 #' @noRd
 .rxCarryThetaCall <- function(s) {
+  # the once-per-row stepping is only validated for pure linCmt() models
+  if (length(.rxode2stateOdeNoOutput(s)) > 0L) {
+    return(NULL)
+  }
   .fp <- .rxCarryFactorPred(s)
   if (is.null(.fp)) {
     return(NULL)
@@ -180,6 +180,10 @@
     return(character(0))
   }
   .s <- .loadSymengine(.nlmFamilyPrune(list(ui), type), promoteLinSens = TRUE, timeSwitch = FALSE)
+  if (length(.foceiLagDefs(.s)) > 0L) {
+    # the lines chained through a lagged variable replace the carried ones, unless every theta is differenced
+    return(if (.nlmFamilyLagFd(.s)) ui$iniDf$name else character(0))
+  }
   .fp <- .rxCarryThetaCall(.s)
   .n <- max(0L, ui$iniDf$ntheta, na.rm = TRUE)
   .pairs <- if (!is.null(.fp)) .rxCarryThetaDetect(list(ui), .s, paste0("THETA_", seq_len(.n), "_"), .fp)
