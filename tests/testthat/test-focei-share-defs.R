@@ -51,6 +51,12 @@ nmTest({
       }
       list(x = par, convergence = 0L, message = "probe")
     }
+    # a model kept from an earlier fit is not built, and its shared definitions are not counted: drop the bundles
+    # on disk and the session's models
+    unlink(list.files(rxode2::rxTempDir(), "^focei-.*[.]rds$", full.names = TRUE))
+    for (.cache in list(.foceiAnalyticAugCache, .foceiLazySetCache)) {
+      rm(list = ls(.cache, all.names = TRUE), envir = .cache)
+    }
     withr::local_options(list(nlmixr2est.outerHessianSweep = sweep))
     .f <- suppressMessages(suppressWarnings(nlmixr2(
       mod,
