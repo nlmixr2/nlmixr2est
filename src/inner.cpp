@@ -16745,8 +16745,9 @@ static bool foceiFdFullGradAt(const FdFullCtx &c, const std::vector<int> &row,
 }
 
 // Kernel row of each fullTheta slot (natural scale).  gMap is over the estimation's parameters: the free
-// thetas in order (c.thFree: the stage's c.thPos and those it holds out), then Omega.  Not through fixedTrans: the covariance step has dropped
-// the skipCov thetas (an IOV standard deviation) from it, which the full stage keeps.
+// thetas in order (c.thFree: the stage's c.thPos and those it holds out), then Omega.  Not through fixedTrans:
+// the covariance step has dropped the skipCov thetas (an IOV standard deviation) from it, which the full stage
+// keeps.
 static bool foceiFdFullRows(const FdFullCtx &c, std::vector<int> &row) {
   const FoceiGradPooledSetup &G = _gradPooled;
   if ((int)G.gMap.size() < (int)c.thFree.size()) return false;
@@ -16825,7 +16826,8 @@ static bool foceiFdFullGradDiff(const FdFullCtx &c, const std::vector<int> &row,
   for (int k = 0; k < np; ++k) {
     // a relative step, unless one was given.  A theta at 0 is floored at 0.1; an Omega
     // element at the scale of its variances, so a small variance is not stepped past 0
-    double hk = (R_FINITE(h[k]) && h[k] > 0) ? h[k] : rel * std::max(std::fabs(x0[k]), foceiFdFullStepFloor(c, row, k, x0[k]));
+    double hk = (R_FINITE(h[k]) && h[k] > 0) ? h[k] :
+      rel * std::max(std::fabs(x0[k]), foceiFdFullStepFloor(c, row, k, x0[k]));
     h[k] = hk;   // the steps used, for the covariance store
     bool ok;
     if (pred) {
