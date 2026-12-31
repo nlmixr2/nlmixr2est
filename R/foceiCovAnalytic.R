@@ -4891,6 +4891,10 @@
     extra
   )
   .fit <- as.list(aug$rxControl)
+  # a matExp() / indLin() fit runs method = "indLin", which its augmented model, written as ODEs, does not have
+  if (isTRUE(unname(.fit$method) == 3L)) {
+    .fit$method <- NULL
+  }
   c(.fit[setdiff(names(.fit), names(.own))], .own)
 }
 

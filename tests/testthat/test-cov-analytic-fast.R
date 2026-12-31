@@ -132,5 +132,7 @@ nmTest({
     expect_identical(.args$atol, 1e-10)
     expect_identical(.args$cores, 1L)
     expect_false(anyDuplicated(names(.args)) > 0L)
+    .rx <- rxode2::rxControl(method = "indLin")
+    expect_null(.foceiAnalyticSolveArgs(list(rxControl = .rx), 1e-10)$method)
   })
 })
