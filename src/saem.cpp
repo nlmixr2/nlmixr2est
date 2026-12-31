@@ -63,6 +63,9 @@ extern "C" void nelder_fn_abs(fn_ptr func, int n, double *start, double *step,
 double *_saemYptr;
 double *_saemFptr;
 int _saemLen;
+// per-row weights of the residual objectives (msaem mixtures), else nullptr
+double *_saemWptr = nullptr;
+static inline double saemObsW(int i) { return _saemWptr == nullptr ? 1.0 : _saemWptr[i]; }
 int _saemYj;
 int _saemAddProp;
 double _saemLambda;
@@ -285,7 +288,7 @@ void obj(double *ab, double *fx) {
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
     cur = (ytr-ft)/g;
-    sum += cur*cur + 2*log(g);
+    sum += saemObsW(i) * (cur*cur + 2*log(g));
   }
   *fx = sum;
 }
@@ -329,7 +332,7 @@ void objC(double *ab, double *fx) {
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
     cur = (ytr-ft)/g;
-    sum += cur * cur + 2*log(g);
+    sum += saemObsW(i) * (cur * cur + 2*log(g));
   }
   *fx = sum;
 }
@@ -363,7 +366,7 @@ void objD(double *ab, double *fx) {
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
     cur = (ytr-ft)/g;
-    sum += cur * cur + 2*log(g);
+    sum += saemObsW(i) * (cur * cur + 2*log(g));
   }
   *fx = sum;
 }
@@ -394,7 +397,7 @@ void objE(double *ab, double *fx) {
     g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
-    sum += saemLamTerm(i, ytr, ft, g, lambda);
+    sum += saemObsW(i) * saemLamTerm(i, ytr, ft, g, lambda);
   }
   *fx = sum;
 }
@@ -427,7 +430,7 @@ void objF(double *ab, double *fx) {
     g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
-    sum += saemLamTerm(i, ytr, ft, g, lambda);
+    sum += saemObsW(i) * saemLamTerm(i, ytr, ft, g, lambda);
   }
   *fx = sum;
 }
@@ -466,7 +469,7 @@ void objG(double *ab, double *fx) {
     g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
-    sum += saemLamTerm(i, ytr, ft, g, lambda);
+    sum += saemObsW(i) * saemLamTerm(i, ytr, ft, g, lambda);
   }
   *fx = sum;
 }
@@ -511,7 +514,7 @@ void objH(double *ab, double *fx) {
     g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
-    sum += saemLamTerm(i, ytr, ft, g, lambda);
+    sum += saemObsW(i) * saemLamTerm(i, ytr, ft, g, lambda);
   }
   *fx = sum;
 }
@@ -562,7 +565,7 @@ void objI(double *ab, double *fx) {
     g = saemFoceiSd(g);
     if (g < xmin) g = xmin;
     if (g > xmax) g = xmax;
-    sum += saemLamTerm(i, ytr, ft, g, lambda);
+    sum += saemObsW(i) * saemLamTerm(i, ytr, ft, g, lambda);
   }
   *fx = sum;
 }
@@ -4453,8 +4456,7 @@ public:
       mat D2 = zeros<mat>(nb_param, nb_param);
       mat d2logk = zeros<mat>(nb_param, nb_param);
       mat resy(nendpnt, nmc);  // resy(b, k): endpoint b's residual SSR for chain k
-      vec fsM;
-      fsM.set_size(0);
+      vec fsM, wsM; // predictions and (msaem) row weights
 
       if (nMix > 1 && mixSampleMethod == 1) {
         // MSAEM (Lavielle & Mbogning 2014): S-step uses a single MCMC trajectory per
@@ -4662,6 +4664,19 @@ public:
             d2logk(nlambda + j, nlambda + j) = w2phi(j);
           }
           D2 = D2 + d2logk;
+        }
+        // the optimized residual models see every component's prediction,
+        // weighted by the subject's responsibility
+        for (int k = 0; k < nmc; k++) {
+          for (int mHyp = 0; mHyp < nMix; mHyp++) {
+            vec fk = fsave_hyp(mHyp).subvec(k * ntotal, (k + 1) * ntotal - 1);
+            fsM = join_cols(fsM, vec(fk(ix_sorting)));
+            vec wk(ntotal);
+            for (int i = 0; i < ntotal; i++) {
+              wk(i) = mixWeights(obs_subject(ix_sorting(i)), mHyp);
+            }
+            wsM = join_cols(wsM, wk);
+          }
         }
       } else if (nMix > 1) {
         field<mat> DYF_mix(nMix);
@@ -5609,9 +5624,9 @@ public:
           {
             uvec idx;
             idx = find(ix_endpnt==b);
-            vec ysb, fsb;
+            vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, fsb, ysb);
+            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
 
             // yptr = ysb.memptr();
             // fptr = fsb.memptr();
@@ -5682,9 +5697,9 @@ public:
           { // add + pow
             uvec idx;
             idx = find(ix_endpnt==b);
-            vec ysb, fsb;
+            vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, fsb, ysb);
+            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
 
             // yptr = ysb.memptr();
             // fptr = fsb.memptr();
@@ -5764,9 +5779,9 @@ public:
           { // power
             uvec idx;
             idx = find(ix_endpnt==b);
-            vec ysb, fsb;
+            vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, fsb, ysb);
+            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
 
             //len = ysb.n_elem;                                        //CHK: needed by nelder
             vec xmin(2);
@@ -5829,9 +5844,9 @@ public:
           { // additive + lambda
             uvec idx;
             idx = find(ix_endpnt==b);
-            vec ysb, fsb;
+            vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, fsb, ysb);
+            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
 
             //len = ysb.n_elem;                                        //CHK: needed by nelder
             vec xmin(2);
@@ -5895,9 +5910,9 @@ public:
           { // prop + lambda
             uvec idx;
             idx = find(ix_endpnt==b);
-            vec ysb, fsb;
+            vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, fsb, ysb);
+            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
 
             //len = ysb.n_elem;                                        //CHK: needed by nelder
             vec xmin(2);
@@ -5961,9 +5976,9 @@ public:
           { // pow + lambda
             uvec idx;
             idx = find(ix_endpnt==b);
-            vec ysb, fsb;
+            vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, fsb, ysb);
+            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
 
             //len = ysb.n_elem;                                        //CHK: needed by nelder
             vec xmin(3);
@@ -6040,9 +6055,9 @@ public:
           { // add + prop + lambda
             uvec idx;
             idx = find(ix_endpnt==b);
-            vec ysb, fsb;
+            vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, fsb, ysb);
+            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
 
             //len = ysb.n_elem;                                        //CHK: needed by nelder
             vec xmin(3);
@@ -6119,9 +6134,9 @@ public:
           { // add + pow + lambda
             uvec idx;
             idx = find(ix_endpnt==b);
-            vec ysb, fsb;
+            vec ysb, fsb, wsb;
 
-            buildFsbYsb(idx, fsM, fsb, ysb);
+            buildFsbYsb(idx, fsM, wsM, fsb, ysb, wsb);
 
             //len = ysb.n_elem;                                        //CHK: needed by nelder
             vec xmin(4);
@@ -6952,18 +6967,31 @@ private:
     niter = (int)nStop;
   }
 
-  // Build fsb (predictions across all nmc chains) and ysb (observations
-  // replicated nmc times) for a single endpoint b, used by the residual
-  // parameter estimation switch cases.
-  void buildFsbYsb(const uvec &idx, const vec &fsM, vec &fsb, vec &ysb) const {
+  // Build fsb (predictions in every ntotal block of fsM) and ysb (observations
+  // replicated to match) for a single endpoint b, used by the residual
+  // parameter estimation switch cases.  wsM, when filled, gives the row
+  // weights (wsb, _saemWptr); zero-weight rows are dropped.
+  void buildFsbYsb(const uvec &idx, const vec &fsM, const vec &wsM,
+                   vec &fsb, vec &ysb, vec &wsb) const {
     int nb_b = (int)idx.n_elem;
-    uvec fsb_idx((arma::uword)(nmc * nb_b));
-    for (int k = 0; k < nmc; k++) {
+    int nBlock = (int)(fsM.n_elem / ntotal);
+    uvec fsb_idx((arma::uword)(nBlock * nb_b));
+    for (int k = 0; k < nBlock; k++) {
       fsb_idx.subvec((arma::uword)(k * nb_b), (arma::uword)((k + 1) * nb_b - 1)) =
         idx + (arma::uword)(k * ntotal);
     }
-    fsb = fsM(fsb_idx);
-    ysb = arma::repmat(ys(idx), (arma::uword)nmc, 1);
+    ysb = arma::repmat(ys(idx), (arma::uword)nBlock, 1);
+    if (wsM.n_elem == 0) {
+      fsb = fsM(fsb_idx);
+      _saemWptr = nullptr;
+    } else {
+      wsb = wsM(fsb_idx);
+      uvec keep = find(wsb > 0.0);
+      fsb = fsM(fsb_idx(keep));
+      ysb = vec(ysb(keep));
+      wsb = vec(wsb(keep));
+      _saemWptr = wsb.memptr();
+    }
   }
 
   // Invert a symmetric covariance (omega) matrix.  If it is not positive
