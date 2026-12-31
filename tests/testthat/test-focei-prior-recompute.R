@@ -54,3 +54,52 @@ nmTest({
     expect_error(.nlmixr2PriorGateBypass(NULL), "fit")
   })
 })
+
+nmTest({
+  .priorModel <- function(om, prior = "prior(eta.cl) ~ invWishart(4)") {
+    eval(parse(
+      text = sprintf(
+        "function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.cl ~ %s
+        %s
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }",
+        om,
+        prior
+      )
+    ))
+  }
+  .ctl <- foceiControl(print = 0L, maxOuterIterations = 0L, covMethod = "")
+  .run <- function(om) {
+    suppressWarnings(suppressMessages(nlmixr2(.priorModel(om), nlmixr2data::theo_sd, "focei", .ctl)))
+  }
+
+  test_that("an output pass outside a fit does not read an earlier fit's omega", {
+    .out <- function() {
+      suppressWarnings(suppressMessages(nlmixr2CreateOutputFromUi(
+        .priorModel(0.1),
+        data = nlmixr2data::theo_sd,
+        control = .ctl,
+        est = "focei"
+      )))$objf
+    }
+    .run(0.1)
+    .same <- .out()
+    .run(0.3)
+    expect_equal(.out(), .same, tolerance = 1e-8)
+  })
+})
