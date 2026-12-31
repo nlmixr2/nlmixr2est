@@ -7469,7 +7469,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   .say(
     "penalSubj",
     "could not solve ",
-    "the objective has the 'badSolveObjfAdj' constant for them instead of their likelihood"
+    "the objective has a constant penalty for them instead of their likelihood"
   )
   .say("etaFailSubj", "the inner problem failed for ", "their etas are 0 and the objective is evaluated there")
 }

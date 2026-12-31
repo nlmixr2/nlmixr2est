@@ -46,7 +46,7 @@ nmTest({
 
   test_that("runInfo names the subject the objective has no likelihood for", {
     .f <- .fit(.d)
-    .msg <- grep("badSolveObjfAdj", .f$runInfo, value = TRUE)
+    .msg <- grep("could not solve", .f$runInfo, value = TRUE)
     expect_length(.msg, 1L)
     expect_match(.msg, "1 subject(s) at the final estimates (ID 3)", fixed = TRUE)
     expect_identical(.f$env$penalSubj, 3L)
@@ -54,7 +54,7 @@ nmTest({
 
   test_that("nothing is said when every subject solves", {
     .f <- .fit(.d[.d$ID != 3, ])
-    expect_length(grep("badSolveObjfAdj", .f$runInfo), 0L)
+    expect_length(grep("could not solve", .f$runInfo), 0L)
     expect_length(.f$env$penalSubj, 0L)
   })
 
