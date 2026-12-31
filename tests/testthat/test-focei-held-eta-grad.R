@@ -241,6 +241,45 @@ nmTest({
     }
   })
 
+  test_that("the mu families report the covariance at held etas, as focei does (#2510)", {
+    skip_on_cran()
+    .lin <- function() {
+      ini({
+        level <- 3
+        add.sd <- fix(0.5)
+        eta.l ~ fix(0.5)
+      })
+      model({
+        pred <- level + eta.l
+        pred ~ add(add.sd)
+      })
+    }
+    .eta <- sqrt(0.4) * c(1, -1, 1, -1)
+    .d <- data.frame(ID = rep(1:4, each = 2), TIME = rep(1:2, 4))
+    .d$DV <- 3 + 1.25 * rep(.eta, each = 2) + rep(c(1, -1), 4) * 0.5 / sqrt(2)
+    for (.est in c("mfocei", "ifocei", "mfoce")) {
+      .ctl <- if (.est == "mfoce") foceControl else foceiControl
+      for (.cov in c("analytic", "r")) {
+        .f <- suppressMessages(suppressWarnings(nlmixr2(
+          .lin,
+          .d,
+          .est,
+          .ctl(
+            print = 0L,
+            calcTables = FALSE,
+            covMethod = .cov,
+            maxInnerIterations = 0L,
+            maxOuterIterations = 0L,
+            etaMat = matrix(.eta, 4, 1)
+          )
+        )))
+        # eight observations of sd 0.5 around level + eta with the etas held: se = 0.5 / sqrt(8)
+        expect_equal(unname(sqrt(diag(.f$cov))[1]), 0.5 / sqrt(8), tolerance = 1e-4, info = paste(.est, .cov))
+        expect_true(any(grepl("conditional on the ETAs", .f$runInfo)), info = paste(.est, .cov))
+      }
+    }
+  })
+
   test_that("a refit that holds a fit's modes keeps d eta-hat / d theta", {
     .f <- .fit(.m, "focei", foceiControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L))
     expect_false(.foceiEtasHeld(.f$foceiControl))

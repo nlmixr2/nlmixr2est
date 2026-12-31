@@ -3,6 +3,8 @@
 ## Held ETAs: covariance after the fit
 
 - With `maxInnerIterations = 0` the mu-referenced methods (`mfocei`, `ifocei`, ...) have an exact outer Hessian.
+- The mu-referenced methods report the covariance at the held ETAs and say so, as `focei` does; it was the one
+  for re-optimized ETAs.
 
 - `setCov(fit, "analytic")` on a fit with `maxInnerIterations = 0` gives the covariance at the held ETAs, as
   `covMethod = "analytic"` of the fit does; it gave the one for re-optimized ETAs.

@@ -718,6 +718,14 @@
   .ret
 }
 
+#' Is `est` a mu-referenced (lin/irls) FOCEI-family method?
+#' @param est estimation method string
+#' @return logical
+#' @noRd
+.foceiIsMuFamily <- function(est) {
+  grepl("^(m|i)(focei|foce|focep|agq|laplace)$", est)
+}
+
 #' Base est whose full model the post-fit covariance recompute runs on
 #'
 #' `NULL` for ests without a post-fit recompute.
@@ -726,7 +734,7 @@
 #' @noRd
 .foceiRecomputeBaseEst <- function(est) {
   # mu-referenced (lin/irls) families recompute on their own base method
-  if (grepl("^(m|i)(focei|foce|focep|agq|laplace)$", est)) {
+  if (.foceiIsMuFamily(est)) {
     return(sub("^(m|i)", "", est))
   }
   # methods whose estimation pass cannot produce a covariance (EM table pass,
@@ -768,7 +776,9 @@
   if (isTRUE(fit$control$impCov)) {
     return(NULL)
   }
-  .foceiRecomputeCov(fit, .baseEst, tryCatch(fit$foceiControl, error = function(e) NULL))
+  .control <- tryCatch(fit$foceiControl, error = function(e) NULL)
+  # only the mu families took maxInnerIterations from the user; the others set it themselves
+  .foceiRecomputeCov(fit, .baseEst, .control, held = .foceiIsMuFamily(est) && .foceiEtasHeld(.control))
 }
 
 #' Recompute a fit's FOCEi covariance at its converged estimates
@@ -778,9 +788,10 @@
 #' @param fit completed nlmixr2 fit (object or its env)
 #' @param baseEst FOCEI-family est the recompute runs
 #' @param control `foceiControl()` with the covariance request, or `NULL`
+#' @param held the fit held its ETAs (`.foceiEtasHeld()`): the covariance does too
 #' @return as `.foceiRecomputeMuCov()`
 #' @noRd
-.foceiRecomputeCov <- function(fit, baseEst, control) {
+.foceiRecomputeCov <- function(fit, baseEst, control, held = FALSE) {
   .baseEst <- baseEst
   .control <- control
   if (is.null(.control)) {
@@ -805,13 +816,16 @@
   # The covariance is evaluated AT the fit's converged point: maxOuterIterations=0 keeps the
   # final thetas, and maxInnerIterations=0 reports the final etas (etaMat) as they are.  Its
   # finite-difference legs still differentiate the marginal likelihood, re-optimizing the
-  # etas from etaMat at every probe (covMaxInnerIterations, see .covInnerIterations()).
+  # etas from etaMat at every probe (covMaxInnerIterations, see .covInnerIterations()),
+  # unless the fit itself held them.
   # Runs through the FULL nlmixr2() path (the leaner nlmixr2CreateOutputFromUi posthoc cov is
   # not faithful); must run on the COMPLETED fit (post mu-finalization) or it corrupts the
   # mu-covariate rewrite.
   .control$est <- .baseEst
   .control$maxOuterIterations <- 0L
-  .control$covMaxInnerIterations <- .covInnerIterations(.control)
+  if (!held) {
+    .control$covMaxInnerIterations <- .covInnerIterations(.control)
+  }
   .control$maxInnerIterations <- 0L
   .control$boundTol <- 0
   .control$calcTables <- FALSE
@@ -1028,7 +1042,11 @@
   if (is.null(.r) || !is.environment(.env)) {
     return(invisible(FALSE))
   }
-  .covInstall(.env, .r$cov, .r$covMethod, what = .r$what, extras = .r$extras, refresh = "none")
+  .ret <- .covInstall(.env, .r$cov, .r$covMethod, what = .r$what, extras = .r$extras, refresh = "none")
+  if (.foceiIsMuFamily(est)) {
+    .foceiWarnConditionalCov(.env, .env$foceiControl)
+  }
+  invisible(.ret)
 }
 
 #' Do two covariance-method names refer to the same estimator and shape?
