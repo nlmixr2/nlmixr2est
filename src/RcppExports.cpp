@@ -15,6 +15,18 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
+// cholSEderiv_
+List cholSEderiv_(NumericMatrix A, double tol);
+RcppExport SEXP _nlmixr2est_cholSEderiv_(SEXP ASEXP, SEXP tolSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type A(ASEXP);
+    Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
+    rcpp_result_gen = Rcpp::wrap(cholSEderiv_(A, tol));
+    return rcpp_result_gen;
+END_RCPP
+}
 // cholSE_
 NumericMatrix cholSE_(NumericMatrix A, double tol);
 RcppExport SEXP _nlmixr2est_cholSE_(SEXP ASEXP, SEXP tolSEXP) {

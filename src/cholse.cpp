@@ -167,6 +167,146 @@ bool cholSE0(arma::mat &Ao, arma::mat &E, arma::mat A, double tol) {
   return phase1;
 }
 
+// The last 2x2 step of cholSE0 on the Schur complement S (tangents dS, one slice per direction): the shared
+// delta and its tangent.  Equal eigenvalues (two etas without data) take the mean of their derivatives.
+static bool cholSELastDelta(const arma::mat &S, const arma::cube &dS, double tol, double gamma,
+                            const arma::vec &dGamma, double &delta, arma::vec &dDelta) {
+  const int j = (int)S.n_rows - 2, nq = (int)dS.n_slices;
+  arma::vec ev;
+  arma::mat V;
+  if (!arma::eig_sym(ev, V, arma::symmatl(S.submat(j, j, j + 1, j + 1)))) return false;
+  const double spread = (ev[1] - ev[0]) / (1.0 - tol);
+  const double cand = tol * std::max(spread, gamma) - ev[0];
+  if (delta >= cand) return true;   // the previous step's delta carries over
+  const bool equal = !(ev[1] - ev[0] > 4.0 * arma::datum::eps * std::fabs(ev[1]));
+  delta = cand;
+  for (int q = 0; q < nq; q++) {
+    const arma::mat D = dS.slice(q).submat(j, j, j + 1, j + 1);
+    const double d0 = equal ? 0.5 * arma::trace(D) : arma::as_scalar(V.col(0).t() * D * V.col(0));
+    const double d1 = equal ? d0 : arma::as_scalar(V.col(1).t() * D * V.col(1));
+    dDelta[q] = tol * (spread < gamma ? dGamma[q] : (d1 - d0) / (1.0 - tol)) - d0;
+  }
+  return true;
+}
+
+// An earlier corrected step j of cholSE0: delta = max(previous, |S(j+1:n, j)|_1 - S_jj, tol * gamma - S_jj)
+static void cholSEStepDelta(const arma::mat &S, const arma::cube &dS, int j, double tol, double gamma,
+                            const arma::vec &dGamma, double &delta, arma::vec &dDelta) {
+  const int n = (int)S.n_rows, nq = (int)dS.n_slices;
+  double normj = 0.0;
+  for (int i = j + 1; i < n; i++) normj += std::fabs(S(i, j));
+  const bool useNorm = normj >= tol * gamma;
+  const double cand = (useNorm ? normj : tol * gamma) - S(j, j);
+  if (delta >= cand) return;
+  delta = cand;
+  for (int q = 0; q < nq; q++) {
+    double d = useNorm ? 0.0 : tol * dGamma[q];
+    for (int i = j + 1; i < n && useNorm; i++)
+      d += arma::sign(S(i, j)) * dS(i, j, q);
+    dDelta[q] = d - dS(j, j, q);
+  }
+}
+
+// Eliminates pivot j of S and of its tangents
+static void cholSEEliminate(arma::mat &S, arma::cube &dS, int j) {
+  const int n = (int)S.n_rows;
+  const double p = S(j, j);
+  for (arma::uword q = 0; q < dS.n_slices; q++) {
+    arma::mat &D = dS.slice(q);
+    for (int i = j + 1; i < n; i++)
+      for (int k = j + 1; k < n; k++)
+        D(i, k) -= (D(i, j) * S(k, j) + S(i, j) * D(k, j) - S(i, j) * S(k, j) * D(j, j) / p) / p;
+  }
+  for (int i = j + 1; i < n; i++)
+    for (int k = i; k < n; k++) S(k, i) = S(i, k) = S(i, k) - S(i, j) * S(k, j) / p;
+}
+
+// The replay of cholSE0's corrected steps: the Schur complement S, the shared delta and their tangents along
+// each symmetric unit direction (a, b), a >= b
+struct CholSEReplay {
+  arma::mat S;
+  arma::cube dS;
+  double tol, gamma, delta = 0.0;
+  arma::vec dGamma, dDelta;
+  CholSEReplay(const arma::mat &A, double tol) : S(arma::symmatl(A)), tol(tol), gamma(A.diag().max()) {
+    const int n = (int)A.n_rows, nq = n * (n + 1) / 2;
+    // tied largest diagonals share dGamma, which is exact when they move together
+    const double nTop = (double)arma::accu(A.diag() == gamma);
+    dS.zeros(n, n, nq);
+    dGamma.zeros(nq);
+    dDelta.zeros(nq);
+    for (int b = 0, q = 0; b < n; b++)
+      for (int a = b; a < n; a++, q++) {
+        dS(a, b, q) = dS(b, a, q) = 1.0;
+        if (a == b && A(a, a) == gamma) dGamma[q] = 1.0 / nTop;
+      }
+  }
+  // step j, where cholSE0 added Ej: false when the replay does not give Ej
+  bool add(int j, double Ej) {
+    if (j < (int)S.n_rows - 2) cholSEStepDelta(S, dS, j, tol, gamma, dGamma, delta, dDelta);
+    else if (!cholSELastDelta(S, dS, tol, gamma, dGamma, delta, dDelta)) return false;
+    if (!(std::fabs(delta - Ej) <= 1e-8 * std::max(gamma, Ej))) return false;
+    S(j, j) += delta;
+    for (arma::uword q = 0; q < dDelta.n_elem; q++) dS(j, j, q) += dDelta[q];
+    return true;
+  }
+};
+
+// The derivative of E_j along each direction as symmetric weights: dE_j = accu(dE.slice(j) % dA)
+static arma::cube cholSEWeights(const arma::mat &dEq) {
+  const int n = (int)dEq.n_cols;
+  arma::cube dE(n, n, n);
+  for (int j = 0; j < n; j++)
+    for (int b = 0, q = 0; b < n; b++)
+      for (int a = b; a < n; a++, q++)
+        dE(a, b, j) = dE(b, a, j) = (a == b ? 1.0 : 0.5) * dEq(q, j);
+  return dE;
+}
+
+// cholSE0's added diagonal E of a positive definite A, and its derivative along a symmetric dA:
+// dE_j = accu(dE.slice(j) % dA) (dE is empty when nothing was added).  The steps that added something are
+// replayed with their tangents.  False when the replay does not reproduce E.
+// Where two of cholSE0's rules tie, E has a kink and dE is one of its one-sided values or their mean.
+bool cholSE0Deriv(const arma::mat &A, double tol, arma::vec &E, arma::cube &dE) {
+  const int n = (int)A.n_rows;
+  arma::mat U, Em;
+  dE.reset();
+  if (n == 0 || !A.is_finite()) return false;
+  cholSE0(U, Em, A, tol);
+  E = arma::vectorise(Em);
+  if (!E.is_finite() || !U.is_finite()) return false;
+  if (!arma::any(E != 0.0)) return true;
+  if (n == 1) {   // E = tol |A| - A
+    dE.set_size(1, 1, 1);
+    dE.fill(tol - 1.0);
+    return A(0, 0) > 0;
+  }
+  CholSEReplay R(A, tol);
+  arma::mat dEq(R.dDelta.n_elem, n, arma::fill::zeros);
+  for (int j = 0; j < n - 1; j++) {
+    if (E[j] != 0.0) {
+      if (!R.add(j, E[j])) return false;
+      dEq.col(j) = R.dDelta;
+      if (j == n - 2) dEq.col(n - 1) = R.dDelta;   // the last two share one delta
+    }
+    if (!(R.S(j, j) > 0)) return false;
+    cholSEEliminate(R.S, R.dS, j);
+  }
+  dE = cholSEWeights(dEq);
+  return dE.is_finite();
+}
+
+// cholSE0Deriv() for R: ok, E and dE (n x n x n; NULL when nothing was added)
+//[[Rcpp::export]]
+List cholSEderiv_(NumericMatrix A, double tol) {
+  arma::vec E;
+  arma::cube dE;
+  const bool ok = cholSE0Deriv(as<arma::mat>(A), tol, E, dE);
+  List ret = List::create(_["ok"] = ok, _["E"] = NumericVector(E.begin(), E.end()), _["dE"] = R_NilValue);
+  if (dE.n_elem > 0) ret["dE"] = dE;
+  return ret;
+}
+
 arma::mat cholSE__(arma::mat A, double tol) {
   arma::mat Ao, E;
   cholSE0(Ao, E, A, tol);
