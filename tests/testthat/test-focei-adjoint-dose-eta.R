@@ -373,7 +373,7 @@ nmTest({
     .declinedR(
       .simMixed(.mDR, rate = -2),
       .mDR,
-      "an eta in rate() with modeled-duration doses, or in dur() with modeled-rate doses, is not covered"
+      "rate() and dur() on one compartment with modeled-duration doses is not covered"
     )
     # an eta in dur() of a compartment whose doses use the modeled rate
     .mRD <- .pk("rate(center) <- exp(trate); dur(center) <- exp(tdur + eta.d)", "trate <- 3; tdur <- 0.5", .e3("eta.d"))
