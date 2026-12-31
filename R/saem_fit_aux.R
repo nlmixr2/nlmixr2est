@@ -1296,7 +1296,8 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' @param w subject x component weights, to check the probabilities are at the
 #'   score-zero point
 #' @return the free-probability x component score matrix, or `NULL` when none is
-#'   free or the probabilities are not at their score zero (penalized)
+#'   free or they have no usable score: saem reports `colMeans(w)`, a score zero,
+#'   so that is an empty component or weights that do not inform a probability
 #' @noRd
 .saemLinFimMixProbScore <- function(p, free, w) {
   .k <- length(p)
@@ -1316,6 +1317,9 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 
 #' The free mixing probabilities' scores for a mixture's linearized FIM
 #'
+#' Warns when a free probability has to be left out, since the theta SEs are then
+#' conditional on it.
+#'
 #' @param fit saemFit fit
 #' @param ui the model
 #' @param w `.saemLinFimMixW()`
@@ -1333,6 +1337,8 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
   .a <- .saemLinFimMixProbScore(.p, .free, w)
   if (!is.null(.a)) {
     rownames(.a) <- .mp[.free]
+  } else if (any(.free)) {
+    .covWarn("theta SEs treat the mixing probabilities as known")
   }
   .a
 }

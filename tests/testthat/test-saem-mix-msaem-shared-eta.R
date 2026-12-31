@@ -349,7 +349,7 @@ nmTest({
     .mixInfo <- .pA %*% (colSums(.w) * t(.pA))
     .cov <- .saemLinFimLabelCov(.X, .saemLinFimLabelVar(.w, .pk, .pA), solve(crossprod(.X)), .mixInfo)
     expect_equal(.cov, solve(.H), tolerance = 1e-4)
-    # a fixed probability has no score; a penalized one is not at its score zero
+    # a fixed probability has no score; one off colMeans(w) is not at its score zero
     expect_null(.saemLinFimMixProbScore(.p, FALSE, .w))
     expect_null(.saemLinFimMixProbScore(.p + c(0.1, -0.1), TRUE, .w))
     # three components, the second fixed: the free probability's information
@@ -390,5 +390,25 @@ nmTest({
       expect_equal(.se, .ref[[.m]], tolerance = 0.03, label = .m)
       expect_equal(.se[3], sqrt(.fit$cov["p1", "p1"]), label = .m)
     }
+  })
+  test_that("a mixing probability left out of the joint covariance is noted (#2624)", {
+    .ui <- rxode2::rxode2(.msaemSharedEtaMod)
+    .fit <- function(w) list(mixProb = matrix(colMeans(w)), mixWeights = w)
+    .known <- "theta SEs treat the mixing probabilities as known"
+    # saem's estimate is colMeans(w), a score zero for any soft or hard weights
+    .p <- c(0.9, 0.2, 0.6, 0.35)
+    for (.w in list(cbind(.p, 1 - .p), cbind(.p > 0.5, .p <= 0.5) + 0)) {
+      expect_silent(.a <- .saemLinFimMixProbFree(.fit(.w), .ui, .w))
+      expect_equal(dimnames(.a), list("p1", NULL))
+    }
+    # an empty component, and weights with no information on p1
+    for (.w in list(cbind(rep(1, 4), 0), matrix(0.5, 4, 2))) {
+      expect_warning(.a <- .saemLinFimMixProbFree(.fit(.w), .ui, .w), .known, fixed = TRUE)
+      expect_null(.a)
+    }
+    # a fixed probability is known
+    .ui <- rxode2::ini(.ui, p1 = fix(0.5))
+    expect_silent(.a <- .saemLinFimMixProbFree(.fit(.w), .ui, .w))
+    expect_null(.a)
   })
 })
