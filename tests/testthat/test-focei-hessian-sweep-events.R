@@ -22,8 +22,17 @@ nmTest({
       cp ~ add(add.sd) + prop(prop.sd)
     })
   }
-  hess <- function(opt, data, tol = 1e-11, mod = one, meth = "focei", ctl = foceiControl, solver = "liblsoda",
-                   cores = 1L, ...) {
+  hess <- function(
+    opt,
+    data,
+    tol = 1e-11,
+    mod = one,
+    meth = "focei",
+    ctl = foceiControl,
+    solver = "liblsoda",
+    cores = 1L,
+    ...
+  ) {
     .h <- NULL
     .err <- NA_character_
     # the plan of each fit: the sweep serves the Hessian when it was asked for and gives no reason
@@ -641,7 +650,7 @@ nmTest({
 
   test_that("the lag-time check reads through assignments and ignores a covariate lag", {
     mk <- function(lagLine) {
-      rxode2::rxode2(eval(parse(text = sprintf(
+      .txt <- sprintf(
         "function() {
           ini({
             tcl <- 1
@@ -658,7 +667,8 @@ nmTest({
           })
         }",
         lagLine
-      ))))
+      )
+      rxode2::rxode2(eval(parse(text = .txt)))
     }
     expect_true(.foceiHessianSweepLagReadsDir(mk("alag(depot) <- exp(tlg)")))
     expect_true(.foceiHessianSweepLagReadsDir(mk("lag(depot) <- cl * 0.1")))
