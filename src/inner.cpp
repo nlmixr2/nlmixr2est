@@ -1736,9 +1736,8 @@ struct focei_ind {
   double *etaGradPrevQN; // [neta]
   double *etaPrevQN;     // [neta]
   int etaHasPrevQN;      // 0/1: reset once per trust_solve_c() attempt
-  // 1 once this subject's exact (model) eta Hessian was not finite: counts the
-  // subject once for the warning; later calls try the exact one again
-  int hess2Fail;
+  int hess2Fail;     // 1 when this subject's last exact (model) eta Hessian was not finite
+  int hess2FailSeen; // 1 once it was not finite: the warning counts the subject once
   double *thetaGrad; // Theta gradient; Calculated on the individual level for S matrix calculation
   double thVal[2]; // thVal[0] = lower; thVal[2] = upper
   //
@@ -4540,10 +4539,12 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
   if (op_focei.predHess2Offset < 0 && !conditional) return 0;
   FoceiInnerResult result;
   if (calcModelEtaHessian(eta,id,fInd,ind,H,conditional,result)) {
+    if (!_etaRidgeTrial) fInd->hess2Fail = 0;
     if (evaluation) *evaluation = std::move(result);
     return 1;
   }
-  if (_etaRidgeTrial) return -1;
+  // a trial eta takes the finite difference only where the mode it leaves did
+  if (_etaRidgeTrial && !fInd->hess2Fail) return -1;
   if (!op_focei.detHessFd &&
       (conditional || !op_focei.needOptimHess || (op_focei.fast && !op_focei.hess2LinCmt))) return -1;
   // The exact Hessian is not finite for this subject (a linCmt() second-order
@@ -4551,8 +4552,8 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
   // the second-order solve): the finite difference, for this evaluation only, so the
   // objective at a point does not depend on the points evaluated before it.
   // (Default Laplace asks for this Hessian as a conditional one.)
-  if (!fInd->hess2Fail) op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
-  fInd->hess2Fail = 1;
+  if (!fInd->hess2FailSeen) op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
+  fInd->hess2Fail = fInd->hess2FailSeen = 1;
   H.zeros();
   return 0;
 }

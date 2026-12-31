@@ -429,4 +429,15 @@ nmTest({
       expect_match(.fit$env$declines$innerHessian, "no second derivatives")
     }
   })
+
+  test_that("the fixed-step difference is found whatever the number options are", {
+    for (.o in list(list(), list(OutDec = ","), list(scipen = 100), list(digits = 3))) {
+      withr::with_options(.o, {
+        expect_true(.foceiHasFixedStep(c("a=1", "b=(f(x+6.05545445239334e-06)-f(x))/6.05545445239334e-06")))
+        # as rxFromSE() writes it under scipen
+        expect_true(.foceiHasFixedStep("b=(f(x+0.00000605545445239334)-f(x))/0.00000605545445239334"))
+        expect_false(.foceiHasFixedStep("b=6.1e-06*x"))
+      })
+    }
+  })
 })

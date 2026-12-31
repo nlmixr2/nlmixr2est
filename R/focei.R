@@ -3486,8 +3486,9 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return logical
 #' @noRd
 .foceiHasFixedStep <- function(txt) {
-  .step <- sub("e.*$", "", format(.Machine$double.eps^(1 / 3), digits = 10)) # 6.055454452
-  any(grepl(.step, txt, fixed = TRUE))
+  # sprintf(): not changed by options(OutDec =, scipen =); the point is not there when scipen writes 0.00000605...
+  .step <- sub("^(.)[.](.*)e.*$", "\\1[.]?\\2", sprintf("%.9e", .Machine$double.eps^(1 / 3))) # 6[.]?055454452
+  any(grepl(.step, txt))
 }
 
 #' Second eta derivatives of the dosing modifiers and modeled times, as rxode2 text
