@@ -137,4 +137,15 @@ nmTest({
       .f <- .fit(.f)
     }
   })
+
+  test_that("unused mixture bounds stay dropped when the model has a fixed parameter", {
+    skip_on_cran()
+    .model <- .mixTheo(c(0.495, 0.5, 0.505), "tka <- fix(0.45)")
+    .fit <- suppressMessages(suppressWarnings(
+      nlmixr2(.model, nlmixr2data::theo_sd, "imp", impControl(print = 0L, nIter = 3, covMethod = ""))
+    ))
+    expect_gt(abs(.fit$theta[["p1"]] - 0.5), 0.005)
+    .row <- .fit$ui$iniDf[which(.fit$ui$iniDf$name == "p1"), ]
+    expect_equal(c(.row$lower, .row$upper), c(0, 1))
+  })
 })
