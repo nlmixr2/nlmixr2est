@@ -148,9 +148,10 @@
   .dur[is.na(.dur)] <- 0
   # classic EVIDs (> 100) carry the infusion kind in their 10000s digit (1 rate, 2 duration, 6-9 modeled),
   # and a steady-state constant infusion (last two digits 40) its rate in AMT
-  .cls <- .dose & .evid > 100
-  .whI <- ifelse(.cls, (.evid %/% 10000) %% 10, 0)
-  .wh0 <- ifelse(.cls, .evid %% 100, 0)
+  .classic <- .foceiClassicEvid(.evid)
+  .cls <- .dose & .classic$cls
+  .whI <- ifelse(.cls, .classic$kind, 0)
+  .wh0 <- ifelse(.cls, .classic$flag, 0)
   .cFixed <- .cls & (.whI == 1 | .wh0 == 40)
   .cDur <- .cls & .whI == 2
   .cModel <- .cls & .whI %in% 6:9
@@ -524,12 +525,8 @@
       }
     },
     timeDose = function(x) {
-      .re <- paste0(
-        "(^|[^A-Za-z0-9_.])(",
-        paste(c("t", "time", "tad", "tafd", "tlast", "tfirst", "dose", "podo", x$facts$tv), collapse = "|"),
-        ")($|[^A-Za-z0-9_.])"
-      )
-      if (any(grepl(.re, sub("^[^=]*=", "", x$dose)))) {
+      .rhs <- trimws(sub("^[^=]*=", "", x$dose))
+      if (any(vapply(.rhs, function(.l) .foceiVaries(str2lang(sub(";$", "", .l)), x$facts$tv), logical(1)))) {
         "a dosing modifier reading time or a time-varying covariate is not covered"
       }
     }
@@ -583,9 +580,7 @@
   }
   .neta <- sum(grepl("^ETA_[0-9]+_$", dir$dirs))
   .nth <- length(dir$thStruct)
-  .const <- rxode2::rxGetControl(ui, "foceiConstCovs", NULL)
-  .cm <- .foceiAnalyticCovDirMap(ui, dir$dirs)
-  .cm <- .cm[vapply(.cm, function(.m) all(all.vars(str2lang(.m$scale)) %in% .const), logical(1))]
+  .cm <- .foceiAnalyticCovDirMapConst(ui, dir$dirs)
   .nm <- dir$dirs[dir$dirTh]
   .type <- ifelse(dir$dirTh <= .neta, 0L, 1L)
   .src <- ifelse(.type == 0L, dir$dirTh, 0L)
@@ -1173,10 +1168,18 @@
   if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
     return(invisible(NULL))
   }
-  rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, data))
-  .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) NULL)
-  if (is.null(.foceiAdjointSplit(ui, .dir))) {
-    .foceiAdjointSay(.foceiAdjointWhy$split, ui)
+  .facts <- .foceiAdjointFacts(ui, data)
+  rxode2::rxAssignControlValue(ui, "adjointDataFacts", .facts)
+  # (a censored fit the Laplace route does not cover has already lost `fast` for this reason: say it)
+  .why <- if (isTRUE(.facts$cens)) .foceiLapAdjCensWhy(ui)
+  if (is.null(.why)) {
+    .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) {
+      NULL
+    })
+    if (is.null(.foceiAdjointSplit(ui, .dir))) .why <- .foceiAdjointWhy$split
+  }
+  if (!is.null(.why)) {
+    .foceiAdjointSay(.why, ui)
     .foceiAdjointUndo(ui)
   }
   invisible(NULL)
