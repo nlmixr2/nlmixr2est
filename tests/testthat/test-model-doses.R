@@ -643,22 +643,61 @@ nmTest({
     .x <- expand.grid(TIME = c(0, 1, 2, 3, 4, 6), ID = 1:6)
     .x$EVID <- as.integer(.x$TIME == 0)
     .x$AMT <- 10 * .x$EVID
-    .x$CMT <- 1
+    .x$CMT <- ifelse(.x$EVID == 1, "a", "cp")
     .x$DV <- ifelse(.x$EVID == 1, NA, 10 * exp(-0.37 * .x$TIME) + 0.3 * sin(7 * seq_len(nrow(.x))))
-    .m <- function() {
-      ini({
-        tk <- -1; eta.k ~ 0.1; sd1 <- 1
-      })
-      model({
-        k <- exp(tk + eta.k)
-        d/dt(a) <- -k * a
-        cp <- a + 10 * sd1
-        cp ~ add(sd1)
-      })
+    .f <- function(x, start, eff) {
+      .m <- eval(parse(
+        text = paste0(
+          "function() {\n ini({\n tk <- -1; eta.k ~ 0.1; sd1 <- ",
+          start,
+          if (eff) "; sd2 <- 5",
+          "\n })\n model({\n",
+          " k <- exp(tk + eta.k)\n d/dt(a) <- -k * a\n cp <- a + 10 * sd1\n cp ~ add(sd1)\n",
+          if (eff) " eff <- 2 * a\n eff ~ add(sd2)\n",
+          " })\n}"
+        )
+      ))
+      suppressWarnings(suppressMessages(
+        nlmixr2(.m, x, "npag", npagControl(print = 0L, points = 32L, cycles = 20L))
+      ))$theta[["sd1"]]
     }
-    .f <- suppressWarnings(suppressMessages(
-      nlmixr2(.m, .x, "npag", npagControl(print = 0L, points = 32L, cycles = 20L))
-    ))
-    expect_gt(.f$theta[["sd1"]], 0.01)
+    # the one-parameter search, then bobyqa
+    expect_gt(.f(.x, 1, FALSE), 0.01)
+    .y <- .x[.x$EVID == 0, ]
+    .y$CMT <- "eff"
+    .y$DV <- 2 * .y$DV + 5 * sin(3 * seq_len(nrow(.y)))
+    .y <- rbind(.x, .y)
+    .y <- .y[order(.y$ID, .y$TIME, -.y$EVID), ]
+    expect_gt(.f(.y, 0.3, TRUE), 0.01)
+  })
+
+  test_that("foceiLikLoad(combSens = TRUE) wires the separate model when columns are differenced", {
+    .x <- data.frame(ID = 1, TIME = 0:3, EVID = c(1, 0, 0, 0), AMT = c(10, 0, 0, 0), CMT = 1, DV = c(NA, 8, 5, 4))
+    .m <- function(line) {
+      eval(parse(
+        text = paste0(
+          "function() {\n ini({\n tk <- -1; eta.k ~ 0.1; sd1 <- 1\n })\n model({\n k <- exp(tk + eta.k)\n",
+          " d/dt(a) <- -k * a\n cp <- ",
+          line,
+          "\n cp ~ add(sd1)\n })\n}"
+        )
+      ))
+    }
+    .h <- suppressMessages(foceiLikLoad(.m("a + sd1"), .x, combSens = TRUE))
+    expect_true(.h$thetaSens)
+    expect_false(.h$combSens)
+    # d/d(sd1) at eta = 0 against differences of the likelihood itself
+    .eta <- matrix(0, 1, 1)
+    .got <- foceiLikCondThetaGrad_(.eta, 1L)$dTheta
+    .at <- function(s) {
+      .f <- 10 * exp(-exp(-1) * 1:3) + s
+      sum(stats::dnorm(c(8, 5, 4), .f, s, log = TRUE))
+    }
+    expect_equal(.got[1, ncol(.got)], (.at(1 + 1e-5) - .at(1 - 1e-5)) / 2e-5, tolerance = 1e-3)
+    foceiLikUnload()
+    .h <- suppressMessages(foceiLikLoad(.m("a"), .x, combSens = TRUE))
+    expect_true(.h$thetaSens)
+    expect_true(.h$combSens)
+    foceiLikUnload()
   })
 })

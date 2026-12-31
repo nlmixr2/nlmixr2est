@@ -36,6 +36,10 @@
   dose) was set to the spread of the residuals, which ignores that it moves the predictions; it is now optimized.
 - `impmap`: the gradient of a residual-error parameter that also reaches the predictions through a dose modifier or the
   ODEs missed that part; it is now differenced.
+- `npag` with a mixture and `gammaOptimize = FALSE`: the likelihood of a subject with many observations could underflow
+  to 0 after the mixture update.
+- `foceiLikLoad(combSens = TRUE)` for a model whose theta sensitivities are differenced now loads the separate
+  sensitivity model; its gradient calls failed.
 - `fo` and `foi` failed on a sensitivity that is not a number; they take finite differences as `focei` does.
 - `foceiControl(fast = TRUE)`: the gradient of a typical value or covariate effect was wrong when `dosenum()`, `tlast()`
   or a similar function stood in the parameter (ODE models too): it was taken as constant within a subject.
