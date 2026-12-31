@@ -578,13 +578,8 @@
   .pt <- proc.time()
   .env <- .setCovEnv(obj)
   .fit2 <- .setCovRefit(obj, ...)
-  .ok <- .covInstall(
-    .env,
-    .fit2$cov,
-    .fit2$covMethod,
-    extras = list(parFixedDf = .fit2$parFixedDf, parFixed = .fit2$parFixed),
-    refresh = "none"
-  )
+  .tabs <- .setCovRefitTables(obj, .fit2)
+  .ok <- .covInstall(.env, .fit2$cov, .fit2$covMethod, extras = .tabs$extras, refresh = .tabs$refresh)
   if (.ok) {
     .parent <- parent.frame(2)
     .bound <- do.call(
@@ -621,6 +616,21 @@
   as.integer(formals(foceiControl)$maxInnerIterations)
 }
 
+#' The parameter tables a `.setCovRefit()` covariance is installed with
+#'
+#' An IOV fit's refit reports the expanded model, so the fit keeps its own
+#' tables and has their SEs refreshed.
+#' @param obj nlmixr2 fit
+#' @param refit the refit
+#' @return list(extras, refresh) for `.covInstall()`
+#' @noRd
+.setCovRefitTables <- function(obj, refit) {
+  if (.uiHasIov(obj$ui)) {
+    return(list(extras = NULL, refresh = "all"))
+  }
+  list(extras = list(parFixedDf = refit$parFixedDf, parFixed = refit$parFixed), refresh = "none")
+}
+
 #' Refit at the converged estimates with a covariance request
 #'
 #' A zero-iteration `est = "none"` output pass; nothing is installed on `obj`.
@@ -640,6 +650,19 @@
   .control$maxOuterIterations <- 0L
   .control$boundTol <- 0 # turn off boundary
   .control$calcTables <- FALSE
+  .dat <- getData(obj)
+  .ui <- obj$ui
+  .skipCov <- obj$skipCov
+  if (.uiHasIov(.ui)) {
+    # the refit does not run nlmixr2()'s hooks; the covariance step reads their state
+    .state <- .preProcessHookState()
+    on.exit(.preProcessHookStateRestore(.state), add = TRUE)
+    .ui <- .iovRefitUi(.ui, .dat, .control)
+    # saem's own IOV handling has no magnitude thetas to skip
+    if (length(.skipCov) != length(.ui$foceiSkipCov)) {
+      .skipCov <- NULL
+    }
+  }
   .env2 <- new.env(parent = emptyenv())
   # obj$ui already holds the estimates; keep the fit's own original model
   if (is.data.frame(obj$iniDf0)) {
@@ -669,7 +692,7 @@
       .control$covType <- if (.analytic) "analytic" else "fd"
     } else if (inherits(.lst$covMethod, "matrix")) {
       .env2$cov <- as.matrix(.lst$covMethod)
-      .env2$ui <- obj$ui
+      .env2$ui <- .ui
       # A caller-supplied covariance -- setCov() with a matrix, and the cached
       # covList entry setCov() re-installs -- is ALREADY on the reported scale.
       # Without this the mixture block is rotated by the mexpit Jacobian a
@@ -695,10 +718,8 @@
   }
   .inputs$.fdFullHint <- .covPrecursorHint(.env, .control, .key)
   .env2$.covRefitInputs <- .inputs
-  .dat <- getData(obj)
-  .ui <- obj$ui
   .mat <- obj$etaMat # as.matrix(nlme::random.effects(obj)[, -1])
-  .control$skipCov <- obj$skipCov
+  .control$skipCov <- .skipCov
   .control$etaMat <- .mat
   .ret <- .nlmixr2AsFitted(
     nlmixr2CreateOutputFromUi(
@@ -1565,14 +1586,8 @@ setCov.imp <- function(fit, method, control = impCovControl(), ...) {
     .covWarn(.covInsteadMsg(.label, method))
     assign(".setCovFallback", .label, envir = env)
   }
-  .ok <- .covInstall(
-    env,
-    .fit2$cov,
-    .label,
-    warn = FALSE,
-    extras = list(parFixedDf = .fit2$parFixedDf, parFixed = .fit2$parFixed),
-    refresh = "none"
-  )
+  .tabs <- .setCovRefitTables(fit, .fit2)
+  .ok <- .covInstall(env, .fit2$cov, .label, warn = FALSE, extras = .tabs$extras, refresh = .tabs$refresh)
   if (!.ok) {
     .setCovFail(method, attr(.ok, "reason"))
   }

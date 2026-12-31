@@ -1003,6 +1003,21 @@ nlmixr2iovVarSd <- function(val) {
     NULL
   }
 }
+#' Expand a fit's occasion etas for a FOCEi refit that skips `nlmixr2()`'s hooks
+#'
+#' Sets `.uiIovEnv`, so the caller saves and restores the hook state.
+#' `$etaMat` is laid out for this expansion.
+#'
+#' @param ui the fit's ui
+#' @param data the fit's data
+#' @param control the refit's `foceiControl()`
+#' @return the expanded ui
+#' @noRd
+#' @author Matthew L. Fidler
+.iovRefitUi <- function(ui, data, control) {
+  .uiApplyIov(rxode2::rxUiDecompress(ui), "focei", data, control)$ui
+}
+
 #' Parameters the expanded model counts beyond the pooled variances
 #'
 #' The K per-occasion etas of an estimated pool are one parameter, so the
