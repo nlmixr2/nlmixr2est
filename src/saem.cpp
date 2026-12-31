@@ -949,8 +949,10 @@ static inline bool saemWalkRecord(rx_solving_options_ind *ind, int j, LhsWalk &w
   int kk = getIndIx(ind, j);
   int evid = getIndEvid(ind, kk);
   if (evid != 0 && !(_saemLhsHist && lhsWalkOnly(evid))) return false;
+  // before the walk moves dosenum(), which the alag() of a dose record may read
+  double t = getTime(kk, ind);
   lhsWalkRecord(ind, j, w);
-  calc(getTime(kk, ind));
+  calc(t);
   return evid == 0;
 }
 
