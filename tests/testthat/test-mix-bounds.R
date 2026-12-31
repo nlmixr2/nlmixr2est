@@ -148,4 +148,16 @@ nmTest({
     .row <- .fit$ui$iniDf[which(.fit$ui$iniDf$name == "p1"), ]
     expect_equal(c(.row$lower, .row$upper), c(0, 1))
   })
+
+  test_that("vae shows the range of a probability for bounds it ends outside", {
+    skip_on_cran()
+    for (.p1 in list(c(0.1, 0.15, 0.2), c(0.495, 0.5, 0.505))) {
+      .fit <- suppressMessages(suppressWarnings(
+        nlmixr2(.mixTheo(.p1), nlmixr2data::theo_sd, "vae", vaeControl(print = 0L, covMethod = ""))
+      ))
+      expect_true(.fit$theta[["p1"]] < .p1[1] || .fit$theta[["p1"]] > .p1[3])
+      .row <- .fit$ui$iniDf[which(.fit$ui$iniDf$name == "p1"), ]
+      expect_equal(c(.row$lower, .row$upper), c(0, 1))
+    }
+  })
 })
