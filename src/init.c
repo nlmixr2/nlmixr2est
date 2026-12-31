@@ -50,6 +50,7 @@ extern SEXP _nlmixr2est_vaeInnerLik(SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_vaeOuterSolve_(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiGradPooledSetupLoad_(SEXP);
 extern SEXP _nlmixr2est_foceiLapChain(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP _nlmixr2est_foceiLapCensPartials(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiGradPooledDirect_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_vaeInnerFree_(void);
 extern SEXP _nlmixr2est_foceiLikLoad_(SEXP);
@@ -223,6 +224,7 @@ SEXP _nlmixr2est_iniRxodePtrs(SEXP ptr);
 SEXP _nlmixr2est_iniRxode2Optional(SEXP ptr);
 SEXP _nlmixr2est_rxode2Optional(void);
 SEXP _nlmixr2est_nmRxThreadIdTrack(SEXP on);
+SEXP _nlmixr2est_esThreadShape(SEXP name);
 SEXP _nlmixr2est_nmRxThreadIdMissTest(SEXP reset);
 
 SEXP _nlmixr2est_iniN1qn1cPtrs(SEXP ptr);
@@ -317,6 +319,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_vaeOuterSolve_", (DL_FUNC) &_nlmixr2est_vaeOuterSolve_, 5},
   {"_nlmixr2est_foceiGradPooledSetupLoad_", (DL_FUNC) &_nlmixr2est_foceiGradPooledSetupLoad_, 1},
   {"_nlmixr2est_foceiLapChain", (DL_FUNC) &_nlmixr2est_foceiLapChain, 8},
+  {"_nlmixr2est_foceiLapCensPartials", (DL_FUNC) &_nlmixr2est_foceiLapCensPartials, 10},
   {"_nlmixr2est_foceiGradPooledDirect_", (DL_FUNC) &_nlmixr2est_foceiGradPooledDirect_, 6},
   {"_nlmixr2est_vaeInnerFree_", (DL_FUNC) &_nlmixr2est_vaeInnerFree_, 0},
   {"_nlmixr2est_foceiLikLoad_", (DL_FUNC) &_nlmixr2est_foceiLikLoad_, 1},
@@ -368,6 +371,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_iniRxode2Optional", (DL_FUNC) &_nlmixr2est_iniRxode2Optional, 1},
   {"_nlmixr2est_rxode2Optional", (DL_FUNC) &_nlmixr2est_rxode2Optional, 0},
   {"_nlmixr2est_nmRxThreadIdTrack", (DL_FUNC) &_nlmixr2est_nmRxThreadIdTrack, 1},
+  {"_nlmixr2est_esThreadShape", (DL_FUNC) &_nlmixr2est_esThreadShape, 1},
   {"_nlmixr2est_nmRxThreadIdMissTest", (DL_FUNC) &_nlmixr2est_nmRxThreadIdMissTest, 1},
   {"_nlmixr2est_iniLotriPtr", (DL_FUNC) &_nlmixr2est_iniLotriPtr, 1},
   {"_nlmixr2est_uninformativeEta", (DL_FUNC) &_nlmixr2est_uninformativeEta, 1},
