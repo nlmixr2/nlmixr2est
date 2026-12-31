@@ -721,7 +721,7 @@ struct FoceiAgqHessianWork {
     }
   }
 
-  // a node the agqLow/agqHi clamp holds constant: only the log|Omega| term the objective adds outside the clamp
+  // a node the llikLow/llikHi clamp holds constant: only the log|Omega| term the objective adds outside the clamp
   void clampedNode(vec &totalScore, mat &nodeHessian) const {
     totalScore.zeros(np);
     nodeHessian.zeros(np,np);
