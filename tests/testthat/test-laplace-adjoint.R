@@ -303,6 +303,12 @@ nmTest({
   })
 
   test_that("a lag time without a random effect is covered", {
+    # rxode2 before #2708 prunes the first-order rows of a theta that only moves the dose (here tlag): its
+    # forward gradient entry is wrong in rxode2, so the adjoint gradient cannot be compared with it
+    skip_if_not(
+      exists(".rxSensHasEvents", envir = asNamespace("rxode2"), inherits = FALSE),
+      "the installed rxode2 prunes the first-order rows of a theta that only moves a dose (rxode2 before #2708)"
+    )
     .skipAdj()
     .lagMod <- function() {
       ini({
@@ -362,11 +368,13 @@ nmTest({
       )
       list(x = par, convergence = 0L, message = "probe")
     }
-    .r <- .fitMsg(.gaussMod, .d, .ctl(TRUE, outerOpt = .hook))
+    # (innerOpt = "trust": the forward fit differences its inner Hessian, and the step it picks turns n1qn1's 3e-9
+    # stopping distance from the mode into 3e-6 of the objective)
+    .r <- .fitMsg(.gaussMod, .d, .ctl(TRUE, outerOpt = .hook, innerOpt = "trust"))
     expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
     expect_equal(.st$g, .st$fd, tolerance = 1e-3)
-    .f0 <- .fit(.gaussMod, .d, FALSE)
+    .f0 <- .fit(.gaussMod, .d, FALSE, innerOpt = "trust")
     expect_equal(.r$fit$objf, .f0$objf, tolerance = 1e-8)
   })
 
@@ -845,7 +853,11 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .g <- .grads(.cov, nlmixr2data::theo_sd)
+    # theo_sd's WT is constant within every subject: the weight drifts over the record here (up to +25% at 24 h)
+    .d <- nlmixr2data::theo_sd
+    .d$WT <- .d$WT * (1 + 0.25 * .d$TIME / 24)
+    expect_true(all(tapply(.d$WT, .d$ID, function(.w) length(unique(.w))) > 1L))
+    .g <- .grads(.cov, .d)
     expect_gt(.g$f1$env$nAdjSeeded, 0L)
     expect_true(all(c("wcl", "wv") %in% names(.g$adj$gradient)))
     expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)

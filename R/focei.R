@@ -5057,7 +5057,36 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   .undoOuter <- if (!is.null(plainOuter)) plainOuter()
   # SAEM's phi1 step reads no outer gradient
   .skipOuter <- "outer" %in% skip || identical(.analyticGradCaller(ui), "saem")
+  .foceiAnalyticNote(NULL)
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
+  # why the fit has no analytic outer gradient (the sweep is taken with it)
+  .noGrad <- if (is.null(.outerAm)) .foceiAnalyticWhy$detail
+  # the sweep Hessian's model of an ll() / est = "laplace" fit (NULL otherwise)
+  # (it sizes the solve pool when it has the most states: then its outputs must be as many as the widest model's)
+  nlmixr2global$foceiPoolNlhs <- max(vapply(
+    list(inner, innerHess2, .outerAm$augMod),
+    function(.m) if (is.null(.m)) 0L else length(rxode2::rxModelVars(.m)$lhs),
+    integer(1)
+  ))
+  .sweepAm <- if (.skipOuter) {
+    NULL
+  } else {
+    tryCatch(
+      rxUiGet.foceiOuterSweep(list(ui), noGradient = .noGrad),
+      error = function(e) {
+        # a build error is a visible decline, not a silent fall back to the stencil
+        if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))) {
+          .foceiHessianSweepSay(
+            ui,
+            paste("the sweep model did not build:", .foceiAnalyticOneLine(conditionMessage(e))),
+            "the quasi-Newton approximation"
+          )
+        }
+        NULL
+      }
+    )
+  }
+  nlmixr2global$foceiPoolNlhs <- NULL
   nlmixr2global$foceiPoolParams <- NULL
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
@@ -5149,6 +5178,16 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     ## ,
     ## cache.file=cache.file
   )
+  # after the outer models, not last: the models are loaded in this order, and the last one loaded owns rxode2's
+  # event-sensitivity shape.  The compiled companions of the outer and the sweep model ride in the bundle too, so
+  # the on-disk cache holds them (their derivation is the expensive part of a sweep or adjoint model's set-up)
+  .xtra <- list(
+    outerComp = .foceiHessianSweepCompanionOf(.outerAm),
+    outerSweep = .sweepAm$augMod,
+    outerSweepMeta = if (!is.null(.sweepAm)) .sweepAm[setdiff(names(.sweepAm), "augMod")],
+    outerSweepComp = .foceiHessianSweepCompanionOf(.sweepAm)
+  )
+  .ret <- append(.ret, .xtra[!vapply(.xtra, is.null, NA)], after = match("outerNodeMeta", names(.ret)))
   class(.ret) <- "foceiModelList"
   .ret
 }
@@ -5597,6 +5636,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .fast,
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "sensPrune",
+    # (how rxode2 writes the companions the bundle carries)
+    if (!isTRUE(getOption("rxode2.adjointShare", TRUE))) "adjointNoShare",
     # the forward outer model text is written shared, and every model's pi as M_PI (different compiled models)
     if (.foceiOuterShare(.ui)) "outerShare",
     # a fit that reads the analytic outer Hessian needs the full second-order grid, a
@@ -5618,9 +5659,11 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
       c(.plan$ask, .plan$why, if (.plan$ask) .foceiHessianSweepDoses(.ui))
     },
     # the adjoint route builds another outer model, from the data facts
-    if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
-      # (with what rxode2 or the option says the adjoint gets right at doses: the text declines read it)
-      c("adjointGrad", unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)), .foceiAdjointDoseCaps())
+    if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) "adjointGrad",
+    if (.plan$ask || isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
+      # (with what rxode2 or the option says the adjoint gets right at doses: the text declines read it, the sweep
+      # model's as well)
+      c(unlist(rxode2::rxGetControl(.ui, "adjointDataFacts", NULL)), .foceiAdjointDoseCaps())
     },
     .iniDf$ntheta[!is.na(.iniDf$ntheta) & .iniDf$fix],
     rxode2::rxGetControl(.ui, "addProp", getOption("rxode2.addProp", "combined2")),
@@ -5754,22 +5797,15 @@ rxUiGet.foceiModel <- function(x, ...) {
     for (.w in attr(.ret, "carryCapWarnings")) {
       warning(.w, call. = FALSE)
     }
-    # and why the sweep Hessian is not used
-    .hs <- attr(.ret, "hsDecline")
-    if (!is.null(.hs)) {
-      do.call(.foceiHessianSweepSay, c(list(x[[1]]), .hs))
+    # and the reason the sweep Hessian declined
+    .d <- attr(.ret, "sweepDecline")
+    if (!is.null(.d)) {
+      .foceiHessianSweepSay(x[[1]], .d$why, .d$keep)
     }
     return(.ret)
   }
-  nlmixr2global$carryCapWarnings <- NULL
-  nlmixr2global$hsDecline <- NULL
-  on.exit(
-    {
-      nlmixr2global$carryCapWarnings <- NULL
-      nlmixr2global$hsDecline <- NULL
-    },
-    add = TRUE
-  )
+  nlmixr2global$carryCapWarnings <- nlmixr2global$sweepDecline <- NULL
+  on.exit(nlmixr2global$carryCapWarnings <- nlmixr2global$sweepDecline <- NULL, add = TRUE)
   .ui <- x[[1]]
   # the pred, inner and sensitivity models compile in the background
   # (rxode2.compile.async); all are joined before the bundle is cached
@@ -5778,7 +5814,7 @@ rxUiGet.foceiModel <- function(x, ...) {
     cores = .nlmixr2estCompileCores(.ui)
   )
   attr(.ret, "carryCapWarnings") <- nlmixr2global$carryCapWarnings
-  attr(.ret, "hsDecline") <- nlmixr2global$hsDecline
+  attr(.ret, "sweepDecline") <- nlmixr2global$sweepDecline
   .store <- .ret
   attr(.store, "nlmixr2estLazy") <- NULL
   .store[] <- lapply(.store, .foceiModelCacheDeflate)
@@ -7771,8 +7807,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # differences.  (linCmt() models are downgraded below.)
     # Censored data only stays fast when every endpoint is an untransformed Gaussian
     # (.foceiLapCensOk): the outer model then carries the prediction and variance of a
-    # censored row (#1902), and adjointGrad seeds the censored density itself.
-    # `.foceiLLGradInScope()` only sees the model, so the data is checked here.
+    # censored row (#1902), and the Laplace adjoint (adjointGrad) seeds the censored
+    # density itself.  `.foceiLLGradInScope()` only sees the model, so the data
+    # is checked here.
     if (
       isTRUE(.control$fast) &&
         (!.foceiLLGradInScope(.ui) ||
@@ -7784,6 +7821,15 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         .foceiLinCmtWarnOldLincmt(.ui)
       }
       .control <- .foceiDowngradeFast(.control)
+      if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))) {
+        # (the sweep lives in the analytic kernel, which this ll() fit does not keep; said by
+        # .foceiFamilyReturn(), after the fit's declines start)
+        env$sweepWhy <- if (.nlmixrDataHasCens(env$data)) {
+          "censored observations (CENS / LIMIT) of this endpoint are not covered"
+        } else {
+          attr(.foceiLLGradInScope(.ui), "why")
+        }
+      }
     }
   }
   # Mixture models are out of the fast path until the outer gradient has a proper
@@ -8144,6 +8190,9 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # every fit says its declines once: a ui from an earlier fit (a refit) starts again; a restart of this
   # fit without adjointGrad keeps that reason and does not repeat the ones already said
   .foceiDeclinesReset(ui, restart)
+  if (!is.null(env$sweepWhy)) {
+    .foceiHessianSweepSay(ui, env$sweepWhy, "the quasi-Newton approximation")
+  }
   # the adjoint first: a declined adjointGrad gives back the outer optimizer the sweep reads
   .foceiAdjointPrepare(ui, env$data)
   .foceiHessianSweepPrepare(ui, env$data)
