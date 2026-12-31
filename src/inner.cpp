@@ -16968,6 +16968,16 @@ static bool foceiCovSweepAsked() {
   SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.outerHessianSweep"));
   return TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 1;
 }
+// the predictor needs FOCEI/FOCE (not the exact Laplace or AGQ, which re-converge the modes)
+// and a finite d eta/d x of the matching shape
+static bool foceiFdFullPredOk(const arma::mat &ebes0, const arma::cube &etaP0) {
+  return !_gradPooled.isLL && _gradPooled.nAGQ <= 1 && etaP0.n_slices == ebes0.n_rows && etaP0.n_rows == ebes0.n_cols &&
+    etaP0.n_cols == (arma::uword)(_gradPooled.nth + _gradPooled.nsg + _gradPooled.nom) && etaP0.is_finite();
+}
+// a large asymmetry of the differenced Hessian means noise
+static bool foceiFdFullHSym(const arma::mat &H) {
+  return H.is_finite() && arma::norm(H - H.t(), "fro") <= 1e-2 * arma::norm(H, "fro");
+}
 static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
                               std::vector<double> &h, bool needS, arma::mat &R, arma::mat &S) {
   std::vector<int> row;
@@ -16983,17 +16993,15 @@ static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
   // no predictor (a kernel that gives no d eta/d x), or a perturbed point it cannot
   // evaluate: re-converge the modes at x0 +- h instead
   // predicted modes for FOCEI and FOCE; the exact Laplace and AGQ re-converge them
-  const bool pred = !_gradPooled.isLL && _gradPooled.nAGQ <= 1 && etaP0.n_slices == ebes0.n_rows && etaP0.n_rows == ebes0.n_cols &&
-    etaP0.n_cols == (arma::uword)(_gradPooled.nth + _gradPooled.nsg + _gradPooled.nom) && etaP0.is_finite();
+  const bool pred = foceiFdFullPredOk(ebes0, etaP0);
   bool ok = pred && foceiFdFullGradDiff(c, row, x0, true, 1e-4, ebes0, etaP0, h, H);
   if (!ok) {
     h = h0;
     ok = foceiFdFullGradDiff(c, row, x0, false, 1e-3, ebes0, etaP0, h, H);
   }
   if (!ok) return false;
-  // the differenced Hessian of a smooth objective is symmetric up to the differencing
-  // error: a large asymmetry means noise, so the objective stencil takes over
-  if (!H.is_finite() || arma::norm(H - H.t(), "fro") > 1e-2 * arma::norm(H, "fro")) return false;
+  // the differenced Hessian of a smooth objective is symmetric up to the differencing error
+  if (!foceiFdFullHSym(H)) return false;
   R = 0.25 * (H + H.t());
   return true;
 }
@@ -23849,6 +23857,12 @@ static inline double lapObsLimit(rx_solving_options_ind *ind, int kk) {
   return ISNA(lim) ? R_NegInf : lim;
 }
 // One observation of lapCensObs(): record kk, row ko of S.cz
+// Whether a row is scored by a censored normal or t density (isT set for the t / Cauchy one)
+static bool lapCensGate(int dist, double nu, int cens, double lim, double r, bool &isT) {
+  const bool normal = dist == rxDistributionNorm || dist == rxDistributionDnorm;
+  isT = (dist == rxDistributionT || dist == rxDistributionCauchy) && R_FINITE(nu) && nu > 0.0;
+  return (normal || isT) && !((cens == 0 && !R_FINITE(lim)) || !R_FINITE(r) || r <= 0.0);
+}
 static void lapCensRow(int neta, rx_solving_options_ind *ind, int kk, int ko, VaeOuterE &E, AdjSub &S) {
   const int cT = 4 + 2 * neta;
   const int cens = hasRxCens(rx) ? getIndCens(ind, kk) : 0;
@@ -23857,10 +23871,9 @@ static void lapCensRow(int neta, rx_solving_options_ind *ind, int kk, int ko, Va
   const int yj = (int)S.cz(ko, cT);
   int yjS = yj, dist = rxDistributionNorm, trans = 0;
   _splitYj(&yjS, &dist, &trans);
-  const bool normal = dist == rxDistributionNorm || dist == rxDistributionDnorm;
   const double nu = S.cz(ko, cT + 4);
-  const bool isT = (dist == rxDistributionT || dist == rxDistributionCauchy) && R_FINITE(nu) && nu > 0.0;
-  if (!(normal || isT) || (cens == 0 && !R_FINITE(lim)) || !R_FINITE(r) || r <= 0.0) return;
+  bool isT = false;
+  if (!lapCensGate(dist, nu, cens, lim, r, isT)) return;
   const double lam = S.cz(ko, cT + 1), lo = S.cz(ko, cT + 2), hi = S.cz(ko, cT + 3);
   const double dv = _powerD(getIndDv(ind, kk), lam, yj, lo, hi);
   if (R_FINITE(lim)) lim = _powerD(lim, lam, yj, lo, hi);
