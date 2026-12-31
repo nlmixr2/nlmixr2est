@@ -1855,6 +1855,11 @@
 
 ### Covariance
 
+- `covMethod = "analytic"` now serves `est = "agq"` fits without interaction
+  (`agqControl(interaction = FALSE)`) when the residual error is additive with an
+  estimated standard deviation.  These fits fell back to the finite-difference
+  covariance (#2628).
+
 - `est = "saem"` with `covMethod = "sa"` no longer gives standard errors that
   are too small with few chains.  The covariance phase took Louis' `E[S]E[S]'`
   term from each iteration's chain-mean score, which carries an extra
