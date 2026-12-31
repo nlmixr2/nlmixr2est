@@ -1179,6 +1179,7 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   # the mu-referenced regression uses baseline covariates, so time-varying
   # ones stay with the M-step's Newton update
   .nlmixrSetMuRefTimeVarying(ui, .muRefTimeVarying(env$data, ui))
+  .foceiNoteConstCovs(ui, env$data)
   on.exit(.nlmixrRmMuRefTimeVarying(ui), add = TRUE)
   # With est="impmap", foceiFitCpp_ runs impOuter() (src/imp.cpp) in place of
   # foceiOuter().  The FOCEI outer optimizer is turned off (maxOuterIterations=0)
