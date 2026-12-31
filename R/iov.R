@@ -1513,7 +1513,7 @@ nlmixr2iovVarSd <- function(val) {
       .bsv2 <- which(grepl("BSV", names(.parFixed)))
       .est2 <- which(grepl("Est", names(.parFixed)))
 
-      .sigdig <- ret$control$sigdig
+      .sigdig <- .parFixedSigdigTable(ret$env)
       if (.hasIovTheta) {
         .parFixed[.uiIovEnv$iovVars, .bck2] <- ""
         .parFixed[.uiIovEnv$iovVars, .est2] <- ""
