@@ -65,6 +65,7 @@ test_that("an observation within a difference step of an estimated infusion stop
   # the step 1e-3 moves the stop by 2e-3, the step 1e-5 by 2e-5
   for (near in c(1.9995, 2.0005, 1.9985, 2.0015, 1.9)) {
     h <- movingStopHessians(near)
+    expect_true(is.numeric(h[[1]]), info = h[[1]])
     expect_equal(h[[1]], h[[2]], tolerance = 1e-4, info = paste("observation at", near))
   }
 })
@@ -82,8 +83,10 @@ test_that("every element takes the same side when the observation is almost at t
 test_that("an observation between two moving stops takes a smaller step or says why not", {
   skip_on_cran()
   h <- movingStopHessians(2.0003, doses = c(0, 6e-4))
+  expect_true(is.numeric(h[[1]]), info = h[[1]])
   expect_equal(h[[1]], h[[2]], tolerance = 1e-4)
   h <- movingStopHessians(2.0005, doses = c(0, 2e-3))
+  expect_true(is.numeric(h[[1]]), info = h[[1]])
   expect_equal(h[[1]], h[[2]], tolerance = 1e-4)
   h <- movingStopHessians(2.000001, doses = c(0, 2e-6), steps = 1e-3)
   expect_match(h[[1]], "between two event times")
