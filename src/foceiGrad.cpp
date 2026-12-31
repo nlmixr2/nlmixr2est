@@ -1481,6 +1481,54 @@ arma::mat foceiRAllFoceFR_(const arma::mat& a, const arma::cube& A, const arma::
   return R;
 }
 
+// Where the quadrature nodes sit, eta_k = center + sqrt(2) * scale * x_k, how that moves with
+// each parameter, and the derivative of the objective's log-determinant terms.
+struct AgqPlacement {
+  vec center;
+  mat scale, dCenter;
+  std::vector<mat> dScale;
+  vec dLogDet;
+};
+
+// d(S) for S = chol(M)^-1 along dM: -S PhiU(S' dM S), PhiU = triu with the diagonal halved
+static mat agqInvCholDiff(const mat &S, const mat &dM) {
+  mat Pu = trimatu(mat(S.t() * dM * S));
+  Pu.diag() *= 0.5;
+  return -S * Pu;
+}
+
+// The adaptive grid: centered on the mode, scaled by chol(Ht)^-1.  A non-PD Ht means the C++
+// objective took the nmNearPD/cholSE branch, a different (non-smooth) function: false.
+static bool agqModePlacement(const vec &ehat, const mat &etaP, const mat &Ht, const mat &Hti,
+                             const std::vector<mat> &dHtStar, AgqPlacement &P) {
+  mat H0;
+  if (!chol(H0, Ht) || !inv(P.scale, trimatu(H0))) return false;   // Ht = H0'H0
+  P.center = ehat;
+  P.dCenter = etaP;
+  P.dLogDet.set_size(dHtStar.size());
+  for (size_t pp = 0; pp < dHtStar.size(); pp++) {
+    P.dScale.push_back(agqInvCholDiff(P.scale, dHtStar[pp]));
+    P.dLogDet[pp] = trace(Hti * dHtStar[pp]);
+  }
+  return true;
+}
+
+// A grid that ignores the mode.  "start" is constant; "prior" moves with Omega, and its log|S|
+// cancels the objective's log|Omega| term (the -tr28 every node carries).
+static void agqFixedPlacement(const FoceiAgqFixedGrid &grid, const cube &dOiEst, const vec &tr28,
+                              int neta, int np, int nom, AgqPlacement &P) {
+  P.center = grid.center;
+  P.scale = grid.scale;
+  P.dCenter.zeros(neta, np);
+  P.dScale.assign(np, mat(neta, neta, fill::zeros));
+  P.dLogDet.zeros(np);
+  if (!grid.omegaScale) return;
+  for (int k = 0; k < nom; k++) {
+    P.dScale[np - nom + k] = agqInvCholDiff(P.scale, dOiEst.slice(k));
+    P.dLogDet[np - nom + k] = 2.0 * tr28[k];
+  }
+}
+
 // AGQ (nAGQ > 1) per-subject outer gradient.
 // FOCEI with one term of the objective replaced (inner.cpp LikInner2): l(etahat) ->
 // log(sum_k a_k), a_k = w_k exp(x_k'x_k) exp(l(etaCur_k)), etaCur_k = etahat +
@@ -1495,7 +1543,7 @@ arma::mat foceiRAllFoceFR_(const arma::mat& a, const arma::cube& A, const arma::
 // moving mode enters via both etaP and dGinv_p x_k.  dGinv_p = -Ginv * PhiU(Ginv'
 // dHtStar_p Ginv) (PhiU = triu, diagonal halved; from dHt = dH0'H0 + H0'dH0) reuses the
 // dHtStar_p the trace term already forms -- no new sensitivity tier.  2nd order only, as
-// for FOCEI: the determinant Ht is the Gauss-Newton form (calcEtaHessian contracts only
+// for FOCEI (a grid that does not follow the mode, `fixedGrid`, has neither term): the determinant Ht is the Gauss-Newton form (calcEtaHessian contracts only
 // a/rp, no d2f/deta2), so d(log|Ht|)/dtheta needs only d2f/(deta dtheta).
 //
 // The eta-hat block is shared with foceiGradSubjectFR_ (foceiEtaBlockFill).
@@ -1514,7 +1562,8 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             const arma::ivec& dirTh, const arma::ivec& sigCol,
                             arma::vec& g_out, arma::mat& etaP_out, bool& ok_out,
                             const arma::ivec& censv, const arma::vec& limv, int censOpt,
-                            double aqLow, double aqHi, const arma::mat& dvSens) {
+                            double aqLow, double aqHi, const arma::mat& dvSens,
+                            const FoceiAgqFixedGrid *fixedGrid) {
   ok_out = false;
   const int nobs = (int)a.n_rows;
   const int ndir = (int)a.n_cols;
@@ -1540,14 +1589,9 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
   };
   mat etaP(neta, np, fill::zeros);
   for (int pp = 0; pp < np; pp++) etaP.col(pp) = -HiM * Mcol(pp);
-  // ---- Cholesky factor of Ht and its differential (the AGQ-specific algebra) ----
-  // A non-PD Ht means the C++ objective took the nmNearPD/cholSE branch, which is a
-  // different (non-smooth) function -- bail so the caller falls back to finite differences.
-  mat H0;
-  if (!chol(H0, Ht)) return;                       // Ht = H0'H0, H0 upper triangular
-  mat Ginv;
-  if (!inv(Ginv, trimatu(H0))) return;
-  std::vector<mat> dHtStarL(np), dGinvL(np);
+  // ---- node placement and its differential (the AGQ-specific algebra) ----
+  AgqPlacement P;
+  std::vector<mat> dHtStarL(np);
   for (int pp = 0; pp < np; pp++) {
     mat dS;
     if (pp < nth) dS = dHtD[dirTh[pp] - 1];
@@ -1555,9 +1599,11 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
     else dS = dOiEst.slice(pp - nth - nsg);
     for (int l = 0; l < neta; l++) dS += etaP(l, pp) * dHtD[l];
     dHtStarL[pp] = dS;
-    mat U = Ginv.t() * dS * Ginv;                  // = U' + U with U upper triangular
-    mat Pu = trimatu(U); Pu.diag() *= 0.5;         // PhiU: triu with the diagonal halved
-    dGinvL[pp] = -Ginv * Pu;
+  }
+  if (fixedGrid != nullptr) {
+    agqFixedPlacement(*fixedGrid, dOiEst, tr28, neta, np, nom, P);
+  } else if (!agqModePlacement(ehat, etaP, Ht, Hti, dHtStarL, P)) {
+    return;
   }
   // ---- node loop ----
   // l(eta) up to an eta-independent constant (cancels in pi_k and in l - l0)
@@ -1575,7 +1621,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
   vec rfk(nobs), rRk(nobs);
   for (int k = 0; k < nn; k++) {
     vec x = qx.row(k).t();
-    vec etaCur = ehat + M_SQRT2 * Ginv * x;   // sqrt(2)*Ginv*x, matching inner.cpp node placement
+    vec etaCur = P.center + M_SQRT2 * P.scale * x;   // matches inner.cpp node placement
     int b = k * nobs;                              // node k block start
     double lk = 0.0;
     for (int o = 0; o < nobs; o++) {
@@ -1595,7 +1641,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
     lk -= 0.5*as_scalar(etaCur.t()*Oi*etaCur);
     double lw = 0.0, xx = 0.0;
     for (int j = 0; j < neta; j++) { lw += std::log(qw(k, j)); xx += qx(k, j) * qx(k, j); }
-    // agqLow/agqHi clamp the node's log-weight as inner.cpp does: a clamped node is a constant, but
+    // llikLow/llikHi clamp the node's log-weight as inner.cpp does: a clamped node is a constant, but
     // still carries the log|Omega| term (-tr28) the objective adds outside the clamp
     double lc = std::min(std::max(lw + xx + lk, aqLow), aqHi);
     lognode[k] = lc - l0;   // exp(x'x) untilt (was 0.5*x'x)
@@ -1625,7 +1671,7 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
         int kk = pp - nth - nsg;
         dphi = 0.5 * as_scalar(etaCur.t() * dOiEst.slice(kk) * etaCur) - tr28[kk];
       }
-      vec dEta = etaP.col(pp) + M_SQRT2 * dGinvL[pp] * x;   // sqrt(2) on dGinv*x
+      vec dEta = P.dCenter.col(pp) + M_SQRT2 * P.dScale[pp] * x;
       perNode(k, pp) = dphi + dot(gPhik, dEta);
     }
   }
@@ -1636,6 +1682,6 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
   pk /= sp;                                        // quadrature posterior weights
   vec g(np, fill::zeros);
   for (int pp = 0; pp < np; pp++)
-    g[pp] = 2.0 * dot(pk, perNode.col(pp)) + trace(Hti * dHtStarL[pp]);
+    g[pp] = 2.0 * dot(pk, perNode.col(pp)) + P.dLogDet[pp];
   g_out = g; etaP_out = etaP; ok_out = true;
 }

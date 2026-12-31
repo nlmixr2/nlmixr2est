@@ -1586,6 +1586,7 @@ setCov.imp <- function(fit, method, control = impCovControl(), ...) {
 .setCovDecoupled <- function(fit, env, method, control = NULL) {
   # an invalid control is the caller's error, not a failed computation
   .covEngineControl(method, control)
+  .llikClampRefuse(fit$control, paste0("covMethod=\"", method, "\""))
   .r <- tryCatch(.covRecompute(fit, method, control), error = function(e) NULL)
   # checked before anything is installed: the nested fit can fall back to
   # another covariance (an "sa" to "linFim"); a repaired one ("|imp|") keeps its
