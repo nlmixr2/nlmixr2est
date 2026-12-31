@@ -34539,8 +34539,7 @@ static std::vector<FoceiMuCondition> foceiHessianMuConditions() {
 static bool foceiHessianMuProfile(const FoceiGradPooledSetup &g, const std::vector<arma::mat> &modeSens,
                                   arma::mat &information) {
   const std::vector<FoceiMuCondition> cond = foceiHessianMuConditions();
-  // held ETAs: the regression does not respond to the parameters (db/dp = 0)
-  if (cond.empty() || foceiEtasHeld) return true;
+  if (cond.empty()) return true;
   const int ns = (int)modeSens.size(), np = (int)information.n_cols, nb = (int)cond.size();
   std::vector<arma::uword> b(nb);
   const auto thEnd = g.thPos.begin() + std::min(g.nth, (int)g.thPos.size());
@@ -34617,7 +34616,8 @@ static void foceiHessianAssemble(void *ptr) {
     if (!(d.nat ? foceiHessianOmegaNat(*d.nat,doi,d2oi,d2ld) : foceiHessianOmega(doi,d2oi,d2ld))) return;
     arma::mat information(np,np,arma::fill::zeros);
     std::vector<arma::mat> modeSens;
-    const bool mu = d.nat == nullptr && op_focei.muModel != 0 && op_focei.muGroupN > 0;
+    // held ETAs: the mu regression does not respond to the parameters (db/dp = 0), so nothing is profiled
+    const bool mu = d.nat == nullptr && op_focei.muModel != 0 && op_focei.muGroupN > 0 && !foceiEtasHeld;
     if (!foceiHessianInformation(d,g,ns,foce,frozen,doi,d2oi,d2ld,information,mu ? &modeSens : nullptr)) return;
     if (mu && !foceiHessianMuProfile(g,modeSens,information)) return;
     foceiHessianFinish(d,g,information);
