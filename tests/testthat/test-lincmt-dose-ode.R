@@ -890,6 +890,66 @@ test_that("the Newton step of saem follows a linCmt() parameter that changes wit
   expect_equal(.fit(TRUE, .d), .fit(FALSE, .d), tolerance = 1e-4)
 })
 
+test_that("a theta without an eta on a linCmt() parameter that changes with a covariate", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  .tv <- .lcVaryData(wt = TRUE)
+  .const <- .lcVaryData()
+  .mod <- function(cl, err = "add(add.sd)", v = "exp(tv)", eta = FALSE) {
+    eval(parse(
+      text = paste0(
+        "function() {\n ini({ tcl <- -0.1; tb <- 0.6; tv <- 2.3; add.sd <- 0.4",
+        if (eta) "; eta.v ~ 0.05",
+        " })\n model({ x <- 0 * tb\n cl <- ",
+        cl,
+        "; v <- ",
+        v,
+        "\n cp <- linCmt(cl, v); cp ~ ",
+        err,
+        " })\n}"
+      )
+    ))
+  }
+  .ui <- function(...) suppressMessages(rxode2::rxode2(.mod(...)))
+  .why <- function(ui, est, data = .tv) names(.linCmtDoseNoSens(ui, est, data))
+  # one separable theta: the nlm family carries it, with a proportional error too
+  for (.err in c("add(add.sd)", "prop(add.sd)")) {
+    expect_null(.why(.ui("exp(tcl) * WT / 70", .err), "nlm"), info = .err)
+  }
+  # an exponent, a sum and two thetas in one parameter have no carry
+  .pow <- "exp(tcl) * (WT / 70)^tb"
+  for (.cl in c(.pow, "exp(tcl) * (1 + tb * WT / 70)", "exp(tcl + tb) * WT / 70")) {
+    expect_equal(.why(.ui(.cl), "nlm"), "'tcl'", info = .cl)
+    expect_null(.why(.ui(.cl), "nlm", .const), info = .cl)
+    expect_null(.why(.ui(.cl), "bobyqa"), info = .cl)
+  }
+  expect_equal(.why(.ui("exp(tcl) * WT / 70", "add(add.sd) + ar(0.3)"), "nlm"), "'tcl'")
+  # the theta-sensitivity model of the other methods carries none
+  .eta <- .ui(.pow, v = "exp(tv + eta.v)", eta = TRUE)
+  for (.est in c("impmap", "emvi")) {
+    expect_equal(.why(.eta, .est), "'tcl'", info = .est)
+    expect_null(.why(.eta, .est, .const), info = .est)
+  }
+  # and the fit equals the ODE model's
+  .fit <- function(m) {
+    suppressMessages(suppressWarnings(nlmixr2(
+      m,
+      .tv,
+      "nlm",
+      nlmControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
+      )
+    )))
+  }
+  .l <- .fit(.mod(.pow))
+  .o <- .fit(rxode2::linToOde(.ui(.pow)))
+  expect_equal(rxode2::.rxLinNcmt(.l$ui)[["numLin"]], 0)
+  expect_equal(.l$objf, .o$objf, tolerance = 1e-6)
+})
+
 test_that("time and dose-history functions in a dose parameter or beside one need the ODEs", {
   .d <- .lcVaryData()
   .ui <- function(cl, dose) suppressMessages(rxode2::rxode2(.lcVaryModel(cl, "exp(tv)", dose)))

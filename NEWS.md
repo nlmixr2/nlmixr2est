@@ -24,6 +24,11 @@
   multiply record its sensitivity was wrong, without a message.  The two parts are now added, or the model is solved as
   ODEs, with a message.  So is a model with steady-state or `evid=2` records, which kept `linCmt()` with an approximate
   gradient.  The Newton step of `saem` takes the ODE form of a model that changes within a subject.
+- `linCmt()` with a covariate that changes within a subject: a typical value without a random effect had a wrong gradient
+  in the `nlm` family with a proportional error, a covariate exponent (`cl <- exp(tcl) * WT^b`), two typical values in
+  one parameter or a steady-state, replace or multiply record, and in `impmap`, `imp`, `its`, `qrpem`, `emvi` and
+  `fbvi`.  The gradient is now exact, or the model is solved as ODEs, with a message.
+- `fo` and `foi` failed on a sensitivity that is not a number; they take finite differences as `focei` does.
 - `foceiControl(fast = TRUE)`: the gradient of a typical value or covariate effect was wrong when `dosenum()`, `tlast()`
   or a similar function stood in the parameter (ODE models too): it was taken as constant within a subject.
 

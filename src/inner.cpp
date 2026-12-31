@@ -3555,6 +3555,7 @@ static inline int likInner0DensityMode() {
 }
 
 // An analytic eta sensitivity that is not a number: lp is NaN at a finite density and eta
+// (FO: the sensitivities themselves, at finite residuals)
 static inline bool likInner0SensNA(bool predSolve, bool densityOnly, const arma::mat &lp,
                                    const arma::mat &etam, double llik) {
   return !predSolve && !densityOnly && !op_focei.freezeOde && !lp.is_finite() &&
@@ -4283,6 +4284,10 @@ double likInner0(double *eta, int id) {
         // Only the first k rows are observations; rows for mtime()/evid 9 records
         // stay zero and would make Ci singular.  No observations adds nothing.
         const arma::uword nObsFo = (arma::uword)k;
+        // the linearized covariance needs the sensitivities as the eta gradient does
+        if (likInner0SensNA(predSolve, densityOnly, a.head_rows(nObsFo), B.head_rows(nObsFo), 0.0)) {
+          return likInner0Checked(eta, id, fInd, true);
+        }
         double lik = 0;
         if (nObsFo > 0) {
           mat aObs = a.head_rows(nObsFo);

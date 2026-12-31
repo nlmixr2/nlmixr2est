@@ -343,12 +343,13 @@
 #'
 #' The `linCmt()` sensitivities are those of its parameters over the whole history; the chain rule multiplies them by
 #' the derivative of the parameter at the observation.  That derivative must be the same at every record, unless the
-#' eta carry follows it, which it does for covariates, not for the time and the functions of the dose history.
+#' carry (of an eta, or of a theta in the nlm family) follows it, which it does for covariates, not for the time and
+#' the functions of the dose history.
 #' @inheritParams .linCmtDoseNoSens
 #' @param par `.linCmtDoseSensPars()`
 #' @return named character (the first such parameter, in quotes, with the reason) or `NULL`
 #' @noRd
-.linCmtSlotWhy <- function(ui, par, data, control) {
+.linCmtSlotWhy <- function(ui, est, par, data, control) {
   .ini <- ui$iniDf
   .p <- c(par$theta, par$eta)
   .cov <- Filter(function(.cv) .linCmtCarryMayVary(.cv, data), ui$allCovs)
@@ -362,21 +363,23 @@
     return(NULL)
   }
   .carry <- if (is.null(control$linCmtSensCarry)) "auto" else control$linCmtSensCarry
-  .on <- length(par$eta) > 0L &&
-    length(.cov) > 0L &&
-    .rxFoceiLinCmtCarryOn(.carry, control$rxControl$covsInterpolation)
+  .on <- length(.cov) > 0L && .rxFoceiLinCmtCarryOn(.carry, control$rxControl$covsInterpolation)
   # the etas whose part through a changing parameter the build carries; the previous residual of ar() has no carry
-  .carried <- if (.on && !.foceiUsesAr(ui)) {
+  .carried <- if (.on && length(par$eta) > 0L && !.foceiUsesAr(ui)) {
     .pairs <- .foceiLinCmtCarryPairs(ui)
     .ok <- isTRUE(attr(.pairs, "modelOk")) && is.null(.linCmtCarryDataWhy(.pairs, data))
     .pairs$etaName[.ok & !is.na(.pairs$slot)]
+  }
+  # only the nlm family carries thetas; the theta-sensitivity model of the others does not
+  if (.on && length(par$theta) > 0L && est %in% .linCmtNlmEstFamily) {
+    .carried <- c(.carried, .rxCarryThetaServed(ui, if (est == "nls") "nls" else "nlm", data))
   }
   for (.n in .p) {
     .w <- which(.ini$name == .n)
     .sym <- if (is.na(.ini$ntheta[.w])) paste0("ETA_", .ini$neta1[.w], "_") else paste0("THETA_", .ini$ntheta[.w], "_")
     .d <- lapply(.a[9:15], function(.e) symengine::D(.e, symengine::S(.sym)))
     .d <- lapply(Filter(function(.e) !.rxFoceiCarryIsZero(.e), .d), function(.e) str2lang(.foceiEcSe(.e)))
-    .tv <- if (.on && .n %in% par$eta && !(.n %in% .carried)) .cov
+    .tv <- if (.on && !(.n %in% .carried)) .cov
     if (any(vapply(.d, .foceiVaries, logical(1), tv = .tv))) {
       return(stats::setNames("it moves a linCmt() parameter that changes within a subject", paste0("'", .n, "'")))
     }
@@ -393,7 +396,7 @@
 .linCmtDoseNoSens <- function(ui, est, data, control = list()) {
   .dep <- .linCmtDoseDepends(ui)
   .par <- .linCmtDoseSensPars(ui, est, control)
-  .slot <- .linCmtSlotWhy(ui, .par, data, control)
+  .slot <- .linCmtSlotWhy(ui, est, .par, data, control)
   if (length(.dep) == 0L) {
     return(.slot)
   }
