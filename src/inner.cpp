@@ -24637,6 +24637,36 @@ static DiffPoints llHdiffPoints(const arma::mat &at, const arma::mat &p, const a
   return pts;
 }
 
+// Every subject's derivative from the blocks at +-h/2 (p, m) and +-h (p2, m2): -1, or the first
+// subject with a jump on both sides
+static int llHdiffSides(const LlGradCtx &c, const std::vector<arma::mat> &Hc, const std::vector<arma::mat> &p,
+                        const std::vector<arma::mat> &m, const std::vector<arma::mat> &p2,
+                        const std::vector<arma::mat> &m2, double h, double noise, std::vector<arma::mat> &dH) {
+  for (size_t i = 0; i < (size_t)c.nsub; ++i) {
+    DiffPoints pts = llHdiffPoints(Hc[i], p2[i], m2[i], c.Oi);
+    pts.p2 = arma::vectorise(p[i]).t();
+    pts.m2 = arma::vectorise(m[i]).t();
+    if (!pts.derivative(h, noise, dH[i])) return (int)i;
+    dH[i].reshape(c.neta, c.neta);
+  }
+  return -1;
+}
+
+// Every subject's block at `n` steps hFD from the centre (n < 0: the minus side): a theta that moves by
+// value (kk >= 0) goes there, and the etas |n| times as far as to `eb`, the point one step on that side
+static bool llHdiffNode(bool useHess2, const LlGradCtx &c, int kk, double n, const arma::mat &eb,
+                        std::vector<arma::mat> &H) {
+  std::vector<double> th = c.thVals;
+  if (kk >= 0) th[(size_t)kk] += n * c.hFD;
+  const arma::mat at = c.ebes + std::fabs(n) * (eb - c.ebes);
+  return llHblockFill(useHess2, c.G, th, at, c.cores, c.op, c.nsub, c.neta, H, c.pen);
+}
+
+static bool llHdiffPair(bool useHess2, const LlGradCtx &c, int kk, double n, const arma::mat &ebP,
+                        const arma::mat &ebM, std::vector<arma::mat> &Hp, std::vector<arma::mat> &Hm) {
+  return llHdiffNode(useHess2, c, kk, n, ebP, Hp) && llHdiffNode(useHess2, c, kk, -n, ebM, Hm);
+}
+
 // Per-subject dH/dX for one outer direction by central difference of the inner Hessian.
 // A theta that moves by value (kk >= 0) can have a large 3rd derivative of H (a residual
 // scale such as prop.sd: H ~ theta^-2), which biases the 2-point difference by O(hFD^2),
@@ -24651,7 +24681,7 @@ static bool llHdiffFill(bool useHess2, const LlGradCtx &c, const std::vector<dou
   auto fill = [&](const std::vector<double> &th, const arma::mat &eb, std::vector<arma::mat> &H) {
     return llHblockFill(useHess2, c.G, th, eb, c.cores, c.op, c.nsub, c.neta, H, c.pen);
   };
-  std::vector<arma::mat> Hp, Hm, Hp2, Hm2;
+  std::vector<arma::mat> Hp, Hm;
   if (!fill(thp, ebP, Hp) || !fill(thm, ebM, Hm)) return declineHere(132);
   // these solves run at the fit's tolerance
   const double noise = diffFitNoise(1e3);
@@ -24667,23 +24697,21 @@ static bool llHdiffFill(bool useHess2, const LlGradCtx &c, const std::vector<dou
     for (size_t i = 0; i < (size_t)c.nsub; ++i) dH[i] = (Hp[i] - Hm[i]) / (2.0 * hFD);
     return true;
   }
-  std::vector<double> th2p = thp, th2m = thm;
-  if (kk >= 0) {
-    th2p[(size_t)kk] = c.thVals[(size_t)kk] + 2.0 * hFD;
-    th2m[(size_t)kk] = c.thVals[(size_t)kk] - 2.0 * hFD;
-  }
-  if (!fill(th2p, 2.0 * ebP - c.ebes, Hp2) || !fill(th2m, 2.0 * ebM - c.ebes, Hm2)) return declineHere(133);
-  for (size_t i = 0; i < (size_t)c.nsub; ++i) {
-    DiffPoints pts = llHdiffPoints(Hc[i], Hp2[i], Hm2[i], c.Oi);
-    pts.p2 = arma::vectorise(Hp[i]).t();
-    pts.m2 = arma::vectorise(Hm[i]).t();
-    if (!pts.derivative(2.0 * hFD, noise, dH[i])) {
-      diffBetweenEvents((int)i);
+  // The four points at hFD, then at hFD / 16: a smooth block that curves on a scale near hFD (a small
+  // residual SD) fails the test of a jump only at the first
+  for (double f = 1.0; ; f /= 16) {
+    std::vector<arma::mat> Hp2, Hm2;
+    if ((f < 1.0 && !llHdiffPair(useHess2, c, kk, f, ebP, ebM, Hp, Hm)) ||
+        !llHdiffPair(useHess2, c, kk, 2.0 * f, ebP, ebM, Hp2, Hm2)) {
       return declineHere(133);
     }
-    dH[i].reshape(c.neta, c.neta);
+    const int bad = llHdiffSides(c, Hc, Hp, Hm, Hp2, Hm2, 2.0 * f * hFD, noise, dH);
+    if (bad < 0) return true;
+    if (f < 1.0) {
+      diffBetweenEvents(bad);
+      return declineHere(133);
+    }
   }
-  return true;
 }
 
 // tr(Hi dH/dX) by central difference of the 2nd-order block, for every parameter the

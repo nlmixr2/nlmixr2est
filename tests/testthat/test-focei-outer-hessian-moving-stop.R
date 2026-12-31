@@ -231,21 +231,21 @@ test_that("a gradient sees equal jumps on both sides of an observation", {
   }
 })
 
-test_that("an ll() gradient between two moving stops is by differences and names the subject", {
+test_that("an ll() gradient between two moving stops takes a smaller step", {
   skip_on_cran()
   # two of many observations: each jump is small in the subject's summed block
   t <- sort(c(seq(0.2, 1.9, 0.1), seq(2.1, 11.9, 0.1), seq(12.2, 13.9, 0.1), seq(14.1, 23, 0.1), 2 - 3e-5, 14 + 3e-5))
   data <- movingStopTwo(t, c(0, 12), 100)
-  g <- movingStopGradient(movingStopLl, data = data, analytic = FALSE, looser = TRUE)
-  expect_match(g$warned, "observation of subject 1 lies between", all = FALSE)
+  g <- movingStopGradient(movingStopLl, data = data, looser = TRUE)
+  expect_false(any(grepl("lies between", g$warned)))
   # -86.7 with both observations farther from the stops, -964 with the jumps in the difference
   expect_equal(g$analytic[2], -86.7, tolerance = 0.05)
   # the other two were 0.011 and 0.008, or 3 and 452, by the step search
   expect_equal(g$analytic[c(1, 3)], c(-0.0029, -0.0059), tolerance = 0.1)
   # one stop inside and one outside half the step
   data <- movingStopTwo(c(0.5, 1, 1.5, 2.0001, 3, 4, 6, 8, 11), c(0, 4e-4), 50)
-  g <- movingStopGradient(movingStopLl, data = data, analytic = FALSE)
-  expect_match(g$warned, "observation of subject 1 lies between", all = FALSE)
+  g <- movingStopGradient(movingStopLl, data = data)
+  expect_false(any(grepl("lies between", g$warned)))
   expect_equal(g$analytic[1:3], g$difference[1:3], tolerance = 0.01)
 })
 
@@ -508,4 +508,39 @@ test_that("stops that move in opposite directions: every entry of the block take
   )
   g <- movingStopGradient(m, data = d)
   expect_equal(g$analytic, g$difference, tolerance = 1e-3)
+})
+
+test_that("a smooth ll() block that curves fast in a parameter is not read as a moving event", {
+  skip_on_cran()
+  m <- function() {
+    ini({
+      th <- 1
+      add.sd <- c(0, 0.001)
+      ldur <- 0.69
+      eta1 ~ 1
+      eta2 ~ 0.1
+    })
+    model({
+      d/dt(A) <- 0
+      dur(A) <- exp(ldur + eta2)
+      cp <- th + eta1 + A / 100
+      ll(cp) ~ -log(add.sd) - 0.5 * ((DV - cp) / add.sd)^2
+    })
+  }
+  d <- do.call(
+    rbind,
+    lapply(1:4, function(i) {
+      data.frame(
+        ID = i,
+        TIME = c(0, 5:7),
+        AMT = c(100, 0, 0, 0),
+        RATE = c(-2, 0, 0, 0),
+        EVID = c(1, 0, 0, 0),
+        CMT = "A",
+        DV = c(NA, 2, 2, 2)
+      )
+    })
+  )
+  g <- movingStopGradient(m, data = d)
+  expect_false(any(grepl("two event times", g$warned)))
 })
