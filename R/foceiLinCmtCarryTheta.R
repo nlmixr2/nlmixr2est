@@ -191,7 +191,7 @@
     return(character(0))
   }
   # (its gradient walks the evid=2 records, unlike the inner problem's)
-  .d <- .rxFoceiCarryPlainEvid(data)
+  .d <- .rxFoceiCarryPlainEvid(.foceiDoseData(ui, data))
   if (is.null(.linCmtCarryDataWhy(.pairs, .d[.d$EVID != 2, , drop = FALSE]))) .pairs$etaName else character(0)
 }
 
