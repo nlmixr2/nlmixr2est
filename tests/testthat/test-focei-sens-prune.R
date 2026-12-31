@@ -560,3 +560,15 @@ nmTest({
     expect_equal(.nState(.rep), 8L)
   })
 })
+
+nmTest({
+  test_that("control conversions keep dropZeroSensDefault", {
+    .asked <- function(ctl) ctl$dropZeroSensDefault
+    expect_false(.asked(.foceiFamilyControlAs(laplaceControl(dropZeroSens = TRUE), "foceiControl")))
+    expect_true(.asked(.foceiFamilyControlAs(laplaceControl(), "foceiControl")))
+    expect_false(.asked(.stieltjesControlAs(foceiControl(dropZeroSens = TRUE), stieltjesControl)))
+    expect_true(.asked(.stieltjesControlAs(foceiControl(), stieltjesControl)))
+    expect_true(.asked(getValidNlmixrCtl.its(list(foceiControl()))))
+    expect_false(.asked(getValidNlmixrCtl.its(list(foceiControl(dropZeroSens = TRUE)))))
+  })
+})
