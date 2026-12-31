@@ -158,7 +158,7 @@
 #'
 #' The one answer for the choice between `linCmt()` and ODEs and for the fit that keeps `linCmt()`.
 #' @param pairs `.foceiLinCmtCarryPairs()`
-#' @param data the fit's data
+#' @param data the fit's dose records, `.foceiDoseData()`
 #' @return the reason, or `NULL`
 #' @noRd
 .linCmtCarryDataWhy <- function(pairs, data) {
@@ -189,7 +189,8 @@
 #' @return the reason, for the warning, or `NULL`
 #' @noRd
 .linCmtDoseWrongEta <- function(ui, mod, eta, depends, data, control, cmt = NULL) {
-  .kinds <- .linCmtDoseKinds(data)
+  .dose <- .foceiDoseData(ui, data)
+  .kinds <- .linCmtDoseKinds(.dose)
   .varies <- Filter(function(.cv) .linCmtCarryMayVary(.cv, data), ui$allCovs)
   # an infusion given by its rate changes its length with f(), not its height
   if (any(.kinds %in% c("other", if (mod == "f") c("ss", "inf")))) {
@@ -211,7 +212,7 @@
   if (nrow(.row) == 0L && !(length(cmt) > 1L && any(depends %in% .foceiVaryNames(.varies)))) {
     return(NULL)
   }
-  if (nrow(.row) == 0L || any(.kinds != "bolus") || !is.null(.linCmtCarryDataWhy(.pairs, data))) {
+  if (nrow(.row) == 0L || any(.kinds != "bolus") || !is.null(.linCmtCarryDataWhy(.pairs, .dose))) {
     return("a covariate changes within a subject")
   }
   NULL
@@ -232,7 +233,7 @@
 #' @return the reason, for the warning, or `NULL`
 #' @noRd
 .linCmtDoseDirsWhy <- function(ui, mod, eta, depends, data, lagged, llik) {
-  .d <- .rxFoceiCarryPlainEvid(data)
+  .d <- .rxFoceiCarryPlainEvid(.foceiDoseData(ui, data))
   .d <- .d[.d$EVID != 0, ]
   .inf <- .d$RATE != 0
   .ss <- .d$SS != 0
@@ -331,7 +332,7 @@
 #' @return the reason, for the warning, or `NULL`
 #' @noRd
 .linCmtDoseWrongFast <- function(ui, cmt, data) {
-  .dose <- .rxFoceiCarryDoseRows(data)
+  .dose <- .rxFoceiCarryDoseRows(.foceiDoseData(ui, data))
   .oral <- as.integer("depot" %in% rxode2::rxModelVars(ui)$state)
   if (!is.null(.dose) && (length(cmt) != 1L || !.rxFoceiCarryDoseCmtOk(.dose, cmt, .oral))) {
     return("fast = TRUE with doses outside its compartment")
@@ -389,7 +390,7 @@
     .pairs <- .foceiLinCmtCarryPairs(ui)
     # the carry gives the sensitivity of this record's call, not that of an earlier record that lag0() reads
     .ok <- isTRUE(attr(.pairs, "modelOk")) &&
-      is.null(.linCmtCarryDataWhy(.pairs, data)) &&
+      is.null(.linCmtCarryDataWhy(.pairs, .foceiDoseData(ui, data))) &&
       !any(grepl("linCmtB(", .foceiLagDefs(.s), fixed = TRUE))
     .pairs$etaName[.ok & !is.na(.pairs$slot)]
   }
@@ -426,7 +427,8 @@
   # a copy: the note is kept in the control of the ui
   .noted <- rxode2::rxUiDecompress(rxode2::rxUiCompress(ui))
   .foceiNoteConstCovs(.noted, data)
-  .served <- .linCmtDoseLagServed(.noted, est, control) && !.linCmtDoseUnusual(.rxFoceiCarryPlainEvid(data))
+  .served <- .linCmtDoseLagServed(.noted, est, control) &&
+    !.linCmtDoseUnusual(.rxFoceiCarryPlainEvid(.foceiDoseData(ui, data)))
   .fast <- isTRUE(control$fast) && length(.par$inner) > 0L
   .dirs <- .rxFoceiLinCmtDoseDirs()
   .llik <- .linCmtDoseLlik(ui, est, control)
