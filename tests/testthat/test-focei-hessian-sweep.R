@@ -1048,31 +1048,10 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .on <- .sweepProbe(
-      TRUE,
-      "agq",
-      agqControl,
-      model = .add,
-      nAGQ = 3L,
-      interaction = FALSE
-    )
-    .off <- .sweepProbe(
-      FALSE,
-      "agq",
-      agqControl,
-      model = .add,
-      nAGQ = 3L,
-      interaction = FALSE
-    )
+    .on <- .sweepProbe(TRUE, "agq", agqControl, model = .add, nAGQ = 3L, interaction = FALSE)
+    .off <- .sweepProbe(FALSE, "agq", agqControl, model = .add, nAGQ = 3L, interaction = FALSE)
     # FOCE-AGQ takes no eta polish: FOCEI-AGQ without it is the same objective at the same modes
-    .focei <- .sweepProbe(
-      TRUE,
-      "agq",
-      agqControl,
-      model = .add,
-      nAGQ = 3L,
-      etaPolish = "none"
-    )
+    .focei <- .sweepProbe(TRUE, "agq", agqControl, model = .add, nAGQ = 3L, etaPolish = "none")
     expect_false(any(grepl("outer Hessian sweep", .on$msg, fixed = TRUE)))
     expect_true(any(.on$grid))
     expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
