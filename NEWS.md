@@ -9,6 +9,8 @@
   damped-BFGS update, and reads the sweep's exact Hessian only with `options(nlmixr2est.outerHessianSweep = TRUE)`.
   `options(nlmixr2est.outerHessianSweep = FALSE)` leaves the sweep out altogether.  A requested
   `covMethod = "analytic"` stays analytic; only `options(nlmixr2est.outerHessianSweep = TRUE)` replaces it.
+  A covariate coefficient keeps its multiplier where its `eta`'s first derivatives vanish (the standard error was
+  too small there) and a steady-state dose that `splitBolus()` moves into a lagged compartment counts as lagged.
 
 - A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
   `fit$env$declines`.

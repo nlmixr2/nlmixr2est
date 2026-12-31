@@ -256,8 +256,8 @@ nmTest({
     ))
     expect_false(isTRUE(.fit$env$covRSweep))
     withr::local_options(nlmixr2est.outerHessianSweep = TRUE)
-    suppressWarnings(suppressMessages(.setCovRefit(.fit, covMethod = "r,s")))
-    expect_true(isTRUE(.fit$env$covRSweep))
+    .ref <- suppressWarnings(suppressMessages(.setCovRefit(.fit, covMethod = "r,s")))
+    expect_true(isTRUE(.ref$env$covRSweep))
   })
 
   test_that("no covariance source is named when no R was computed", {
