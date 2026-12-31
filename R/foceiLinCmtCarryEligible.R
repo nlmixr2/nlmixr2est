@@ -261,7 +261,8 @@
   if (!.rxFoceiCarryEtaIdOnly(e, etaDf)) {
     return(NULL)
   }
-  .jump <- .rxFoceiCarryEtaJump(.eta, mods, allCovs)
+  # linCmtB(which1 = -16) has the dose parameters' terms, for every dose and beside changing parameters
+  .jump <- if (.rxFoceiLinCmtDoseDirs()) list(ok = TRUE) else .rxFoceiCarryEtaJump(.eta, mods, allCovs)
   if (!isTRUE(.jump$ok)) {
     return(NULL)
   }
