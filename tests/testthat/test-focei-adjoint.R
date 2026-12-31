@@ -106,9 +106,11 @@ nmTest({
     .skipAdj()
     # an eta in a lag with steady-state doses is not covered (decided from the model text and the data)
     .dss <- .d
+    # (a classic EVID 101 ignores SS and RATE)
+    .dss$EVID <- ifelse(.dss$EVID != 0, 1L, 0L)
     .dss$SS <- ifelse(.dss$EVID != 0, 1L, 0L)
     .dss$II <- ifelse(.dss$EVID != 0, 24, 0)
-    .dss$RATE <- ifelse(.dss$EVID != 0, 50, 0) # (a steady-state INFUSION: declined with or without rxode2's etaDoseSs)
+    .dss$RATE <- ifelse(.dss$EVID != 0, 50, 0)
     .lag <- function() {
       ini({
         tka <- log(1.5)
@@ -131,10 +133,20 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L), .dss)
+    # a steady-state INFUSION, declined with or without rxode2's etaDoseSs
+    .inf <- .dss
+    .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L), .inf)
     expect_equal(sum(grepl("adjointGrad: .* not covered; fitting as with adjointGrad = FALSE", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
+    # without its RATE: a steady-state bolus, which rxode2's etaDoseSs covers
+    .dss$RATE <- 0
+    if (isTRUE(.foceiAdjointDoseCaps()[["etaDoseSs"]])) {
+      .g0 <- .foceiGradDirect(.fitMsg(.lag, .ctl(FALSE, etaPolish = "none"), .dss)$fit)
+      .r <- .fitMsg(.lag, .ctl(TRUE), .dss)
+      expect_gt(.r$fit$env$nAdjSeeded, 0L)
+      expect_equal(.foceiGradDirect(.r$fit), .g0, tolerance = 1e-6)
+    }
     # another solver, an explicit etaPolish (decided from the control)
     .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L, etaPolish = "newton"))
     expect_equal(sum(grepl("adjointGrad: etaPolish is not covered", .r$msg)), 1L)
