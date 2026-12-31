@@ -33,7 +33,7 @@ nmTest({
     expect_equal(.fit$ui$iniDf, .ini)
     expect_equal(dimnames(.fit$parFixedDf), dimnames(.pf))
     expect_equal(.fit$parFixedDf[["Back-transformed"]], .pf[["Back-transformed"]])
-    expect_equal(.fit$parFixedDf[.iovCovTheta, "SE"], unname(sqrt(diag(.new))[.iovCovTheta]))
+    expect_equal(unname(.fit$parFixedDf[.iovCovTheta, "SE"]), unname(sqrt(diag(.new))[.iovCovTheta]))
     expect_false(any(grepl("^rx[.]", rownames(.fit$parFixed))))
 
     # the refit's IOV rewrite does not leak into the next fit
@@ -50,7 +50,7 @@ nmTest({
       .iovFitMuMod,
       control = foceiControl(print = 0L, covMethod = "s", calcTables = FALSE)
     )
-    suppressMessages(suppressWarnings(setCov(.fit, "s")))
+    suppressMessages(suppressWarnings(setCov(.fit, "s (full)")))
     expect_equal(.fit$covMethod, .ref$covMethod)
     expect_equal(.fit$cov, .ref$cov, tolerance = 0.02)
     expect_equal(.fit$parFixedDf$SE, .ref$parFixedDf$SE, tolerance = 0.02)
@@ -93,15 +93,8 @@ nmTest({
       .ctl <- .fit$foceiControl
       .ctl$covMethod <- foceiControl(covMethod = "r")$covMethod
       .ref <- .foceiRecomputeCov(.fit, "focei", .ctl)
-      .r <- suppressMessages(suppressWarnings(.setCovRefit(.fit, covMethod = "r")))
-      expect_equal(
-        .r$cov[.iovCovTheta, .iovCovTheta],
-        .ref$cov[.iovCovTheta, .iovCovTheta],
-        tolerance = 0.02,
-        info = .m
-      )
       .new <- suppressMessages(suppressWarnings(getVarCov(.fit, force = TRUE, covMethod = "r")))
-      expect_true(all(.iovCovTheta %in% rownames(.new)), info = .m)
+      expect_equal(.new[.iovCovTheta, .iovCovTheta], .ref$cov[.iovCovTheta, .iovCovTheta], tolerance = 0.02, info = .m)
       expect_true(all(.rows %in% rownames(.fit$parFixedDf)), info = .m)
       expect_false(any(grepl("^rx[.]", rownames(.fit$parFixedDf))), info = .m)
     }

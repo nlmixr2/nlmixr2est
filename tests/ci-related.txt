@@ -17,3 +17,5 @@
 ^src/(inner\.(cpp|h)|censEst\.(cpp|h))$ ^cens-tbs-jacobian$
 # the censored rows of saem's quadrature objective (#2577)
 ^(R/(saem_fit_aux|saemResidWeight)\.R|src/censEst\.(cpp|h))$ ^saem-cens-loglik$
+# the covariance refit of an IOV fit (#2676)
+^R/cov\.R$ ^iov-(setcov|mifocei-1083)$
