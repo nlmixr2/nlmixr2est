@@ -347,9 +347,13 @@
   .endVar <- tryCatch(as.character(ui$predDf$cond), error = function(e) character(0))
   .control$npResidOptEnd <-
     .npResidEndpointIdx(.thOrd$condition[.errOpt], .endVar)
-  # one that also moves the predictions is not the moment of the residuals, and no solve can be reused for it
+  # one that also moves the predictions is not the moment of the residuals (nor are the others of its endpoint), it is
+  # no scale of the variance alone, and no solve can be reused for it
   .moves <- .thOrd$ntheta[.errOpt] %in% .residThetaInModel(ui)
-  .control$npResidOptEnd[.moves] <- -1L
+  if (any(.moves)) {
+    .control$npResidOptEnd[.control$npResidOptEnd %in% .control$npResidOptEnd[.moves]] <- -1L
+    .control$npGammaOptimize <- FALSE
+  }
   .control$npResidOptProp <- as.integer(startsWith(.optType, "prop"))
   # per-endpoint compartment (predDf order) so the C++ side can map each observation's
   # cmt (rxode2 getIndCmt, the CMT time-varying covariate) to its endpoint index for the

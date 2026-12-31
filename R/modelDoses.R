@@ -167,7 +167,7 @@
   if (is.null(.d)) data else .nmRxFun(".rxModelDoseData")(ui, .d)
 }
 
-# The names that are states in the model.  mv0$state has no peripheral compartment of a linCmt(); without a linCmt() such
+# The names that are states in the model.  mv0$state has no peripheral compartment of a linCmt(); without one such
 # a name may be a covariate.
 .modelDoseStates <- function(ui) {
   .lin <- any(vapply(ui$lstExpr, function(x) "linCmt" %in% all.names(x), logical(1)))

@@ -81,6 +81,11 @@ namespace {
   // which would make the infeasible region look attractive.
   const double NP_RESID_PENALTY_ABS = 1e10;
 
+  double npResidPenalty() {
+    if (!std::isfinite(gNpResidRef)) return NP_RESID_PENALTY_ABS;
+    return gNpResidRef + NP_RESID_PENALTY_MULT * (1.0 + std::fabs(gNpResidRef));
+  }
+
   double npResidObjVal(const double *p) {
     // a candidate the optimizer may reject: its solve retries stay per subject
     LikInner0TrialScope trial;
@@ -98,8 +103,7 @@ namespace {
     // a large FINITE value instead, scaled to the objective so it dominates without
     // wrecking conditioning.  It is a flat plateau: it stops the infeasible region from
     // attracting the optimizer, but carries no gradient back toward feasibility.
-    if (!std::isfinite(gNpResidRef)) return NP_RESID_PENALTY_ABS;
-    return gNpResidRef + NP_RESID_PENALTY_MULT * (1.0 + std::fabs(gNpResidRef));
+    return npResidPenalty();
   }
 }
 
@@ -366,11 +370,12 @@ double npOptimizeResid(const arma::mat& support, const arma::vec& weights,
   // a lone parameter that moves the predictions can have several minima, and Brent
   // starts from the whole box: also search from the current value
   if (!freeze && !reDerive && n == 1) {
-    auto inBox = [&](double v) { return std::min(std::max(v, lo[0]), hi[0]); };
-    double x = inBox(min1D([&](double v) { double b = inBox(v); return npResidObjVal(&b); },
-                           par0[0], std::pow(DBL_EPSILON, 0.25)));
-    double fx = npResidObjVal(&x);
-    if (!(ret.value <= fx)) { ret.x.assign(1, x); ret.value = fx; }
+    // (the open box: at an SD of 0 the likelihood takes a variance of 1)
+    auto inBox = [&](double v) { return v > lo[0] && v < hi[0]; };
+    double x = min1D([&](double v) { return inBox(v) ? npResidObjVal(&v) : npResidPenalty(); },
+                     par0[0], std::pow(DBL_EPSILON, 0.25));
+    double fx = inBox(x) ? npResidObjVal(&x) : R_PosInf;
+    if (fx < ret.value) { ret.x.assign(1, x); ret.value = fx; }
   }
   if (doFreeze) npResidFreezeClear();   // unfreezes op_focei.freezeOde
   double f = ret.value;

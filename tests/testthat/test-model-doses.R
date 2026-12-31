@@ -613,10 +613,52 @@ nmTest({
       suppressWarnings(suppressMessages(nlmixr2(.m, .x, est, control)))$theta[["sd1"]]
     }
     .np <- npagControl(print = 0L, points = 64L, cycles = 40L)
-    for (.l in c("if (t > 0.9 & t < 1.1) bolus(10 * sd1, a)", "alag(a) <- sd1\n if (t > 0.9 & t < 1.1) bolus(10, a)")) {
+    .doses <- c(
+      "if (t > 0.9 & t < 1.1) bolus(10 * sd1, a)",
+      "alag(a) <- sd1\n if (t > 0.9 & t < 1.1) bolus(10, a)",
+      "f(a) <- sd1\n if (t > 0.9 & t < 1.1) bolus(10, a)"
+    )
+    for (.l in .doses) {
       .focei <- .f(.l, "focei", foceiControl(print = 0L, covMethod = ""))
       expect_equal(.f(.l, "npag", .np), .focei, tolerance = 0.15)
       expect_equal(.f(.l, "impmap", impmapControl(print = 0L, nIter = 60L, covMethod = "")), .focei, tolerance = 0.05)
     }
+  })
+
+  test_that("residual-error thetas that move the predictions are told from the others", {
+    .m <- function(line, err) {
+      rxode2::rxode2(eval(parse(text = paste0(
+        "function() {\n ini({\n tk <- -1; eta.k ~ 0.1; sd1 <- 1; sd2 <- 0.2\n })\n model({\n k <- exp(tk + eta.k)\n",
+        " d/dt(a) <- -k * a\n cp <- a\n ", line, "\n ", err, "\n })\n}"
+      ))))
+    }
+    .err <- "cp ~ add(sd1) + prop(sd2)"
+    expect_equal(.residThetaInModel(.m("", .err)), integer(0))
+    expect_equal(.residThetaInModel(.m("alag(a) <- sd1", .err)), 2L)
+    expect_equal(.impmapFdTheta(.m("alag(a) <- sd1", .err)), 1L)
+    expect_null(.impmapFdTheta(.m("", .err)))
+  })
+
+  test_that("npag keeps an SD that moves the predictions away from 0", {
+    .x <- expand.grid(TIME = c(0, 1, 2, 3, 4, 6), ID = 1:6)
+    .x$EVID <- as.integer(.x$TIME == 0)
+    .x$AMT <- 10 * .x$EVID
+    .x$CMT <- 1
+    .x$DV <- ifelse(.x$EVID == 1, NA, 10 * exp(-0.37 * .x$TIME) + 0.3 * sin(7 * seq_len(nrow(.x))))
+    .m <- function() {
+      ini({
+        tk <- -1; eta.k ~ 0.1; sd1 <- 1
+      })
+      model({
+        k <- exp(tk + eta.k)
+        d/dt(a) <- -k * a
+        cp <- a + 10 * sd1
+        cp ~ add(sd1)
+      })
+    }
+    .f <- suppressWarnings(suppressMessages(
+      nlmixr2(.m, .x, "npag", npagControl(print = 0L, points = 32L, cycles = 20L))
+    ))
+    expect_gt(.f$theta[["sd1"]], 0.01)
   })
 })
