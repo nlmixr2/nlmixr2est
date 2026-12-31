@@ -189,7 +189,11 @@ nmTest({
     .d <- do.call(rbind, lapply(1:24, function(i) {
       .p <- rxode2::rxSolve(.sim, c(th = 2 + 0.2 * sin(5 * i)), .ev, returnType = "data.frame")
       data.frame(
-        ID = i, TIME = c(0, 3), AMT = c(80, 0), EVID = c(1, 0), CMT = "central",
+        ID = i,
+        TIME = c(0, 3),
+        AMT = c(80, 0),
+        EVID = c(1, 0),
+        CMT = "central",
         DV = c(NA, .p$cp[.p$time == 3] + 0.05 * sin(7 * i))
       )
     }))
