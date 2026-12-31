@@ -125,9 +125,9 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
   # log-density, as the fused (combSens) inner model emits it; the plain build
   # gives f there, so those thetas never moved (#1713).
   .s <- if (.impmapThetaSensLlik(.ui)) {
-    .foceiWithLlik(rxUiGet.loadPruneSens(x, ...))
+    .foceiWithLlik(.foceiLoadPruneSens(x, linCmtLag = TRUE))
   } else {
-    rxUiGet.loadPruneSens(x, ...)
+    .foceiLoadPruneSens(x, linCmtLag = TRUE)
   }
   if (!exists("..maxTheta", .s)) {
     return(NULL)

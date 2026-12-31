@@ -28,48 +28,21 @@
 # sensitivity.  All intermediates are `~` so the population methods'
 # positional lhs layout (rx_pred_ then the theta columns) is unchanged.
 
-#' Every linCmtB() call inside a symengine expression
-#' @noRd
-.rxCarryFindLinCmtB <- function(expr, acc = list()) {
-  .nm <- tryCatch(symengine::get_name(expr), error = function(e) "")
-  if (identical(.nm, "linCmtB")) {
-    return(c(acc, list(expr)))
-  }
-  .a <- tryCatch(symengine::get_args(expr), error = function(e) NULL)
-  if (!is.null(.a)) {
-    for (.i in seq_along(.a)) {
-      acc <- .rxCarryFindLinCmtB(.a[[.i]], acc)
-    }
-  }
-  acc
-}
-
-#' Factor the single 15-argument linCmtB() call out of rx_pred_
+#' Factor the structural linCmtB() call out of rx_pred_
 #'
+#' The call may stand more than once (a proportional error reads it in the
+#' standard deviation too); every one is replaced.
 #' @return list(call, args, outer) -- the call, its arguments, and rx_pred_
 #'   with the call replaced by the symbol rx_lcConc_ -- or NULL when
-#'   rx_pred_ does not contain exactly one structural call
+#'   rx_pred_ does not contain exactly one distinct structural call
 #' @noRd
 .rxCarryFactorPred <- function(s) {
-  if (!exists("rx_pred_", envir = s, inherits = FALSE)) {
-    return(NULL)
-  }
-  .pred <- get("rx_pred_", envir = s, inherits = FALSE)
-  .calls <- .rxCarryFindLinCmtB(.pred)
-  if (length(.calls) != 1L) {
-    return(NULL)
-  }
-  .args <- symengine::get_args(.calls[[1]])
-  if (length(.args) != 15L) {
-    return(NULL)
-  }
+  .pc <- .rxFoceiCarryPredCall(s)
   # the structural (value) call has which1 = which2 = -1
-  .w <- suppressWarnings(as.numeric(c(paste(.args[[6]]), paste(.args[[7]]))))
-  if (any(is.na(.w)) || any(.w != -1)) {
+  if (is.null(.pc) || !identical(suppressWarnings(as.numeric(paste(.pc$args[[7]]))), -1)) {
     return(NULL)
   }
-  .outer <- symengine::subs(.pred, .calls[[1]], symengine::S("rx_lcConc_"))
-  list(call = .calls[[1]], args = .args, outer = .outer)
+  list(call = .pc$call, args = .pc$args, outer = .pc$predSym)
 }
 
 #' The iniDf name of THETA_k_
@@ -169,6 +142,12 @@
   if (rxode2::.rxLinNcmt(ui)["numLin"] <= 0L) {
     return(NULL)
   }
+  .rxCarryThetaCall(s)
+}
+
+#' The factored call when the carry has its parameterization, else NULL
+#' @noRd
+.rxCarryThetaCall <- function(s) {
   # the once-per-row stepping is only validated for pure linCmt() models
   if (length(.rxode2stateOdeNoOutput(s)) > 0L) {
     return(NULL)
@@ -185,6 +164,35 @@
     return(NULL)
   }
   .fp
+}
+
+#' The thetas whose `linCmt()` sensitivity the nlm family's gradient carries
+#'
+#' Asked of the model that the method differentiates: its `rx_pred_` is the log-density.
+#' @param ui rxode2 ui
+#' @param type `"nlm"` or `"nls"`
+#' @param data the fit's data
+#' @return character, names in `ui$iniDf`
+#' @noRd
+.rxCarryThetaServed <- function(ui, type, data) {
+  # the carried residual of ar() has no carry
+  if (.foceiUsesAr(ui)) {
+    return(character(0))
+  }
+  .s <- .loadSymengine(.nlmFamilyPrune(list(ui), type), promoteLinSens = TRUE, timeSwitch = FALSE)
+  if (length(.foceiLagDefs(.s)) > 0L) {
+    # the lines chained through a lagged variable replace the carried ones, unless every theta is differenced
+    return(if (.nlmFamilyLagFd(.s)) ui$iniDf$name else character(0))
+  }
+  .fp <- .rxCarryThetaCall(.s)
+  .n <- max(0L, ui$iniDf$ntheta, na.rm = TRUE)
+  .pairs <- if (!is.null(.fp)) .rxCarryThetaDetect(list(ui), .s, paste0("THETA_", seq_len(.n), "_"), .fp)
+  if (is.null(.pairs)) {
+    return(character(0))
+  }
+  # (its gradient walks the evid=2 records, unlike the inner problem's)
+  .d <- .rxFoceiCarryPlainEvid(data)
+  if (is.null(.linCmtCarryDataWhy(.pairs, .d[.d$EVID != 2, , drop = FALSE]))) .pairs$etaName else character(0)
 }
 
 #' Detected theta pairs, slot channels only; NULL when none qualify
