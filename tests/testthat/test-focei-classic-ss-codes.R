@@ -92,6 +92,37 @@ nmTest({
     }
   })
 
+  test_that("a steady-state dose that splitBolus() moves into a lagged compartment is lagged", {
+    .ui <- rxode2::rxode2(function() {
+      ini({
+        tka <- 0.3
+        add.sd <- 0.5
+      })
+      model({
+        ka <- exp(tka)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - 0.1 * center
+        splitBolus(depot, center)
+        alag(center) <- 0.5
+        cp <- center
+        cp ~ add(add.sd)
+      })
+    })
+    .d <- data.frame(
+      ID = 1,
+      TIME = c(0, 1),
+      EVID = c(1, 0),
+      AMT = c(100, 0),
+      II = c(12, 0),
+      SS = c(1, 0),
+      CMT = 1,
+      DV = c(NA, 1)
+    )
+    expect_true(.foceiLaggedSsDose(.foceiEventFrame(.d), .ui))
+    .d$CMT <- "center"
+    expect_true(.foceiLaggedSsDose(.foceiEventFrame(.d), .ui))
+  })
+
   test_that("the sweep facts decline a lagged steady-state dose unless rxode2 reports its pair rows fixed", {
     skip_if_not(.foceiHessianSweepEvents(), "this rxode2 has no pair rows across event records")
     .d <- data.frame(ID = 1, TIME = c(0, 1), EVID = c(109, 0), AMT = c(100, 0), II = c(12, 0), CMT = 1, DV = c(NA, 1))
