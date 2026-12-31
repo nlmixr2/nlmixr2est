@@ -2454,6 +2454,8 @@
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk",
       if (.foceiOuterShare(ui)) "|shr",
+      # the log-density partials are shared without it too (see .foceiLapPartials())
+      if (isTRUE(llik) && isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE))) "|shl",
       if (minimal) "|min",
       if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
@@ -3024,7 +3026,13 @@
             logical(1)
           )
         }
-        .lp <- .foceiLapPartials(.lapU, if (is.null(.P3)) 2L else 3L, .toRx, moving = .mv)
+        .lp <- .foceiLapPartials(
+          .lapU,
+          if (is.null(.P3)) 2L else 3L,
+          .toRx,
+          moving = .mv,
+          share = isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE))
+        )
         .lapCols <- .foceiLapCols(.nA, dirs, .ne, .P2, .P3, sub("=.*$", "", .lapL), names(.lp), .triv)
         .lapCols$cens <- .lapU$syms[.lapU$cens]
         if (length(.lapU$censAux)) {

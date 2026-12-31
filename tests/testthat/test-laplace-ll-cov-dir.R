@@ -39,6 +39,19 @@ nmTest({
     expect_true(all(grepl("rx_Lp1_", .l[.eta], fixed = TRUE)))
     expect_true(all(.eta < which(startsWith(.l, .wt))))
   })
+  test_that("outerShare = FALSE writes the log-density partials without shared temporaries", {
+    skip_on_cran()
+    skip_if_not(.rxHasSeShare())
+    .ui <- suppressWarnings(rxode2::rxUiDecompress(rxode2::rxode2(.m)))
+    .d <- .foceiOuterDirsLL(.ui)
+    .n <- function(share) {
+      .ui$control <- list(foceiConstCovs = "WT", outerShare = share)
+      .am <- suppressMessages(.foceiAnalyticAugModelDirs(.ui, .d$dirs, third = TRUE))
+      sum(grepl("^rx_expr_L[0-9]+__", strsplit(rxode2::rxNorm(.am$augMod), "\n")[[1]]))
+    }
+    expect_gt(.n(TRUE), 0L)
+    expect_identical(.n(FALSE), 0L)
+  })
   test_that("ll() chain rule with a covariate direction: analytic gradient matches central differences", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")

@@ -510,11 +510,12 @@
 #' @param moving optional logical vector, one per argument: `TRUE` when the argument moves along an eta.  The chain
 #'   rule `foceiLapChain` reads a second partial only with at least one moving index and a third partial only with at
 #'   least two (its A2 and A3 pair an eta with the other direction); the rest are not written.  `NULL` writes all.
+#' @param share `FALSE` writes every partial out with `toRx()` (`foceiControl(outerShare = FALSE)`)
 #' @return named character vector of lines, with the output names
 #'   (`rx_Lp1_i_`, `rx_Lp2_i_j_`, `rx_Lp3_i_j_k_`; the trailing `_` keeps a
 #'   constant an output column), and `attr(, "defs")`, the shared temporaries' lines (empty without sharing)
 #' @noRd
-.foceiLapPartials <- function(sp, order, toRx, moving = NULL) {
+.foceiLapPartials <- function(sp, order, toRx, moving = NULL, share = TRUE) {
   .n <- length(sp$syms)
   # an ifelse() guard in G (a residual-error floor) is differentiated piece by piece
   .D <- function(.e, .i) .foceiPwMap(.e, function(.x) symengine::D(.x, symengine::S(sp$syms[.i])))
@@ -539,7 +540,7 @@
   }
   .out <- character(0)
   .defs <- character(0)
-  if (.rxHasSeShare() && length(.pw)) {
+  if (share && .rxHasSeShare() && length(.pw)) {
     # every piece and condition on one shared graph; the texts are then assembled per partial
     .leaves <- function(.tr) {
       if (is.null(.tr$cond)) {
