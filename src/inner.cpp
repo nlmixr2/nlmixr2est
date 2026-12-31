@@ -24869,10 +24869,43 @@ static bool llHdiffPair(bool useHess2, const LlGradCtx &c, int kk, double n, con
 // does a theta within 4 hFD of 0 (the outer node must not cross it), unless the two points
 // lie on different sides of an event that moves past an observation (DiffPoints).
 // `Hc`: the block at the centre, from the caller's own solve.
+// Whether the 2-point difference must be replaced by the 4-point one: a theta that moves by value
+// (kk >= 0) at 4 hFD or more from 0, or a subject whose block jumps between the +-h points.
+static bool llHdiffNeedFour(const LlGradCtx &c, int kk, const arma::mat &ebP, const std::vector<arma::mat> &Hc,
+                            const std::vector<arma::mat> &Hp, const std::vector<arma::mat> &Hm, double noise) {
+  if (kk >= 0 && std::fabs(c.thVals[(size_t)kk]) >= 4.0 * c.hFD) return true;
+  for (size_t i = 0; i < (size_t)c.nsub; ++i) {
+    // the etas move by hFD times d eta / d parameter
+    const double h = std::max(c.hFD, arma::abs(ebP.row(i) - c.ebes.row(i)).max());
+    // one observation's jump is a small part of the sum: less change is allowed than for one observation
+    if (llHdiffPoints(Hc[i], Hp[i], Hm[i], c.Oi).jump(10 * h, noise)) return true;
+  }
+  return false;
+}
+
+// The four points at hFD, then at hFD / 16: a smooth block that curves on a scale near hFD (a small
+// residual SD) fails the test of a jump only at the first
+static bool llHdiffRefine(bool useHess2, const LlGradCtx &c, int kk, const arma::mat &ebP, const arma::mat &ebM,
+                          const std::vector<arma::mat> &Hc, std::vector<arma::mat> &Hp, std::vector<arma::mat> &Hm,
+                          double noise, std::vector<arma::mat> &dH) {
+  for (double f = 1.0; ; f /= 16) {
+    std::vector<arma::mat> Hp2, Hm2;
+    if ((f < 1.0 && !llHdiffPair(useHess2, c, kk, f, ebP, ebM, Hp, Hm)) ||
+        !llHdiffPair(useHess2, c, kk, 2.0 * f, ebP, ebM, Hp2, Hm2)) {
+      return declineHere(133);
+    }
+    const int bad = llHdiffSides(c, Hc, Hp, Hm, Hp2, Hm2, 2.0 * f * c.hFD, noise, dH);
+    if (bad < 0) return true;
+    if (f < 1.0) {
+      diffBetweenEvents(bad);
+      return declineHere(133);
+    }
+  }
+}
+
 static bool llHdiffFill(bool useHess2, const LlGradCtx &c, const std::vector<double> &thp,
                         const std::vector<double> &thm, int kk, const arma::mat &ebP, const arma::mat &ebM,
                         const std::vector<arma::mat> &Hc, std::vector<arma::mat> &dH) {
-  const double hFD = c.hFD;
   auto fill = [&](const std::vector<double> &th, const arma::mat &eb, std::vector<arma::mat> &H) {
     return llHblockFill(useHess2, c.G, th, eb, c.cores, c.op, c.nsub, c.neta, H, c.pen);
   };
@@ -24880,33 +24913,13 @@ static bool llHdiffFill(bool useHess2, const LlGradCtx &c, const std::vector<dou
   if (!fill(thp, ebP, Hp) || !fill(thm, ebM, Hm)) return declineHere(132);
   // these solves run at the fit's tolerance
   const double noise = diffFitNoise(1e3);
-  bool four = kk >= 0 && std::fabs(c.thVals[(size_t)kk]) >= 4.0 * hFD;
-  for (size_t i = 0; !four && i < (size_t)c.nsub; ++i) {
-    // the etas move by hFD times d eta / d parameter
-    const double h = std::max(hFD, arma::abs(ebP.row(i) - c.ebes.row(i)).max());
-    // one observation's jump is a small part of the sum: less change is allowed than for one observation
-    four = llHdiffPoints(Hc[i], Hp[i], Hm[i], c.Oi).jump(10 * h, noise);
-  }
+  const bool four = llHdiffNeedFour(c, kk, ebP, Hc, Hp, Hm, noise);
   dH.assign((size_t)c.nsub, arma::mat());
   if (!four) {
-    for (size_t i = 0; i < (size_t)c.nsub; ++i) dH[i] = (Hp[i] - Hm[i]) / (2.0 * hFD);
+    for (size_t i = 0; i < (size_t)c.nsub; ++i) dH[i] = (Hp[i] - Hm[i]) / (2.0 * c.hFD);
     return true;
   }
-  // The four points at hFD, then at hFD / 16: a smooth block that curves on a scale near hFD (a small
-  // residual SD) fails the test of a jump only at the first
-  for (double f = 1.0; ; f /= 16) {
-    std::vector<arma::mat> Hp2, Hm2;
-    if ((f < 1.0 && !llHdiffPair(useHess2, c, kk, f, ebP, ebM, Hp, Hm)) ||
-        !llHdiffPair(useHess2, c, kk, 2.0 * f, ebP, ebM, Hp2, Hm2)) {
-      return declineHere(133);
-    }
-    const int bad = llHdiffSides(c, Hc, Hp, Hm, Hp2, Hm2, 2.0 * f * hFD, noise, dH);
-    if (bad < 0) return true;
-    if (f < 1.0) {
-      diffBetweenEvents(bad);
-      return declineHere(133);
-    }
-  }
+  return llHdiffRefine(useHess2, c, kk, ebP, ebM, Hc, Hp, Hm, noise, dH);
 }
 
 // tr(Hi dH/dX) by central difference of the 2nd-order block, for every parameter the
