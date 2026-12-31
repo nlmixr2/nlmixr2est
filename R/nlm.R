@@ -639,18 +639,19 @@ attr(rxUiGet.nlmParams, "rstudio") <- "params()"
 #'
 #' @param s symengine environment
 #' @param flag when `FALSE`, return all zeros
+#' @param ui,role ui and model role, for the thetas the model's own doses read
 #' @return 0/1 integer vector, one element per THETA
 #' @noRd
-.nlmFamilyEventTheta <- function(s, flag = TRUE) {
+.nlmFamilyEventTheta <- function(s, flag = TRUE, ui, role = "rxNlm") {
   if (exists("..maxTheta", s)) {
     .eventTheta <- rep(0L, s$..maxTheta)
   } else {
     .eventTheta <- integer(0)
   }
-  ## a delay() duration's thetas are finite-differenced in every mode (#1300)
-  .dl <- .foceiDelayLagParams(s)$theta
-  .eventTheta[.dl[.dl <= length(.eventTheta)]] <- 1L
-  if (!flag) {
+  ## the thetas of a delay() duration (#1300) or of a dose the model gives: differenced in every mode
+  .fd <- .foceiFdParams(s, ui, role)
+  .eventTheta[.fd$theta[.fd$theta <= length(.eventTheta)]] <- 1L
+  if (!flag && !.fd$modified) {
     return(.eventTheta)
   }
   for (.v in s$..eventVars) {
@@ -805,7 +806,7 @@ rxUiGet.nlmRxModel <- function(x, ...) {
     ),
     collapse = "\n"
   )
-  .eventTheta <- .nlmFamilyEventTheta(.s)
+  .eventTheta <- .nlmFamilyEventTheta(.s, ui = x[[1]], role = paste0("rx", .spec$role))
   .s$.eventTheta <- .eventTheta
   .sumProd <- rxode2::rxGetControl(x[[1]], "sumProd", FALSE)
   .optExpression <- rxode2::rxGetControl(x[[1]], "optExpression", TRUE)
@@ -1147,7 +1148,9 @@ attr(rxUiGet.nlmEnv, "rstudio") <- emptyenv()
   ## A linCmt() lag, rate or duration without a derivative is finite-differenced in either mode.
   .s$.eventTheta <- .nlmFamilyEventTheta(
     .s,
-    !identical(rxode2::rxGetControl(x[[1]], "eventSens", "jump"), "jump") || !is.null(.foceiLinCmtTimingWhy(x[[1]]))
+    !identical(rxode2::rxGetControl(x[[1]], "eventSens", "jump"), "jump") || !is.null(.foceiLinCmtTimingWhy(x[[1]])),
+    ui = x[[1]],
+    role = paste0("rx", .nlmFamilySpec(type)$role)
   )
   ## A lagged calculated variable the analytic sensitivities cannot follow
   ## (.nlmFamilyLagFd()): finite-difference every theta
@@ -1176,7 +1179,7 @@ rxUiGet.nlmSensModel <- function(x, ...) {
   ## "jump" attaches rxode2's analytic event (alag/F/rate/dur) sensitivities to
   ## the thetaGrad model; under "fd" the flagged eventTheta are finite-differenced.
   .eventSens <- rxode2::rxGetControl(x[[1]], "eventSens", "jump")
-  .nlmixr2estWithCompileAsync(
+  .ret <- .nlmixr2estWithCompileAsync(
     list(
       thetaGrad = .nlmixr2estRxode2(
         get(paste0("..", type, "S"), envir = .s),
@@ -1189,6 +1192,11 @@ rxUiGet.nlmSensModel <- function(x, ...) {
     ),
     cores = .nlmixr2estCompileCores(x[[1]])
   )
+  ## an alag() that reads a state has no jump sensitivities: every theta moves the state (.foceiStateLag())
+  if (.foceiStateLag(.ret$thetaGrad)) {
+    .ret$eventTheta[] <- 1L
+  }
+  .ret
 }
 
 #' Build a function mapping parameter values to named `THETA[#]` values
