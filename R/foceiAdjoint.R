@@ -838,7 +838,10 @@
     .n <- .ren[.sens(.j, .k)]
     if (is.na(.n) || !.n %in% .base) NA_character_ else unname(.n)
   }
-  .jump <- .foceiAdjointDoseJumps(c(.lines[.isOde][.base %in% st], dose), dose, mfDirs, .tan, split$facts)
+  # (the jumps differentiate the right-hand sides, so those are read with their shared definitions written in: a state
+  # inside a definition would count as not read and get no jump)
+  .odeB <- .foceiShareInline(.lines, .lines[.isOde][.base %in% st])
+  .jump <- .foceiAdjointDoseJumps(c(.odeB, dose), dose, mfDirs, .tan, split$facts)
   if (is.character(.jump)) {
     return(.jump)
   }

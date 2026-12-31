@@ -104,6 +104,55 @@ nmTest({
     .check(.mB, .sim(.mB))
   })
 
+  test_that("a lag eta when the model text shares a factor that holds the dosed state", {
+    .skipDisc()
+    # an eta in ka: ka * depot is read by both states and their sensitivities, so the shared writer names it
+    .mA <- function() {
+      ini({
+        tka <- 0.3; tcl <- -1; tv <- 1.5; tlag <- -1; add.sd <- 0.2; prop.sd <- 0.1
+        eta.ka ~ 0.2; eta.cl ~ 0.1; eta.v ~ 0.08; eta.lag ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        alag(depot) <- exp(tlag + eta.lag)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v; cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .check(.mA, .sim(.mA))
+    # one compartment: cl / v * center is in the state's and in its sensitivities' right-hand sides
+    .mI <- function() {
+      ini({ tcl <- -1; tv <- 1.5; tlag <- -1; eta.cl ~ 0.1; eta.v ~ 0.08; eta.lag ~ 0.1; add.sd <- 0.2; prop.sd <- 0.1 })
+      model({
+        cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        alag(center) <- exp(tlag + eta.lag)
+        d/dt(center) <- -cl / v * center
+        cp <- center / v; cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .check(.mI, .sim(.mI, dcmt = "center"), etaTol = 1e-4) # (one subject's modes agree to 1e-5)
+    # bioavailability, and a modeled rate and duration of an infusion (their jumps differentiate the same lines)
+    .shared <- function(dose, ini, eta) {
+      .src <- c(
+        sprintf("ini({ tka <- 0.3; tcl <- -1; tv <- 1.5; %s; add.sd <- 0.2; prop.sd <- 0.1", ini),
+        sprintf("  eta.ka ~ 0.2; eta.cl ~ 0.1; eta.v ~ 0.08; %s })", eta),
+        "model({ ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)",
+        sprintf("  %s", dose),
+        "  d/dt(depot) <- -ka * depot",
+        "  d/dt(center) <- ka * depot - cl / v * center",
+        "  cp <- center / v; cp ~ add(add.sd) + prop(prop.sd) })"
+      )
+      eval(parse(text = paste0("function() {\n", paste(.src, collapse = "\n"), "\n}")))
+    }
+    .mF <- .shared("f(depot) <- 1 / (1 + exp(-(tf + eta.f)))", "tf <- 0.4", "eta.f ~ 0.1")
+    .check(.mF, .sim(.mF))
+    .mR <- .shared("rate(center) <- exp(tr + eta.r)", "tr <- 3.5", "eta.r ~ 0.1")
+    .check(.mR, .sim(.mR, dcmt = "center", dose = rxode2::et(amt = 100, cmt = "center", rate = -1)))
+    .mD <- .shared("dur(center) <- exp(td + eta.d)", "td <- 1", "eta.d ~ 0.1")
+    .check(.mD, .sim(.mD, dcmt = "center", dose = rxode2::et(amt = 100, cmt = "center", rate = -2)))
+  })
+
   test_that("a repeated bolus and an infusion of a data duration", {
     .skipDisc()
     .mB <- .pk(
