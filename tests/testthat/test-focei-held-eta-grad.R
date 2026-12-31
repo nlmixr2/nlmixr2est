@@ -178,17 +178,18 @@ nmTest({
             "vae",
             vaeControl(
               nonMuTheta = "grad",
-              itersBurnIn = 5L,
-              iters = 10L,
+              itersBurnIn = 10L,
+              iters = 30L,
+              klWarmup = 5L,
+              gammaIter = 5L,
               print = 0L,
               calcTables = FALSE,
               returnVae = TRUE
             )
           )
         )
-        list(x = par, convergence = 0L, message = "hook")
+        stop("only the vae fit is looked at") # the outer fit cannot go on: its inner problem is gone
       }
-      # only the vae fit is looked at: the outer fit's inner problem is gone once it has run
       try(.fit(.m, "focei", .ctl2(inner, .hook)), silent = TRUE)
       .st$vae
     }
