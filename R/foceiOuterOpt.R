@@ -223,13 +223,18 @@ foceiOuterOptRegister <- function(
     tryCatch(
       hessian(theta, relStep),
       error = function(e) {
-        stop(
-          conditionMessage(e),
-          "\nregister the optimizer with foceiOuterOptRegister(\"",
-          name,
-          "\", ..., hessian = TRUE) to use control$hessian",
-          call. = FALSE
-        )
+        .msg <- conditionMessage(e)
+        # only a refused grid (status -4) is helped by registering with hessian = TRUE, which a
+        # derivative-free optimizer cannot do; a point outside the bounds (status -2) is not
+        if (isTRUE(.e$gradient) && grepl("(status -4)", .msg, fixed = TRUE)) {
+          .msg <- paste0(
+            .msg,
+            "\nregister the optimizer with foceiOuterOptRegister(\"",
+            name,
+            "\", ..., hessian = TRUE) and use fast = TRUE for control$hessian"
+          )
+        }
+        stop(.msg, call. = FALSE)
       }
     )
   }

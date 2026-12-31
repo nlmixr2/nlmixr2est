@@ -82,3 +82,70 @@ test_that("foceiOuterOptRegister() refuses hessian = TRUE for a derivative-free 
   )
   expect_false("hessNoGrad" %in% .foceiOuterOptNames())
 })
+
+test_that("the registration hint is only added where registering with hessian = TRUE helps", {
+  refused <- function(theta, relStep = 1e-3) stop("analytical outer Hessian unavailable (status -4): no grid")
+  point <- function(theta, relStep = 1e-3) stop("analytical outer Hessian unavailable (status -2): bad point")
+  register <- function(name, gradient) {
+    foceiOuterOptRegister(name, function(par, fn, gr, ...) NULL, gradient = gradient)
+    withr::defer(rm(list = name, envir = .foceiOuterOptRegistry()), testthat::teardown_env())
+  }
+  register("hintGrad", TRUE)
+  register("hintFree", FALSE)
+  msg <- function(name, f) tryCatch(.foceiOuterHessianFun(name, f)(1), error = conditionMessage)
+  expect_match(msg("hintGrad", refused), "hessian = TRUE", fixed = TRUE)
+  expect_false(grepl("hessian = TRUE", msg("hintFree", refused), fixed = TRUE))
+  expect_false(grepl("hessian = TRUE", msg("hintGrad", point), fixed = TRUE))
+})
+
+test_that("adjointGrad with an optimizer registered with hessian = TRUE runs forward and serves control$hessian", {
+  skip_on_cran()
+  skip_if_not(.foceiAdjointRxOk(), "this rxode2 has no discrete adjoint")
+  model <- function() {
+    ini({
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      add.sd <- 0.7
+      eta.ka ~ 0.4
+      eta.cl ~ 0.07
+      eta.v ~ 0.02
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      cp ~ add(add.sd)
+    })
+  }
+  seen <- NULL
+  name <- "hessAdjointProbe"
+  foceiOuterOptRegister(
+    name,
+    function(par, fn, gr, lower, upper, control, ...) {
+      fn(par)
+      seen <<- tryCatch(control$hessian(par), error = conditionMessage)
+      list(x = par, convergence = 0L, message = "Hessian probe")
+    },
+    gradient = TRUE,
+    hessian = TRUE
+  )
+  withr::defer(rm(list = name, envir = .foceiOuterOptRegistry()))
+  .nlmixr(
+    model,
+    nlmixr2data::theo_sd,
+    "focei",
+    control = foceiControl(
+      fast = TRUE,
+      adjointGrad = TRUE,
+      outerOpt = name,
+      print = 0,
+      covMethod = "",
+      calcTables = FALSE
+    )
+  )
+  expect_true(is.matrix(seen), info = paste(as.character(seen), collapse = " "))
+})
