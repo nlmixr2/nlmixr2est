@@ -300,6 +300,8 @@ nmTest({
     # sets up an inner problem at supplied ETAs (maxInnerIterations = 0) with no fit around it
     suppressMessages(suppressWarnings(foceiLikLoad(.m, .d)))
     foceiLikUnload()
+    # .r() sets the rule of .f itself, so read the flag before it
+    expect_false(foceiSetEtasHeld_(FALSE))
     rm(".covAnalytic", envir = .f$env)
     expect_equal(.r(), .before)
   })
