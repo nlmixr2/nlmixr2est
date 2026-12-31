@@ -102,7 +102,7 @@ nmTest({
   })
 
   test_that("the flag defaults to TRUE and off leaves every build unpruned", {
-    withr::with_options(list(nlmixr2est.dropZeroSens = NULL), {
+    withr::with_options(list(nlmixr2est.dropZeroSens = NULL, nlmixr2est.sensPrune = NULL), {
       expect_true(foceiControl()$dropZeroSens)
       expect_true(foceiControl(fast = TRUE)$dropZeroSens)
       # a defaulted flag stays on for rebuilt controls and the derivative-free downgrade
