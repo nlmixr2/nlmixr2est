@@ -62,6 +62,8 @@
 # the split doses (rxode2 does not split a translated table again), but the solve
 # needs the targets: to give a steady-state dose to all of them, and to split the
 # doses that evid_() pushes.  A model that declares a split of its own keeps it.
+# The line goes last: ahead of the cmt() lines it can number the compartments
+# differently from the model the data were translated for.
 .nlmixr2estSplitBolus <- function(model, ui) {
   if (is.null(ui) || !is.character(model)) {
     return(model)
@@ -70,7 +72,7 @@
   if (length(.split) == 0L || any(grepl("(^|[\n;])\\s*split[A-Za-z]*\\(", model))) {
     return(model)
   }
-  paste(c(vapply(.split, deparse1, character(1)), model), collapse = "\n")
+  paste(c(model, vapply(.split, deparse1, character(1))), collapse = "\n")
 }
 
 # Whether generated model text reads DV

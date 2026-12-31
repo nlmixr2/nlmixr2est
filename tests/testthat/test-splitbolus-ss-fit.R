@@ -65,4 +65,51 @@ nmTest({
       })
     })
   }
+
+  test_that("splitBolus(): the compiled models number the compartments as the data do", {
+    # central reads p1 ahead of d/dt(p1): with the split ahead of the cmt() lines the inner model put p1 first
+    mod <- function(split) {
+      eval(parse(
+        text = c(
+          "function() {",
+          "ini({ tf <- -1; add.sd <- 1; eta.f ~ 0.1 })",
+          "model({",
+          if (split) "splitBolus(depot, depot, central)",
+          "d/dt(depot) <- -depot",
+          "d/dt(central) <- depot - 0.2 * central + 0.1 * p1",
+          "d/dt(p1) <- 0.1 * central - 0.1 * p1",
+          "f(depot) <- expit(tf + eta.f)",
+          "cp <- central / 10",
+          "cp ~ add(add.sd)",
+          "})",
+          "}"
+        )
+      ))
+    }
+    dat <- function(split) {
+      do.call(
+        rbind,
+        lapply(1:3, function(i) {
+          cmt <- if (split) "depot" else c("depot", "central")
+          data.frame(
+            ID = i,
+            TIME = c(0 * seq_along(cmt), 1, 2, 4, 8),
+            AMT = c(100 + 0 * seq_along(cmt), 0, 0, 0, 0),
+            EVID = c(1 + 0 * seq_along(cmt), 0, 0, 0, 0),
+            CMT = c(cmt, rep("central", 4)),
+            DV = c(0 * seq_along(cmt), c(8, 7, 5, 3) * (1 + 0.05 * i))
+          )
+        })
+      )
+    }
+    obj <- vapply(
+      c(TRUE, FALSE),
+      function(split) {
+        control <- foceiControl(print = 0, maxOuterIterations = 0, covMethod = "", calcTables = FALSE)
+        suppressWarnings(suppressMessages(nlmixr2(mod(split), dat(split), "focei", control = control)))$objective
+      },
+      numeric(1)
+    )
+    expect_equal(obj[1], obj[2], tolerance = 1e-6)
+  })
 })
