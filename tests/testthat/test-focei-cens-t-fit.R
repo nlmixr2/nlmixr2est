@@ -220,7 +220,16 @@ nmTest({
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .d <- .censTheo()
-    .ctl <- foceiControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
+    # The censored route takes its inner Hessian by finite differences; the ll() twin has no censoring columns and
+    # takes the exact one.  Like against like: a value of `shi21maxInner` other than the default keeps the finite
+    # differences in the twin too (the exact Hessian is compared in the next test).
+    .ctl <- foceiControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      maxOuterIterations = 0L,
+      shi21maxInner = 21L
+    )
     .run <- function(m, dat) as.numeric(.nlmixr(m, dat, est = "focei", .ctl)$objf)
     # the ll() twin drops a log(2*pi) for each M3/M4 row too; t() does not
     .c2pi <- length(.censRows(.d)) * log(2 * pi)
@@ -238,7 +247,8 @@ nmTest({
             print = 0L,
             covMethod = "",
             calcTables = FALSE,
-            maxOuterIterations = 0L
+            maxOuterIterations = 0L,
+            shi21maxInner = 21L
           )
         )$objf
       )
@@ -254,6 +264,47 @@ nmTest({
       .run(.manM2, .manDat(.d, "m2", limit = 0.25)),
       tolerance = 1e-6
     )
+  })
+
+  test_that("the hand-written ll() has the exact Laplace value of the censored model", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # The model is one compartment with one eta, so its Laplace objective can be computed in plain R: closed-form
+    # concentrations, Newton to the mode, the second derivative of the log-likelihood by extrapolated differences.
+    .laplace <- function(d, mode, lloq = 4, lim = 0.5) {
+      .k <- exp(1 - 3.45)
+      .v <- exp(3.45)
+      .s <- 0.7
+      sum(vapply(
+        split(d, d$ID),
+        function(.i) {
+          .o <- .i[.i$EVID == 0, ]
+          .amt <- .i$AMT[.i$EVID != 0]
+          .cens <- mode != "m2" & .o$DV < lloq & .o$DV > 0
+          .ll <- function(eta) {
+            .ka <- exp(0.45 + eta)
+            .f <- .amt * .ka / .v / (.ka - .k) * (exp(-.k * .o$TIME) - exp(-.ka * .o$TIME))
+            .l <- stats::dcauchy(.o$DV, .f, .s, log = TRUE)
+            if (mode == "m2") {
+              .l <- .l - stats::pcauchy(ifelse(lim <= .o$DV, 1, -1) * (lim - .f) / .s, lower.tail = FALSE, log.p = TRUE)
+            } else {
+              .l[.cens] <- stats::pcauchy(lloq, .f[.cens], .s, log.p = TRUE)
+            }
+            sum(.l) - eta^2 / (2 * 0.2)
+          }
+          .d2 <- function(eta, h) (.ll(eta + h) - 2 * .ll(eta) + .ll(eta - h)) / h^2
+          .eta <- stats::optimize(.ll, c(-2, 2), maximum = TRUE, tol = 1e-10)$maximum
+          .h <- -(4 * .d2(.eta, 2e-3) - .d2(.eta, 4e-3)) / 3
+          -2 * .ll(.eta) + log(0.2) + log(.h) - nrow(.o) * log(2 * pi)
+        },
+        numeric(1)
+      ))
+    }
+    .d <- .censTheo()
+    .ctl <- foceiControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L, sigdig = 6)
+    .run <- function(m, dat) as.numeric(.nlmixr(m, dat, est = "focei", .ctl)$objf)
+    expect_equal(.run(.manM3, .manDat(.d, "m3")), .laplace(.d, "m3"), tolerance = 1e-7)
+    expect_equal(.run(.manM2, .manDat(.d, "m2", limit = 0.25)), .laplace(.d, "m2", lim = 0.25), tolerance = 1e-7)
   })
 
   ## ------------------------------------------------ mechanism-used evidence

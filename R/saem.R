@@ -2339,6 +2339,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
     rxode2::rxAssignControlValue(.ui, "rxControl", .rxc)
   }
   .data <- env$data
+  .foceiNoteConstCovs(.ui, .data)
   .ret <- new.env(parent = emptyenv())
   .ret$table <- env$table
   # the fold and the finalizer remove exactly these (.saemPseudoEtaRecord())

@@ -80,6 +80,30 @@ nmTest({
     .check(.modG)
   })
 
+  test_that("the search also runs where the exact Hessian is never finite (finite differences)", {
+    skip_on_cran()
+    # a zero whose second derivative is NaN everywhere
+    rxode2::rxFun("nanZero", "x", "double nanZero(double x) { return 0.0; }")
+    rxode2::rxFun("nanZeroD", "x", "double nanZeroD(double x) { return 0.0; }")
+    rxode2::rxFun("nanZeroDD", "x", "double nanZeroDD(double x) { return 0.0 / 0.0; }")
+    suppressWarnings(rxode2::rxD("nanZero", list(function(x) paste0("nanZeroD(", x, ")"))))
+    suppressWarnings(rxode2::rxD("nanZeroD", list(function(x) paste0("nanZeroDD(", x, ")"))))
+    on.exit(
+      for (.f in c("nanZero", "nanZeroD", "nanZeroDD")) {
+        rxode2::rxRmFun(.f)
+      }
+    )
+    for (.m in list(.mod, .modG)) {
+      body(.m)[[3]][[2]][[2]] <- quote(ka <- exp(tka + eta.ka) + nanZero(eta.ka))
+      .check(.m)
+      .fit <- .eval(-0.372, .m)
+      expect_gt(.fit$env$nInnerSolves[["hess2"]], 0)
+      expect_gt(.fit$env$nInnerSolves[["hessFd"]], 0)
+      # counted once for the subject
+      expect_true(any(grepl("not finite for 1 subjects", .fit$runInfo)))
+    }
+  })
+
   test_that("derivative legs that start at eta = 0 use the mode the objective uses", {
     skip_on_cran()
     # the prior of eta.ka moved to 0.3 through the ll(): the same objective, and a search from eta = 0 (mceta = 0)
