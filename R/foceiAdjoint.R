@@ -435,6 +435,8 @@
         "censored observations are not covered with nAGQ > 1"
       } else if (.k > 1L && any(as.character(x$ui$predDfFocei$distribution) != "norm")) {
         "an ll() endpoint with nAGQ > 1 is not covered"
+      } else if (.k > 1L && !identical(as.integer(rxode2::rxGetControl(x$ui, "interaction", 1L)), 1L)) {
+        "nAGQ > 1 without interaction is not covered"
       }
     },
     ll = function(x) {
