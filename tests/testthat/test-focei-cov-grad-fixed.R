@@ -111,4 +111,54 @@ nmTest({
     })
     expect_equal(sqrt(diag(f$cov))[names(se)], se, tolerance = 1e-5)
   })
+
+  test_that("the exact-gradient covariance steps a small residual SD relative to itself", {
+    mn <- c(9, 11, 9, 11)
+    d <- do.call(
+      rbind,
+      lapply(1:4, function(i) data.frame(ID = i, TIME = 1:2, DV = mn[i] + c(-1, 1) * 2e-4 / sqrt(2)))
+    )
+    m <- function() {
+      ini({
+        a <- 10
+        add.sd <- c(0, 2e-4)
+        eta ~ fix(1)
+      })
+      model({
+        cp <- a + eta
+        cp ~ add(add.sd)
+      })
+    }
+    f <- .fit(m, d)
+    expect_true(isTRUE(f$env$covRGrad))
+    # the within-subject differences alone inform the SD: 4 degrees of freedom
+    expect_equal(sqrt(diag(f$cov))[["add.sd"]], f$theta[["add.sd"]] / sqrt(8), tolerance = 0.01)
+  })
+
+  test_that("the sweep serves the covariance of a model with a fixed omega", {
+    withr::local_options(nlmixr2est.outerHessianSweep = TRUE)
+    skip_if_not(.foceiHessianSweep())
+    m <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ fix(0.1)
+        eta.v ~ 0.05
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    f <- .fit(m, nlmixr2data::theo_sd)
+    expect_true(isTRUE(f$env$covRSweep), info = f$env$covSweepWhy)
+  })
 })
