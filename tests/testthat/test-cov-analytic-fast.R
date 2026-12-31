@@ -108,6 +108,10 @@ nmTest({
         .an <- .fit("analytic", .interp, .fast)
         expect_match(.an$covMethod, "analytic")
         expect_equal(sqrt(diag(.an$cov)), sqrt(diag(.fit("r", .interp, .fast)$cov)), tolerance = 1e-3)
+        # and after the fit
+        .set <- .fit("", .interp, .fast)
+        suppressMessages(setCov(.set, "analytic"))
+        expect_equal(diag(.set$cov), diag(.an$cov)[rownames(.set$cov)], tolerance = 1e-6)
       }
     }
   })

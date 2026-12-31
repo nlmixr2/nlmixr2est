@@ -5106,7 +5106,12 @@
 #' @noRd
 .foceiCovAnalyticCalc <- function(fit) {
   .foceiAnalyticWhyReset()
-  ui <- fit$finalUi
+  ui <- rxode2::rxUiDecompress(fit$finalUi)
+  # a returned focei fit has no control on its model, where the solves read the fit's rxControl
+  if (!exists("control", envir = ui, inherits = FALSE)) {
+    assign("control", list(rxControl = fit$control$rxControl), envir = ui)
+    on.exit(rm("control", envir = ui), add = TRUE)
+  }
   if (!.hasRxSens()) {
     return(.foceiAnalyticFallback("an rxode2 without symbolic sensitivities"))
   }
