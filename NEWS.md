@@ -54,6 +54,18 @@
 
 ## New features
 
+- A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the
+  installed second-order sensitivities would be silently wrong; such a fit also runs with `fast = FALSE` (the analytic gradient reads the same sensitivities): an estimated `alag()`, `rate()` or `dur()`
+  (theta or eta); reset, replace, multiply or classic compartment-off records (nlmixr2/rxode2#2927 with
+  nlmixr2/rxode2lincmt#58); an infusion with a covariate that changes within a subject (nlmixr2/rxode2lincmt#53).
+  A conditional Hessian that is asked for (`flaplace`, `fagq`, `innerHessian` / `detHessian = "conditional"`) has no
+  finite-difference route and stops for these cases.
+
+- `laplace` without `fast` solves the subjects in parallel again when the data contain doses and the exact
+  inner Hessian is used (before, such fits ran one subject at a time whatever `cores` was).  Each thread solves
+  the second-order model under its own dose-event sensitivities; results are identical for any number of threads.
+  Needs rxode2 with `rxode2EventSensThreadShape()`; with an older rxode2 the loop stays serial.
+
 - A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
   `fit$env$declines`.
 
@@ -145,6 +157,12 @@
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
 
+- The censored `fast = TRUE` gradient also covers `t()` / `cauchy()`
+  endpoints with a fixed df and transformed endpoints (`lnorm`, `boxCox`,
+  `yeoJohnson`, `logitNorm`, `probitNorm`, ...) with a fixed lambda, alone or
+  mixed with Gaussian endpoints, and models that mix these with other `ll()`
+  endpoints (`pois()`, ...), whose censored rows stay uncensored as in the
+  objective (#1911).
 - AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).
@@ -166,6 +184,17 @@
   logit/probit value Box-Cox is applied to is not positive (#2038).
 
 ## Performance
+
+- Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints run on FOCEi's inner problem
+  and take the objective's Hessian from one solve of the second-order model, instead of two solves per eta of the
+  log-density model.  The objective is the same.  This includes `linCmt()` models.  The log-density
+  form is kept for:
+    - a `linCmt()` model with a modeled `f()`, `lag()`, `rate()`, `dur()` or initial amount (`cmt(0)`)
+    - a `linCmt()` model with an ODE state beside it
+    - a `linCmt()` model with a covariate that changes within a subject
+    - models with `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures
+    - a fit that sets an option of the finite-difference Hessian (`hessianMethod`, `optimHessType`,
+      `hessEtaStepMin`, `shi21maxInner`)
 
 - The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
   models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
@@ -229,6 +258,23 @@
   `prop()`/`pow()` both forms take FOCEi's zero residual-variance rule, and that subject's Hessian comes from finite
   differences.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures keep the
   log-density form.
+
+- Fits of `ll()` / generalized endpoints (`dpois()`, `t()`, `+ dnorm()`, ...) with `fast = FALSE` take the exact inner
+  Hessian of the objective from one solve of the second-order model, as `fast = TRUE` does, instead of two solves per
+  eta.  On one thread an objective evaluation is 1.5 to 3 times as fast, and the finite-difference error is gone from
+  the objective.  The set-up compiles one more model (2 to 6 seconds in the models tried).   Where the second-order model is not
+  available (censored data, `nAGQ > 1`, mixtures, `tte()`, `lag()` of a calculated variable, `ar()`, `delay()`,
+  `matExp()`) the fit says so and keeps the finite differences.  So does a fit that sets `hessianMethod` to a
+  quasi-Newton update, or `optimHessType`, `hessEtaStepMin` or `shi21maxInner` to another value than
+  the default: only that route reads them.  The reason is kept in `fit$env$declines$innerHessian`.
+- An `ll()` model that uses a function whose second derivative rxode2 does not know keeps the finite-difference inner
+  Hessian, with a message, with and without `fast`.  Before, `fast = TRUE` put a difference with a fixed step in the
+  exact Hessian without saying so.  This covers `f()`, `alag()`, `rate()`, `dur()` and `mtime()`, and the default `laplace` route of a
+  Gaussian endpoint, whose objective had the same error.
+- A subject whose second-order solve fails takes the finite-difference inner Hessian for that evaluation only.  Before,
+  it kept it for the rest of the fit, so the objective depended on the points evaluated earlier.
+- The exact inner Hessian of an `ll()` endpoint now includes a subject likelihood penalty on the etas
+  (`nlmixr2LikPenaltySpec()`), which `fast = TRUE` left out.
 
 - Fewer solves per objective evaluation when the inner optimizer is `n1qn1` (the default Laplace route and FOCEi
   alike).  The inner optimization starts from the Hessian at the subject's last mode instead of one computed at the
@@ -368,6 +414,21 @@
 - `est = "vae"`, `"emvi"` and `"fbvi"` fits of an ODE model with an eta in `f()`, `alag()`, `rate()` or
   `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
   the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
+
+- A covariance computed after the fit (`setCov()`, the recompute of a mu-referenced fit) and an
+  objective added later (`setOfv()`, `addCwres()`) took the final omega estimates as the scale of an
+  `invWishart()` prior instead of the values in `ini()`, giving wrong standard errors and objectives.
+- Refits made inside the package now find a `backTransform()` function defined where the
+  fit was called: the covariance recomputed after a fit (the mu-referenced FOCEi families,
+  `nlme`, `imp`, `npag`), `nlme` with `tableControl(cwres = TRUE)` and the second fit of
+  `agqRefine = TRUE`.  The parameter table silently showed `exp()` values instead.
+- `setCov()` and other later steps back-transform with the functions of the environment their own fit was
+  called in, not of the latest `nlmixr2()` call.  The objective of an `imp` or `impmap` fit keeps the fit's
+  `priorMethod`, and `nlmixr2CreateOutputFromUi()` no longer reads the omega of an earlier fit.
+- The published FOCEi objective of `est = "imp"`, `"impmap"`, `"qrpem"` and `"its"` fits, and `setOfv(fit, "imp")`, are
+  evaluated with the fit's own `rxControl()`, `addProp` and `propZero`.  They used the defaults, so a fit with
+  `rxControl(covsInterpolation = "nocb")` reported the objective of a `locf` solve.  Estimates are unchanged.
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
@@ -896,9 +957,12 @@
   its tolerance ladder and the per-subject finite difference of a subject that still fails are those of the FOCEI
   route (one implementation).  An observation at a zero prediction under a proportional error is a constant of the
   objective and is left out of the gradient.  Censored observations (CENS / LIMIT) of a Gaussian endpoint are covered (the
-  censored normal density is seeded with its partials up to the third order).  An eta in a modeled bioavailability,
-  lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy` or transformed
-  endpoints, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
+  censored normal density is seeded with its partials up to the third order), on the transformed scale for `lnorm()`,
+  `boxCox()` and the other transforms (#1875); censored `t` / `cauchy` observations with a constant `nu` are seeded
+  with the censored t density's partials, and censored rows of other `ll()` endpoints keep their own density, as in
+  the objective.  An eta in a modeled bioavailability,
+  lag, rate or duration, steady-state doses the engine does not cross, censored `t` endpoints with an estimated `nu`,
+  `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
   and say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
   objective.
 
