@@ -564,6 +564,7 @@
   # E back to ndirCov -- numerically identical to carrying explicit sigma directions.
   .rsigA <- !nzchar(Sys.getenv("FOCEI_NO_RSIG"))
   .erN <- ui$iniDf$ntheta[!is.na(ui$iniDf$err) & !(ui$iniDf$err %in% c("boxCox", "yeoJohnson"))]
+  .erN <- setdiff(.erN, .foceiResidReadThetas(ui))
   .sigDirs <- if (.rsigA) intersect(dirsCov, paste0("THETA_", .erN, "_")) else character(0)
   .dirsF <- dirsCov[!(dirsCov %in% .sigDirs)]
   # Flag BEFORE building the augmented model: .foceiAnalyticAugModelDirs loads a new
@@ -1516,7 +1517,9 @@
       if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
         .agqLo <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf)))
         .agqHi <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf)))
-        .why <- if (isTRUE(ef$foceiOnly)) {
+        .why <- if (isTRUE(ef$residRead)) {
+          "a residual-error parameter that the predictions read"
+        } else if (isTRUE(ef$foceiOnly)) {
           "a general or multi-endpoint residual variance"
         } else if (.hasCensD) {
           "censored observations"
@@ -1809,7 +1812,10 @@
       ev = function(e, f, y, f0 = f) NULL
     ))
   }
-  sgNameAll <- er$name # ALL error params (excluded from directions)
+  # the error params excluded from the directions; one that the predictions read is a structural theta there
+  .rd <- er$ntheta %in% .foceiResidReadThetas(ui)
+  .residRead <- any(.rd)
+  sgNameAll <- er$name[!.rd]
   # pure proportional / power error (no additive floor) vanishes as f -> 0, making the
   # 1/R observed-information terms blow up near zero predictions; the assembly guards it.
   # lnorm/logitNorm/probitNorm are additive on their transformed (log / logit / probit) scale
@@ -1831,6 +1837,7 @@
   # a both-sides transform is never the plain-scale symbolic add/prop machinery: force the
   # general (f,R) path (rx_pred_/rx_r_ carry the transform; only the DV is retransformed).
   .isAddProp <- !.multiEndpoint &&
+    !.residRead &&
     all(.trans == "untransformed") &&
     all(er$err %in% c("add", "prop")) &&
     !identical(addPr, "combined1")
@@ -1847,6 +1854,7 @@
       foce = NULL,
       focePlus = NULL,
       foceiOnly = TRUE,
+      residRead = .residRead,
       canVanish = canVanish,
       dependsF0 = .dependsF0,
       estLam = .estLam,
@@ -2374,6 +2382,48 @@
   .k <- dirs[dirs %in% .v]
   if (is.null(.v) || !length(.k)) dirs else .k
 }
+#' Residual-error thetas that the model reads besides the variance
+#'
+#' `cp <- central/v + 0.2*add.sd`, a bias correction `exp(add.sd^2/2)`, the SD in f(), an ODE or an initial value:
+#' such a theta moves the predictions, so it is a structural direction (df/dtheta and dR/dtheta) in every analytic
+#' derivative, not a residual one (df/dsigma = 0).  Decided on the expanded model, not on the lines: a parameter read
+#' only by lines that no prediction uses stays a residual one.  An estimated boxCox/yeoJohnson lambda is not listed
+#' (it has a direction of its own).
+#' @param ui model UI
+#' @return their theta numbers
+#' @noRd
+.foceiResidReadThetas <- function(ui) {
+  .ini <- ui$iniDf
+  .er <- .ini[!is.na(.ini$ntheta) & !is.na(.ini$err) & !(.ini$err %in% c("boxCox", "yeoJohnson")), , drop = FALSE]
+  if (nrow(.er) == 0L) {
+    return(integer(0))
+  }
+  # no model is loaded unless a line names one outside the error specification
+  .end <- seq_along(ui$lstExpr) %in% ui$predDf$line
+  .read <- unlist(Map(function(x, end) all.vars(if (end) x[[2L]] else x), ui$lstExpr, .end))
+  .th <- as.integer(.er$ntheta[.er$name %in% .read])
+  if (length(.th) == 0L) {
+    return(.th)
+  }
+  .v <- tryCatch(
+    {
+      .s <- .foceiLoadPruneSens(list(ui), linCmtLag = TRUE)
+      if (.foceiSensExotic(.s)) {
+        NULL
+      } else {
+        .st <- rxode2::rxStateOde(.s)
+        .nm <- c("rx_pred_", paste0("rx__d_dt_", .st, "__"), paste0("rx_", .st, "_ini_0__"), .foceiAnalyticDoseVars(.s))
+        unique(unlist(lapply(.nm[.nm %in% ls(.s, all.names = TRUE)], function(.n) {
+          .e <- get(.n, envir = .s) # rxFromSE() is NSE: hand it a plain variable
+          .foceiSensVars(.e)
+        })))
+      }
+    },
+    error = function(e) NULL
+  )
+  # a model that cannot be told: a direction with a zero derivative is still exact
+  if (is.null(.v)) .th else .th[paste0("THETA_", .th, "_") %in% .v]
+}
 # Does the installed rxode2 address a symmetric second-order grid in its dose jumps?
 .foceiSymDoseOk <- function() {
   is.function(tryCatch(utils::getFromNamespace(".rxEventSensSymLayout", "rxode2"), error = function(e) NULL))
@@ -2518,6 +2568,8 @@
       # direction (sigma R-derivatives are algebraic, no state chain).  The reader zero-fills
       # the sigma a/A slots (the assembly already treats a=A=Ath=0 for a sigma direction).
       .erN <- ui$iniDf$ntheta[!is.na(ui$iniDf$err) & !(ui$iniDf$err %in% c("boxCox", "yeoJohnson"))]
+      .rdTh <- if (isTRUE(llik)) integer(0) else .foceiResidReadThetas(ui)
+      .erN <- setdiff(.erN, .rdTh)
       # (not for a closed-form log-density: there rx_pred_ moves with sigma)
       .sigDirs <- if (!isTRUE(llik) && .foceiSigmaSkip(ui)) {
         intersect(dirs, paste0("THETA_", .erN, "_"))
@@ -3091,7 +3143,7 @@
       .sigL <- character(0)
       if (!is.null(.rvar)) {
         .rvarStr <- as.character(.rvar)
-        .erTh <- ui$iniDf$ntheta[!is.na(ui$iniDf$err)]
+        .erTh <- setdiff(ui$iniDf$ntheta[!is.na(ui$iniDf$err)], .rdTh)
         .frTh <- suppressWarnings(unique(as.integer(sub(
           "THETA_([0-9]+)_",
           "\\1",
@@ -5148,7 +5200,9 @@
   if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
     .agqLo <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf)))
     .agqHi <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf)))
-    .why <- if (isTRUE(ef$foceiOnly)) {
+    .why <- if (isTRUE(ef$residRead)) {
+      "a residual-error parameter that the predictions read"
+    } else if (isTRUE(ef$foceiOnly)) {
       "a general or multi-endpoint residual variance"
     } else if (.hasCens) {
       "censored observations"
