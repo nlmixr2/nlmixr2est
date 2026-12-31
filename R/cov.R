@@ -700,13 +700,16 @@
   .mat <- obj$etaMat # as.matrix(nlme::random.effects(obj)[, -1])
   .control$skipCov <- obj$skipCov
   .control$etaMat <- .mat
-  .ret <- nlmixr2CreateOutputFromUi(
-    .ui,
-    data = .dat,
-    control = .control,
-    table = .env$table,
-    env = .env2,
-    est = "none"
+  .ret <- .nlmixr2AsFitted(
+    nlmixr2CreateOutputFromUi(
+      .ui,
+      data = .dat,
+      control = .control,
+      table = .env$table,
+      env = .env2,
+      est = "none"
+    ),
+    .env
   )
   .renv <- tryCatch(.ret$env, error = function(e) NULL)
   if (is.environment(.renv)) {
@@ -832,13 +835,14 @@
   .fit2 <- try(
     suppressMessages(suppressWarnings(
       .nlmixr2PriorGateBypass(
-        nlmixr2(
+        .nlmixr2Nested(
           .ui,
           data = getData(fit),
           est = .baseEst,
           control = .control,
           likPenalty = .likPenaltyRefitSpecs(fit)
-        )
+        ),
+        fit
       )
     )),
     silent = TRUE
