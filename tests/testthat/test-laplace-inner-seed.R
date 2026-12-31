@@ -51,6 +51,8 @@ nmTest({
     })
   )
 
+  # a setting of the differences keeps the finite-difference eta Hessian where the exact one is the default
+  .fdSteps <- eval(formals(foceiControl)$shi21maxInner) + 1L
   .fit <- function(..., mod = .mod, covMethod = "") {
     suppressMessages(suppressWarnings(nlmixr2(
       mod,
@@ -92,16 +94,36 @@ nmTest({
 
   test_that("the n1qn1 search ends at the mode from an indefinite finite-difference eta Hessian", {
     .modLl <- suppressMessages(rxode2::model(rxode2::rxode2(.mod), cp ~ add(add.sd) + dnorm()))
-    .f <- .fit(mod = .modLl, fast = FALSE, innerOpt = "n1qn1")
+    .f <- .fit(mod = .modLl, fast = FALSE, innerOpt = "n1qn1", shi21maxInner = .fdSteps)
     expect_gt(.f$env$nInnerSolves[["hessFd"]], 0)
     .expectModes(.f)
   })
 
   test_that("a repaired Hessian is not kept as the seed of the covariance step's searches", {
-    # one inner iteration leaves subject 1 where its Hessian is indefinite
-    .f <- .fit(fast = FALSE, innerOpt = "n1qn1", maxInnerIterations = 1L, covMethod = "r")
-    expect_match(.f$runInfo, "singular inner Hessian (*indefinite), 1 ID(s): 1*", fixed = TRUE, all = FALSE)
-    # each leg computes a fresh seed for it; from the kept Hessian there are only the first ones
-    expect_gt(.f$env$nInnerSolves[["seed"]], 50L)
+    # an earlier lag at the start: one inner iteration leaves subjects 1 and 2 where the Hessian is indefinite
+    .fit1 <- function(covMethod = "") {
+      .fit(
+        mod = suppressMessages(rxode2::ini(rxode2::rxode2(.mod), tlag = -1.6)),
+        fast = FALSE,
+        innerOpt = "n1qn1",
+        maxInnerIterations = 1L,
+        covMethod = covMethod,
+        shi21maxInner = .fdSteps
+      )
+    }
+    # without nlmixr2est: the smallest eigenvalue of subject 1's Hessian where its search ended
+    .e <- unlist(as.data.frame(.fit1()$eta)[1, c("eta.cl", "eta.v", "eta.lag")])
+    .h <- stats::optimHess(
+      .e,
+      function(p) {
+        # .cp() has tlag = -0.8, and the prior stays on the eta of the model with tlag = -1.6
+        .q <- p - c(0, 0, 0.8)
+        .nll(1, .q) + sum((p^2 - .q^2) / c(0.1, 0.1, 0.05)) / 2
+      },
+      control = list(ndeps = rep(1e-5, 3))
+    )
+    expect_lt(min(eigen(.h, symmetric = TRUE, only.values = TRUE)$values), 0)
+    # each leg computes a fresh seed for such a subject; from the kept Hessian there are only the first ones
+    expect_gt(.fit1("r")$env$nInnerSolves[["seed"]], 50L)
   })
 })
