@@ -16855,6 +16855,22 @@ static bool foceiFdFullGradPred(const FdFullCtx &c, const std::vector<int> &row,
   gradAtPredicted = true;
   return eb.is_finite() && foceiFdFullKernelAt(c, row, eb, g, NULL, NULL);
 }
+// The gradients at x0 +- hk e_k: predicted modes (pred) or inner solves at x = x0 +- hk
+static bool foceiFdFullGradPair(const FdFullCtx &c, const std::vector<int> &row,
+                                std::vector<double> &x, const std::vector<double> &x0, int k,
+                                double hk, bool pred, const arma::mat &ebes0,
+                                const arma::cube &etaP0, arma::vec &gp, arma::vec &gm) {
+  if (pred) {
+    return foceiFdFullGradPred(c, row, x0, k, hk, ebes0, etaP0, gp) &&
+      foceiFdFullGradPred(c, row, x0, k, -hk, ebes0, etaP0, gm);
+  }
+  x[k] = x0[k] + hk;
+  bool ok = foceiFdFullGradAt(c, row, x, gp, NULL);
+  x[k] = x0[k] - hk;
+  ok = ok && foceiFdFullGradAt(c, row, x, gm, NULL);
+  x[k] = x0[k];
+  return ok;
+}
 // Central differences of the exact gradient over the stage's parameters at steps h
 // (relative `rel` unless one was given): inner solves at x0 +- h (pred = false), or the
 // predicted modes (pred = true).  H column k = (g(x0 + h e_k) - g(x0 - h e_k)) / (2 h).
@@ -16871,18 +16887,7 @@ static bool foceiFdFullGradDiff(const FdFullCtx &c, const std::vector<int> &row,
     // element at the scale of its variances, so a small variance is not stepped past 0
     double hk = (R_FINITE(h[k]) && h[k] > 0) ? h[k] : rel * std::max(std::fabs(x0[k]), foceiFdFullStepFloor(c, k));
     h[k] = hk;   // the steps used, for the covariance store
-    bool ok;
-    if (pred) {
-      ok = foceiFdFullGradPred(c, row, x0, k, hk, ebes0, etaP0, gp) &&
-        foceiFdFullGradPred(c, row, x0, k, -hk, ebes0, etaP0, gm);
-    } else {
-      x[k] = x0[k] + hk;
-      ok = foceiFdFullGradAt(c, row, x, gp, NULL);
-      x[k] = x0[k] - hk;
-      ok = ok && foceiFdFullGradAt(c, row, x, gm, NULL);
-      x[k] = x0[k];
-    }
-    if (!ok) return false;
+    if (!foceiFdFullGradPair(c, row, x, x0, k, hk, pred, ebes0, etaP0, gp, gm)) return false;
     H.col(k) = (gp - gm) / (2.0 * hk);
   }
   return true;
