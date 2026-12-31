@@ -237,7 +237,7 @@ nlmixr2Est.predict <- function(env, ...) {
   if (is.na(.rxControl$simVariability)) {
     .rxControl$simVariability <- FALSE
   }
-  nlmixr2(
+  .nlmixr2Nested(
     object = get("ui", envir = env),
     data = .events,
     est = "rxSolve",
@@ -454,7 +454,7 @@ predict.nlmixr2FitCore <- function(object, ..., level = c("population", "individ
       c(list(.solve, .params, .data), .rxControl)
     )
   } else {
-    nlmixr2(
+    .nlmixr2Nested(
       object = object,
       data = .data,
       est = .est,
@@ -479,13 +479,13 @@ simulate.nlmixr2FitCore <- function(object, ...) {
   .rxControl <- do.call(rxode2::rxControl, .both$ctl)
   .rxControl$envir <- .env
   if (inherits(.both$rest$newdata, "data.frame")) {
-    nlmixr2(
+    .nlmixr2Nested(
       object = object,
       data = .both$rest$newdata,
       est = "rxSolve",
       control = .rxControl
     )
   } else {
-    nlmixr2(object = object, est = "rxSolve", control = .rxControl)
+    .nlmixr2Nested(object = object, est = "rxSolve", control = .rxControl)
   }
 }
