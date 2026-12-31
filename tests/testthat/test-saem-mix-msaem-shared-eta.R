@@ -401,8 +401,8 @@ nmTest({
       expect_silent(.a <- .saemLinFimMixProbFree(.fit(.w), .ui, .w))
       expect_equal(dimnames(.a), list("p1", NULL))
     }
-    # an empty component, and weights with no information on p1
-    for (.w in list(cbind(rep(1, 4), 0), matrix(0.5, 4, 2))) {
+    # an empty component, one emptied to underflow, and no information on p1
+    for (.w in list(cbind(rep(1, 4), 0), cbind(1, 1e-86 * .p), matrix(0.5, 4, 2))) {
       expect_warning(.a <- .saemLinFimMixProbFree(.fit(.w), .ui, .w), .known, fixed = TRUE)
       expect_null(.a)
     }

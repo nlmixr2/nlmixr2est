@@ -1301,7 +1301,12 @@ cutoff <- function(x, cut = .Machine$double.xmin) {
 #' @noRd
 .saemLinFimMixProbScore <- function(p, free, w) {
   .k <- length(p)
-  if (.k < 2L || length(free) != .k - 1L || !any(free) || any(!is.finite(p)) || any(p <= 0)) {
+  if (.k < 2L || length(free) != .k - 1L || !any(free) || any(!is.finite(p))) {
+    return(NULL)
+  }
+  # an empty component: the estimate is reported clamped at 1e-6, off its score
+  # zero, and the information, about N/p less N/p, loses its digits
+  if (any(p < 1e-6)) {
     return(NULL)
   }
   .a <- cbind(diag(1 / p[-.k], .k - 1L), -1 / p[.k])[free, , drop = FALSE]
