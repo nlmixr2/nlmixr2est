@@ -622,7 +622,7 @@
         # others keep theirs
         .y <- if (isTRUE(all.equal(unname(.bt), unname(.e)))) .x
       } else {
-        .y <- .updateParFixedBackTransformRow(env$ui, .n, .x, .bt)
+        .y <- .nlmixr2WithFitEnvir(.updateParFixedBackTransformRow(env$ui, .n, .x, .bt), env)
         if (is.null(.y)) {
           # an interval of the previous covariance is not kept beside the new SE
           if (!is.na(.pf[.n, "CI Lower"])) {
