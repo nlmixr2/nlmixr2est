@@ -9,7 +9,8 @@ Load a model into a symengine environment
   newmod,
   promoteLinSens = TRUE,
   fullModel = FALSE,
-  timeSwitch = promoteLinSens
+  timeSwitch = promoteLinSens,
+  linCmtLag = FALSE
 )
 ```
 
@@ -35,6 +36,13 @@ Load a model into a symengine environment
   expression of the parameters is declared a moving \`mtime()\` in the
   generated models (needs an rxode2 whose \`rxS()\` takes
   \`timeSwitch\`)
+
+- linCmtLag:
+
+  when \`TRUE\`, the lag of the \`linCmt()\` doses is an argument of
+  \`linCmtB()\`, so its derivatives exist (needs an rxode2 whose
+  \`rxS()\` takes \`linCmtLag\`). Not for the inner eta gradient, which
+  adds the lag itself and would count it twice.
 
 ## Value
 

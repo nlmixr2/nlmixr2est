@@ -60,9 +60,9 @@ mod |> rmEta("etaKa")
 #>   0.45   1.00   3.45   0.50 
 #> 
 #> States ($state or $stateDf): 
-#>   Compartment Number Compartment Name Rate   Off Internal #
-#> 1                  1            depot TRUE FALSE          1
-#> 2                  2          central TRUE FALSE          2
+#>   Compartment Number Compartment Name Rate  Off Internal #
+#> 1                  1            depot TRUE TRUE          1
+#> 2                  2          central TRUE TRUE          2
 #>  ── Model (Normalized Syntax): ── 
 #> function() {
 #>     description <- "One compartment PK model with linear clearance"
@@ -119,9 +119,9 @@ mod |> rmEta(c("etaKa", "etaCl"))
 #> etaVc   0.3
 #> 
 #> States ($state or $stateDf): 
-#>   Compartment Number Compartment Name Rate   Off Internal #
-#> 1                  1            depot TRUE FALSE          1
-#> 2                  2          central TRUE FALSE          2
+#>   Compartment Number Compartment Name Rate  Off Internal #
+#> 1                  1            depot TRUE TRUE          1
+#> 2                  2          central TRUE TRUE          2
 #>  ── μ-referencing ($muRefTable): ──  
 #>   theta   eta level
 #> 1   lvc etaVc    id
