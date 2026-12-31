@@ -1391,6 +1391,7 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
       addProp = .fc$addProp,
       propZero = .fc$propZero,
       rxControl = .fc$rxControl,
+      priorMethod = .covFitPriorMethod(fit),
       sigdig = if (is.null(.sigdig)) 4 else .sigdig
     ),
     silent = TRUE

@@ -102,4 +102,16 @@ nmTest({
     .run(0.3)
     expect_equal(.out(), .same, tolerance = 1e-8)
   })
+
+  test_that("the objective of an imp fit keeps its priorMethod", {
+    .imp <- function(mod) {
+      suppressWarnings(suppressMessages(nlmixr2(
+        mod,
+        nlmixr2data::theo_sd,
+        "imp",
+        impControl(print = 0L, covMethod = "", nIter = 10L, priorMethod = "none", calcTables = FALSE)
+      )))
+    }
+    expect_equal(.imp(.priorModel(0.3))$objf, .imp(.priorModel(0.3, ""))$objf, tolerance = 1e-4)
+  })
 })
