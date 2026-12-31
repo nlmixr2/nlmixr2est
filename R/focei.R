@@ -7653,9 +7653,12 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   if (length(.map$lagCmt) == 0L) {
     return(FALSE)
   }
-  # without the linCmt() carry's own lines: symengine cannot load its reads, and no alag() uses them
+  # without the linCmt() carry's own lines and the reads of a derivative (another `which1` than -1, as the dose
+  # directions): symengine cannot load them beside the value, and no alag() uses them
   .lines <- strsplit(rxode2::rxNorm(model), "\n", fixed = TRUE)[[1]]
-  .lines <- .lines[!startsWith(.lines, "rx_lcCarry")]
+  .lines <- .lines[
+    !startsWith(.lines, "rx_lcCarry") & !grepl("linCmtB\\((?:[^,]*,){5} *(?!-1 *,)", .lines, perl = TRUE)
+  ]
   isTRUE(as.logical(get(".rxEventSensStateLag", .ns)(paste(.lines, collapse = "\n"), .map)))
 }
 
