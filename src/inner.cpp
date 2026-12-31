@@ -16600,15 +16600,18 @@ struct DiffPoints {
   // With u and d the second differences of the two sides, a smooth curve has u = d (up to a factor
   // 1 + O(h)) and u + d = half the second difference over both sides.  Jumps at one or both sides, of
   // whatever size and place, violate one of the two; `off` is the larger violation.  A jump makes its own
-  // side's second difference larger.  The element with the largest violation decides for the whole row:
-  // its other elements may only change slope there, which is too small to tell the sides apart.
+  // side's second difference larger.  Events that move in opposite directions put the jumps of two
+  // elements on different sides, so an element whose jump is clearly on one side takes the other; the
+  // rest may only change slope there, too small to tell the sides apart, and take the side of the element
+  // with the largest violation.
   struct Scan {
     double off = 0, size = 0, up = 0, down = 0;
     double apart = 0;   // the largest |u - d|, which does not depend on the centre
+    bool jumps(double noise) const { return off > noise && off > 0.1*size; }
   };
-  Scan scan(arma::uword i) const {
+  Scan scan(arma::uword i, arma::uword first, arma::uword end) const {
     Scan s;
-    for (arma::uword j = 0; j < at.n_cols; ++j) {
+    for (arma::uword j = first; j < end; ++j) {
       const double u = (p(i,j)-2*p2(i,j)+at(i,j))/scale[j], d = (m(i,j)-2*m2(i,j)+at(i,j))/scale[j];
       const double v = std::max(std::fabs(u-d),std::fabs(u+d-(p(i,j)-2*at(i,j)+m(i,j))/(2*scale[j])));
       s.apart = std::max(s.apart,std::fabs(u-d));
@@ -16618,6 +16621,7 @@ struct DiffPoints {
     }
     return s;
   }
+  Scan scan(arma::uword i) const { return scan(i,0,at.n_cols); }
 
   // May a row hold a jump, asked with a centre from a looser solve?
   bool ask(double noise, double loose) const {
@@ -16633,17 +16637,29 @@ struct DiffPoints {
   bool derivative(double h, double noise, arma::mat &out) const {
     out.set_size(arma::size(at));
     for (arma::uword i = 0; i < at.n_rows; ++i) {
-      const Scan s = scan(i);
-      const bool jumps = s.off > noise && s.off > 0.1*s.size;
-      if (jumps && std::min(s.up,s.down) > std::max(noise,0.01*std::max(s.up,s.down))) return false;
+      const Scan row = scan(i);
+      const bool rowJumps = row.jumps(noise);
+      // a second difference above this on both sides is a jump on both
+      const double most = std::max(noise,0.01*std::max(row.up,row.down));
+      if (rowJumps && std::min(row.up,row.down) > most) return false;
       for (arma::uword j = 0; j < at.n_cols; ++j) {
-        if (jumps && s.up < s.down) out(i,j) = (4*p2(i,j)-p(i,j)-3*at(i,j))/h;
-        else if (jumps) out(i,j) = (3*at(i,j)-4*m2(i,j)+m(i,j))/h;
-        else if (twoPoint) out(i,j) = (p(i,j)-m(i,j))/(2*h);
-        else out(i,j) = (8*(p2(i,j)-m2(i,j))-(p(i,j)-m(i,j)))/(6*h);
+        const Scan own = scan(i,j,j+1);
+        const bool jumps = own.jumps(noise);
+        if (jumps && std::min(own.up,own.down) > most) return false;
+        // its own side only where the jump clearly is on one: else a small jump against the curvature
+        const bool alone = jumps && std::min(own.up,own.down) <= 0.1*std::max(own.up,own.down);
+        out(i,j) = element(i,j,h,alone || rowJumps,alone ? own : row);
       }
     }
     return true;
+  }
+
+  // One element's derivative: the side `s` names when it jumps, else both
+  double element(arma::uword i, arma::uword j, double h, bool jumps, const Scan &s) const {
+    if (jumps && s.up < s.down) return (4*p2(i,j)-p(i,j)-3*at(i,j))/h;
+    if (jumps) return (3*at(i,j)-4*m2(i,j)+m(i,j))/h;
+    if (twoPoint) return (p(i,j)-m(i,j))/(2*h);
+    return (8*(p2(i,j)-m2(i,j))-(p(i,j)-m(i,j)))/(6*h);
   }
 };
 

@@ -477,3 +477,35 @@ test_that("second derivatives that are all 0 at the centre are judged: outer Hes
   )
   expect_equal(out[[1]], out[[2]], tolerance = 1e-4)
 })
+
+test_that("stops that move in opposite directions: every entry of the block takes its own side", {
+  skip_on_cran()
+  m <- function() {
+    ini({
+      th <- 1e-7
+      eta1 ~ 1
+      eta2 ~ 1
+    })
+    model({
+      rate(A) <- 50 * exp(th + eta1)
+      dur(B) <- 2 * exp(th + eta2)
+      d/dt(A) <- 0
+      d/dt(B) <- 0
+      cp <- A / 100 * (W == 1) + B / 100 * (W == 2)
+      ll(cp) ~ -0.5 * (DV - cp)^2
+    })
+  }
+  # eta = 0 is the inner optimum, and by symmetry the log-determinant's derivative in th is 0
+  d <- data.frame(
+    ID = 1,
+    TIME = c(0, 0, 1.99995, 1.99995),
+    AMT = c(100, 100, 0, 0),
+    RATE = c(-1, -2, 0, 0),
+    EVID = c(1, 1, 0, 0),
+    CMT = c("A", "B", "A", "A"),
+    DV = c(NA, NA, 0.999975, 0.999975),
+    W = c(1, 2, 1, 2)
+  )
+  g <- movingStopGradient(m, data = d)
+  expect_equal(g$analytic, g$difference, tolerance = 1e-3)
+})
