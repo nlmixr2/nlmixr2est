@@ -57,7 +57,7 @@
 #'
 #' The symbolic sensitivities miss the term of a delay() duration (#1300) and of a dose the model gives, so those
 #' columns are central differences of the pred model (`impThetaSensCollect()`).  With a lag, rate or duration next to
-#' the model's doses it is every structural theta.
+#' the model's doses it is every structural theta too.
 #' @param ui rxode2 ui
 #' @return 0-based theta indices; `NULL` when nothing of the model is differenced, so that the inner model can hold the
 #'   columns (combSens)
@@ -70,8 +70,9 @@
   if (!.fd$any) {
     return(NULL)
   }
-  .struct <- .impmapEstTheta(ui)$struct
-  as.integer(if (.fd$modified) .struct else intersect(.struct, .fd$theta)) - 1L
+  .est <- .impmapEstTheta(ui)
+  # (a residual-error theta moves the predictions too when a dose reads it)
+  as.integer(union(if (.fd$modified) .est$struct, intersect(.est$all, .fd$theta))) - 1L
 }
 
 #' Does the theta-sensitivity model need the log-density form of rx_pred_?

@@ -26607,6 +26607,12 @@ double npMixCondLik(double *eta, int base, int nsub, int nMix);   // fwd (define
 static std::vector<IndSolveSnapshot> gNpResidCache;
 static int gNpResidNmix = 1;
 
+void npResidFreezeClear() {
+  op_focei.freezeOde = false;
+  gNpResidCache.clear();
+  gNpResidCache.shrink_to_fit();
+}
+
 void npResidFreezeBuild(const arma::mat& postEta) {
   rx = getRxSolve_();
   rx_solving_options *op = getSolvingOptions(rx);
@@ -26622,6 +26628,8 @@ void npResidFreezeBuild(const arma::mat& postEta) {
     for (int j = 0; j < neta; ++j) eta[j] = postEta(i, j);
     for (int m = 0; m < nMix; ++m) {
       int id = i + m * nsub;
+      // solve even at the eta of the last call: the components share ind->solve
+      impForceResolve(id);
       npEvalCondLik(&eta[0], id);   // normal solve, fills ind->solve
       rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
       gNpResidCache[(size_t)i * nMix + m].save(ind, npIndSolveSize(op, ind));
@@ -26629,12 +26637,7 @@ void npResidFreezeBuild(const arma::mat& postEta) {
   }
   (void) sav;
   op_focei.freezeOde = true;   // subsequent npResidELS reuses the cached states
-}
-
-void npResidFreezeClear() {
-  op_focei.freezeOde = false;
-  gNpResidCache.clear();
-  gNpResidCache.shrink_to_fit();
+  if (nmSnapshotsPushed(gNpResidCache)) npResidFreezeClear();
 }
 
 // Restore subject i's component-m cached states so a frozen npEvalCondLik reuses
@@ -32095,6 +32098,7 @@ static void vaeFreezeBuild(const arma::mat& etaEval, int cores) {
   gVaeFreezeEta = etaEval;
   gVaeFreezeCores = cores;
   op_focei.freezeOde = true;
+  if (nmSnapshotsPushed(gVaeFreezeCache)) vaeFreezeClear();
 }
 
 static inline void vaeRestoreFrozen(int id) {

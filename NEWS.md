@@ -30,6 +30,8 @@
   `fbvi`.  The gradient is now exact, or the model is solved as ODEs, with a message.
 - `linCmt()` with a covariate that changes within a subject and a prediction that reads `lag0()` of the concentration gave
   wrong individual estimates and a wrong objective; such a model is now solved as ODEs, with a message.
+- `npag` and `npb` with a mixture (`mix()`): the residual-error step could score one component with the solution of
+  another, which gave wrong residual errors and objectives.
 - `fo` and `foi` failed on a sensitivity that is not a number; they take finite differences as `focei` does.
 - `foceiControl(fast = TRUE)`: the gradient of a typical value or covariate effect was wrong when `dosenum()`, `tlast()`
   or a similar function stood in the parameter (ODE models too): it was taken as constant within a subject.

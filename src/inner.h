@@ -127,6 +127,7 @@ struct IndSolveSnapshot {
   int ixds = 0;
   double curShift = 0.0;
   int nAll = 0; // records at save(), the doses the model pushed included
+  bool pushed = false; // did the model push doses in the saved solve?
 
   bool empty() const { return rows.empty(); }
 
@@ -135,6 +136,7 @@ struct IndSolveSnapshot {
     const double *solve = getIndSolve(ind);
     rows.assign(solve, solve + n);
     nAll = ind->n_all_times;
+    pushed = ind->n_all_times > ind->n_all_times_orig;
     if (!nmKeepRecordOrder) {
       ix.clear();
       return;
@@ -156,4 +158,13 @@ struct IndSolveSnapshot {
     ind->curShift = curShift;
   }
 };
+
+// A snapshot has no dose amounts, so states with doses the model pushed cannot be frozen: another mixture component
+// or a residual parameter in the dose changes them.  Such a residual step solves every candidate instead.
+static inline bool nmSnapshotsPushed(const std::vector<IndSolveSnapshot> &cache) {
+  for (const IndSolveSnapshot &c : cache) {
+    if (c.pushed) return true;
+  }
+  return false;
+}
 #endif

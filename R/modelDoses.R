@@ -172,7 +172,7 @@
 # pool the objective of such a model was wrong (43.66 for 41.74)
 .modelDoseStateWindow <- function(ui) {
   .acc <- new.env(parent = emptyenv())
-  .acc$dep <- c(ui$mv0$state, "depot", "central", "linCmt")
+  .acc$dep <- c(ui$mv0$state, "linCmt")
   .acc$window <- FALSE
   .walk <- function(x, cond) {
     if (!is.call(x)) {
@@ -235,7 +235,7 @@
   .args <- grep("^rxDoseArg", .modelDoseLines(ui, role), value = TRUE)
   .args <- sub("^[^~]*~", "", .args)
   .vars <- unlist(lapply(.args, function(.a) all.vars(str2lang(.a))))
-  if (any(.vars %in% c(ui$mv0$state, "depot", "central")) || any(grepl("linCmt", .args))) {
+  if (any(.vars %in% ui$mv0$state) || any(grepl("linCmt", .args))) {
     .ret$eta <- seq_len(max(0, ui$iniDf$neta1, na.rm = TRUE))
     .ret$theta <- seq_len(max(0, ui$iniDf$ntheta, na.rm = TRUE))
     .ret$depends <- TRUE

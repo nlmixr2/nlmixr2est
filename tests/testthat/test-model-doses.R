@@ -469,4 +469,111 @@ nmTest({
     skip_if("eta.v" %in% .m()$nonMuEtas)
     expect_error(.fit(.m, "saem", .saem), "reads the random effect 'eta.v'")
   })
+
+  test_that("impmap differences a residual-error theta that a dose of the model reads", {
+    skip_if_not(.resolves)
+    .ui <- function(dose) {
+      .u <- rxode2::rxUiDecompress(rxode2::rxode2(.mk(dose)))
+      rxode2::rxAssignControlValue(.u, "est", "impmap")
+      .u
+    }
+    .sd1 <- 3L # 0-based: tka, tcl, tv, sd1
+    expect_true(.sd1 %in% .impmapFdTheta(.ui("if (t > 5 & t < 8) bolus(10 * sd1, depot)")))
+    expect_false(.sd1 %in% .impmapFdTheta(.ui("if (t > 5 & t < 8) bolus(10 * cl, depot)")))
+  })
+
+  test_that("a covariate named like a linCmt() compartment is no state", {
+    .m <- function(cov) {
+      eval(parse(
+        text = paste0(
+          "function() {\n ini({\n tk <- -1; eta.k ~ 0.1; sd1 <- 1\n })\n model({\n k <- exp(tk + eta.k)\n",
+          " rate(a) <- 20 * ",
+          cov,
+          "\n d/dt(a) <- -k * a\n cp <- a\n cp ~ add(sd1)\n })\n}"
+        )
+      ))
+    }
+    .window <- function(m) .modelDoseStateWindow(rxode2::rxUiDecompress(rxode2::rxode2(m)))
+    expect_false(.window(.m("central")))
+    expect_true(.window(.m("a")))
+    .lin <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45; sd1 <- 1
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl)
+        v <- exp(tv)
+        rate(depot) <- 10 + central
+        cp <- linCmt()
+        cp ~ add(sd1)
+      })
+    }
+    expect_true(.window(.lin))
+  })
+
+  test_that("npag's residual step gives each mixture component its own dose of the model", {
+    skip_if_not(.resolves)
+    .n <- 6L
+    .x <- data.frame(
+      ID = rep(seq_len(.n), each = 5),
+      TIME = rep(0:4, .n),
+      EVID = rep(c(1, 0, 0, 0, 0), .n),
+      AMT = rep(c(10, 0, 0, 0, 0), .n),
+      CMT = 1
+    )
+    .x$DV <- c(NA, 0.4, 3, 2.8, 2.5)[.x$TIME + 1] + 0.06 * (.x$ID - 3.5)
+    .f <- function(last) {
+      .m <- eval(parse(
+        text = paste0(
+          "function() {\n ini({\n tk <- 0; eta.k ~ 0.1; d1 <- fix(20); d2 <- fix(40); p1 <- fix(0.5); sd1 <- 1\n })\n",
+          " model({\n k <- exp(tk + eta.k)\n am <- mix(d1, p1, d2)\n d/dt(a) <- -k * a\n",
+          " if (t > 0.9 & t < 1.1) bolus(am, a)\n cp <- a / 10 + ",
+          last,
+          " / 10\n cp ~ add(sd1)\n })\n}"
+        )
+      ))
+      suppressWarnings(suppressMessages(
+        nlmixr2(.m, .x, "npag", npagControl(print = 0L, points = 32L, cycles = 20L))
+      ))
+    }
+    .dose <- .f("dose()")
+    # the same amounts without dose(): 10 of the data, then the component's own
+    .same <- .f("((t < 1.5) * 10 + (t > 1.5) * am)")
+    expect_equal(.dose$objective, .same$objective, tolerance = 1e-6)
+    expect_equal(.dose$theta[["sd1"]], .same$theta[["sd1"]], tolerance = 1e-5)
+  })
+
+  test_that("npb's residual step reads each mixture component's own solve", {
+    skip_if_not(.resolves)
+    .n <- 12L
+    .x <- data.frame(
+      ID = rep(seq_len(.n), each = 6),
+      TIME = rep(c(0, 1, 1.0001, 2, 3, 4), .n),
+      EVID = rep(c(1, 0, 1, 0, 0, 0), .n),
+      AMT = rep(c(10, 0, 1, 0, 0, 0), .n),
+      CMT = 1,
+      SECOND = rep(c(0, 0, 1, 1, 1, 1), .n)
+    )
+    .x$DV <- rep(c(NA, 0.4, NA, 3, 2.8, 2.5), .n) + 0.6 * (.x$ID - 6.5) / 11
+    .f <- function(dose) {
+      .m <- eval(parse(
+        text = paste0(
+          "function() {\n ini({\n tk <- 0; eta.k ~ 0.1; d1 <- fix(20); d2 <- fix(40); p1 <- fix(0.5); sd1 <- 1\n })\n",
+          " model({\n k <- exp(tk + eta.k)\n am <- mix(d1, p1, d2)\n d/dt(a) <- -k * a\n",
+          " f(a) <- (1 - SECOND) + SECOND * am\n",
+          dose,
+          "\n cp <- a / 10\n cp ~ add(sd1)\n })\n}"
+        )
+      ))
+      suppressWarnings(suppressMessages(nlmixr2(.m, .x, "npb", npbControl(print = 0L, burnin = 100L, nsamp = 50L))))
+    }
+    .frozen <- .f("")
+    # 1.00 when it read the other component's solve
+    expect_lt(.frozen$theta[["sd1"]], 0.6)
+    # a dose of the model, too small to matter, keeps the residual step from reusing solves
+    .own <- .f(" if (t > 3.9) bolus(1e-12, a)")
+    expect_equal(.frozen$objective, .own$objective, tolerance = 1e-4)
+    expect_equal(.frozen$theta[["sd1"]], .own$theta[["sd1"]], tolerance = 1e-4)
+  })
 })
