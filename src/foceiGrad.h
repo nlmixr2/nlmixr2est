@@ -16,8 +16,13 @@ arma::mat foceiCholSE(const arma::mat &M, double cholSEtol, int &corrected);
 // chol(M) itself, so chol(M)'s derivative serves: whether it is, for U = chol(M).
 bool foceiCholSESame(const arma::mat &M, const arma::mat &U, double cholSEtol);
 
-// The symmetric weight W of the objective's log-determinant, d log|M| = tr(W dHt): M = Ht and W = Ht^-1, unless
-// cholSEtol >= 0 and the generalized Cholesky added diag(E) to Ht; E moves with Ht, so W carries it.
+// The matrix M the objective factored for an eta Hessian Ht: Ht itself, or Ht + diag(E) when cholSEtol >= 0 and
+// the generalized Cholesky added E, with dE_j = accu(dE.slice(j) % dHt) (dE is empty when M = Ht).
+// False when E has no derivative.
+bool foceiFactoredHess(const arma::mat &Ht, double cholSEtol, arma::mat &M, arma::cube &dE);
+
+// The symmetric weight W of the objective's log-determinant, d log|M| = tr(W dHt), M from
+// foceiFactoredHess(): Ht^-1 when M = Ht, else W carries E's move with Ht too.
 // False when there is no such weight.
 bool foceiLogDetWeight(const arma::mat &Ht, double cholSEtol, arma::mat &W);
 
@@ -179,6 +184,6 @@ void foceiGradSubjectAgqFR_(const arma::mat& a, const arma::cube& A,
                             const arma::vec& limv = arma::vec(), int censOpt = 0,
                             double aqLow = R_NegInf, double aqHi = R_PosInf,
                             const arma::mat& dvSens = arma::mat(),
-                            const FoceiAgqFixedGrid *fixedGrid = nullptr);
+                            const FoceiAgqFixedGrid *fixedGrid = nullptr, double cholSEtol = -1.0);
 #endif
 #endif
