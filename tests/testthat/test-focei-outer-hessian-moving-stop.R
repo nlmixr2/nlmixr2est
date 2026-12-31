@@ -544,3 +544,49 @@ test_that("a smooth ll() block that curves fast in a parameter is not read as a 
   g <- movingStopGradient(m, data = d)
   expect_false(any(grepl("two event times", g$warned)))
 })
+
+test_that("a probe outside a parameter's domain keeps the per-subject third-order differences", {
+  skip_on_cran()
+  # the modeled rate is 0.0005 + eta, so a wide step of its eta makes it negative
+  m <- function() {
+    ini({
+      r0 <- fix(0.0005)
+      tke <- log(0.2)
+      add.sd <- 0.5
+      eta.r ~ fix(1e-10)
+      eta.ke ~ 0.05
+    })
+    model({
+      d/dt(central) <- -exp(tke + eta.ke) * central
+      rate(central) <- r0 + eta.r
+      cp <- central * 1000
+      cp ~ add(add.sd)
+    })
+  }
+  t <- c(0.5, 1, 2, 4, 8, 12)
+  d <- do.call(
+    rbind,
+    lapply(1:6, function(i) {
+      k <- 0.2 * exp(0.2 * sin(5 * i))
+      cp <- 0.5 / k * (1 - exp(-k * pmin(t, 2))) * exp(-k * pmax(t - 2, 0))
+      data.frame(
+        ID = i,
+        TIME = c(0, t),
+        AMT = c(0.001, 0 * t),
+        RATE = c(-1, 0 * t),
+        EVID = c(1, 0 * t),
+        DV = c(NA, cp + 0.1 * cos(seq_along(t) + i))
+      )
+    })
+  )
+  f <- withr::with_envvar(
+    c(FOCEI_NO_FD3_BATCH = "1"),
+    suppressWarnings(suppressMessages(nlmixr2(
+      m,
+      d,
+      "focei",
+      foceiControl(print = 0, maxOuterIterations = 0L, covMethod = "analytic", calcTables = FALSE)
+    )))
+  )
+  expect_match(f$covMethod, "analytic")
+})

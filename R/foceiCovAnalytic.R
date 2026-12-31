@@ -3645,15 +3645,12 @@
     .h0 <- 1e-3 * max(abs(params[idx]), 1)
     .far <- max(sc$h, .h0)
     .s <- .pair(.far)
-    if (is.null(.s)) {
-      return(NULL)
-    }
-    if (is.null(foceiDiffRows_(.at, .s$p[[1L]], .s$m[[1L]], .far, .noise))) {
+    # a probe that leaves a parameter's domain says nothing: Shi's two points stay
+    if (!is.null(.s) && is.null(foceiDiffRows_(.at, .s$p[[1L]], .s$m[[1L]], .far, .noise))) {
       .d <- .foceiAnalyticJumpDiff(list(.at), .pair, .h0, .noise)
       if (is.null(.d)) {
-        return(NULL)
-      }
-      if (is.null(.d[[1L]])) {
+        # as above: Shi's two points stay
+      } else if (is.null(.d[[1L]])) {
         # no side is free of a jump at any step: Shi's two points stay, as without the rule
         .covWarn(paste0("covariance: subject ", label, ": observation between two moving event times"))
       } else {
