@@ -93,6 +93,9 @@ nlmixr2Est <- function(env, ...) {
     stop("'ui' is not an rxode2 object", call. = FALSE)
   }
   if (!inherits(env, "output")) {
+    # this estimation's only: a later output pass must not read it
+    .iniDf00 <- nlmixr2global$nlmixr2EstEnv$iniDf0
+    on.exit(nlmixr2global$nlmixr2EstEnv$iniDf0 <- .iniDf00, add = TRUE)
     nlmixr2global$nlmixr2EstEnv$iniDf0 <- data.frame(get("ui", envir = env)$iniDf)
     # nlmixr2CreateOutputFromUi() reads iniDf0 above only inside a run
     .depth <- nlmixr2global$nlmixr2EstEnv$estDepth
@@ -460,6 +463,7 @@ nlmixr2Est0 <- function(env, ...) {
     .nlmixr2EstSetRunInfo(.ret, .warnings)
   }
   if (inherits(.ret, "nlmixr2FitCore")) {
+    .nlmixr2KeepFitEnvir(.ret$env, nlmixr2global$nlmixrEvalEnv$envir)
     # the post-fit hooks run after $runInfo is assembled above; collect their
     # warnings into it the same way
     .post <- .collectWarn(.nlmixr2EstPostFit(.ret, env), lst = TRUE)[[2]]
