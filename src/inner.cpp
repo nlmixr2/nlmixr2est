@@ -25269,24 +25269,20 @@ static int lapAgqNodeOuter(LapAgqW &W, AgqNodeSel &N, const arma::mat &etaK, con
   N.batch.reset(new OdeSwapEsBatch(odeSlotOuterNode));
   return site;
 }
-// Does the log-density of a constant observation at the nodes etaK follow the parameters after all (a factor of the
-// protected term that moves, as DV * v / (sd * center) at center = 0)?  Its subjects are solved again a step away.
-static bool lapAgqFlatFollows(const LapAgqW &W, const AgqNodeSel &N, const arma::mat &etaK,
-                              const std::vector<VaeOuterE> &Ek) {
+// The flagged subjects solved again with parameter p (the thetas, then the ETAs) a step away: TRUE when the
+// log-density of a constant observation moved.  The subjects' parameters are set back.
+static bool lapAgqFlatStep(const LapAgqW &W, const AgqNodeSel &N, const arma::mat &etaK,
+                           const std::vector<VaeOuterE> &Ek, const std::vector<char> &only, int p) {
   const LapFlat &flat = _lapNodeFlat.flat;
-  std::vector<char> only((size_t)W.nsub, 0);
-  for (size_t i = 0; i < flat.size(); ++i)
-    only[i] = std::find(flat[i].begin(), flat[i].end(), 1) != flat[i].end();
-  if (std::find(only.begin(), only.end(), 1) == only.end()) return false;
-  // steps of different sizes, so that no two of them cancel
-  auto step = [](double x, int k) { return x + 1e-4 * (1.0 + 0.1 * k) * (1.0 + std::fabs(x)); };
+  auto step = [](double x) { return x + 1e-4 * (1.0 + std::fabs(x)); };
   std::vector<double> th = *W.thVals;
   arma::mat eta = etaK;
-  for (int p = 0; p < W.nth; ++p) {
+  if (p < W.nth) {
     double &x = th[(size_t)(W.G->thPos[(size_t)p] - 1)];
-    x = step(x, p);
+    x = step(x);
+  } else {
+    eta.col(p - W.nth).transform(step);
   }
-  for (int l = 0; l < W.neta; ++l) eta.col(l).transform([&](double x) { return step(x, W.nth + l); });
   std::vector<VaeOuterE> Es((size_t)W.nsub);
   outerSolveFill(N.slot, N.fns, th, eta, *N.Gn, W.cores, W.op, W.nsub, W.neta, Es, -1, nullptr, &only, &W.zeroW);
   bool follows = false;
@@ -25301,6 +25297,21 @@ static bool lapAgqFlatFollows(const LapAgqW &W, const AgqNodeSel &N, const arma:
       if (flat[(size_t)i][o] &&
           !(o < f1.n_elem && std::fabs(f1[o] - f0[o]) <= 1e-10 * (1.0 + std::fabs(f0[o])))) follows = true;
   }
+  return follows;
+}
+// Does the log-density of a constant observation at the nodes etaK follow the parameters after all (a factor of the
+// protected term that moves, as DV * v / (sd * center) at center = 0)?  Its subjects are solved again a step away.
+static bool lapAgqFlatFollows(const LapAgqW &W, const AgqNodeSel &N, const arma::mat &etaK,
+                              const std::vector<VaeOuterE> &Ek) {
+  const LapFlat &flat = _lapNodeFlat.flat;
+  std::vector<char> only((size_t)W.nsub, 0);
+  for (size_t i = 0; i < flat.size(); ++i)
+    only[i] = std::find(flat[i].begin(), flat[i].end(), 1) != flat[i].end();
+  if (std::find(only.begin(), only.end(), 1) == only.end()) return false;
+  // one parameter at a time: in a joint step two of them can cancel
+  bool follows = false;
+  for (int p = 0; !follows && p < W.nth + W.neta; ++p)
+    follows = lapAgqFlatStep(W, N, etaK, Ek, only, p);
   return follows;
 }
 // Do the constants of _lapNodeFlat hold for these plain solves?  An observation the protected arithmetic changes must

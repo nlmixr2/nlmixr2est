@@ -108,6 +108,27 @@ nmTest({
     )
   }
 
+  test_that("one node away from the mode has no analytic Laplace gradient", {
+    skip_on_cran()
+    .d <- data.frame(ID = 1L, TIME = log(2), DV = 3, AMT = 0, EVID = 0)
+    for (.c in c("start", "prior")) {
+      .st <- new.env()
+      .ctl <- agqControl(
+        nAGQ = 1L,
+        agqCenter = .c,
+        fast = TRUE,
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        sigdig = 10,
+        rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = 1L),
+        outerOpt = .gradFdHook(.st, 1e-3)
+      )
+      suppressMessages(suppressWarnings(nlmixr2(.oneMod, .d, "agq", .ctl)))
+      expect_equal(.st$g, .st$fd, tolerance = 1e-4, info = .c)
+    }
+  })
+
   test_that("a penalized subject has no gradient on a fixed AGQ grid (ll())", {
     .skipAdj()
     # subject 1's density is not finite at its held eta of zero, but it is at both prior nodes (+-1)
@@ -453,6 +474,41 @@ nmTest({
     .z <- .zeroDat()
     .r2 <- .zeroFit(.llProp, .z[!(.z$EVID == 0 & .z$TIME == 0), ], "prior")
     expect_equal(.r$g, .r2$g, tolerance = 1e-6)
+  })
+
+  # -0.5 * (b1 - b2)^2 in every observation: a joint step of the parameters can leave it unchanged, so a protected
+  # observation that depends on them was taken for a constant and lost its derivative
+  .llPair <- function() {
+    ini({
+      b1 <- 1.2
+      b2 <- 1
+      tka <- 0.45
+      tcl <- 1
+      tv <- 3.45
+      eta.cl ~ 0.3
+      eta.v ~ 0.1
+      prop.sd <- 0.2
+    })
+    model({
+      ka <- exp(tka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      llsd <- prop.sd * cp
+      ll(err) ~ -0.5 * log(2 * pi) - log(llsd) - 0.5 * ((DV - cp) / llsd)^2 - 0.5 * (b1 - b2)^2
+    })
+  }
+
+  test_that("a protected observation that depends on two parameters' difference is not a constant", {
+    .skipAdj()
+    .r <- .zeroFit(.llPair, .zeroDat(), "prior")
+    expect_length(.r$msg, 1L)
+    expect_match(.r$msg, "zero prediction", fixed = TRUE)
+    expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    # b1 and b2 get their derivative (from differences of the objective)
+    expect_equal(.r$g[1:2], .r$fd[1:2], tolerance = 5e-3)
   })
 
   test_that("the constant observations at the nodes are the same on 1 and 4 threads (#1838)", {

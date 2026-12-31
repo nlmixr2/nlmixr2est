@@ -247,6 +247,18 @@ nmTest({
     expect_identical(.foceiGradDirect(.fit(TRUE, cores = 1L)), .foceiGradDirect(.fit(TRUE, cores = 4L)))
   })
 
+  # the sweep serves a trust fit's gradients, so no adjoint model is derived: the nodes need the forward node model
+  test_that("a trust fit on the sweep Hessian keeps the analytic AGQ gradient with adjointGrad", {
+    .skipAdj()
+    skip_if_not(.foceiSweepEngine(), "rxode2 without the sweep engine")
+    withr::local_options(list(nlmixr2est.outerHessianSweep = TRUE))
+    .t <- function(adj) .fit(adj, iter = 3L, k = 5L, outerOpt = "trust", outerTrustHessian = "analytic")
+    .f1 <- .t(TRUE)
+    .f0 <- .t(FALSE)
+    expect_gt(.f1$env$nAnalyticGradDirect, 0L)
+    expect_equal(.f1$objf, .f0$objf, tolerance = 1e-6)
+  })
+
   test_that("an AGQ fit on the adjoint reaches the forward fit", {
     .skipAdj()
     .f1 <- .fit(TRUE, iter = 4L)
@@ -275,6 +287,21 @@ nmTest({
     .r <- .fitMsg(.agqMod, .ctl(TRUE, iter = 1L), .dc)
     expect_equal(sum(grepl("adjointGrad: censored observations are not covered with nAGQ > 1", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
+    # what stays is the forward analytic gradient, and it is the objective's
+    .g <- function(adj) {
+      .st <- new.env()
+      .f <- suppressMessages(suppressWarnings(nlmixr2(
+        .agqMod,
+        .dc,
+        "agq",
+        .ctl(adj, iter = 1L, etaPolish = "none", sigdig = 10, outerOpt = .gradFdHook(.st, 1e-3))
+      )))
+      list(n = .f$env$nAnalyticGradDirect, g = .st$g, fd = .st$fd)
+    }
+    .on <- .g(TRUE)
+    expect_gt(.on$n, 0L)
+    expect_equal(.on$g, .g(FALSE)$g, tolerance = 1e-8)
+    expect_equal(.on$g, .on$fd, tolerance = 1e-4)
     # an ll() endpoint with nAGQ > 1
     .llMod <- function() {
       ini({

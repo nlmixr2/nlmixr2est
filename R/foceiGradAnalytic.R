@@ -609,6 +609,10 @@
   if (.llikClampLaplace(ui)) {
     return(NULL)
   } # only the AGQ kernel applies llikLow/llikHi
+  # one node away from the mode: the Laplace-type gradients differentiate at the mode, not at that node
+  if (.foceiOneNodeFixedGrid(ui)) {
+    return(NULL)
+  }
   # ll()/generalized likelihood (needOptimHess -> interaction=0, EXACT inner
   # Hessian): rx_pred_ is the log-density, so skip the Gaussian ErrFull and set up
   # the direct-log-density core (gradPooledCoreLL in C++).
@@ -1253,12 +1257,10 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
     return(NULL)
   }
   # adjointGrad: the nodes are solved and swept on a plain adjoint model, the states alone (an AGQ node's sweep needs
-  # no eta tangents: its seeds sit on f and R, or on L for an ll() endpoint)
-  if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
-    .am <- rxUiGet.foceiOuter(list(.ui))
-    if (is.null(.am) || is.null(.am$adj)) {
-      return(NULL)
-    }
+  # no eta tangents: its seeds sit on f and R, or on L for an ll() endpoint).  Without an adjoint model (declined, or a
+  # trust fit whose sweep serves the gradients) the forward kernel runs and takes the forward node model below
+  .am <- if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) rxUiGet.foceiOuter(list(.ui))
+  if (!is.null(.am$adj)) {
     if (isTRUE(.am$adj$plain) || !isTRUE(getOption("nlmixr2est.agqPlainNodes", TRUE))) {
       return(NULL)
     }
