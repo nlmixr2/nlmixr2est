@@ -387,7 +387,10 @@
   # the etas whose part through a changing parameter the build carries; the previous residual of ar() has no carry
   .carried <- if (.on && length(par$eta) > 0L && !.foceiUsesAr(ui)) {
     .pairs <- .foceiLinCmtCarryPairs(ui)
-    .ok <- isTRUE(attr(.pairs, "modelOk")) && is.null(.linCmtCarryDataWhy(.pairs, data))
+    # the carry gives the sensitivity of this record's call, not that of an earlier record that lag0() reads
+    .ok <- isTRUE(attr(.pairs, "modelOk")) &&
+      is.null(.linCmtCarryDataWhy(.pairs, data)) &&
+      !any(grepl("linCmtB(", .foceiLagDefs(.s), fixed = TRUE))
     .pairs$etaName[.ok & !is.na(.pairs$slot)]
   }
   # only the nlm family carries thetas; the theta-sensitivity model of the others does not
