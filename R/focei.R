@@ -2764,6 +2764,23 @@ rxUiGet.loadPruneSens <- function(x, ...) {
   invisible(NULL)
 }
 
+#' Evaluate `expr`, a model build ahead of `.foceiFamilyReturn()`, as that will build it for the data
+#'
+#' A method that reads a model before the fit (its compartment numbers) must read the unpruned one when
+#' `.foceiSensPruneDeclines()` is going to drop `dropZeroSens`; the control is put back for that step to see.
+#' @param ui rxode2 ui
+#' @param data fit data
+#' @param expr expression to evaluate
+#' @return the value of `expr`
+#' @noRd
+.foceiAsDataBuilds <- function(ui, data, expr) {
+  if (isTRUE(rxode2::rxGetControl(ui, "dropZeroSens", FALSE)) && !.foceiSensPruneData(data)) {
+    rxode2::rxAssignControlValue(ui, "dropZeroSens", FALSE)
+    on.exit(rxode2::rxAssignControlValue(ui, "dropZeroSens", TRUE))
+  }
+  force(expr)
+}
+
 #' Can this data be fit pruned?  Replace/multiply events and compartment
 #' turn-offs need rxode2's event jumps, whose runtime assumes the full grid.
 #' @param data fit data

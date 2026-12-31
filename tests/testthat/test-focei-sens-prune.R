@@ -571,4 +571,54 @@ nmTest({
     expect_true(.asked(getValidNlmixrCtl.its(list(foceiControl()))))
     expect_false(.asked(getValidNlmixrCtl.its(list(foceiControl(dropZeroSens = TRUE)))))
   })
+
+  test_that("npag reads the compartments of the model the data are fit with", {
+    skip_on_cran()
+    m <- function() {
+      ini({
+        tka <- 0.3
+        tcl <- 0.5
+        tv <- 3
+        eta.ka ~ 0.1
+        eta.cl ~ 0.1
+        a1 <- 0.3
+        a2 <- 3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp2 <- 10 * center / v + 5
+        cp ~ add(a1)
+        cp2 ~ add(a2)
+      })
+    }
+    tm <- c(0.5, 1, 2, 4, 8, 12, 24)
+    d <- do.call(
+      rbind,
+      lapply(1:6, function(i) {
+        ka <- exp(0.3 + 0.3 * sin(5 * i))
+        ke <- exp(0.5 + 0.3 * cos(3 * i) - 3)
+        cp <- 100 / exp(3) * ka / (ka - ke) * (exp(-ke * tm) - exp(-ka * tm))
+        rbind(
+          data.frame(ID = i, TIME = 0, DV = NA, AMT = 100, EVID = 1, CMT = "depot"),
+          data.frame(ID = i, TIME = tm, DV = cp + 0.1 * sin(7 * tm), AMT = 0, EVID = 0, CMT = "cp"),
+          data.frame(ID = i, TIME = tm, DV = 10 * cp + 5 + cos(7 * tm), AMT = 0, EVID = 0, CMT = "cp2"),
+          data.frame(ID = i, TIME = 30, DV = NA, AMT = 1, EVID = 5, CMT = "depot")
+        )
+      })
+    )
+    w <- character(0)
+    fit <- withCallingHandlers(
+      suppressMessages(nlmixr2(m, d, "npag", npagControl(print = 0, cycles = 2, calcTables = FALSE))),
+      warning = function(x) {
+        w <<- c(w, conditionMessage(x))
+        invokeRestart("muffleWarning")
+      }
+    )
+    expect_false(any(grepl("endpoint", c(w, fit$runInfo))))
+  })
 })
