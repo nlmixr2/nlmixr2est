@@ -128,8 +128,8 @@
 }
 
 #' Model-level event modifiers on the linCmt() compartments: the single
-#' modeled f() and/or alag() (the #920 preconditions -- more than one of a
-#' kind is unsupported), each as list(cmt, sym, drivers)
+#' modeled f() and/or alag(), each as list(cmt, sym, drivers); more than one
+#' of a kind is unsupported, list(many = drivers)
 #' @noRd
 .rxFoceiCarryEventMods <- function(ui, s, etaVars) {
   .lin <- rxode2::.rxLinCmt(ui)
@@ -139,8 +139,11 @@
   }
   .one <- function(kind) {
     .rows <- .rxFoceiLinCmtEventRows(s, .lin, kind, etaVars)
-    if (length(.rows) != 1L) {
+    if (length(.rows) == 0L) {
       return(NULL)
+    }
+    if (length(.rows) > 1L) {
+      return(list(many = unlist(lapply(.rows, `[[`, "drivers"))))
     }
     list(cmt = names(.rows), sym = .rows[[1]]$sym, drivers = .rows[[1]]$drivers)
   }
@@ -156,6 +159,9 @@
   .fD <- NULL
   .fCov <- FALSE
   .lagD <- NULL
+  if (eta %in% c(mods$f$many, mods$lag$many)) {
+    return(list(ok = FALSE))
+  }
   if (!is.null(mods$f) && eta %in% mods$f$drivers) {
     .d <- symengine::D(mods$f$sym, symengine::S(eta))
     if (!.rxFoceiCarryIsZero(.d)) {
