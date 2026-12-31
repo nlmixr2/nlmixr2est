@@ -595,10 +595,12 @@ foceiControl(
   parameter term and depending only on other zero states), for example
   the depot's sensitivity to clearance. The default is
   `getOption("nlmixr2est.sensPrune", fast)`, so the fast gradient
-  prunes. It needs an rxode2 whose `.rxSens()` has `prune=`; otherwise
-  it has no effect. `matExp()`/`indLin()`, `linCmt()` and lag-variable
-  models, data with replace/multiply events or a compartment turned off,
-  and fits with a registered estimation interceptor, stay unpruned.
+  prunes; with `fast=FALSE` an `ll()` endpoint's exact inner Hessian
+  prunes too when the option is unset. It needs an rxode2 whose
+  `.rxSens()` has `prune=`; otherwise it has no effect.
+  `matExp()`/`indLin()`, `linCmt()` and lag-variable models, data with
+  replace/multiply events or a compartment turned off, and fits with a
+  registered estimation interceptor, stay unpruned.
 
 - outerShare:
 
@@ -2154,8 +2156,10 @@ foceiControl(
   give the log-determinant derivative and the gradient of every
   structural parameter. The per-subject reversal check, the tolerance
   ladder and the per-subject finite difference above are the same there.
-  Censored observations of a Gaussian endpoint are covered. Censored
-  \`t\` / \`cauchy\` or transformed endpoints, an eta in a modeled
+  Censored observations of a Gaussian, \`t\` or \`cauchy\` endpoint
+  (transformed or not) are covered, and those of other \`ll()\`
+  endpoints keep their own density, as in the objective. Censored \`t\`
+  endpoints with an estimated \`nu\`, an eta in a modeled
   bioavailability, lag, rate or duration, steady-state doses the engine
   does not cross and \`linCmt()\` keep the forward gradient there. The
   objective is evaluated with the first-order mode correction (the

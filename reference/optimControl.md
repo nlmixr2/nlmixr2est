@@ -533,6 +533,7 @@ fit2 <- nlmixr(mod, dsn, est="optim", optimControl(method="BFGS"))
 #>  
 #>  
 #> ✔ done
+#> ℹ inner Hessian by finite differences (no second-order model for this model)
 #> → Calculating residuals/tables
 #> ✔ done
 fit2
@@ -543,10 +544,10 @@ fit2
 #> 
 #> ── Time (sec value$time): ──
 #> 
-#>              setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.06484942 0.1009603 1.8618e-05      0.059       0.006 0.018    0.001
+#>              setup   optimize covariance preprocess postprocess table compress
+#> elapsed 0.05569147 0.09287634 1.6264e-05      0.039       0.005 0.014        0
 #>              other
-#> elapsed 0.06117169
+#> elapsed 0.05841592
 #> 
 #> ── (value$parFixed or value$parFixedDf): ──
 #> 

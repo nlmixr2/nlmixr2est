@@ -492,6 +492,7 @@ fit2 <- nlmixr(mod, dsn, est="nlminb")
 #>  
 #>  
 #> ✔ done
+#> ℹ inner Hessian by finite differences (no second-order model for this model)
 #> → Calculating residuals/tables
 #> ✔ done
 #> → compress origData in nlmixr2 object, save 8336
@@ -506,9 +507,9 @@ print(fit2)
 #> ── Time (sec $time): ──
 #> 
 #>              setup   optimize covariance preprocess postprocess table compress
-#> elapsed 0.06878252 0.09634344 1.6745e-05      0.044       0.005 0.016    0.009
-#>             other
-#> elapsed 0.0618573
+#> elapsed 0.05067588 0.09263996 1.5944e-05      0.036       0.005 0.015    0.007
+#>              other
+#> elapsed 0.06566822
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 

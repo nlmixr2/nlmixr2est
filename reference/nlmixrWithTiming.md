@@ -107,9 +107,9 @@ print(fit)
 #> ── Time (sec $time): ──
 #> 
 #>              setup   optimize covariance preprocess configure      saem
-#> elapsed 0.05209612 3.3942e-05  0.3922692      0.161     0.104 0.4007447
+#> elapsed 0.05486446 2.6109e-05  0.3598193      0.141     0.087 0.3601949
 #>         postprocess table compress     other time2 time1
-#> elapsed       0.128 0.039    0.048 0.6148561 1.002 1.002
+#> elapsed       0.114 0.037    0.041 0.5570952 1.002 1.001
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 

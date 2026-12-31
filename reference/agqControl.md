@@ -442,7 +442,7 @@ agqControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x558481e31678>
+#> <bytecode: 0x5643d93e1380>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1507,6 +1507,7 @@ fit <- nlmixr(f, r, est="agq")
 #> as a work-around try putting the mu-referenced expression on a simple line
 #> Warning: some etas defaulted to non-mu referenced, possible parsing error: eta1
 #> as a work-around try putting the mu-referenced expression on a simple line
+#> ℹ inner Hessian by finite differences (nAGQ > 1)
 #> → loading into symengine environment...
 #> → pruning branches (`if`/`else`) of full model...
 #> ✔ done
@@ -1562,6 +1563,7 @@ fit <- nlmixr(f, p, est="agq", control=agqControl(nAGQ=5))
 #>  
 #> ℹ parameter labels from comments are typically ignored in non-interactive mode
 #> ℹ Need to run with the source intact to parse comments
+#> ℹ inner Hessian by finite differences (nAGQ > 1)
 #> → loading into symengine environment...
 #> → pruning branches (`if`/`else`) of full model...
 #> ✔ done
