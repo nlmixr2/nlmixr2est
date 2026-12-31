@@ -203,14 +203,16 @@
   on.exit(assign("nlmixr2PriorGateBypass", .saved, envir = nlmixr2global))
   ## every internal re-estimation goes through here: keep it silent on the
   ## event bus (see rxEvents.R)
-  .nlmixr2EventScope(.nlmixr2PriorAsWritten(expr, fit))
+  .nlmixr2PriorAsWritten(expr, fit)
 }
 
 #' Evaluate `expr`, a re-run of a completed fit, under that fit's priors
 #'
 #' The re-run sees the final estimates as its `ini()`; this hands it the `ini()`
 #' the fit was written with (`.nlmixr2BuildPriorSpec()`).  The outermost call
-#' wins, since an inner one only knows the outer run's estimates.
+#' wins, since an inner one only knows the outer run's estimates.  The re-run is
+#' silent on the event bus (see rxEvents.R), so that no listener runs under
+#' these priors.
 #'
 #' @param expr expression to evaluate
 #' @param fit completed fit (object or its env)
@@ -221,7 +223,7 @@
     nlmixr2global$nlmixr2PriorIni <- .nlmixr2IniWritten(fit)
     on.exit(assign("nlmixr2PriorIni", NULL, envir = nlmixr2global))
   }
-  force(expr)
+  .nlmixr2EventScope(expr)
 }
 
 #' The `ini()` a fit was written with

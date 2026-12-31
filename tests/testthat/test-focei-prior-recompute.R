@@ -103,6 +103,27 @@ nmTest({
     expect_equal(.out(), .same, tolerance = 1e-8)
   })
 
+  test_that("a fitComplete listener during nlmixr2ObjGrad() does not fit with the other fit's prior", {
+    skip_if_not(.nlmixr2EventBus())
+    .alone <- .run(0.1)$objf
+    a <- .run(0.3)
+    .seen <- new.env()
+    .seen$objf <- numeric()
+    .busy <- FALSE
+    rxode2::rxEventListen("nlmixr2estPriorTest", function(event, ...) {
+      if (.busy) {
+        return(invisible())
+      }
+      .busy <<- TRUE
+      on.exit(.busy <<- FALSE)
+      .seen$objf <- c(.seen$objf, .run(0.1)$objf)
+    })
+    on.exit(rxode2::rxEventUnlisten("nlmixr2estPriorTest"))
+    suppressWarnings(suppressMessages(nlmixr2ObjGrad(a)))
+    # the re-run inside is silent; a fit a listener does run has its own prior
+    expect_equal(setdiff(round(.seen$objf, 6), round(.alone, 6)), numeric())
+  })
+
   test_that("the objective of an imp fit keeps its priorMethod", {
     .imp <- function(mod) {
       suppressWarnings(suppressMessages(nlmixr2(
