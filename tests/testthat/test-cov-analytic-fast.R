@@ -132,7 +132,10 @@ nmTest({
     expect_identical(.args$atol, 1e-10)
     expect_identical(.args$cores, 1L)
     expect_false(anyDuplicated(names(.args)) > 0L)
-    .rx <- rxode2::rxControl(method = "indLin")
-    expect_null(.foceiAnalyticSolveArgs(list(rxControl = .rx), 1e-10)$method)
+    # an integrator, rows or a simulation of the fit's own are not the augmented solve's
+    .rx <- rxode2::rxControl(method = "indLin", from = 0, to = 24, keep = "WT", atolSens = 1e-3)
+    .args <- .foceiAnalyticSolveArgs(list(rxControl = .rx), 1e-10)
+    expect_length(intersect(names(.args), unlist(.foceiAnalyticSolveOwn)), 0L)
+    expect_true(all(unlist(.foceiAnalyticSolveOwn) %in% names(.rx)))
   })
 })

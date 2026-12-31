@@ -4870,10 +4870,38 @@
   invisible(.ok)
 }
 
+# The settings of a fit that its augmented solves leave out: rxSolve()'s defaults hold there
+.foceiAnalyticSolveOwn <- list(
+  # The integrator.  The augmented model is written as ODEs (also for matExp(), whose method = "indLin" does not
+  # solve them), is solved forward (not by an adjoint method) and at a tolerance that low order methods do not reach
+  method = c(
+    "method",
+    "stiff2",
+    "dense",
+    "cvodeLinSolver",
+    "autoSwitchMaxStiff",
+    "autoSwitchMaxNonstiff",
+    "autoSwitchStiffFirst",
+    "autoSwitchNonstifftol",
+    "autoSwitchStifftol",
+    "autoSwitchDtfac",
+    "autoSwitchSwitchMax",
+    "lsodaSensBlock",
+    "band",
+    "useLinCmt"
+  ),
+  # The sensitivities are the result here: not at the looser tolerances of the fit
+  tolerance = c("atolSens", "rtolSens", "ssAtolSens", "ssRtolSens"),
+  # One row for each observation, in memory
+  rows = c("from", "to", "by", "length.out", "file", "chunkSize", "serializeFile", "updateObject", "keep", "drop"),
+  # Nothing is simulated
+  simulation = c("omega", "sigma", "thetaMat", "nStud", "nSub", "resample", "simVariability")
+)
+
 #' The rxSolve() settings of an augmented solve
 #'
-#' The fit's own solve settings (covariate interpolation, method, maxsteps,
-#' steady-state tolerances, ...), as the pooled solve has them, with what the
+#' The fit's own solve settings (covariate interpolation, maxsteps, steady-state
+#' tolerances, ...), but for those of `.foceiAnalyticSolveOwn`, with what the
 #' augmented solve sets itself on top.
 #' @inheritParams .foceiAnalyticRxSolve
 #' @param extra further settings that win over the fit's
@@ -4891,11 +4919,7 @@
     extra
   )
   .fit <- as.list(aug$rxControl)
-  # a matExp() / indLin() fit runs method = "indLin", which its augmented model, written as ODEs, does not have
-  if (isTRUE(unname(.fit$method) == 3L)) {
-    .fit$method <- NULL
-  }
-  c(.fit[setdiff(names(.fit), names(.own))], .own)
+  c(.fit[setdiff(names(.fit), c(names(.own), unlist(.foceiAnalyticSolveOwn)))], .own)
 }
 
 #' Solve an augmented sensitivity model at its observation (EVID 0) records
