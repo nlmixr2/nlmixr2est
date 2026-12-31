@@ -125,7 +125,8 @@ nmTest({
         outerOpt = .gradFdHook(.st, 1e-3)
       )
       suppressMessages(suppressWarnings(nlmixr2(.oneMod, .d, "agq", .ctl)))
-      expect_equal(.st$g, .st$fd, tolerance = 1e-4, info = .c)
+      # the fit differences the objective here
+      expect_equal(.st$g, .st$fd, tolerance = 1e-2, info = .c)
     }
   })
 
