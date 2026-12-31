@@ -363,6 +363,15 @@ double npOptimizeResid(const arma::mat& support, const arma::vec& weights,
   minqaCRes ret = boundedResidOptC(n, par0.data(), lo.data(), hi.data(),
                                    [](const double *p) { return npResidObjVal(p); },
                                    rhoend, 200 * n * n);
+  // a lone parameter that moves the predictions can have several minima, and Brent
+  // starts from the whole box: also search from the current value
+  if (!freeze && !reDerive && n == 1) {
+    auto inBox = [&](double v) { return std::min(std::max(v, lo[0]), hi[0]); };
+    double x = inBox(min1D([&](double v) { double b = inBox(v); return npResidObjVal(&b); },
+                           par0[0], std::pow(DBL_EPSILON, 0.25)));
+    double fx = npResidObjVal(&x);
+    if (!(ret.value <= fx)) { ret.x.assign(1, x); ret.value = fx; }
+  }
   if (doFreeze) npResidFreezeClear();   // unfreezes op_focei.freezeOde
   double f = ret.value;
   bool didReDerive = gNpReDerive;

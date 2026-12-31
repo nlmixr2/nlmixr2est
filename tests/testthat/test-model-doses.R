@@ -510,6 +510,22 @@ nmTest({
       })
     }
     expect_true(.window(.lin))
+    # mv0$state has no peripheral compartment
+    .per <- function() {
+      ini({
+        tcl <- 0; sd1 <- 1
+      })
+      model({
+        cl <- exp(tcl)
+        v <- 10
+        q <- 2
+        v2 <- 20
+        rate(central) <- 10 + peripheral1
+        cp <- linCmt()
+        cp ~ add(sd1)
+      })
+    }
+    expect_true(.window(.per))
   })
 
   test_that("npag's residual step gives each mixture component its own dose of the model", {
@@ -575,5 +591,32 @@ nmTest({
     .own <- .f(" if (t > 3.9) bolus(1e-12, a)")
     expect_equal(.frozen$objective, .own$objective, tolerance = 1e-4)
     expect_equal(.frozen$theta[["sd1"]], .own$theta[["sd1"]], tolerance = 1e-4)
+  })
+
+  test_that("a residual-error theta that moves the predictions is estimated as focei does", {
+    skip_if_not(.resolves)
+    .n <- 8L
+    .x <- expand.grid(TIME = c(0, 1, 2, 3, 4, 6), ID = seq_len(.n))
+    .x$EVID <- .x$AMT <- 0
+    .x$CMT <- 1
+    # a fixed scatter of about 0.5
+    .x$DV <- (.x$TIME >= 2) * 10 * exp(-0.37 * (.x$TIME - 1.6)) + 0.6 * sin(7 * seq_len(nrow(.x)))
+    .f <- function(line, est, control) {
+      .m <- eval(parse(
+        text = paste0(
+          "function() {\n ini({\n tk <- -1; eta.k ~ 0.1; sd1 <- 1\n })\n model({\n k <- exp(tk + eta.k)\n",
+          " d/dt(a) <- -k * a\n ",
+          line,
+          "\n cp <- a\n cp ~ add(sd1)\n })\n}"
+        )
+      ))
+      suppressWarnings(suppressMessages(nlmixr2(.m, .x, est, control)))$theta[["sd1"]]
+    }
+    .np <- npagControl(print = 0L, points = 64L, cycles = 40L)
+    for (.l in c("if (t > 0.9 & t < 1.1) bolus(10 * sd1, a)", "alag(a) <- sd1\n if (t > 0.9 & t < 1.1) bolus(10, a)")) {
+      .focei <- .f(.l, "focei", foceiControl(print = 0L, covMethod = ""))
+      expect_equal(.f(.l, "npag", .np), .focei, tolerance = 0.15)
+      expect_equal(.f(.l, "impmap", impmapControl(print = 0L, nIter = 60L, covMethod = "")), .focei, tolerance = 0.05)
+    }
   })
 })

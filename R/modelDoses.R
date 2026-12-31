@@ -167,12 +167,19 @@
   if (is.null(.d)) data else .nmRxFun(".rxModelDoseData")(ui, .d)
 }
 
+# The names that are states in the model.  mv0$state has no peripheral compartment of a linCmt(); without a linCmt() such
+# a name may be a covariate.
+.modelDoseStates <- function(ui) {
+  .lin <- any(vapply(ui$lstExpr, function(x) "linCmt" %in% all.names(x), logical(1)))
+  union(ui$mv0$state, if (.lin) c("depot", "central", "peripheral1", "peripheral2"))
+}
+
 # Does a rate() or dur() read a state, directly or through calculated variables and conditions?  rxode2 reads it again
 # at every new sort of the records, and the outer and second-order models do not give its derivative: with them in the
 # pool the objective of such a model was wrong (43.66 for 41.74)
 .modelDoseStateWindow <- function(ui) {
   .acc <- new.env(parent = emptyenv())
-  .acc$dep <- c(ui$mv0$state, "linCmt")
+  .acc$dep <- c(.modelDoseStates(ui), "linCmt")
   .acc$window <- FALSE
   .walk <- function(x, cond) {
     if (!is.call(x)) {
@@ -235,7 +242,7 @@
   .args <- grep("^rxDoseArg", .modelDoseLines(ui, role), value = TRUE)
   .args <- sub("^[^~]*~", "", .args)
   .vars <- unlist(lapply(.args, function(.a) all.vars(str2lang(.a))))
-  if (any(.vars %in% ui$mv0$state) || any(grepl("linCmt", .args))) {
+  if (any(.vars %in% .modelDoseStates(ui)) || any(grepl("linCmt", .args))) {
     .ret$eta <- seq_len(max(0, ui$iniDf$neta1, na.rm = TRUE))
     .ret$theta <- seq_len(max(0, ui$iniDf$ntheta, na.rm = TRUE))
     .ret$depends <- TRUE

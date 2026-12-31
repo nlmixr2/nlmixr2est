@@ -72,7 +72,18 @@
   }
   .est <- .impmapEstTheta(ui)
   # (a residual-error theta moves the predictions too when a dose reads it)
-  as.integer(union(if (.fd$modified) .est$struct, intersect(.est$all, .fd$theta))) - 1L
+  .mod <- if (.fd$modified) c(.est$struct, intersect(.est$sigma, .residThetaInModel(ui)))
+  as.integer(union(.mod, intersect(.est$all, .fd$theta))) - 1L
+}
+
+#' Residual-error thetas that the model also reads outside its endpoint lines, so that they move the predictions
+#' @param ui rxode2 ui
+#' @return their numbers (ntheta)
+#' @noRd
+.residThetaInModel <- function(ui) {
+  .th <- ui$iniDf[!is.na(ui$iniDf$ntheta) & !is.na(ui$iniDf$err), ]
+  .lines <- ui$lstExpr[setdiff(seq_along(ui$lstExpr), ui$predDf$line)]
+  .th$ntheta[.th$name %in% unlist(lapply(.lines, all.vars))]
 }
 
 #' Does the theta-sensitivity model need the log-density form of rx_pred_?
