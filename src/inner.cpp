@@ -34539,7 +34539,8 @@ static std::vector<FoceiMuCondition> foceiHessianMuConditions() {
 static bool foceiHessianMuProfile(const FoceiGradPooledSetup &g, const std::vector<arma::mat> &modeSens,
                                   arma::mat &information) {
   const std::vector<FoceiMuCondition> cond = foceiHessianMuConditions();
-  if (cond.empty()) return true;
+  // held ETAs: the regression does not respond to the parameters (db/dp = 0)
+  if (cond.empty() || foceiEtasHeld) return true;
   const int ns = (int)modeSens.size(), np = (int)information.n_cols, nb = (int)cond.size();
   std::vector<arma::uword> b(nb);
   const auto thEnd = g.thPos.begin() + std::min(g.nth, (int)g.thPos.size());

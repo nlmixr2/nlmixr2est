@@ -190,6 +190,57 @@ nmTest({
     }
   })
 
+  test_that("the mu families with held etas have an exact outer Hessian (#2510)", {
+    skip_on_cran()
+    .mu <- function() {
+      ini({
+        level <- 0.1
+        add.sd <- fix(0.5)
+        eta.l ~ 0.3
+      })
+      model({
+        pred <- exp(level + eta.l)
+        pred ~ add(add.sd)
+      })
+    }
+    .d <- data.frame(ID = rep(1:4, each = 2), TIME = 1:2, DV = c(1.2, 1.4) + rep(c(0, 0.3, -0.2, 0.1), each = 2))
+    for (.est in c("mfocei", "ifocei", "mfoce")) {
+      .st <- new.env()
+      .probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        fn(par)
+        gr(par)
+        .st$H <- control$hessian(par)
+        .fd <- vapply(
+          seq_along(par),
+          function(i) {
+            .e <- replace(numeric(length(par)), i, 1e-4)
+            (gr(par + .e) - gr(par - .e)) / 2e-4
+          },
+          par
+        )
+        .st$fd <- matrix((.fd + t(.fd)) / 2, length(par))
+        list(x = par, convergence = 0L, message = "probe")
+      }
+      .ctl <- if (.est == "mfoce") foceControl else foceiControl
+      suppressMessages(suppressWarnings(nlmixr2(
+        .mu,
+        .d,
+        .est,
+        .ctl(
+          print = 0L,
+          covMethod = "",
+          calcTables = FALSE,
+          fast = TRUE,
+          outerOpt = .probe,
+          maxOuterIterations = 5L,
+          maxInnerIterations = 0L,
+          etaMat = matrix(0.2, 4, 1)
+        )
+      )))
+      expect_equal(matrix(.st$H, nrow(.st$fd)), .st$fd, tolerance = 1e-6, info = .est)
+    }
+  })
+
   test_that("a refit that holds a fit's modes keeps d eta-hat / d theta", {
     .f <- .fit(.m, "focei", foceiControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L))
     expect_false(.foceiEtasHeld(.f$foceiControl))
