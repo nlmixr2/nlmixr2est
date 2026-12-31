@@ -56,16 +56,16 @@ nmTest({
     invisible(.f)
   }
 
-  .resolves <- !is.null(nlmixr2est:::.nmRxFun(".rxPushedDoseResolve"))
+  .resolves <- !is.null(.nmRxFun(".rxPushedDoseResolve")) && !is.null(.nmRxFun(".rxModelDoseLines"))
 
-  test_that("without an rxode2 that solves again after pushed doses the fit is refused", {
+  test_that("without an rxode2 that gives and forgets the model's doses the fit is refused", {
     skip_if(.resolves)
     .m <- .mk("if (t > 5 & t < 8) bolus(20, depot)")
-    expect_error(.fit(.m, "focei", .ctl()), "rxPushedDoseResolve")
-    expect_error(.fit(.m, "saem", saemControl(print = 0L, nBurn = 5, nEm = 5)), "rxPushedDoseResolve")
+    expect_error(.fit(.m, "focei", .ctl()), "it is missing '.rx")
+    expect_error(.fit(.m, "saem", saemControl(print = 0L, nBurn = 5, nEm = 5)), "it is missing '.rx")
     expect_error(
       .fit(.mk("if (t > 5 & t < 8) bolus(20, depot)", FALSE), "nlm", nlmControl(print = 0L)),
-      "rxPushedDoseResolve"
+      "it is missing '.rx"
     )
   })
 
@@ -189,24 +189,27 @@ nmTest({
   })
 
   test_that("the dose records of a fit are those of the data and those the model gives", {
+    skip_if_not(.resolves)
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.mk(
       "if (t > 5 & t < 8) replace(0, center)\n if (t > 9 & t < 10) infuse(20, 5, depot)"
     )))
-    .r <- nlmixr2est:::.foceiDoseData(.ui, .d)
+    .r <- .foceiDoseData(.ui, .d)
     .add <- .r[-seq_len(nrow(.d)), ]
     expect_equal(.add$EVID, c(5, 1))
     expect_equal(as.integer(.add$CMT), c(2L, 1L))
     expect_equal(.add$RATE, c(0, 5))
-    expect_false(nlmixr2est:::.foceiSensPruneData(.r))
-    expect_equal(nlmixr2est:::.linCmtDoseKinds(.r), c("bolus", "other", "inf"))
+    expect_false(.foceiSensPruneData(.r))
+    expect_equal(.linCmtDoseKinds(.r), c("bolus", "other", "inf"))
+    expect_true(.modelDoseInfuses(.ui))
     # nothing is added for a model without dosing calls
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.mk("")))
-    expect_identical(nlmixr2est:::.foceiDoseData(.ui, .d), .d)
+    expect_identical(.foceiDoseData(.ui, .d), .d)
   })
 
   test_that("lag() on the right hand side is no lag modifier", {
+    skip_if_not(.resolves)
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.mk("w0 <- lag(WT)\n if (t > 5 & t < 8) bolus(20, depot)")))
-    expect_false(nlmixr2est:::.modelDoseDependence(.ui)$modified)
+    expect_false(.modelDoseDependence(.ui)$modified)
   })
 
   test_that("saem tables give a dose that reads a mu-referenced parameter its subject's value", {
@@ -274,10 +277,11 @@ nmTest({
   })
 
   test_that("a compartment the model turns off keeps its sign next to named compartments", {
+    skip_if_not(.resolves)
     .x <- .d
     .x$CMT <- ifelse(.x$EVID == 0, "center", "depot")
     .ui <- rxode2::rxode2(.mk("if (t > 5 & t < 6) evid_(t, 1, 0, -2)"))
-    expect_equal(tail(nlmixr2est:::.foceiDoseData(.ui, .x)$CMT, 1), "-center")
+    expect_equal(tail(.foceiDoseData(.ui, .x)$CMT, 1), "-center")
   })
 
   test_that("a rate() that reads a state gives the fast = FALSE objective with fast = TRUE", {
@@ -342,7 +346,7 @@ nmTest({
         nlmixr2(model, data, "impmap", impmapControl(print = 0L, nIter = 3L, covMethod = ""))
       ))
     }
-    if (is.null(nlmixr2est:::.nmRxFun(".rxCmtByDataRow"))) {
+    if (is.null(.nmRxFun(".rxCmtByDataRow"))) {
       expect_error(.fit2(.m, .two(.d)), "rxCmtByDataRow")
       skip("the installed rxode2 cannot keep the endpoints right after a pushed dose")
     }
@@ -379,7 +383,7 @@ nmTest({
   test_that("a state given as the amount of the model's dose is differenced", {
     skip_if_not(.resolves)
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.mk("if (t > 0.9 & t < 1.2) bolus(depot, depot)")))
-    expect_true(nlmixr2est:::.modelDoseDependence(.ui)$depends)
+    expect_true(.modelDoseDependence(.ui)$depends)
     expect_equal(suppressMessages(.ui$foceiModel)$eventEta[2], 1L)
     .check("if (t > 0.9 & t < 1.2) bolus(center, center)")
   })
@@ -415,7 +419,7 @@ nmTest({
           rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, cores = 1L)
         )
       )))
-      nlmixr2est:::.foceiGradDirect(.f)
+      .foceiGradDirect(.f)
     }
     expect_equal(.grad(TRUE), .grad(FALSE), tolerance = 1e-5)
   })

@@ -12,9 +12,9 @@
   models a second time at the start of the fit, which also about halves the time of an `nlmixr2ObjGrad()`
   call on such a fit.
 
-- Fits now give the doses a model gives itself (`bolus()`, `evid_()`, `infuse()`, `reset()`, ...); before,
-  they were silently ignored.  A model that adds records which are no dose and no reset (`obs()`, `evid_()`
-  with evid 0 or 2) is refused: there is no data behind them.
+- Fits now give the doses a model gives itself (`bolus()`, `evid_()`, `infuse()`, `reset()`, ...); before, they
+  were silently ignored (needs the matching rxode2, which gives the dosing lines).  A model that adds records which
+  are no dose and no reset (`obs()`, `evid_()` with evid 0 or 2) is refused: there is no data behind them.
   The records such a model gives count, as data records would, wherever a route asks what kinds of records there
   are.  A dose that depends on a parameter or state is finite-differenced; no second-order or outer model
   without its derivative is used (`fast = TRUE` runs the `fast = FALSE` fit, said once).
