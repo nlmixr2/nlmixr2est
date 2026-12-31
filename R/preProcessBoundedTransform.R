@@ -33,6 +33,17 @@
   "vae"
 )
 
+#' Does an estimation leave the bounds of its mixture proportions unused?
+#'
+#' @param mix names of the mixture proportions
+#' @param est estimation method, or NULL when not known
+#' @return TRUE for the methods of `.mixBoundsUnusedEst`, and with more than
+#'   two components (`.foceiMixBounds()`)
+#' @noRd
+.mixBoundsUnused <- function(mix, est) {
+  length(mix) > 1L || isTRUE(est %in% .mixBoundsUnusedEst)
+}
+
 #' The mixture proportions, warning when a bound of one is not applied
 #'
 #' @param ui rxode2 ui object

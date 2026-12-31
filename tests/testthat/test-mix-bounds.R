@@ -1,4 +1,35 @@
 nmTest({
+  # theo_sd with a two-component mix() on cl; `...` are extra ini() lines as text
+  .mixTheo <- function(p1, ...) {
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tcl2 <- 1.3
+        p1 <- c(0, 0.8, 1)
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- mix(exp(tcl + eta.cl), p1, exp(tcl2 + eta.cl))
+        v <- exp(tv + eta.v)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2::rxode2(.mod)
+    for (.line in c(paste("p1 <-", deparse(p1)), ...)) {
+      .ui <- suppressMessages(do.call(rxode2::ini, list(.ui, str2lang(.line))))
+    }
+    .ui
+  }
+
   test_that("the bounds of a mixture proportion are on the probability", {
     skip_on_cran()
     mod <- function() {
@@ -89,6 +120,21 @@ nmTest({
       expect_false(any(grepl("estimate at its bound", c(w, fit$runInfo))), info = est)
       # the fit can be evaluated again
       expect_error(suppressMessages(suppressWarnings(setOfv(fit, "focei"))), NA)
+    }
+  })
+
+  test_that("an applied mixture bound the estimate sits on stays on the fit", {
+    skip_on_cran()
+    .ctl <- foceiControl(print = 0L, covMethod = "", literalFix = FALSE)
+    .fit <- function(model) suppressMessages(suppressWarnings(nlmixr2(model, nlmixr2data::theo_sd, "focei", .ctl)))
+    .f <- .fit(.mixTheo(c(0, 0.3, 0.5), "tcl <- fix(1)", "tcl2 <- fix(1.3)"))
+    for (.n in 1:2) {
+      # the optimizer's margin puts the estimate just over the bound
+      expect_equal(.f$theta[["p1"]], 0.5, tolerance = 1e-5)
+      .row <- .f$ui$iniDf[which(.f$ui$iniDf$name == "p1"), ]
+      expect_equal(c(.row$lower, .row$upper), c(0, 0.5))
+      expect_true(any(grepl("estimate at its bound", .f$runInfo)))
+      .f <- .fit(.f)
     }
   })
 })

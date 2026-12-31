@@ -1206,14 +1206,13 @@ vcov.nlmixr2FitCoreSilent <- vcov.nlmixr2FitCore
   # A method that does not use the bounds of a mixture proportion can end
   # outside them.  Such bounds were never applied, so the fit keeps the range
   # of a probability; widening them to the estimate would report it at a bound.
-  # The margin leaves an applied bound that rounding steps over as it is.
-  .w <- which(
-    .iniDf$name %in%
-      tryCatch(.ui$mixProbs, error = function(e) character(0)) &
-      (.iniDf$est < .iniDf$lower - 1e-8 | .iniDf$est > .iniDf$upper + 1e-8)
-  )
-  .iniDf$lower[.w] <- 0
-  .iniDf$upper[.w] <- 1
+  # An applied bound stays, also when the optimizer steps over it by its margin.
+  .mix <- tryCatch(.ui$mixProbs, error = function(e) character(0))
+  if (.mixBoundsUnused(.mix, get0("est", envir = x, inherits = FALSE))) {
+    .w <- which(.iniDf$name %in% .mix & (.iniDf$est < .iniDf$lower | .iniDf$est > .iniDf$upper))
+    .iniDf$lower[.w] <- 0
+    .iniDf$upper[.w] <- 1
+  }
   # the omega rows are rebuilt from the estimated matrix
   .omega <- x$omega
   if (is.null(.omega)) {
