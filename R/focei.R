@@ -4014,7 +4014,10 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .var <- table(all.names(e, functions = FALSE))
   .n <- .var[match(names(.all), names(.var))]
   .n[is.na(.n)] <- 0L
-  c(names(.var), if (any(.all > .n)) paste0(names(.all)[.all > .n], "()"))
+  .v <- names(.var)
+  # rxode2 reads `time` in any case, and the expressions of a ui keep it as written
+  .v[tolower(.v) == "time"] <- "time"
+  c(unique(.v), if (any(.all > .n)) paste0(names(.all)[.all > .n], "()"))
 }
 
 #' The parameters a fit moves: every eta, and the thetas that are not fixed
