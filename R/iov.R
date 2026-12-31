@@ -1025,25 +1025,32 @@ nlmixr2iovVarSd <- function(val) {
 
 #' Take pooled-variance duplicates out of a fit's df, AIC and BIC
 #'
+#' Everything is read with `get0()`: `$` on a fit environment computes a
+#' deferred objective, which for saem is a quadrature over every per-occasion
+#' eta.  Only the `df` needs changing then; a later objective uses it.
+#'
 #' @param env fit environment
 #' @param k parameters to remove
 #' @return nothing, called for side effects
 #' @noRd
 .iovPoolAdjustDf <- function(env, k) {
-  .l <- env$logLik
+  .get <- function(name) get0(name, envir = env, inherits = FALSE)
+  .l <- .get("logLik")
   if (k <= 0L || is.null(attr(.l, "df"))) {
     return(invisible())
   }
   attr(.l, "df") <- attr(.l, "df") - k
   assign("logLik", .l, envir = env)
   .n <- attr(.l, "nobs")
-  if (is.numeric(env$AIC)) {
-    assign("AIC", env$AIC - 2 * k, envir = env)
+  .aic <- .get("AIC")
+  if (is.numeric(.aic)) {
+    assign("AIC", .aic - 2 * k, envir = env)
   }
-  if (is.numeric(env$BIC)) {
-    assign("BIC", env$BIC - log(.n) * k, envir = env)
+  .bic <- .get("BIC")
+  if (is.numeric(.bic)) {
+    assign("BIC", .bic - log(.n) * k, envir = env)
   }
-  .o <- env$objDf
+  .o <- .get("objDf")
   if (is.data.frame(.o)) {
     .o$AIC <- .o$AIC - 2 * k
     .o$BIC <- .o$BIC - log(.n) * k
