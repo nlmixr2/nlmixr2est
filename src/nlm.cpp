@@ -583,6 +583,11 @@ static inline bool nlmFixNa(double &x, bool objective) {
   return true;
 }
 
+// An observation with a row in the subject's block, sized at set-up
+static inline bool nlmIsDataObs(rx_solving_options_ind *ind, int kk, int k, int nobs) {
+  return k < nobs && getIndEvid(ind, kk) == 0;
+}
+
 // a row without a finite log-Jacobian has no finite residual either
 static inline double nlsTbsFinite(double x) {
   return R_FINITE(x) ? x : 0.0;
@@ -624,7 +629,7 @@ void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
       lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, id, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
-    } else if (getIndEvid(ind, kk) == 0) {
+    } else if (nlmIsDataObs(ind, kk, k, nobs)) {
       lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, id, curT, getOpIndSolve(op, ind, j), lhs);
       int po = nlmOp.predOffset; // rx_pred_ index (intermediates may precede it)
@@ -791,7 +796,7 @@ arma::mat nlmSolveGradId(arma::vec &theta, int id) {
       lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxInner, id, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
-    } else if (getIndEvid(ind, kk) == 0) {
+    } else if (nlmIsDataObs(ind, kk, k, nlmOp.nobs[id])) {
       lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxInner, id, curT, getOpIndSolve(op, ind, j), lhs);
       // read before the loop below shadows kk
@@ -819,7 +824,7 @@ arma::mat nlmSolveGradId(arma::vec &theta, int id) {
       if (nlmOp.nlsGradTbsOffset >= 0) nlsTbsReadGrad(lhs, nlmOp.idS[id] + k);
       k++;
     }
-    if (k >= getIndNallTimes(ind) - getIndNdoses(ind) - getIndNevid2(ind)) {
+    if (k >= nlmOp.nobs[id]) {
       // With moving doses this may be at the very end, so drop out now if all the observations were accounted for
       break;
     }

@@ -24,7 +24,8 @@
 #     -5 advance the tracker reads back as exactly M_i J_{i-1}(:, k).
 #   - g_i = d(theta_slot)/d(eta): the pair's dEtaFormula, an ordinary local
 #     expression.
-#   - jump_i: the f()/alag() contribution of the input that entered during
+#   - jump_i (without the dose sensitivities of linCmtB(which1 = -16), which
+#     stand beside the carry): the f()/alag() contribution of the input that entered during
 #     the row's interval, built from an amounts tracker the same way
 #     (foceiLinCmtCarryEvent.R); it does not telescope, so the row is
 #     pinned to the full advance (which1=-8).
