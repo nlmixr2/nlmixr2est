@@ -2,6 +2,10 @@
 
 ## Bug fixes
 
+- `$etaBar`, the eta normality tests and the inter-occasion shrinkage counted an occasion that a subject does
+  not have as a deviation of 0.  Only the occasions present in the data count now; `$iov` itself is unchanged
+  (#2570).
+
 - The covariance from the exact gradient (`covGrad`, on by default with `fast = TRUE`) now serves models with a
   fixed `omega` and models with inter-occasion variability; both used the finite-difference covariance before.
   There the sweep Hessian and the predicted modes are used as well, and a
