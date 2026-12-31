@@ -213,7 +213,7 @@
   .ctl$etaMat <- .fitEtaMat(fit)
   .minfo(sprintf("agqRefine: re-fitting with nAGQ=%d", .next$nAGQ))
   .fit2 <- tryCatch(
-    .nlmixr2PriorAsWritten(
+    .nlmixr2AsFitted(
       .nlmixr2Nested(
         fit,
         nlme::getData(fit),

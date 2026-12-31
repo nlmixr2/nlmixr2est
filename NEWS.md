@@ -292,6 +292,9 @@
   fit was called: the covariance recomputed after a fit (the mu-referenced FOCEi families,
   `nlme`, `imp`, `npag`), `nlme` with `tableControl(cwres = TRUE)` and the second fit of
   `agqRefine = TRUE`.  The parameter table silently showed `exp()` values instead.
+- `setCov()` and other later steps back-transform with the functions of the environment their own fit was
+  called in, not of the latest `nlmixr2()` call.  The objective of an `imp` or `impmap` fit keeps the fit's
+  `priorMethod`, and `nlmixr2CreateOutputFromUi()` no longer reads the omega of an earlier fit.
 - The published FOCEi objective of `est = "imp"`, `"impmap"`, `"qrpem"` and `"its"` fits, and `setOfv(fit, "imp")`, are
   evaluated with the fit's own `rxControl()`, `addProp` and `propZero`.  They used the defaults, so a fit with
   `rxControl(covsInterpolation = "nocb")` reported the objective of a `locf` solve.  Estimates are unchanged.

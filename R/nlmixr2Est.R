@@ -463,6 +463,7 @@ nlmixr2Est0 <- function(env, ...) {
     .nlmixr2EstSetRunInfo(.ret, .warnings)
   }
   if (inherits(.ret, "nlmixr2FitCore")) {
+    .nlmixr2KeepFitEnvir(.ret$env, nlmixr2global$nlmixrEvalEnv$envir)
     # the post-fit hooks run after $runInfo is assembled above; collect their
     # warnings into it the same way
     .post <- .collectWarn(.nlmixr2EstPostFit(.ret, env), lst = TRUE)[[2]]

@@ -203,27 +203,67 @@
   on.exit(assign("nlmixr2PriorGateBypass", .saved, envir = nlmixr2global))
   ## every internal re-estimation goes through here: keep it silent on the
   ## event bus (see rxEvents.R)
-  .nlmixr2PriorAsWritten(expr, fit)
+  .nlmixr2AsFitted(expr, fit)
 }
 
-#' Evaluate `expr`, a re-run of a completed fit, under that fit's priors
+#' Evaluate `expr`, a re-run of a completed fit, in that fit's state
 #'
-#' The re-run sees the final estimates as its `ini()`; this hands it the `ini()`
-#' the fit was written with (`.nlmixr2BuildPriorSpec()`).  The outermost call
-#' wins, since an inner one only knows the outer run's estimates.  The re-run is
-#' silent on the event bus (see rxEvents.R), so that no listener runs under
-#' these priors.
+#' The one place that sets what a re-run takes from its fit, and puts it back:
+#' the `ini()` the fit was written with (the re-run sees the final estimates as
+#' its `ini()`; `.nlmixr2BuildPriorSpec()`) and the environment its user
+#' functions are looked up in.  The outermost call wins for the `ini()`, since
+#' an inner one only knows the outer run's estimates.  The re-run is silent on
+#' the event bus (see rxEvents.R), so that no listener runs in this state.
 #'
 #' @param expr expression to evaluate
 #' @param fit completed fit (object or its env)
 #' @return the value of `expr`
 #' @noRd
-.nlmixr2PriorAsWritten <- function(expr, fit) {
+.nlmixr2AsFitted <- function(expr, fit) {
   if (is.null(nlmixr2global$nlmixr2PriorIni)) {
     nlmixr2global$nlmixr2PriorIni <- .nlmixr2IniWritten(fit)
     on.exit(assign("nlmixr2PriorIni", NULL, envir = nlmixr2global))
   }
-  .nlmixr2EventScope(expr)
+  .nlmixr2EventScope(.nlmixr2WithFitEnvir(expr, fit))
+}
+
+#' Keep the environment a fit was made in with the fit
+#'
+#' Held by a weak reference: the session finds it again, while `saveRDS()` of
+#' the fit does not write the caller's environment into the file.
+#'
+#' @param env fit environment
+#' @param envir the `envir` of the `nlmixr2()` call
+#' @return nothing, called for side effects
+#' @noRd
+.nlmixr2KeepFitEnvir <- function(env, envir) {
+  if (is.environment(env) && is.environment(envir)) {
+    .key <- new.env(parent = emptyenv())
+    assign("evalEnvirRef", list(key = .key, ref = rlang::new_weakref(.key, envir)), envir = env)
+  }
+  invisible()
+}
+
+#' Evaluate `expr` with the user functions of the environment `fit` was made in
+#'
+#' A fit that records none (loaded from a file) keeps the latest call's.
+#'
+#' @param expr expression to evaluate
+#' @param fit completed fit (object or its env)
+#' @return the value of `expr`
+#' @noRd
+.nlmixr2WithFitEnvir <- function(expr, fit) {
+  if (rxode2::rxIs(fit, "nlmixr2FitData")) {
+    fit <- fit$env
+  }
+  .ref <- if (is.environment(fit)) get0("evalEnvirRef", envir = fit, inherits = FALSE)
+  .envir <- if (!is.null(.ref)) rlang::wref_value(.ref$ref)
+  if (is.environment(.envir)) {
+    .saved <- nlmixr2global$nlmixrEvalEnv$envir
+    on.exit(nlmixr2global$nlmixrEvalEnv$envir <- .saved)
+    nlmixr2global$nlmixrEvalEnv$envir <- .envir
+  }
+  force(expr)
 }
 
 #' The `ini()` a fit was written with

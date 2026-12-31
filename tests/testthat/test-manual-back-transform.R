@@ -443,3 +443,42 @@ nmTest({
     expect_equal(unname(g$parFixedDf["tint", "Back-transformed"]), 100 * unname(g$parFixedDf["tint", "Estimate"]))
   })
 })
+
+nmTest({
+  test_that("setCov() back-transforms with the function of the fit, not of the latest call", {
+    one.cmt <- function() {
+      ini({
+        tka <- 0.45; backTransform("t100")
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .fit <- function(mult) {
+      t100 <- function(x) mult * x
+      suppressWarnings(suppressMessages(nlmixr2(
+        one.cmt,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(print = 0L, covMethod = "", maxOuterIterations = 0L)
+      )))
+    }
+    a <- .fit(100)
+    .fit(10)
+    suppressWarnings(suppressMessages(setCov(a, "r (full)")))
+    .row <- lapply(a$parFixedDf["tka", c("Estimate", "SE", "Back-transformed", "CI Lower", "CI Upper")], unname)
+    expect_equal(.row[["Back-transformed"]], 45)
+    expect_equal(.row[["CI Lower"]], 100 * (.row[["Estimate"]] - qnorm(0.975) * .row[["SE"]]))
+    expect_equal(.row[["CI Upper"]], 100 * (.row[["Estimate"]] + qnorm(0.975) * .row[["SE"]]))
+  })
+})
