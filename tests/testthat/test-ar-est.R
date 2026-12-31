@@ -160,3 +160,276 @@ nmTest({
     expect_lt(unname(.fC$parFixedDf["ar1.cor", "Estimate"]), 0.95)
   })
 })
+
+nmTest({
+  test_that("ar(): the eta gradient after a dose record is that of the previous observation", {
+    skip_on_cran()
+    .m <- function() {
+      ini({
+        tcl <- log(1); tv <- log(10); eta.cl ~ 0.1; add.sd <- 0.5; rho <- 0.9
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(central) <- -cl / v * central
+        cp <- central / v
+        cp ~ add(add.sd) + ar(rho)
+      })
+    }
+    # a dose and an evid = 2 record between observations
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 1, 4, 12, 13, 14, 16),
+      evid = c(1, 0, 0, 1, 0, 2, 0),
+      amt = c(100, 0, 0, 100, 0, 0, 0),
+      dv = c(0, 9.6, 6.1, 0, 12.2, 0, 8.3)
+    )
+    .ui <- rxode2::rxode2(.m)
+    .inner <- suppressMessages(.ui$foceiModel)$inner
+    .solve <- function(eta) {
+      rxode2::rxSolve(
+        .inner,
+        c("THETA[1]" = log(1), "THETA[2]" = log(10), "THETA[3]" = 0.5, "THETA[4]" = 0.9, "ETA[1]" = eta),
+        .d,
+        returnType = "data.frame",
+        addDosing = TRUE,
+        atol = 1e-12,
+        rtol = 1e-12
+      )
+    }
+    .h <- 1e-4
+    .s <- .solve(0)
+    .o <- .s$evid == 0
+    expect_equal(
+      .s$rx__sens_rx_pred__BY_ETA_1___[.o],
+      ((.solve(.h)$rx_pred_ - .solve(-.h)$rx_pred_) / (2 * .h))[.o],
+      tolerance = 1e-6
+    )
+  })
+})
+
+.arTwoModel <- function(cpErr = "cp ~ add(add.sd) + ar(rho)", effErr = "eff ~ add(eff.sd) + ar(rho2)") {
+  eval(parse(
+    text = paste0(
+      "function() {\n ini({ tcl <- 0; tv <- log(10); eta.cl ~ 0.1; add.sd <- 0.5; rho <- 0.8\n",
+      " eff.sd <- 0.7; rho2 <- 0.3 })\n model({ cl <- exp(tcl + eta.cl); v <- exp(tv)\n",
+      " d/dt(central) <- -cl / v * central\n cp <- central / v\n eff <- 2 * cp\n ",
+      cpErr,
+      "\n ",
+      effErr,
+      "\n })\n}"
+    )
+  ))
+}
+
+# two doses, an evid = 2 record and the other endpoint between the observations of an endpoint
+.arTwoData <- function() {
+  .tm <- c(1, 2, 3.5, 5, 8, 12)
+  do.call(
+    rbind,
+    lapply(1:3, function(i) {
+      .d <- rbind(
+        data.frame(ID = i, TIME = c(0, 4.2), EVID = 1, AMT = 100, CMT = "central", DV = NA),
+        data.frame(ID = i, TIME = 6.3, EVID = 2, AMT = 0, CMT = "central", DV = NA),
+        data.frame(ID = i, TIME = .tm + i / 100, EVID = 0, AMT = 0, CMT = "cp", DV = 9 + 1.2 * sin(i + .tm)),
+        data.frame(ID = i, TIME = .tm + 0.5, EVID = 0, AMT = 0, CMT = "eff", DV = 18 + 1.1 * cos(i + .tm))
+      )
+      .d[order(.d$TIME), ]
+    })
+  )
+}
+
+# the AR(1) log-likelihood of one subject written out per endpoint
+.arTwoLlik <- function(d, lcl, v, sd, rho) {
+  .cp <- vapply(
+    d$TIME,
+    function(t) {
+      .td <- d$TIME[d$EVID == 1 & d$TIME < t]
+      sum(100 / v * exp(-exp(lcl) / v * (t - .td)))
+    },
+    0
+  )
+  sum(vapply(
+    1:2,
+    function(e) {
+      .w <- which(d$EVID == 0 & d$CMT == c("cp", "eff")[e])
+      .r <- d$DV[.w] - e * .cp[.w]
+      .phi <- c(0, rho[e]^diff(d$TIME[.w]))
+      sum(dnorm(.r, .phi * c(0, head(.r, -1)), sd[e] * sqrt(1 - .phi^2), log = TRUE))
+    },
+    0
+  ))
+}
+
+nmTest({
+  test_that("ar() with two endpoints: agq and nlm give the likelihood written out", {
+    skip_on_cran()
+    skip_if_not(.nlmixr2estRxode2HasArEndpoints())
+    .d <- .arTwoData()
+    .marg <- sum(vapply(
+      split(.d, .d$ID),
+      function(s) {
+        .g <- function(e) .arTwoLlik(s, e, 10, c(0.5, 0.7), c(0.8, 0.3)) + dnorm(e, 0, sqrt(0.1), log = TRUE)
+        .o <- optimize(.g, c(-3, 3), maximum = TRUE, tol = 1e-10)
+        .int <- integrate(
+          function(x) vapply(x, function(e) exp(.g(e) - .o$objective), 0),
+          .o$maximum - 2,
+          .o$maximum + 2,
+          rel.tol = 1e-12
+        )
+        .o$objective + log(.int$value)
+      },
+      0
+    ))
+    .rx <- rxode2::rxControl(atol = 1e-12, rtol = 1e-12)
+    .f <- .nlmixr(
+      .arTwoModel(),
+      .d,
+      "agq",
+      agqControl(print = 0L, covMethod = "", maxOuterIterations = 0L, nAGQ = 9, rxControl = .rx, calcTables = FALSE)
+    )
+    expect_equal(as.numeric(logLik(.f)), .marg, tolerance = 1e-6)
+    .g <- rxode2::model(rxode2::rxode2(.arTwoModel()), cl <- exp(tcl))
+    .f <- .nlmixr(.g, .d, "nlm", nlmControl(print = 0L, covMethod = "", calcTables = FALSE, rxControl = .rx))
+    .p <- .f$theta
+    .hand <- sum(vapply(
+      split(.d, .d$ID),
+      .arTwoLlik,
+      0,
+      lcl = .p[["tcl"]],
+      v = exp(.p[["tv"]]),
+      sd = .p[c("add.sd", "eff.sd")],
+      rho = .p[c("rho", "rho2")]
+    ))
+    expect_equal(as.numeric(logLik(.f)), .hand, tolerance = 1e-6)
+  })
+
+  test_that("ar() with two or transformed endpoints: the eta gradient equals differences", {
+    skip_on_cran()
+    skip_if_not(.nlmixr2estRxode2HasArEndpoints())
+    .d <- .arTwoData()
+    .d <- .d[.d$ID == 1, ]
+    for (.m in list(.arTwoModel(), .arTwoModel("cp ~ lnorm(add.sd) + ar(rho)", "eff ~ lnorm(eff.sd) + ar(rho2)"))) {
+      .inner <- suppressMessages(rxode2::rxode2(.m)$foceiModel)$inner
+      .solve <- function(eta) {
+        rxode2::rxSolve(
+          .inner,
+          c(
+            "THETA[1]" = 0,
+            "THETA[2]" = log(10),
+            "THETA[3]" = 0.5,
+            "THETA[4]" = 0.8,
+            "THETA[5]" = 0.7,
+            "THETA[6]" = 0.3,
+            "ETA[1]" = eta
+          ),
+          .d,
+          returnType = "data.frame",
+          addDosing = TRUE,
+          atol = 1e-12,
+          rtol = 1e-12
+        )
+      }
+      .s <- .solve(0)
+      .o <- .s$evid == 0
+      expect_equal(
+        .s$rx__sens_rx_pred__BY_ETA_1___[.o],
+        ((.solve(1e-4)$rx_pred_ - .solve(-1e-4)$rx_pred_) / 2e-4)[.o],
+        tolerance = 1e-6
+      )
+    }
+  })
+})
+
+# one ar() endpoint, as linCmt() or as ODEs; WT changes at the second dose
+.arOneModel <- function(err, lin, cl = "exp(tcl + eta.cl)") {
+  eval(parse(
+    text = paste0(
+      "function() {\n ini({ tcl <- 0; tv <- log(10); eta.cl ~ 0.1; eta.f ~ 0.1; add.sd <- 0.5; rho <- 0.8 })\n",
+      " model({ cl <- ",
+      cl,
+      "; v <- exp(tv)\n f(central) <- exp(eta.f)\n ",
+      if (lin) "cp <- linCmt()" else "d/dt(central) <- -cl / v * central\n cp <- central / v",
+      "\n cp ~ ",
+      err,
+      " + ar(rho) })\n}"
+    )
+  ))
+}
+.arOneData <- function() {
+  .tm <- c(1, 2, 3.5, 5, 8, 12)
+  .d <- do.call(
+    rbind,
+    lapply(1:3, function(i) {
+      .y <- 10 * (exp(-0.1 * .tm) + (.tm > 4.2) * exp(-0.1 * (.tm - 4.2))) * exp(0.3 * sin(i + .tm))
+      .r <- data.frame(
+        ID = i,
+        TIME = c(0, 4.2, .tm),
+        EVID = c(1, 1, 0 * .tm),
+        AMT = c(100, 100, 0 * .tm),
+        DV = c(NA, NA, .y)
+      )
+      .r[order(.r$TIME), ]
+    })
+  )
+  .d$CMT <- "central"
+  .d$WT <- ifelse(.d$TIME < 4, 60, 95)
+  .d
+}
+.arOneFit <- function(model, est) {
+  .ctl <- if (est == "laplace") laplaceControl else foceiControl
+  .nlmixr(
+    model,
+    .arOneData(),
+    est,
+    .ctl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      maxOuterIterations = 0L,
+      epsilon = 1e-10,
+      rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11, cores = 1L)
+    )
+  )
+}
+
+nmTest({
+  test_that("laplace with a transformed ar() endpoint ends at the mode of the likelihood written out", {
+    skip_on_cran()
+    .f <- .arOneFit(.arOneModel("lnorm(add.sd)", FALSE), "laplace")
+    .mode <- vapply(
+      split(.arOneData(), .arOneData()$ID),
+      function(d) {
+        .o <- d$EVID == 0
+        .t <- d$TIME[.o]
+        .phi <- c(0, 0.8^diff(.t))
+        .ll <- function(e) {
+          .k <- exp(e[1]) / 10
+          .cp <- 10 * exp(e[2]) * (exp(-.k * .t) + (.t > 4.2) * exp(-.k * (.t - 4.2)))
+          .r <- log(d$DV[.o]) - log(.cp)
+          sum(dnorm(.r, .phi * c(0, head(.r, -1)), 0.5 * sqrt(1 - .phi^2), log = TRUE)) - sum(e^2) / 0.2
+        }
+        optim(c(0, 0), .ll, method = "BFGS", control = list(fnscale = -1, reltol = 1e-14))$par
+      },
+      numeric(2)
+    )
+    expect_equal(unname(t(as.matrix(.f$eta[, -1]))), unname(.mode), tolerance = 1e-4)
+  })
+
+  test_that("ar() on a linCmt() prediction with etas on f() and a changing parameter equals the ODE model", {
+    skip_on_cran()
+    .tv <- "exp(tcl + eta.cl + 0.75 * log(WT / 70))"
+    for (.x in list(
+      c("lnorm(add.sd)", "exp(tcl + eta.cl)"),
+      c("add(add.sd) + boxCox(0.5)", "exp(tcl + eta.cl)"),
+      c("add(add.sd)", .tv)
+    )) {
+      for (.est in c("focei", "laplace")) {
+        .l <- .arOneFit(.arOneModel(.x[1], TRUE, .x[2]), .est)
+        .o <- .arOneFit(.arOneModel(.x[1], FALSE, .x[2]), .est)
+        expect_equal(.l$objf, .o$objf, tolerance = 1e-6, info = paste(.x[1], .est))
+        expect_equal(as.matrix(.l$eta[, -1]), as.matrix(.o$eta[, -1]), tolerance = 1e-4, info = paste(.x[1], .est))
+      }
+    }
+  })
+})
