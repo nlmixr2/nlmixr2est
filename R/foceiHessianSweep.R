@@ -220,8 +220,8 @@
 ) {
   # (kept with the model bundle: a fit that reads it from the cache says it too, `rxUiGet.foceiModel()`; the first
   # one of a build, which is the one the user sees)
-  if (is.null(nlmixr2global$sweepDecline)) {
-    nlmixr2global$sweepDecline <- list(why = why, keep = keep)
+  if (is.null(nlmixr2global$hsDecline)) {
+    nlmixr2global$hsDecline <- list(why = why, keep = keep)
   }
   .foceiDecline(
     ui,
@@ -572,13 +572,12 @@
   .evid <- .col("EVID")
   # classic rxode2 EVIDs (> 100) carry the dose kind in their digits: the 10000s replace (4)
   # / multiply (5), the last two compartment off (30) / steady state
-  .cls <- !is.na(.evid) & .evid > 100
-  .wh0 <- .evid[.cls] %% 100
-  .whI <- (.evid[.cls] %/% 10000) %% 10
+  .classic <- .foceiClassicEvid(.evid)
+  .wh0 <- .classic$flag[.classic$cls]
+  .whI <- .classic$kind[.classic$cls]
   .ss <- any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40))
   .cmt <- if ("CMT" %in% names(.rd)) .rd[["CMT"]] else NULL
-  .cmtOff <- any(.wh0 == 30) ||
-    (!is.null(.cmt) && if (is.numeric(.cmt)) any(.cmt < 0, na.rm = TRUE) else any(grepl("^\\s*-", as.character(.cmt))))
+  .cmtOff <- .foceiHasCmtOff(.cmt, .classic)
   # a missing DV or an MDV = 1 observation is solved as an EVID 2 record
   .obs <- is.na(.evid) | .evid == 0
   .dv <- .col("DV")
@@ -632,12 +631,53 @@
 #' @return data frame, or `NULL` when the data cannot be read
 #' @noRd
 .foceiEventFrame <- function(data) {
+  # `as.data.frame(NULL)` is an empty data frame, not an error
+  if (is.null(data)) {
+    return(NULL)
+  }
   .rd <- tryCatch(as.data.frame(data), error = function(e) NULL)
   if (is.null(.rd)) {
     return(NULL)
   }
   names(.rd) <- toupper(names(.rd))
   tryCatch(.nmWithEvid(.rd), error = function(e) .rd)
+}
+
+#' The digits of classic rxode2 EVIDs (> 100)
+#' @param evid numeric EVID column
+#' @return list: `cls`, the record is a classic one; `kind`, its 10000s digit (1 rate, 2 duration infusion,
+#'   4 replace, 5 multiply, 6-9 modeled rate / duration); `flag`, its last two digits (30 compartment off,
+#'   9, 10 and 40 steady state, 40 a constant infusion, 19 and 20 `SS = 2`) with the `SS = 3` forms 12, 11 and 13
+#'   read as 9, 10 and 40; `ss3`, it is one of these; `cmt`, the compartment counted from 1.  As rxode2's
+#'   `.getWh()` reads them.  0 / `FALSE` / `NA` (`cmt`) for other records.
+#' @noRd
+.foceiClassicEvid <- function(evid) {
+  .cls <- is.finite(evid) & evid > 100
+  .n <- length(evid)
+  .ret <- list(cls = .cls, kind = rep(0, .n), flag = rep(0, .n), ss3 = rep(FALSE, .n), cmt = rep(NA_real_, .n))
+  if (any(.cls)) {
+    .code <- unique(evid[.cls])
+    .wh <- vapply(.code, rxode2::.getWh, integer(5))[, match(evid[.cls], .code), drop = FALSE]
+    .ret$kind[.cls] <- .wh["whI", ]
+    .ret$flag[.cls] <- .wh["wh0", ]
+    # .getWh() reads the SS = 3 flags as their SS = 1 forms
+    .ret$ss3[.cls] <- .wh["wh0", ] != evid[.cls] %% 100
+    # .getWh() counts compartments from 0
+    .ret$cmt[.cls] <- .wh["cmt", ] + 1
+  }
+  .ret
+}
+
+#' Do event records turn a compartment off (classic EVID xx30, or a negative `CMT`)?
+#' @param cmt the `CMT` column (numbers or names), or `NULL` without one
+#' @param classic `.foceiClassicEvid()` of the `EVID` column
+#' @return logical
+#' @noRd
+.foceiHasCmtOff <- function(cmt, classic) {
+  if (any(classic$flag == 30)) {
+    return(TRUE)
+  }
+  if (is.numeric(cmt)) any(cmt < 0, na.rm = TRUE) else any(grepl("^\\s*-", as.character(cmt)))
 }
 
 #' Do the installed rxode2's pair rows cross event records (steady-state doses, replace / multiply,
@@ -728,7 +768,7 @@
 #' @noRd
 .foceiHessianSweepPrepare <- function(ui, data) {
   if (.foceiHessianSweep() && .foceiHessianSweepOpt(ui)) {
-    rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, data))
+    rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, .foceiDoseData(ui, data)))
     # an ll() / est = "laplace" fit: the facts the Laplace decline table reads
     if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) && .foceiLapAdjScope(ui)) {
       rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, data))
