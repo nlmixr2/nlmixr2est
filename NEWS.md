@@ -290,7 +290,8 @@
   two components the bounds are now on the probability.  `saem` no longer errors on a bounded proportion.
   `saem`, `imp`, `impmap`, `its`, `qrpem`, `npag`, `npb` and `vae` set the proportion themselves: they
   now warn that narrower bounds are not used.  When the estimate ends
-  outside bounds that were not used, the fit shows the bounds [0, 1] instead.
+  outside bounds that were not used, the fit shows the bounds [0, 1] instead.  With more than two components
+  the warning comes once, and only where something is estimated.
 
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its

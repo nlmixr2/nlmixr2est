@@ -75,8 +75,8 @@ nmTest({
     expect_equal(b$upper, c(Inf, stats::qlogis(0.6)))
     expect_equal(.foceiMixBounds(ui, "p1", 0, 1), list(lower = -Inf, upper = Inf))
     ui <- list(mixProbs = c("p1", "p2"))
-    expect_silent(.foceiMixBounds(ui, c("p1", "p2"), c(0, 0), c(1, 1)))
-    expect_warning(.foceiMixBounds(ui, c("p1", "p2"), c(0.1, 0), c(1, 1)), "two components")
+    expect_silent(b <- .foceiMixBounds(ui, c("p1", "p2"), c(0.1, 0), c(1, 1)))
+    expect_equal(b, list(lower = c(-Inf, -Inf), upper = c(Inf, Inf)))
   })
   test_that("bounds of a mixture proportion that are not used warn and are dropped", {
     skip_on_cran()
@@ -159,5 +159,36 @@ nmTest({
       .row <- .fit$ui$iniDf[which(.fit$ui$iniDf$name == "p1"), ]
       expect_equal(c(.row$lower, .row$upper), c(0, 1))
     }
+  })
+
+  test_that("bounds with more than two mixture components warn once, where something is estimated", {
+    .three <- function() {
+      ini({
+        tcl <- 1
+        tcl2 <- 1.3
+        tcl3 <- 1.6
+        p1 <- c(0.1, 0.3, 0.6)
+        p2 <- 0.3
+        add.sd <- 0.7
+        eta.cl ~ 0.3
+      })
+      model({
+        cl <- mix(exp(tcl + eta.cl), p1, exp(tcl2 + eta.cl), p2, exp(tcl3 + eta.cl))
+        d / dt(center) <- -cl * center
+        center ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2::rxode2(.three)
+    .warn <- function(ui, est, control = list()) {
+      testthat::capture_warnings(.preProcessBoundedTransform(ui, est, NULL, control))
+    }
+    for (.est in c("focei", "imp", "saem")) {
+      .w <- .warn(.ui, .est)
+      expect_length(.w, 1L)
+      expect_lt(nchar(.w), 75)
+    }
+    expect_length(.warn(.ui, "posthoc"), 0L)
+    expect_length(.warn(.ui, "focei", list(maxOuterIterations = 0L)), 0L)
+    expect_length(.warn(suppressMessages(rxode2::ini(.ui, p1 <- fix)), "focei"), 0L)
   })
 })

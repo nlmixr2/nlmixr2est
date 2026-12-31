@@ -6222,7 +6222,8 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
 #' A proportion is estimated as `mlogit(p)` but its `ini()` bounds are on the
 #' probability.  With two components that is `logit(p)`, so the bounds carry
 #' over.  With more, a box on the proportions is not a box on the estimated
-#' scale: bounds inside (0, 1) are not applied, with a warning.
+#' scale: bounds inside (0, 1) are not applied (`.preProcessBoundedTransform()`
+#' warns).
 #'
 #' @param ui rxode2 UI object
 #' @param name theta names
@@ -6235,12 +6236,6 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
   .lo <- pmax(lower[.w], 0)
   .up <- pmin(upper[.w], 1)
   if (length(.mix) > 1L) {
-    if (any(.lo > 0 | .up < 1)) {
-      warning(
-        "bounds on mixture proportions are only applied with two components; ignoring them",
-        call. = FALSE
-      )
-    }
     .lo[] <- 0
     .up[] <- 1
   }

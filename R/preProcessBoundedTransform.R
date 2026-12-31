@@ -47,16 +47,17 @@
 #' The mixture proportions, warning when a bound of one is not applied
 #'
 #' @param ui rxode2 ui object
+#' @param msg the warning for a bounded proportion that is estimated
 #' @return names of the mixture proportions
 #' @noRd
-.boundedMixProbs <- function(ui) {
+.boundedMixProbs <- function(ui, msg = "bounds on mixture proportions are not applied with this method") {
   .mix <- ui$mixProbs
   .iniDf <- ui$iniDf
   .w <- which(.iniDf$name %in% .mix & !.iniDf$fix)
   .lo <- .iniDf$lower[.w]
   .hi <- .iniDf$upper[.w]
   if (any(is.finite(.lo) & .lo > 0) || any(is.finite(.hi) & .hi < 1)) {
-    warning("bounds on mixture proportions are not applied with this method", call. = FALSE)
+    warning(msg, call. = FALSE)
   }
   .mix
 }
@@ -487,6 +488,12 @@
     # .getBoundedParams() warns for the unbounded methods
     if (est %in% .mixBoundsUnusedEst) {
       .boundedMixProbs(ui)
+    } else if (
+      length(ui$mixProbs) > 1L &&
+        !(est %in% c("posthoc", "output", "none", "rxSolve", "simulate", "predict")) &&
+        !identical(as.integer(control$maxOuterIterations), 0L)
+    ) {
+      .boundedMixProbs(ui, "bounds on mixture proportions need two components; ignored")
     }
     return(NULL)
   }
