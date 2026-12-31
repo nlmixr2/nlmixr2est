@@ -22,4 +22,4 @@
 # the rows of rxode2's lhs store that likInner0() reads
 ^src/(inner\.(cpp|h)|odeSwap\.(cpp|h)|rxode2Optional\.h)$ ^(focei-lhs-store|lhs-walk-newind)$
 # the residual-variance rule shared by the likelihood, the theta score, the helpers outside it and the tables
-^(src/(residVar\.h|inner\.cpp|censEst\.h|res\.cpp|cwres\.cpp|ires\.cpp|censResid\.cpp)|R/resid\.R)$ ^resid-var-rule$
+^(src/(residVar\.h|inner\.cpp|censEst\.h|res\.cpp|cwres\.cpp|ires\.cpp|censResid\.(cpp|h))|R/resid\.R)$ ^resid-var-rule$
