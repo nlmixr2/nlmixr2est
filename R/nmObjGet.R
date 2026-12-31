@@ -648,7 +648,11 @@ nmObjGet.covLvl <- function(x, ...) {
     .w <- which(is.na(.cur))
     if (is.factor(.cur)) {
       # a compartment number is the position in the compartment names
-      .val <- if (is.numeric(.val)) levels(.cur)[replace(.val, .val < 1, NA)] else as.character(.val)
+      .val <- if (is.numeric(.val)) {
+        levels(.cur)[replace(.val, .val < 1, NA)]
+      } else {
+        as.character(.val)
+      }
       levels(.cur) <- union(levels(.cur), .val[.w][!is.na(.val[.w])])
     } else if (is.factor(.val)) {
       .val <- as.character(.val)
