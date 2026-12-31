@@ -182,6 +182,11 @@ test_that("nlme pairs only the mu-references that hold everywhere", {
     "DV ~ .nlmixrNlmeFun(pars = list(tka = tka + eta.ka, tv = tv + eta.v, tcl = tcl, eta.cl = eta.cl), id = ID)"
   )
   expect_equal(.murefSharedLines(.ui, noCovs = TRUE)[1], "cl <- exp(tcl + eta.cl)")
+  # two etas on one theta
+  .ui <- rxode2::rxUiDecompress(.murefSharedUi("f(depot) <- exp(tv - 4)", v = "v <- exp(tcl + eta.v)"))
+  assign("control", nlmeControl(), envir = .ui)
+  expect_equal(.saemMuRef(.ui)$mu$eta, "eta.ka")
+  expect_setequal(.saemMuRef(.ui)$nonMuEtas, c("eta.cl", "eta.v"))
 })
 
 test_that("removing an eta leaves the other parameters where they are", {
@@ -197,6 +202,8 @@ test_that("removing an eta leaves the other parameters where they are", {
   expect_equal(.rm("exp(eta.v + eta.cl)", "eta.ka")[4], "f(depot) <- exp(eta.v + eta.cl)")
   expect_equal(.rm("exp(eta.v + eta.cl)", "eta.cl")[c(2, 4)], c("cl <- exp(tcl)", "f(depot) <- exp(eta.v)"))
   expect_equal(.rm("exp(eta.cl)", "eta.cl")[4], "f(depot) <- exp(0)")
+  expect_equal(.rm("exp(eta.cl + eta.v - 1)", "eta.ka")[4], "f(depot) <- exp(eta.cl + eta.v - 1)")
+  expect_equal(.rm("exp(tcl - 1)", character(0))[1], "ka <- exp(tka + eta.ka)")
 })
 
 nmTest({

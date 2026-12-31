@@ -104,7 +104,7 @@
   # pair is mu-referenced everywhere; other etas stay where they are
   .mu <- ui$muRefDataFrame
   .mu <- .mu[.muRefHolds(ui$lstExpr, .mu, ui$muRefCovariateDataFrame)$mu, , drop = FALSE]
-  .drop <- data.frame(theta = NA_character_, eta = zeroEtas)
+  .drop <- data.frame(theta = rep(NA_character_, length(zeroEtas)), eta = zeroEtas)
   .lst <- .saemDropMuRefFromModel(ui, noCovs = TRUE, muRefDataFrame = rbind(.mu[, c("theta", "eta")], .drop))
   .model <- str2lang(
     paste0(
