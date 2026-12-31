@@ -194,4 +194,80 @@ nmTest({
     expect_equal(unname(.fi$omega["eta.cl", "eta.v"]), 0, tolerance = 0.02)
     expect_true(all(eigen(.fi$omega, symmetric = TRUE, only.values = TRUE)$values > 0))
   })
+
+  test_that("impmap/its record whether covMethod was given (#1989)", {
+    expect_false(impmapControl()$covMethodExplicit)
+    expect_true(impmapControl(covMethod = "r,s")$covMethodExplicit)
+    expect_false(itsControl()$covMethodExplicit)
+    expect_true(itsControl(covMethod = "r,s")$covMethodExplicit)
+    expect_false(do.call(itsControl, unclass(itsControl()))$covMethodExplicit)
+    expect_true(do.call(impmapControl, unclass(impmapControl(covMethod = "r,s")))$covMethodExplicit)
+    expect_identical(.foceiPriorCovControl(impmapControl())$covMethod, impmapControl()$covMethod)
+  })
+
+  test_that("the imp covariance includes the prior's curvature (#1989)", {
+    skip_on_cran()
+    m <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45
+        eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+        add.sd <- 0.7
+        prior(tka) ~ dnorm(0.45, 0.1)
+      })
+      model({
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    # same estimates and importance samples, with and without the prior
+    .imp <- function(priorMethod) {
+      suppressWarnings(suppressMessages(nlmixr2(
+        m,
+        nlmixr2data::theo_sd,
+        est = "impmap",
+        control = impmapControl(print = 0L, nIter = 0L, priorMethod = priorMethod)
+      )))
+    }
+    .with <- .imp("auto")
+    .without <- .imp("none")
+    expect_equal(.with$covMethod, "imp")
+    .dInfo <- solve(.with$impCovInternal) - solve(.without$impCovInternal)
+    # info = 0.5 * d2(-2LL)/dpar2, so a dnorm(., 0.1) prior adds 1/0.1^2 on tka
+    expect_equal(.dInfo[1, 1], 100, tolerance = 1e-6)
+    expect_lt(max(abs(.dInfo[-1, -1])), 1e-4)
+    expect_lt(max(abs(.dInfo[1, -1])), 1e-4)
+  })
+
+  test_that("the imp covariance includes an omega prior's curvature (#1989)", {
+    skip_on_cran()
+    m <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45
+        eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+        add.sd <- 0.7
+        prior(eta.cl) ~ dnorm(0.3, 0.05)
+      })
+      model({
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .imp <- function(priorMethod) {
+      suppressWarnings(suppressMessages(nlmixr2(
+        m,
+        nlmixr2data::theo_sd,
+        est = "impmap",
+        control = impmapControl(print = 0L, nIter = 0L, priorMethod = priorMethod)
+      )))
+    }
+    .with <- .imp("auto")
+    .without <- .imp("none")
+    .dInfo <- solve(.with$impCovInternal) - solve(.without$impCovInternal)
+    .nth <- 4L # tka, tcl, tv, add.sd lead the estimation order
+    expect_lt(max(abs(.dInfo[seq_len(.nth), ])), 1e-4)
+    # the prior adds positive curvature on the omega parameters only
+    .om <- .dInfo[-seq_len(.nth), -seq_len(.nth), drop = FALSE]
+    expect_gt(max(diag(.om)), 1)
+    expect_true(all(eigen(.om, symmetric = TRUE, only.values = TRUE)$values > -1e-6))
+  })
 })
