@@ -212,6 +212,8 @@ int impBaseSeed();                                 // base seed for the per-(ite
 void impGetCovParList(std::vector<int>& idx);      // fullTheta index of every free param (fixedTrans order)
 double impGetFullThetaVal(int idx);                // current value of fullTheta[idx]
 void impSetThetaAll(int idx, double val);          // set fullTheta[idx] on every subject (FD perturb)
+void impZeroVarReset();                            // forget the variances of 0 seen by likInner0
+bool impZeroVarSeen();                             // did likInner0 take a variance of 0 as 1 since?
 void impForceResolve(int id);                      // force likInner0 to re-solve subject id
 double impGetOmegaThetaVal(int m);                 // current value of Omega free parameter m
 void impSetOmegaThetaAll(int m, double val);       // set Omega free param m + rebuild omegaInv/logdet
