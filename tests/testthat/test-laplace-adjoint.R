@@ -358,13 +358,14 @@ nmTest({
       )
       list(x = par, convergence = 0L, message = "probe")
     }
-    # (one outer iteration: with none the optimizer is not called)
-    .r <- .fitMsg(mod, dat, .ctl(TRUE, iter = 1L, outerOpt = .hook))
+    # (one outer iteration: with none the optimizer is not called; innerOpt = "trust": the forward fit differences its
+    # inner Hessian, and the step it picks turns n1qn1's 3e-9 stopping distance from the mode into 3e-6 of the objective)
+    .r <- .fitMsg(mod, dat, .ctl(TRUE, iter = 1L, outerOpt = .hook, innerOpt = "trust"))
     expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
     expect_true(length(.st$g) > 0L && all(is.finite(.st$g)))
     expect_equal(.st$g, .st$fd, tolerance = tolerance)
-    expect_equal(.st$f, .fit(mod, dat, FALSE)$objf, tolerance = 1e-6)
+    expect_equal(.st$f, .fit(mod, dat, FALSE, innerOpt = "trust")$objf, tolerance = 1e-6)
   }
   # theophylline with the observations below 1.5 censored (M3: CENS = 1, DV = the limit)
   .censData <- function(limit = NULL) {
