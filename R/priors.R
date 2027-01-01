@@ -192,15 +192,125 @@
 #' fields; it does not clear the environment).
 #'
 #' @param expr expression to evaluate
+#' @param fit completed fit (object or its env) that `expr` evaluates, so its
+#'   priors are built from the `ini()` it was written with
+#'   (`.nlmixr2PriorUi()`)
 #' @return the value of `expr`
 #' @noRd
-.nlmixr2PriorGateBypass <- function(expr) {
+.nlmixr2PriorGateBypass <- function(expr, fit) {
   .saved <- nlmixr2global$nlmixr2PriorGateBypass
   nlmixr2global$nlmixr2PriorGateBypass <- TRUE
   on.exit(assign("nlmixr2PriorGateBypass", .saved, envir = nlmixr2global))
   ## every internal re-estimation goes through here: keep it silent on the
   ## event bus (see rxEvents.R)
-  .nlmixr2EventScope(force(expr))
+  .nlmixr2AsFitted(expr, fit)
+}
+
+#' Evaluate `expr`, a re-run of a completed fit, in that fit's state
+#'
+#' The one place that sets what a re-run takes from its fit, and puts it back:
+#' the `ini()` the fit was written with (the re-run sees the final estimates as
+#' its `ini()`; `.nlmixr2BuildPriorSpec()`) and the environment its user
+#' functions are looked up in.  The outermost call wins for the `ini()`, since
+#' an inner one only knows the outer run's estimates.  The re-run is silent on
+#' the event bus (see rxEvents.R), so that no listener runs in this state.
+#'
+#' @param expr expression to evaluate
+#' @param fit completed fit (object or its env)
+#' @return the value of `expr`
+#' @noRd
+.nlmixr2AsFitted <- function(expr, fit) {
+  if (is.null(nlmixr2global$nlmixr2PriorIni)) {
+    nlmixr2global$nlmixr2PriorIni <- .nlmixr2IniWritten(fit)
+    on.exit(assign("nlmixr2PriorIni", NULL, envir = nlmixr2global))
+  }
+  .nlmixr2EventScope(.nlmixr2WithFitEnvir(expr, fit))
+}
+
+#' Keep the environment a fit was made in with the fit
+#'
+#' Held by a weak reference: the session finds it again, while `saveRDS()` of
+#' the fit does not write the caller's environment into the file.
+#'
+#' @param env fit environment
+#' @param envir the `envir` of the `nlmixr2()` call
+#' @return nothing, called for side effects
+#' @noRd
+.nlmixr2KeepFitEnvir <- function(env, envir) {
+  if (is.environment(env) && is.environment(envir)) {
+    .key <- new.env(parent = emptyenv())
+    assign("evalEnvirRef", list(key = .key, ref = rlang::new_weakref(.key, envir)), envir = env)
+  }
+  invisible()
+}
+
+#' Evaluate `expr` with the user functions of the environment `fit` was made in
+#'
+#' A fit that records none (loaded from a file) keeps the latest call's.
+#'
+#' @param expr expression to evaluate
+#' @param fit completed fit (object or its env)
+#' @return the value of `expr`
+#' @noRd
+.nlmixr2WithFitEnvir <- function(expr, fit) {
+  if (rxode2::rxIs(fit, "nlmixr2FitData")) {
+    fit <- fit$env
+  }
+  .ref <- if (is.environment(fit)) get0("evalEnvirRef", envir = fit, inherits = FALSE)
+  .envir <- if (!is.null(.ref)) rlang::wref_value(.ref$ref)
+  if (is.environment(.envir)) {
+    .saved <- nlmixr2global$nlmixrEvalEnv$envir
+    on.exit(nlmixr2global$nlmixrEvalEnv$envir <- .saved)
+    nlmixr2global$nlmixrEvalEnv$envir <- .envir
+  }
+  force(expr)
+}
+
+#' The `ini()` a fit was written with
+#'
+#' A completed fit's ui holds the final estimates; `$iniDf0` keeps the model as
+#' estimated.
+#' @param fit completed fit (object or its env), an estimation environment, or
+#'   `NULL`
+#' @return the `iniDf`, `NULL` when the fit records none
+#' @noRd
+.nlmixr2IniWritten <- function(fit) {
+  if (rxode2::rxIs(fit, "nlmixr2FitData")) {
+    fit <- fit$env
+  }
+  if (!is.environment(fit)) {
+    return(NULL)
+  }
+  .ini <- get0("iniDf0", envir = fit, inherits = FALSE)
+  if (is.null(.ini) || is.data.frame(.ini)) {
+    return(.ini)
+  }
+  # stored as a compressed ui
+  rxode2::rxUiDecompress(.ini)$iniDf
+}
+
+#' The ui that a model's priors are built from
+#'
+#' A prior without a scale of its own (`invWishart(nu)`) takes the omega block
+#' of `ini()` as its scale.  When a completed fit is evaluated again the ui
+#' holds the final estimates, so the omega values the fit was written with are
+#' put back into a copy of it.
+#' @param ui rxode2 ui
+#' @param ini `iniDf` as written, or `NULL` when `ui` already is as written
+#' @return `ui`, or a copy of it with the omega values of `ini`
+#' @noRd
+.nlmixr2PriorUi <- function(ui, ini) {
+  .iniDf <- ui$iniDf
+  if (is.null(ini) || all(is.na(.iniDf$prior))) {
+    return(ui)
+  }
+  .omega <- which(!is.na(ini$neta1))
+  .m <- match(.iniDf$name, ini$name[.omega])
+  .w <- which(!is.na(.iniDf$neta1) & !is.na(.m))
+  .iniDf$est[.w] <- ini$est[.omega][.m[.w]]
+  .ui <- rxode2::rxUiDecompress(unserialize(serialize(ui, NULL)))
+  assign("iniDf", .iniDf, envir = .ui)
+  .ui
 }
 
 #' Refuse a prior that references an omega element
@@ -375,6 +485,9 @@
 #' express, e.g. `method="tnpri"` on a model with an `invWishart()` prior.
 #'
 #' @param ui rxode2 ui
+#' @param fit the completed fit `ui` comes from, when there is one
+#'   (`.nlmixr2IniWritten()`); a nested pass (`.nlmixr2PriorGateBypass()`)
+#'   carries its own
 #' @param method one of `"auto"` (default -- see `.nlmixr2PriorMethod()`
 #'   for how the omega convention is read off the model), `"general"`,
 #'   `"nwpri"`, `"tnpri"`, or `"none"` (build nothing; see
@@ -384,11 +497,13 @@
 #'   `foceiControl(priorSpec=)` to carry into `op_focei`, or `NULL`
 #' @noRd
 #' @author Matthew L. Fidler
-.nlmixr2BuildPriorSpec <- function(ui, method = c("auto", "general", "nwpri", "tnpri", "none")) {
+.nlmixr2BuildPriorSpec <- function(ui, method = c("auto", "general", "nwpri", "tnpri", "none"), fit = NULL) {
   method <- match.arg(method)
   if (identical(method, "none") || length(rxode2::rxUiPriors(ui)$name) == 0L) {
     return(NULL)
   }
+  .ini <- nlmixr2global$nlmixr2PriorIni
+  ui <- .nlmixr2PriorUi(ui, if (is.null(.ini)) .nlmixr2IniWritten(fit) else .ini)
   .build <- .nlmixr2RxAssert("rxPriorBuildSpec")
   if (is.null(.build)) {
     return(NULL)
