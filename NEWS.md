@@ -301,6 +301,10 @@
     says that its objective is approximate.
   - The nlm family and `nls` had the same wrong gradient after a steady-state dose.  It is now
     exact; with an older rxode2lincmt or rxode2 they use finite differences there and say so.
+    An rxode2 without nlmixr2/rxode2#2923 crashed R there, also with constant covariates; their
+    models now have no carry states with it.
+  - With `evid = 2` records and constant covariates the etas keep their analytic derivatives
+    (`est = "flaplace"` stopped).
   - A `linCmt()` model without etas with an `ss = 2` dose stopped with "cannot identify
     parameters for sensitivity analysis".
   - `est = "laplace"` with `fast = TRUE` stopped, or returned a wrong objective, when rxode2

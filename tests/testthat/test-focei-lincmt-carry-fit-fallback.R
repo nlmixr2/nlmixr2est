@@ -198,6 +198,11 @@ test_that("alag() with a covariate that changes at a later dose: objective and e
     expect_equal(f$objective, o$objective, tolerance = 1e-7, label = lab)
     expect_equal(f$eta$eta.lag, o$eta$eta.lag, tolerance = 1e-4, label = lab)
     expect_false(any(grepl("approximate", unlist(f$runInfo), fixed = TRUE)))
+    # a steady state with an estimated alag() never reaches the carry: such data is solved as ODEs
+    if (case[[1]] == 2) {
+      expect_true(any(grepl("linCmt() solved as ODEs", unlist(f$runInfo), fixed = TRUE)), label = lab)
+      expect_false(grepl("rx_lcCarry", .carryInnerTxt(f)), label = lab)
+    }
   }
 })
 
@@ -511,22 +516,22 @@ test_that("laplace with an iterated steady state and a changing weight: the ODE 
 test_that("with the carry, a Hessian that is not finite for another reason is not replaced", {
   skip_on_cran()
   skip_if_not(.rxFoceiLinCmtCarryCapable())
-  # (eta.x^2 + 1e-320)^0.75: a finite gradient, and a second derivative that overflows at eta.x = 0
-  mod <- function() {
-    ini({
-      tcl <- log(4)
-      tv <- log(20)
-      eta.cl ~ 0.09
-      eta.x ~ 0.04
-      add.sd <- 0.3
-    })
-    model({
-      cl <- exp(tcl + eta.cl) * (wt / 70)^0.75
-      v <- exp(tv) * (wt / 70)
-      cp <- linCmt()
-      cp2 <- cp + (eta.x^2 + 1e-320)^0.75
-      cp2 ~ add(add.sd)
-    })
+  # (eta.x^2 + tiny)^0.75, tiny = 1e-320: a finite gradient, and a second derivative that overflows at eta.x = 0
+  model <- function(tiny) {
+    eval(parse(
+      text = c(
+        "function() {",
+        "ini({ tcl <- log(4); tv <- log(20); eta.cl ~ 0.09; eta.x ~ 0.04; add.sd <- 0.3 })",
+        "model({",
+        "cl <- exp(tcl + eta.cl) * (wt / 70)^0.75",
+        "v <- exp(tv) * (wt / 70)",
+        "cp <- linCmt()",
+        paste0("cp2 <- cp + (eta.x^2 + ", tiny, ")^0.75"),
+        "cp2 ~ add(add.sd)",
+        "})",
+        "}"
+      )
+    ))
   }
   tobs <- c(1, 3, 6, 12, 20)
   d <- do.call(
@@ -544,10 +549,10 @@ test_that("with the carry, a Hessian that is not finite for another reason is no
     })
   )
   w <- character(0)
-  f <- try(
+  fitMod <- function(m) {
     withCallingHandlers(
       suppressMessages(nlmixr2est::nlmixr2(
-        mod,
+        m,
         d,
         "laplace",
         # the inner problem stays at eta = 0
@@ -565,12 +570,13 @@ test_that("with the carry, a Hessian that is not finite for another reason is no
         w <<- c(w, conditionMessage(x))
         invokeRestart("muffleWarning")
       }
-    ),
-    silent = TRUE
-  )
-  if (!inherits(f, "try-error")) {
-    w <- c(w, unlist(f$runInfo))
+    )
   }
+  # without the overflow the same model fits, so what stops the fit below is that second derivative
+  ok <- fitMod(model("1"))
+  expect_true(is.finite(ok$objf))
+  expect_true(grepl("rx_lcCarry", .carryInnerTxt(ok)))
+  expect_error(fitMod(model("1e-320")), "likelihood failed for every subject")
   expect_false(any(grepl("exact eta Hessian not finite", w)))
 })
 
@@ -653,4 +659,155 @@ test_that("the steady-state probes leave the random number streams where they we
       expect_identical(list(rxode2::rxGetSeed(), .Random.seed), before, info = format(seed))
     })
   }
+})
+
+test_that("a carry switched off for the data is off with differenced etas in a refit and in setCov()", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  # as with an rxode2lincmt that cannot follow the steady state
+  testthat::local_mocked_bindings(.rxFoceiLinCmtCarrySsServed = function(data) FALSE, .package = "nlmixr2est")
+  tobs <- c(0.5, 2, 4.3, 8, 11.5, 15, 24)
+  d <- .carrySsDat(
+    6,
+    data.frame(time = 0, amt = 100, ii = 12, ss = 1),
+    tobs,
+    function(i) 20 * exp(-0.08 * tobs) * (1 + 0.08 * (i - 3)),
+    function(i, time) 60 + 6 * i + 3 * time
+  )
+  mod <- function(lin) {
+    rxode2::rxode2(.carrySsMod(
+      lin,
+      "tcl <- -1; tv <- 1.5; wcl <- 0.75; eta.cl ~ 0.1; eta.v ~ 0.08; add.sd <- 0.3",
+      "cl <- exp(tcl + eta.cl + wcl * log(wt / 70)); v <- exp(tv + eta.v)"
+    ))
+  }
+  fit <- function(m) .carrySsFit(m, d, sigdig = 8, maxInnerIterations = 500L)
+  f <- fit(mod(TRUE))
+  o <- fit(mod(FALSE))
+  expect_identical(f$foceiControl$linCmtSensCarry, "none")
+  expect_true(all(nchar(grep("steady-state", f$runInfo, value = TRUE)) < 75L))
+  r <- suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(f, d, "focei", control = f$foceiControl)))
+  expect_identical(r$foceiControl$foceiLinCmtFdEta, f$foceiControl$foceiLinCmtFdEta)
+  expect_equal(r$objective, f$objective, tolerance = 1e-6)
+  suppressWarnings(suppressMessages({
+    nlmixr2est::setCov(f, "r,s")
+    nlmixr2est::setCov(o, "r,s")
+  }))
+  expect_equal(f$parFixedDf$SE[1:3], o$parFixedDf$SE[1:3], tolerance = 0.05)
+})
+
+test_that("a linCmt() probe restores the seed 2^31", {
+  old <- rxode2::rxGetSeed()
+  on.exit(rxode2::rxSetSeed(if (is.na(old)) 2^31 else if (old == -1L) -1 else old %% 2^32))
+  rxode2::rxSetSeed(2^31)
+  expect_true(.rxFoceiLinCmtProbe(function() TRUE))
+  expect_identical(rxode2::rxGetSeed(), NA_integer_)
+})
+
+test_that("evid=2 rows and constant covariates keep the model's own eta derivatives", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  d <- do.call(
+    rbind,
+    lapply(1:4, function(i) {
+      data.frame(
+        id = i,
+        time = 0:3,
+        evid = c(1, 0, 2, 0),
+        amt = c(100, 0, 0, 0),
+        dv = c(0, 4.3, 0, 3.6) * (1 + 0.07 * i),
+        wt = 70
+      )
+    })
+  )
+  ode <- suppressMessages(rxode2::linToOde(rxode2::assertRxUi(.carryModCov)))
+  # flaplace reads the eta Hessian from the sensitivities: differenced etas stopped it
+  obj <- vapply(
+    list(.carryModCov, ode),
+    function(m) {
+      control <- nlmixr2est::laplaceControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L)
+      suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(m, d, "flaplace", control)))$objf
+    },
+    numeric(1)
+  )
+  expect_equal(obj[1], obj[2], tolerance = 1e-5)
+})
+
+test_that("steady-state data needs no rxode2 function beyond the supported ones", {
+  skip_on_cran()
+  # an rxode2 without its internal .rxEventsHaveSs()
+  testthat::local_mocked_bindings(
+    .rxEventsHaveSs = function(events) stop("could not find function"),
+    .package = "rxode2"
+  )
+  d <- .carryNoEtaDat(1)
+  expect_true(.rxFoceiLinCmtHasSs(d))
+  d$ss <- NULL
+  expect_false(.rxFoceiLinCmtHasSs(d))
+  d$evid[1] <- 110
+  expect_true(.rxFoceiLinCmtHasSs(d))
+  fit <- suppressWarnings(suppressMessages(
+    nlmixr2est::nlmixr2(.carryNoEtaMod(), .carryNoEtaDat(1), "nlminb", list(print = 0L))
+  ))
+  expect_true(is.finite(fit$objf))
+})
+
+test_that("nlm family: no carry states with an rxode2 that crashes on them at a steady state", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  # what an rxode2 without nlmixr2/rxode2#2923 answers
+  testthat::local_mocked_bindings(.rxFoceiLinCmtSsLag = function() FALSE)
+  for (constant in c(TRUE, FALSE)) {
+    d <- .carryNoEtaDat(1)
+    if (constant) {
+      d$wt <- 70
+    }
+    fit <- function(m) {
+      control <- list(print = 0L, solveType = "grad", covMethod = "")
+      suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(m, d, "nlminb", control)))
+    }
+    f <- fit(.carryNoEtaMod())
+    ui <- rxode2::.copyUi(rxode2::assertRxUi(.carryNoEtaMod()))
+    assign("control", nlmixr2est::nlmControl(print = 0L, solveType = "grad"), envir = ui)
+    .nlmFamilyLinCmtSs(ui, d)
+    expect_false(grepl("rx_lcCarry", suppressMessages(ui$nlmEnv)$..nlmS))
+    ode <- suppressMessages(rxode2::linToOde(rxode2::assertRxUi(.carryNoEtaMod())))
+    expect_equal(f$objf, fit(ode)$objf, tolerance = 1e-4, label = paste("constant weight", constant))
+  }
+})
+
+test_that("the steady-state probes keep the stream at the seed 2^32 - 1", {
+  skip_on_cran()
+  on.exit(rxode2::rxSetSeed(-1))
+  m <- suppressMessages(rxode2::rxode2("e <- rxnorm()\ny <- e"))
+  draw <- function() rxode2::rxSolve(m, rxode2::et(0:2), returnType = "data.frame")$y
+  for (seed in c(2^31, 2^32 - 2, 2^32 - 1)) {
+    rxode2::rxSetSeed(seed)
+    want <- c(draw(), draw())
+    rxode2::rxSetSeed(seed)
+    .rxFoceiLinCmtProbe(.rxFoceiLinCmtSsLagProbe)
+    expect_equal(c(draw(), draw()), want, label = format(seed, scientific = FALSE))
+  }
+})
+
+test_that("alag() at an ss = 2 record, weight changing: the carried eta derivatives", {
+  skip_on_cran()
+  # (a fit solves such data as ODEs where it can, so the inner model is checked by itself, and the lag's
+  # carry is the one of an rxode2lincmt without the dose sensitivities by direction)
+  skip_if_not(.rxFoceiLinCmtCarryCapable() && .rxFoceiLinCmtCarryJumpCapable())
+  skip_if_not(.rxFoceiLinCmtCarrySsPartCapable() && .rxFoceiLinCmtIntervalCovs() && .rxFoceiLinCmtSsLag())
+  testthat::local_mocked_bindings(.rxFoceiLinCmtDoseDirs = function() FALSE)
+  ev <- data.frame(
+    id = 1,
+    time = c(0, 4, 5, 7, 9, 13, 16, 24),
+    amt = c(60, 100, 0, 0, 0, 0, 0, 0),
+    evid = c(1, 1, 0, 0, 0, 0, 0, 0),
+    ii = c(0, 12, 0, 0, 0, 0, 0, 0),
+    ss = c(0, 2, 0, 0, 0, 0, 0, 0),
+    cmt = 1,
+    wt = c(70, 98, 98, 98, 98, 98, 98, 98)
+  )
+  r <- .carryJumpFd(.carryModJump, .carryJumpPars, ev, interp = "locf")
+  expect_true(grepl("rx_lcCarryDel_", r$txt, fixed = TRUE))
+  expect_lt(max(r$err), 1e-4)
 })

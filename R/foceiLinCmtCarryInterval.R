@@ -15,10 +15,26 @@
 #' generator is never touched.
 #' @noRd
 .rxFoceiLinCmtProbe <- function(probe) {
-  # an unsigned 32 bit seed read as a signed integer; -1 is no stream
+  # an unsigned 32 bit seed read as a signed integer
   .seed <- rxode2::rxGetSeed()
-  on.exit(rxode2::rxSetSeed(if (.seed == -1L) -1 else .seed %% 2^32))
-  rxode2::rxSetSeed(1)
+  if (identical(.seed, -1L)) {
+    # no stream, or the one at 2^32 - 1, which reads the same: the solve draws
+    # from R's generator or moves that stream, and the one it did is put back
+    .r <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
+    on.exit(
+      if (rxode2::rxGetSeed() != -1L) {
+        rxode2::rxSetSeed(2^32 - 1)
+      } else if (is.null(.r)) {
+        suppressWarnings(rm(".Random.seed", envir = globalenv()))
+      } else {
+        assign(".Random.seed", .r, envir = globalenv())
+      }
+    )
+  } else {
+    # (the seed 2^31 reads as NA, R's smallest integer)
+    on.exit(rxode2::rxSetSeed(if (is.na(.seed)) 2^31 else .seed %% 2^32))
+    rxode2::rxSetSeed(1)
+  }
   isTRUE(try(probe(), silent = TRUE))
 }
 
@@ -82,14 +98,20 @@
   abs(.r$b[2] - 1) < 1e-4
 }
 
-#' Does the data have an added steady-state dose (ss = 2, or its classic EVID)?
+#' Does the data have a steady-state record: an `ss` in `ss`, or a classic EVID ending in `flag`?
 #' @noRd
-.rxFoceiLinCmtHasSs2 <- function(data) {
+.rxFoceiLinCmtHasSs <- function(data, ss = c(1, 2, 3), flag = c(9:13, 19, 20, 40)) {
   .d <- as.data.frame(data)
   .n <- tolower(names(.d))
   .num <- function(col) suppressWarnings(as.numeric(.d[[match(col, .n)]]))
-  ("ss" %in% .n && any(.num("ss") == 2, na.rm = TRUE)) ||
-    ("evid" %in% .n && any(.num("evid") >= 100 & .num("evid") %% 100 %in% c(19, 20), na.rm = TRUE))
+  ("ss" %in% .n && any(.num("ss") %in% ss)) ||
+    ("evid" %in% .n && any(.num("evid") >= 100 & .num("evid") %% 100 %in% flag, na.rm = TRUE))
+}
+
+#' Does the data have an added steady-state dose (ss = 2, or its classic EVID)?
+#' @noRd
+.rxFoceiLinCmtHasSs2 <- function(data) {
+  .rxFoceiLinCmtHasSs(data, 2, c(19, 20))
 }
 
 #' Why linCmt() has no eta derivative for this model and data, or NULL

@@ -900,15 +900,18 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
   # wholesale; everything else is byte-identical (foceiLinCmtCarryTheta.R)
   .thetaVars <- paste0("THETA_", seq_len(.s$..maxTheta), "_")
   .carry <- .rxCarryThetaPairsForBuild(x, .s, .thetaVars)
-  if (!is.null(.carry) && isTRUE(rxode2::rxGetControl(x[[1]], "linCmtSsFd", FALSE))) {
-    # the carry cannot follow the data's steady-state records: .nlmFamilyEnv()
-    # finite-differences the thetas
+  .ssFd <- isTRUE(rxode2::rxGetControl(x[[1]], "linCmtSsFd", FALSE))
+  if (!is.null(.carry) && (.ssFd || isTRUE(rxode2::rxGetControl(x[[1]], "linCmtSsNoCarry", FALSE)))) {
+    # the carry cannot follow the data's steady-state records
     .carry <- NULL
-    .s$..linCmtSsFd <- TRUE
-    warning(
-      "old rxode2/rxode2lincmt: steady-state linCmt() uses finite differences",
-      call. = FALSE
-    )
+    if (.ssFd) {
+      # .nlmFamilyEnv() finite-differences the thetas
+      .s$..linCmtSsFd <- TRUE
+      warning(
+        "old rxode2/rxode2lincmt: steady-state linCmt() uses finite differences",
+        call. = FALSE
+      )
+    }
   }
   .ret <- apply(.grd, 1, .nlmFamilyHdThetaLine, .s = .s, .carry = .carry, .predMinusDv = .predMinusDv, .zero = .zero)
   .s$..lagSens <- NULL

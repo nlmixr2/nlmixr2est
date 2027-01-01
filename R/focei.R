@@ -8167,7 +8167,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   local({
     # steady-state records: the carry needs rxode2lincmt's read of the steady
     # state's own part, and the outer gradient its direction carry to follow them
-    .ss <- rxode2:::.rxEventsHaveSs(env$data)
+    .ss <- .rxFoceiLinCmtHasSs(env$data)
     .ssBad <- .ss && !.rxFoceiLinCmtCarrySsServed(env$data)
     .ssNoGrad <- .ss && !.rxFoceiLinCmtCarrySsCapable()
     rxode2::rxAssignControlValue(ui, "foceiLinCmtSsNoGrad", .ssNoGrad)
