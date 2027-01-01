@@ -461,8 +461,8 @@ nmObjGetFoceiControl.ilaplace <- function(x, ...) {
   .keep <- vapply(
     names(.ctl),
     function(.n) {
-      # covGrad and its defaulted flag travel together, so neither is rebuilt alone
-      if (!(.n %in% names(.src)) || .n %in% c("covGrad", "covGradDefault")) {
+      # a setting and its defaulted flag travel together, so neither is rebuilt alone
+      if (!(.n %in% names(.src)) || .n %in% c("covGrad", "covGradDefault", "dropZeroSens", "dropZeroSensDefault")) {
         return(TRUE)
       }
       !isTRUE(all.equal(.ctl[[.n]], .src[[.n]]))

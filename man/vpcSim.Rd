@@ -45,11 +45,11 @@ data frame of the VPC simulation
 VPC simulation
 }
 \details{
-When the censored observations of an endpoint have a \code{LIMIT} (the M4 method),
+When the censored observations of an endpoint have a `LIMIT` (the M4 method),
 its residual error is drawn from the normal distribution truncated at that
-bound.  With \code{CENS = 1} and \code{LIMIT = 0}, for example, no simulated
-concentration is below 0.  Without \code{LIMIT} (the M3 method) the simulations
-are not bounded.  When every observation has \code{CENS = 0} and a \code{LIMIT} (the M2
+bound.  With `CENS = 1` and `LIMIT = 0`, for example, no simulated
+concentration is below 0.  Without `LIMIT` (the M3 method) the simulations
+are not bounded.  When every observation has `CENS = 0` and a `LIMIT` (the M2
 method), the simulations stay on the observed side of it.
 }
 \examples{
