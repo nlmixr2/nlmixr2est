@@ -89,10 +89,11 @@ nmTest({
     )
     list(fit = .f, msg = grep("adjointGrad:", .msg, value = TRUE))
   }
-  .served <- function(mod, dat, fd = character(0), ...) {
+  # ref: the solver arguments of the forward fit
+  .served <- function(mod, dat, fd = character(0), ..., ref = list(...)) {
     dat <- .sim(mod, dat)
     .a <- .fit(mod, dat, TRUE, ...)
-    .g0 <- .foceiGradDirect(.fit(mod, dat, FALSE, ...)$fit)
+    .g0 <- .foceiGradDirect(do.call(.fit, c(list(mod, dat, FALSE), ref))$fit)
     expect_equal(.a$msg, character(0))
     expect_gt(.a$fit$env$nAdjSeeded, 0L)
     .g <- .foceiGradDirect(.a$fit)
@@ -228,13 +229,23 @@ nmTest({
     }
   })
 
+  # the one-step engines against the forward gradient of a tight liblsoda fit: the inner modes of a forward ros4 fit
+  # can stop 1e-6 short, which moves its gradient by more than the tolerance
+  .tight <- list(method = "liblsoda", tol = 1e-12)
+
   test_that("every adjoint engine moves the tangent states with the event jumps", {
     .skip()
     for (.method in c("dop853", "ros4", "radauiia5")) {
       .t <- if (.method == "ros4") 1e-9 else 1e-10
-      .served(.mod(.mF, .mL), .dat(.bolus, .rec(1, 50, rate = 35), .dur), method = .method, tol = .t)
-      .served(.mod(.mF, .mL, .mR), .dat(.rec(0, 100, rate = -1), .late), method = .method, tol = .t)
-      .served(.mod(.mF, .mL), .dat(.bolus, .rec(3.5, 40, evid = 5L), .late), method = .method, tol = .t)
+      .served(.mod(.mF, .mL), .dat(.bolus, .rec(1, 50, rate = 35), .dur), method = .method, tol = .t, ref = .tight)
+      .served(.mod(.mF, .mL, .mR), .dat(.rec(0, 100, rate = -1), .late), method = .method, tol = .t, ref = .tight)
+      .served(
+        .mod(.mF, .mL),
+        .dat(.bolus, .rec(3.5, 40, evid = 5L), .late),
+        method = .method,
+        tol = .t,
+        ref = .tight
+      )
     }
   })
 
@@ -264,11 +275,11 @@ nmTest({
       .r <- .rec(2, 80, rate = 35)
       .r$SS <- 1L
       .r$II <- 12
-      .served(.mod(.mF, .mL), .dat(.bolus, .r), method = .method, tol = .t)
+      .served(.mod(.mF, .mL), .dat(.bolus, .r), method = .method, tol = .t, ref = .tight)
       .r <- .rec(0, 100, rate = -2)
       .r$SS <- 2L
       .r$II <- 12
-      .served(.mod(.mL, .mD), .dat(.r, .late), method = .method, tol = .t)
+      .served(.mod(.mL, .mD), .dat(.r, .late), method = .method, tol = .t, ref = .tight)
     }
   })
 
