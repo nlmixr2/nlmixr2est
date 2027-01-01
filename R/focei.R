@@ -8665,7 +8665,13 @@ attr(nlmixr2Est.focei, "iov") <- TRUE
   ) {
     return(invisible())
   }
-  .covWarn(sprintf("\"%s\" is conditional on the ETAs; setCov() gives the marginal", env$covMethod))
+  # setCov(fit, "analytic") holds the ETAs too; the finite-difference ones re-optimize them
+  .marginal <- if (any(grepl("analytic", env$covMethod, fixed = TRUE))) {
+    "setCov(fit, \"r\") is marginal"
+  } else {
+    "setCov() gives the marginal"
+  }
+  .covWarn(sprintf("\"%s\" is conditional on the ETAs; %s", env$covMethod, .marginal))
   invisible()
 }
 

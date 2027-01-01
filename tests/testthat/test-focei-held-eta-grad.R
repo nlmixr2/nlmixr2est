@@ -277,6 +277,23 @@ nmTest({
         expect_equal(unname(sqrt(diag(.f$cov))[1]), 0.5 / sqrt(8), tolerance = 1e-4, info = paste(.est, .cov))
         expect_true(any(grepl("conditional on the ETAs", .f$runInfo)), info = paste(.est, .cov))
       }
+      # setCov() gives the marginal one, as the warning says: the balanced linear model's (omega + sd^2 / 2) / 4
+      .an <- suppressMessages(suppressWarnings(nlmixr2(
+        .lin,
+        .d,
+        .est,
+        .ctl(
+          print = 0L,
+          calcTables = FALSE,
+          covMethod = "analytic",
+          maxInnerIterations = 0L,
+          maxOuterIterations = 0L,
+          etaMat = matrix(.eta, 4, 1)
+        )
+      )))
+      suppressMessages(suppressWarnings(setCov(.an, "r")))
+      expect_identical(.an$covMethod, "r", info = .est)
+      expect_equal(unname(sqrt(diag(.an$cov))[1]), sqrt((0.5 + 0.5^2 / 2) / 4), tolerance = 1e-3, info = .est)
     }
   })
 
@@ -288,6 +305,29 @@ nmTest({
     .obj <- function(tk) suppressWarnings(nlmixr2ObjGrad(.f, theta = c(tk = tk))$objective)
     .tk <- .f$theta[["tk"]]
     expect_equal(.g$gradient[["tk"]], (.obj(.tk + .h) - .obj(.tk - .h)) / (2 * .h), tolerance = 1e-3)
+  })
+
+  test_that("a fit that reports its modes re-optimizes them at another point", {
+    .m0 <- .fit(.m, "focei", foceiControl(print = 0L, covMethod = "", calcTables = FALSE, maxOuterIterations = 0L))
+    .f <- .fit(
+      .m,
+      "focei",
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        maxOuterIterations = 0L,
+        maxInnerIterations = 0L,
+        covMaxInnerIterations = 1000L,
+        etaMat = as.matrix(.m0$eta[, -1])
+      )
+    )
+    expect_false(.foceiEtasHeld(.f$foceiControl))
+    .th <- c(tk = .f$theta[["tk"]] + 0.1)
+    .g <- nlmixr2ObjGrad(.f, theta = .th)
+    .g0 <- nlmixr2ObjGrad(.m0, theta = .th)
+    expect_equal(.g$objective, .g0$objective, tolerance = 1e-6)
+    expect_equal(.g$gradient, .g0$gradient, tolerance = 1e-3)
   })
 
   test_that("an inner problem set up outside a fit does not leave ETAs held", {
@@ -400,7 +440,12 @@ nmTest({
     }
     .a <- .held("analytic")
     .r <- .held("r")
-    .quiet(setCov(.r, "analytic"))
+    .w <- testthat::capture_warnings(suppressMessages(setCov(.r, "analytic")))
+    expect_true(any(grepl("\"analytic\" is conditional on the ETAs", .w, fixed = TRUE)))
     expect_equal(.r$cov, .a$cov[rownames(.r$cov), rownames(.r$cov)], tolerance = 1e-6)
+    # the method the warning names re-optimizes the ETAs
+    .quiet(setCov(.a, "r"))
+    .quiet(setCov(.m, "r"))
+    expect_equal(sqrt(diag(.a$cov)), sqrt(diag(.m$cov)), tolerance = 1e-3)
   })
 })

@@ -176,6 +176,26 @@ nlmixr2ObjGrad <- function(
   ui
 }
 
+#' Inner-iteration settings of an objective and gradient evaluation
+#' @param control the fit's `foceiControl()`
+#' @param reoptimize re-optimize the etas instead of evaluating the fit's
+#' @return `control`; a fit that holds its etas keeps them either way
+#' @noRd
+.objGradInnerControl <- function(control, reoptimize) {
+  if (.foceiEtasHeld(control)) {
+    return(control)
+  }
+  if (!reoptimize) {
+    # the fit's ETAs are its modes: the gradient keeps d eta-hat / d theta
+    control$covMaxInnerIterations <- .covInnerIterations(control)
+    control$maxInnerIterations <- 0L # evaluate at the fit's EBEs
+  } else if (identical(as.integer(control$maxInnerIterations), 0L) && !is.null(control$covMaxInnerIterations)) {
+    # a fit that only reported its modes: they move with the evaluation point
+    control$maxInnerIterations <- control$covMaxInnerIterations
+  }
+  control
+}
+
 #' Re-enter estimation at a pinned ui and read back the objective and gradient
 #'
 #' The gradient is the one `analyticOuterGrad()` stashes in the fit's own C++ path
@@ -197,13 +217,7 @@ nlmixr2ObjGrad <- function(
         return(NULL)
       }
       .control <- .env$foceiControl
-      if (!reoptimize) {
-        if (!.foceiEtasHeld(.control)) {
-          # the fit's ETAs are its modes: the gradient keeps d eta-hat / d theta
-          .control$covMaxInnerIterations <- .covInnerIterations(.control)
-        }
-        .control$maxInnerIterations <- 0L # evaluate at the fit's EBEs
-      }
+      .control <- .objGradInnerControl(.control, reoptimize)
       .control$maxOuterIterations <- 0L # no outer step: the gradient is at THIS theta
       .control$calcTables <- FALSE
       .control <- .covNoneControl(.control)

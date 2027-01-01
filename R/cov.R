@@ -621,6 +621,20 @@
   as.integer(formals(foceiControl)$maxInnerIterations)
 }
 
+#' Turn off the mu regression of a mu-referenced FOCEI-family control
+#'
+#' A covariance takes every structural theta as an ordinary parameter, nothing
+#' excluded or re-profiled; `fast` and every other setting stay, so the full
+#' model is rebuilt the same way.
+#' @param control a `foceiControl()`
+#' @return `control` with `muModel = "none"` and no mu-group wiring
+#' @noRd
+.foceiDropMuModel <- function(control) {
+  control$muModel <- "none"
+  control[grep("^foceiMu", names(control), value = TRUE)] <- NULL
+  control
+}
+
 #' Refit at the converged estimates with a covariance request
 #'
 #' A zero-iteration `est = "none"` output pass; nothing is installed on `obj`.
@@ -699,6 +713,11 @@
   .ui <- obj$ui
   .mat <- obj$etaMat # as.matrix(nlme::random.effects(obj)[, -1])
   .control$skipCov <- obj$skipCov
+  if (.foceiIsMuFamily(.env$est)) {
+    # the C++ covariance step bails for the mu regression
+    .control <- .foceiDropMuModel(.control)
+    .control$skipCov <- NULL
+  }
   .control$etaMat <- .mat
   .ret <- nlmixr2CreateOutputFromUi(
     .ui,
@@ -806,13 +825,7 @@
   if (is.null(.ui)) {
     return(list(what = .what))
   }
-  .control$muModel <- "none" # recompute the foceiModel on the full model
-  # drop the mu-group wiring so the recompute treats every structural theta as an
-  # ordinary parameter (nothing excluded/re-profiled by the mu machinery); keep `fast`
-  # (and every other setting) as specified so the full model is rebuilt the same way.
-  for (.mn in grep("^foceiMu", names(.control), value = TRUE)) {
-    .control[[.mn]] <- NULL
-  }
+  .control <- .foceiDropMuModel(.control)
   # The covariance is evaluated AT the fit's converged point: maxOuterIterations=0 keeps the
   # final thetas, and maxInnerIterations=0 reports the final etas (etaMat) as they are.  Its
   # finite-difference legs still differentiate the marginal likelihood, re-optimizing the
@@ -1546,6 +1559,7 @@ setCov.imp <- function(fit, method, control = impCovControl(), ...) {
     if (.full) "analytic" else .covFullName("analytic"),
     .covToReportedScale(env, .covAnalyticScope(env, .r$cov, !.full))
   )
+  .foceiWarnConditionalCov(env, fit$control)
   invisible(TRUE)
 }
 

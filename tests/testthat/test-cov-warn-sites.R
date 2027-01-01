@@ -225,6 +225,11 @@ test_that(".foceiWarnConditionalCov() names every finite-difference label whole"
     sprintf("\"%s\" is conditional on the ETAs; setCov() gives the marginal", .fdAll)
   )
   expect_true(.covSiteWhole(.got))
+  # setCov(fit, "analytic") holds the ETAs as well, so the analytic one names a method that does not
+  .an <- c("analytic", "analytic (full)")
+  .got <- .covSite(".foceiWarnConditionalCov", vapply(.an, .conditional, "", USE.NAMES = FALSE))
+  expect_identical(.got, sprintf("\"%s\" is conditional on the ETAs; setCov(fit, \"r\") is marginal", .an))
+  expect_true(.covSiteWhole(.got))
 })
 
 test_that(".setCovFd() names the label it installed and the one asked for, whole", {
