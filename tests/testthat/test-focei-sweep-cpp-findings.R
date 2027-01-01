@@ -1,7 +1,7 @@
 nmTest({
   # The first point an optimizer sees: the exact outer Hessian against central differences of the gradient
   .hessProbe <- function(model, ctl, h = 1e-4) {
-    .out <- NULL
+    .out <- .fit <- NULL
     .opt <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
       if (is.null(.out)) {
         fn(par)
@@ -25,7 +25,7 @@ nmTest({
       list(x = par, convergence = 0L, message = "probe")
     }
     withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), {
-      suppressMessages(suppressWarnings(nlmixr2(
+      .fit <- suppressMessages(suppressWarnings(nlmixr2(
         model,
         nlmixr2data::theo_sd,
         "focei",
@@ -52,6 +52,9 @@ nmTest({
         )
       )))
     })
+    # the adjoint served the gradients and the matrix is the sweep's (the forward model has an exact Hessian too)
+    expect_gt(.fit$env$nAdjSeeded, 0L)
+    expect_gt(.fit$env$nHessSweep, 0L)
     .out
   }
   .addFixed <- function() {

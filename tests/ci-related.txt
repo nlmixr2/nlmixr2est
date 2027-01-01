@@ -7,6 +7,8 @@
 # inner eta mode and its Hessian: the Laplace/AGQ objective and the shi21
 # eta differences are pinned on them (#2234: #1851 moved test-shi21.R)
 ^src/(inner\.(cpp|h)|likInner0Trial\.h|fdHess\.h|newtonStep\.h|trustHessianUpdate\.h)$ ^(focei-)?(shi21|laplace|agq)(-|$)
+# the outer Hessian sweep's engine
+^src/inner\.(cpp|h)$ ^focei-(sweep-cpp-findings|hessian-sweep-adjgrad)$
 ^src/shi21\.(cpp|h)$ (^|-)(hessian|laplace|agq)(-|$)
 # shared Newton and trust steps
 ^src/(newtonStep|trustHessianUpdate)\.h$ (^|-)(newton|trust)(-|$)

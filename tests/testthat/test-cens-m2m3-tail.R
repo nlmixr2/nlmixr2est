@@ -1,5 +1,14 @@
 # M2 and M3 rows whose censored probability is tiny: exact partials of any order (src/censTail.h)
 nmTest({
+  test_that("the test helper leaves the censoring methods of the estimation alone", {
+    .flag <- function() as.integer(nlmCensInfo())
+    .was <- .flag()
+    censRowPartials_(1, 0.3, NA_real_, 1, 0.5, 0)
+    censRowPartials_(0, 0.3, 0.1, 1, 0.5, 0)
+    censRowPartials_(1, 0.3, 0.1, 1, 0.5, 5)
+    expect_identical(.flag(), .was)
+  })
+
   test_that("the partials of M2 and M3 rows match 900-digit arithmetic from -40 to 8 SD", {
     # cens, dv, lim, f, r, then rho_f, r, ff, fr, rr, fff, ffr, frr, rrr, ffff, fffr, ffrr, frrr, rrrr
     # (rho = -logLik) by differences in 900-digit decimals

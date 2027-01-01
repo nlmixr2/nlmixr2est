@@ -152,7 +152,7 @@ nmTest({
     }
     .setup <- .foceiHessianSweepSetup
     .hess <- function(blocks, est, ctl, ...) {
-      .h <- NULL
+      .h <- .f <- NULL
       .map <- NULL
       local_mocked_bindings(
         .foceiHessianSweepSetup = function(am) {
@@ -169,7 +169,7 @@ nmTest({
       }
       withr::with_options(
         list(nlmixr2est.outerHessianSweep = TRUE),
-        suppressMessages(suppressWarnings(nlmixr2(
+        .f <- suppressMessages(suppressWarnings(nlmixr2(
           .mod,
           nlmixr2data::theo_sd,
           est,
@@ -185,7 +185,7 @@ nmTest({
           )
         )))
       )
-      list(h = .h, map = .map)
+      list(h = .h, map = .map, n = .f$env$nHessSweep)
     }
     # FOCEi sweeps the whole data set, AGQ one subject at a time
     for (.case in list(list("focei", foceiControl), list("agq", agqControl, nAGQ = 3L))) {
@@ -193,6 +193,9 @@ nmTest({
       .off <- do.call(.hess, c(list(FALSE), .case))
       # two blocks over depot, center and the three tangent states
       expect_equal(sum(.on$map >= 0L), 3L)
+      # both matrices are the sweep's, not the differenced third order's
+      expect_gt(.on$n, 0L)
+      expect_gt(.off$n, 0L)
       expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
       expect_equal(.on$h, .off$h, tolerance = 1e-8)
     }

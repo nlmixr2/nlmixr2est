@@ -158,6 +158,38 @@ nmTest({
       ll(pca) ~ -0.5 * log(2 * pi) - log(add.pd) - 0.5 * ((DV - pca) / add.pd)^2
     })
   }
+  # the same model and the warfarin data of two subjects, with a record of subject 1 whose likelihood is 0
+  .twoPenalized <- function() {
+    ini({
+      tka <- 0.5
+      tcl <- -2
+      tv <- 2
+      emax <- 2
+      ec50 <- 1
+      add.pk <- 1
+      add.pd <- 3
+      eta.ka ~ 0.1
+      eta.cl ~ 0.1
+      eta.v ~ 0.05
+    })
+    model({
+      ka <- exp(tka + eta.ka)
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      pca <- emax * cp / (ec50 + cp)
+      ll(cp) ~ -0.5 * log(2 * pi) - log(add.pk) - 0.5 * ((DV - cp) / add.pk)^2 + log(1 - bad)
+      ll(pca) ~ -0.5 * log(2 * pi) - log(add.pd) - 0.5 * ((DV - pca) / add.pd)^2
+    })
+  }
+  .twoPenalizedData <- function() {
+    .w <- nlmixr2data::warfarin
+    .w$bad <- 0
+    .w$bad[which(.w$id == 1 & .w$dvid == "cp")[3]] <- 1
+    .w[.w$id %in% c(1, 4), ]
+  }
   .rel <- function(x, ref) max(abs(x - ref)) / max(abs(ref))
 
   test_that("Laplace sweep Hessian: additive error, mu-referenced, eta-less and residual thetas, omegas", {
@@ -420,10 +452,10 @@ nmTest({
     expect_lt(.rel(.on$h, .on$fd), 1e-6)
   })
 
-  test_that("Laplace sweep Hessian: a subject the objective penalizes has no part in the matrix", {
+  test_that("Laplace sweep Hessian: observations at a zero prediction are constants and have no part in the matrix", {
     .skip()
-    # non-zero observations at a zero prediction (time 0) under a proportional error: the objective replaces the
-    # subject by a constant, so the matrix is the second derivative of the objective without it
+    # non-zero observations at a zero prediction (time 0) under a proportional error: the objective scores them as
+    # constants and penalizes no subject for them
     one <- function() {
       ini({
         tka <- 0.45
@@ -446,22 +478,18 @@ nmTest({
     .on <- .lapSweepProbe(one, nlmixr2data::theo_sd, ref = "objective")
     expect_true(is.matrix(.on$h) && all(is.finite(.on$h)))
     expect_gte(.on$n, 1L)
+    expect_null(.on$pen)
     expect_lt(.rel(.on$h, .on$fd), 1e-5)
   })
 
-  test_that("Laplace sweep Hessian: penalized subjects of a poorly started two-endpoint model are named, the matrix is the rest's", {
+  test_that("Laplace sweep Hessian: a penalized subject of a two-endpoint model is named, the matrix is the rest's", {
     .skip()
-    # at these start values the inner Hessian of subject 1 is not positive definite (the saturating effect is far from
-    # its data): the objective takes the constant penalty for it, and the matrix is the second derivative of the
-    # objective, so it is the matrix of the other subject alone.  The fit says so.  (The forward analytic gradient adds
-    # the penalized subject's terms, which is why a difference of that gradient is no reference for this case.)
-    .w <- nlmixr2data::warfarin
-    .two <- .lapSweepProbe(.twoEndpoints, .w[.w$id %in% c(1, 4), ])
-    .rest <- .lapSweepProbe(.twoEndpoints, .w[.w$id == 4, ])
+    # a record with likelihood 0: the objective takes the constant penalty for subject 1, so the matrix is that of the
+    # other subject alone.  The fit says so.
+    .w <- .twoPenalizedData()
+    .two <- .lapSweepProbe(.twoPenalized, .w, ref = "none")
+    .rest <- .lapSweepProbe(.twoPenalized, .w[.w$id == 4, ])
     expect_gte(.two$n, 1L)
-    # (main's inner search now repairs this subject's Hessian instead of failing: no subject is penalized at these
-    # start values any more, and the penalized case is tested above with a zero prediction)
-    skip_if(is.null(.two$pen), "the start values no longer produce a penalized subject")
     expect_identical(.two$pen, 1L)
     expect_true(any(grepl("penalizes 1 of 2 subjects", .two$msg)))
     # one constant: -2 * (-badSolveObjfAdj)
@@ -607,6 +635,39 @@ nmTest({
       expect_identical(sum(grepl("outer Hessian sweep: .*not covered; keeping", .r$msg)), 1L)
       expect_match(.r$why, "not covered")
     }
+  })
+
+  test_that("Laplace sweep Hessian: a fit whose fast gradient does not apply names the cause, when it asked for the sweep", {
+    .ui <- rxode2::assertRxUi(function() {
+      ini({
+        tcl <- 1
+        eta.cl ~ 0.3
+        add.sd <- 0.7
+      })
+      model({
+        d/dt(center) <- -exp(tcl + eta.cl) * center
+        center ~ add(add.sd) + dnorm()
+      })
+    })
+    .why <- function(ui, ...) {
+      withr::with_options(
+        list(nlmixr2est.outerHessianSweep = TRUE),
+        .foceiLLSweepWhy(ui, laplaceControl(fast = TRUE, ...))
+      )
+    }
+    # the model is in scope: it was the censored data
+    expect_match(.why(.ui, outerOpt = "trust"), "censored observations")
+    # out of scope whatever the data hold
+    testthat::local_mocked_bindings(.foceiLLGradInScope = function(...) FALSE)
+    expect_match(.why(.ui, outerOpt = "trust"), "does not apply to this fit")
+    testthat::local_mocked_bindings(.foceiLLGradInScope = function(...) {
+      structure(FALSE, why = "the model's own reason")
+    })
+    expect_identical(.why(.ui, outerOpt = "trust"), "the model's own reason")
+    # no exact Hessian was asked for
+    expect_null(.why(.ui, outerOpt = "nlminb"))
+    expect_null(.why(.ui, outerOpt = "trust", outerTrustHessian = "bfgs"))
+    expect_null(.foceiLLSweepWhy(.ui, laplaceControl(fast = TRUE, outerOpt = "trust")))
   })
 
   test_that("Laplace sweep plan: a flag as dirLL (#2207's serves check) reads #2201's decline table", {

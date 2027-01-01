@@ -138,6 +138,8 @@ nmTest({
     .d <- nlmixr2data::theo_sd
     .a <- .lapCovFit(.d, rx = rxode2::rxControl(cores = 1L))
     .b <- .lapCovFit(.d, rx = rxode2::rxControl(cores = 4L))
+    .lapCovNoFd(.a)
+    .lapCovNoFd(.b)
     expect_equal(.a$env$.fdFullR, .b$env$.fdFullR, tolerance = 1e-10)
     expect_equal(.a$env$.fdFullS, .b$env$.fdFullS, tolerance = 1e-10)
     expect_equal(.a$cov, .b$cov, tolerance = 1e-10)
