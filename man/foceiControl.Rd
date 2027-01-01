@@ -223,8 +223,8 @@ foceiControl(
   mcetaTrace = FALSE,
   warm = c("calc", "save", "none"),
   nAGQ = 0,
-  agqLow = -Inf,
-  agqHi = Inf,
+  llikLow = -Inf,
+  llikHi = Inf,
   agqRule = c("hermite", "legendre", "stieltjes"),
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
@@ -542,7 +542,7 @@ with different values is an error.}
 \code{fast=TRUE} gradient writes each repeated sub-expression once, which
 shortens the set-up of large models; the gradient is the same to round-off.
 It needs an rxode2 whose \code{.rxSens()} has \code{share=}, and has no
-effect with \code{adjointGrad=TRUE}.}
+effect with \code{adjointGrad=TRUE} or for a \code{linCmt()} model.}
 
 \item{priorMethod}{Which of the shared prior kernel's three omega
     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
@@ -1476,9 +1476,10 @@ sd, c = power exponent (1 in the proportional case).}
 prediction of exactly 0.  `"focei"` (default) uses the prediction as is:
 a residual variance of 0 is taken as 1 and a tiny one is floored, as the
 FOCEi likelihood always has, for every endpoint and estimation method.
-`"legacy"` keeps each method's earlier handling (for example a
-`dnorm()` endpoint's unguarded variance, or rxode2ll's `llikNorm()` in
-the nlm family).}
+`"legacy"` keeps each method's earlier handling (for example the
+unguarded variance of an endpoint with `dnorm()` in the model, or
+rxode2ll's `llikNorm()` in the nlm family); FOCEi and Laplace fits of
+other Gaussian endpoints use the `"focei"` rule either way.}
 
 \item{badSolveObjfAdj}{The objective function adjustment when the
 ODE system cannot be solved.  It is based on each individual bad
@@ -1575,13 +1576,14 @@ disables AGQ; `1` is equivalent to Laplace. Cost grows quickly with
 ETAs: once the EBE is found, expect `nAGQ^neta` (even `nAGQ`) or
 `(nAGQ^neta)-1` (odd `nAGQ`) additional evaluations per subject.}
 
-\item{agqLow}{The lower bound for adaptive quadrature
-log-likelihood. By default this is -Inf; in the original nlmixr's
-gnlmm it was -700.}
-
-\item{agqHi}{The upper bound for adaptive quadrature
-log-likelihood.  By default this is Inf; in the original nlmixr's
-gnlmm was 400.}
+\item{llikLow, llikHi}{Lower and upper bound of a log-likelihood
+contribution (default `-Inf` and `Inf`, no bound).  The quadrature
+methods (`"agq"`, `"laplace"` and their mu-referenced variants) bound
+each node's log value for a subject; the original nlmixr's gnlmm used
+-700 and 400.  A finite bound is an error for a method that does not
+apply it, such as FOCEI (`nAGQ = 0`).  A clamped Laplace fit
+(`nAGQ = 1`) uses finite differences.  These replace `agqLow` and
+`agqHi`, which still work with a warning.}
 
 \item{agqRule}{Quadrature rule used when `nAGQ > 1`: `"hermite"`
 (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`

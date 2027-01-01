@@ -284,9 +284,10 @@ sd, c = power exponent (1 in the proportional case).}
 prediction of exactly 0.  `"focei"` (default) uses the prediction as is:
 a residual variance of 0 is taken as 1 and a tiny one is floored, as the
 FOCEi likelihood always has, for every endpoint and estimation method.
-`"legacy"` keeps each method's earlier handling (for example a
-`dnorm()` endpoint's unguarded variance, or rxode2ll's `llikNorm()` in
-the nlm family).}
+`"legacy"` keeps each method's earlier handling (for example the
+unguarded variance of an endpoint with `dnorm()` in the model, or
+rxode2ll's `llikNorm()` in the nlm family); FOCEi and Laplace fits of
+other Gaussian endpoints use the `"focei"` rule either way.}
 
 \item{eventSens}{Controls how dosing/event-parameter (`alag`, `F`,
 `rate`, `dur`) sensitivities are computed for THETA/ETA gradients:
