@@ -3,6 +3,7 @@
 #ifndef __CENSTAIL_H__
 #define __CENSTAIL_H__
 
+#include <float.h>
 #include <math.h>
 #include <Rmath.h>
 #include <R_ext/Arith.h>
