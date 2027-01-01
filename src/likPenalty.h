@@ -19,6 +19,8 @@ extern "C" {
 
   // Population terms on the -2LL scale.  grad (may be NULL) is ADDED to; *gradOk
   // (may be NULL) is set to 0 when some penalty cannot supply a gradient.
+  // omega is the estimated one; under an IOV rewrite the penalties see the
+  // user's, and grad includes the thetas carrying the occasion variances.
   double nlmixrPenPopAll(int ntheta, const double *theta, int neta,
                          const double *omega, int nsub, double *grad, int *gradOk);
 

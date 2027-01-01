@@ -100,7 +100,9 @@ estimator-specific scaling and parameter maps are handled for you.
   Every method with random effects passes it, and its omega update (the EM and
   variational M-steps included) minimizes the penalized objective.  An occasion
   eta (`iov.x ~ v | occ`) is one entry, after the subject-level etas; saem
-  leaves its covariances with other etas to the closed-form update.  The
+  leaves its covariances with other etas to the closed-form update.  Methods that
+  estimate the occasion variance as a population parameter fold the omega
+  derivative into that parameter's gradient.  The
   population-only methods (the nlm family) pass `neta = 0`.  A subject term that writes a non-zero value switches the
   FOCEi analytic outer gradient (`fast = TRUE`) to finite differences, because
   it moves the conditional mode.

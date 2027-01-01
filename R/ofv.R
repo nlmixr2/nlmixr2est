@@ -56,10 +56,13 @@
         return(fit)
       }
       .foceiControl <- do.call(foceiControl, .foceiControl)
-      .newFit <- .nlmixr2KeepTiming(.nlmixr2PriorGateBypass(
-        .nlmixr2Nested(.model, nlme::getData(fit), "focei", control = .foceiControl),
-        fit
-      ))
+      .newFit <- .likPenaltyOmegaMapWith(
+        get0("iovTables", envir = fit$env, inherits = FALSE)$penMap,
+        .nlmixr2KeepTiming(.nlmixr2PriorGateBypass(
+          .nlmixr2Nested(.model, nlme::getData(fit), "focei", control = .foceiControl),
+          fit
+        ))
+      )
       .env <- fit$env
       .addFoceiInfoToFit(.env, .newFit, .rn)
       .ob1 <- .newFit$objDf
