@@ -1,7 +1,7 @@
 #' Say once per fit that a requested speed route declined, and keep the reason in the fit
 #'
 #' One shared place for `adjointGrad`, `covGrad`, the outer Hessian sweep (`outerHessianSweep` and its
-#' covariance), `covMethod = "analytic"` and `sensPrune`: the first reason a route gives is written to the fit
+#' covariance), `covMethod = "analytic"` and `dropZeroSens`: the first reason a route gives is written to the fit
 #' control's `declines` (a named list, route to reason), and said once with the route's own message.  The
 #' fit's `$env$declines` holds the list, so a benchmark can check which routes ran without reading messages.
 #' @param where the fit's ui or the finished fit's environment (`NULL`: say it, record nothing)
@@ -66,7 +66,12 @@
 #' @return invisibly the named list (route to reason)
 #' @noRd
 .foceiDeclinesFinish <- function(ui, ret, control) {
-  assign("declines", rxode2::rxGetControl(ui, "declines", list()), envir = ret)
+  # (a reason the C++ set-up gave is in the environment already)
+  .d <- utils::modifyList(
+    as.list(get0("declines", envir = ret, inherits = FALSE)),
+    as.list(rxode2::rxGetControl(ui, "declines", list()))
+  )
+  assign("declines", .d, envir = ret)
   # covMethod = "analytic": the reason the analytic R gave (its message came with it)
   .why <- get0(".analyticReason", envir = ret, inherits = FALSE)
   if (identical(control$covType, "analytic") && !is.null(.why)) {

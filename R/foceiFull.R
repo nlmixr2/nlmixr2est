@@ -25,18 +25,8 @@
 #'   `innerHessian = "conditional"` and `detHessian = "conditional"`
 #' @noRd
 .foceiFullCtl <- function(control, ctlFun) {
-  .ctl <- control[[1]]
-  .l <- if (is.null(.ctl)) list() else unclass(.ctl)
-  # a defaulted (not user-chosen) outer optimizer re-defaults under fast=TRUE
-  # (bobyqa -> nlminb); an explicit outerOpt is kept as given
-  if (isTRUE(.l$outerOptDefault)) {
-    .l$outerOpt <- NULL
-    .l$outerOptTxt <- NULL
-    .l$outerOptFun <- NULL
-    .l$outerOptGradient <- NULL
-    .l$outerOptBounded <- NULL
-    .l$outerOptDefault <- NULL
-  }
+  # a defaulted outer optimizer re-defaults under fast=TRUE; an explicit one is kept
+  .l <- .foceiDropDefaultOuterOpt(control[[1]])
   .l$fast <- TRUE
   .l$innerHessian <- "conditional"
   .l$detHessian <- "conditional"
