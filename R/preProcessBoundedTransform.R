@@ -70,7 +70,12 @@
   if (est %in% c("posthoc", "output", "none", "rxSolve", "simulate", "simulation", "predict")) {
     return(TRUE)
   }
-  .n <- if (est %in% c("imp", "impmap", "its", "qrpem")) control$nIter else control$maxOuterIterations
+  .n <- if (est %in% c("imp", "impmap", "its", "qrpem")) {
+    control$nIter
+  } else if (!(est %in% .mixBoundsUnusedEst)) {
+    # the others of .mixBoundsUnusedEst estimate whatever maxOuterIterations is
+    control$maxOuterIterations
+  }
   length(.n) == 1L && isTRUE(.n == 0)
 }
 

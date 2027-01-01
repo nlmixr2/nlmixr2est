@@ -193,6 +193,8 @@ nmTest({
     expect_match(.warn("imp", impControl()), "not applied with this method")
     expect_length(.warn("imp", impControl(nIter = 0L)), 0L)
     expect_length(.warn("its", itsControl(maxIter = 0L)), 0L)
+    # npag estimates whatever maxOuterIterations is
+    expect_match(.warn("npag", list(maxOuterIterations = 0L)), "not applied with this method")
     # the estimation bounds follow the optimizer
     for (.opt in c("nlminb", "newuoa")) {
       .ui2 <- rxode2::rxUiDecompress(.mixTheo(c(0.2, 0.5, 0.6)))
