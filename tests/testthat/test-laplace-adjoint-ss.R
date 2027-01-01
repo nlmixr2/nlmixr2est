@@ -108,26 +108,30 @@ nmTest({
     suppressMessages(suppressWarnings(nlmixr2(mod, dat, "laplace", .ssCtl(adj, ...))))
   }
   # the adjoint gradient is served and is the forward one; the objective does not change with the flag
-  .ssCheck <- function(mod, dat, tight = FALSE, fd = NULL) {
+  # (fwd = FALSE: the forward route has no analytic gradient for this model, only the differences judge it)
+  .ssCheck <- function(mod, dat, tight = FALSE, fd = NULL, fwd = TRUE) {
     .f0 <- .ssFit(mod, dat, FALSE, tight = tight)
     .f1 <- .ssFit(mod, dat, TRUE, tight = tight)
     .th <- .f0$theta * 1.02
     .om <- .f0$omega * 1.1
-    .gf <- nlmixr2ObjGrad(.f0, theta = .th, omega = .om)
     .ga <- nlmixr2ObjGrad(.f1, theta = .th, omega = .om)
     expect_gt(attr(.ga, "nAdjSeeded"), 0L)
-    expect_equal(attr(.gf, "nAdjSeeded"), 0L)
     expect_true(all(is.finite(.ga$gradient)))
-    expect_equal(.ga$gradient, .gf$gradient[names(.ga$gradient)], tolerance = 1e-7)
+    if (fwd) {
+      .gf <- nlmixr2ObjGrad(.f0, theta = .th, omega = .om)
+      expect_equal(attr(.gf, "nAdjSeeded"), 0L)
+      expect_equal(.ga$gradient, .gf$gradient[names(.ga$gradient)], tolerance = 1e-7)
+    }
     expect_equal(.f1$objf, .f0$objf, tolerance = 1e-8)
     # Richardson differences (h, h / 2) of the objective, the modes re-converged
+    .fo <- if (fwd) .f0 else .f1
     for (.n in fd) {
       .d <- function(h) {
         .up <- .dn <- .th
         .up[.n] <- .th[[.n]] + h
         .dn[.n] <- .th[[.n]] - h
-        (nlmixr2ObjGrad(.f0, theta = .up, omega = .om)$objective -
-          nlmixr2ObjGrad(.f0, theta = .dn, omega = .om)$objective) /
+        (nlmixr2ObjGrad(.fo, theta = .up, omega = .om)$objective -
+          nlmixr2ObjGrad(.fo, theta = .dn, omega = .om)$objective) /
           (2 * h)
       }
       .h <- 0.02 * max(abs(.th[[.n]]), 0.5)
@@ -172,9 +176,12 @@ nmTest({
     .skipSs()
     skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not jump the adjoint's tangent states")
     .d <- rbind(within(.dose(II = 12, SS = 1, RATE = 0), g <- 1L), within(.dose(II = 12, SS = 1, RATE = -1), g <- 2L))
-    .ssCheck(.ssMod("1cmt", "ll", "rate(depot) <- exp(trate)", "trate <- 3.9"), .ssData(.d, "ll"))
+    .check <- function(dose, th, fd) {
+      .ssCheck(.ssMod("1cmt", "ll", dose, th), .ssData(.d, "ll"), tight = TRUE, fd = fd, fwd = FALSE)
+    }
+    .check("rate(depot) <- exp(trate)", "trate <- 3.9", c("trate", "tcl"))
     .d$RATE[.d$RATE == -1] <- -2
-    .ssCheck(.ssMod("1cmt", "ll", "dur(depot) <- exp(tdur)", "tdur <- 0.7"), .ssData(.d, "ll"))
+    .check("dur(depot) <- exp(tdur)", "tdur <- 0.7", c("tdur", "tcl"))
   })
 
   test_that("Laplace adjoint, a nonlinear-elimination model with steady state", {
