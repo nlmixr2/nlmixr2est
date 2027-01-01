@@ -22934,7 +22934,7 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     // the env var on the FIRST fill of the session, so any healthy fit earlier in the
     // script silently disarmed the hook.
     for (size_t q = 0; q < failIds.size(); ++q)
-      if (failIds[q] == id) { E.ok = false; break; }
+      if (failIds[q] == id) { E.ok = false; E.fNegInf = false; break; }   // a forced failure is not a penalized subject
 }
 
 // E.trans for R: the yj/lambda/low/hi quadruple and, past it, d lambda / d (each estimated lambda)

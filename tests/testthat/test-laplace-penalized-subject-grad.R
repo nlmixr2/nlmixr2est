@@ -118,5 +118,8 @@ nmTest({
     expect_equal(.pen, rep(0, length(.reg)))
     # ... so with subject 4 it is the gradient of subject 4 alone
     expect_equal(.two, .rest, tolerance = 1e-8)
+    # the failure hook forces a failed solve on the likelihood-0 subject (id 0): decline, not penalized
+    withr::local_envvar(NLMIXR2EST_OUTER_FAIL_ID = "0")
+    expect_null(.grad(c(1, 4)))
   })
 })
