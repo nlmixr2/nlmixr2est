@@ -589,6 +589,8 @@
   `fit$env$nEtaRidge` counts these searches (`flat`) and the modes they moved (`moved`) (#1811).
 - The inner-mode Newton polish of an `ll()`/Laplace subject with a nearly singular eta Hessian used the score of the
   Hessian's last finite-difference probe instead of the score at the eta, so it could step away from the mode (#1811).
+- `foceiControl(stateTrim =)` had no effect.  It is now deprecated and passed to
+  `rxControl(stateTrim =)`, which bounds the ODE states (#1835).
 - `fast = TRUE` Laplace (`nAGQ = 1`) with a clamp (`llikLow`/`llikHi`) that binds
   used the gradient of the unclamped objective, and `covMethod = "analytic"` its
   covariance; both now use finite differences (#1835).
