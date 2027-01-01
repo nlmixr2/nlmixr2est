@@ -1,17 +1,3 @@
-#' The dose flag (last two digits) of classic `EVID`s, `SS = 3` read as `SS = 1`
-#'
-#' The one place the steady-state event codes of a classic `EVID` are read, so every gate agrees with rxode2's
-#' `getWh()`: 9 (lagged), 10 and 40 (constant infusion) are `SS = 1`; 19 (lagged) and 20 are `SS = 2`; 11, 12 and
-#' 13 are the `SS = 3` forms of 10, 9 and 40, which rxode2 solves like `SS = 1` but seeded from the current state.
-#' @param evid classic `EVID`s (> 100)
-#' @return the flags, with 11, 12 and 13 returned as 10, 9 and 40
-#' @noRd
-.foceiClassicDoseFlag <- function(evid) {
-  .wh0 <- evid %% 100
-  .ss3 <- match(.wh0, 11:13)
-  ifelse(is.na(.ss3), .wh0, c(10, 9, 40)[.ss3])
-}
-
 #' Does the data give a lagged steady-state dose?
 #'
 #' The one rule for both ways of writing one: a classic `EVID` with the lagged flag (9, `SS = 1` or `SS = 3`; 19,
@@ -24,9 +10,9 @@
 .foceiLaggedSsDose <- function(rd, ui) {
   .col <- function(.n) if (.n %in% names(rd)) suppressWarnings(as.numeric(rd[[.n]])) else numeric(nrow(rd))
   .evid <- .col("EVID")
-  .cls <- !is.na(.evid) & .evid > 100
-  .flag <- rep(NA_real_, length(.evid))
-  .flag[.cls] <- .foceiClassicDoseFlag(.evid[.cls])
+  .classic <- .foceiClassicEvid(.evid)
+  .cls <- .classic$cls
+  .flag <- .classic$flag
   if (any(.flag %in% c(9, 19))) {
     return(TRUE)
   }
@@ -38,7 +24,7 @@
   .lag <- .mv$state[.mv$alag]
   # (a classic record names its compartment in the EVID)
   .cmt <- if ("CMT" %in% names(rd)) as.character(rd[["CMT"]]) else rep(NA_character_, nrow(rd))
-  .cmt[.cls] <- (.evid[.cls] %/% 1e5) * 100 + (.evid[.cls] %/% 100) %% 100
+  .cmt[.cls] <- .classic$cmt[.cls]
   .st <- .foceiMultCmt(ui, .cmt[.dose])
   if (length(.lag) == 0L || is.na(.st)) {
     return(length(.lag) > 0L)

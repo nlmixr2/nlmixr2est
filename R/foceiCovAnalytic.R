@@ -1263,7 +1263,7 @@
       }
       # its pooled solve integrates the registered outer model, an adjoint expansion in an
       # adjointGrad fit, with a different column layout
-      if (!is.null(tryCatch(e$model$outerMeta$adj, error = function(err) NULL))) {
+      if (!is.null(tryCatch(e$model$outerMeta[["adj"]], error = function(err) NULL))) {
         return(.foceiAnalyticFallback("the adjoint gradient"))
       }
       # bounded thetas are estimated on a transformed scale and the pre-final Jacobian
@@ -2247,8 +2247,9 @@
   .covMap[vapply(
     .covMap,
     function(.m) {
-      .v <- all.vars(parse(text = .m$scale)[[1]])
-      length(.v) > 0L && all(.v %in% .constCovs)
+      .e <- str2lang(.m$scale)
+      .v <- all.vars(.e)
+      length(.v) > 0L && all(.v %in% .constCovs) && !.foceiVaries(.e)
     },
     logical(1)
   )]
@@ -2430,7 +2431,8 @@
   third = FALSE,
   llik = .foceiOuterLlik(ui),
   minimal = FALSE,
-  adj = NULL
+  adj = NULL,
+  unify = NULL
 ) {
   order <- as.integer(order)
   # the ll() route (third) has its own symmetric layout (.symL below): the minimal grid is for FOCEI / FOCE
@@ -2455,6 +2457,8 @@
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk",
       if (.foceiOuterShare(ui)) "|shr",
+      # the log-density partials are shared without it too (see .foceiLapPartials())
+      if (isTRUE(llik) && isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE))) "|shl",
       if (minimal) "|min",
       if (minimal && .foceiHessianSweepServes(ui)) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
@@ -2473,6 +2477,7 @@
           collapse = ","
         )
       },
+      if (!is.null(adj) && !is.null(unify)) paste0("|unify,", paste(unify$lhs, collapse = ",")),
       if (isTRUE(third) && .foceiLapCensOn(ui)) "|cens"
     ),
     error = function(e) NULL
@@ -2485,9 +2490,16 @@
   .res <- tryCatch(
     {
       # dnorm/t/cauchy on the ll() route: rx_pred_ is the closed-form log-density
-      .s <- if (isTRUE(llik)) .foceiWithLlik(ui$loadPruneSens) else ui$loadPruneSens
+      .s <- if (isTRUE(llik)) {
+        .foceiWithLlik(.foceiLoadPruneSens(list(ui), linCmtLag = TRUE))
+      } else {
+        .foceiLoadPruneSens(list(ui), linCmtLag = TRUE)
+      }
       .st <- rxode2::rxStateOde(.s)
-      .dl <- .foceiDelayLagParams(.s)
+      .dl <- .foceiFdParams(.s, ui)
+      if (.dl$dose) {
+        return(.foceiAnalyticNote("a dose the model gives whose amount or time depends on a parameter"))
+      }
       if (any(c(paste0("THETA_", .dl$theta, "_"), paste0("ETA_", .dl$eta, "_")) %in% dirs)) {
         return(.foceiAnalyticNote("a delay() duration parameter"))
       }
@@ -2742,7 +2754,8 @@
                 cmts = .foceiEndpointCmts(ui)
               ),
               ui,
-              .s
+              .s,
+              c(.st, dirs)
             )
             for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
               .m <- .covMap[[.cd]]
@@ -2817,8 +2830,8 @@
       }
       # model directions first (they define the columns the covariate columns scale), covariate
       # directions after -- rxode2 evaluates assignments in order.
-      # (an ll() chain-rule build without covariate directions writes them from the chain below)
-      .fL1 <- if (!is.null(.lapU) && !length(.covDirs)) {
+      # (an ll() chain-rule build writes them from the chain below)
+      .fL1 <- if (!is.null(.lapU)) {
         character(0)
       } else {
         c(
@@ -3010,15 +3023,36 @@
         if (!length(.covDirs)) {
           .lapL <- .lapL[!grepl("^rx_u[0-9]+f[123]_.*=0$", .lapL)]
         }
-        .lp <- .foceiLapPartials(.lapU, if (is.null(.P3)) 2L else 3L, .toRx)
+        # the symmetric layout reads the second partials of G with an eta-moving argument and the third ones with
+        # two (see .foceiLapPartials); the partials of the residual-error arguments among themselves are not read
+        .mv <- if (.symL) {
+          .have0 <- sub("=.*$", "", .lapL)
+          vapply(
+            seq_len(.nA),
+            function(.i) any(paste0("rx_u", .i, "f1_", c(.mfDirs[startsWith(.mfDirs, "ETA_")], .covDirs)) %in% .have0),
+            logical(1)
+          )
+        }
+        .lp <- .foceiLapPartials(
+          .lapU,
+          if (is.null(.P3)) 2L else 3L,
+          .toRx,
+          moving = .mv,
+          share = isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE))
+        )
         .lapCols <- .foceiLapCols(.nA, dirs, .ne, .P2, .P3, sub("=.*$", "", .lapL), names(.lp), .triv)
         .lapCols$cens <- .lapU$syms[.lapU$cens]
-        .lapL <- c(.lapL, paste0(names(.lp), "=", .lp))
+        if (length(.lapU$censAux)) {
+          .lapL <- c(.lapL, paste0(names(.lapU$censAux), "=", vapply(.lapU$censAux, .toRx, character(1))))
+          .lapCols$censAux <- names(.lapU$censAux)
+        }
+        .lapL <- c(.lapL, attr(.lp, "defs"), paste0(names(.lp), "=", .lp))
         # the first derivative of the log-density is the same chain: sum_k G_k u_k,p (a covariate direction
-        # keeps its scaled line)
-        if (!length(.covDirs)) {
-          .have <- sub("=.*$", "", .lapL)
-          .fL1 <- vapply(
+        # keeps its scaled line, written after the lines of the model directions it reads)
+        .have <- sub("=.*$", "", .lapL)
+        .lapL <- c(
+          .lapL,
+          vapply(
             .mfDirs,
             function(.p) {
               .k <- which(
@@ -3034,10 +3068,9 @@
               )
             },
             character(1)
-          )
-          .lapL <- c(.lapL, .fL1)
-          .fL1 <- character(0)
-        }
+          ),
+          vapply(.covDirs, function(.cd) .emitScaled1("rx_f1_", "", .cd), character(1))
+        )
       }
       # Variance rx_r_ and its 1st/2nd direction sensitivities.  The `rx_..._` naming
       # matters: rxode2 keeps a constant assignment to an `rx_<name>_` variable as a
@@ -3349,7 +3382,18 @@
       # whole augmented model.  Renamed to match this model's THETA_#_/ETA_#_ form.
       .mtime <- gsub("ETA\\[([0-9]+)\\]", "ETA_\\1_", gsub("THETA\\[([0-9]+)\\]", "THETA_\\1_", .mtimeLinesStr(.s)))
       .cmtPre <- .addPreModelLines(.cmtPre, ui$interpLinesStr, .mtime)
-      .modTxt <- paste(c(.param, .cmtPre, .modTxt, .foceiToCmtLinesAndDvid(ui)), collapse = "\n")
+      .epi <- .foceiToCmtLinesAndDvid(ui)
+      .head <- c(.param, .cmtPre, .modTxt)
+      # the inner model's own statements in the adjoint model: one compiled model serves both
+      .unified <- FALSE
+      if (!is.null(adj) && !is.null(unify)) {
+        .body <- .foceiUnifyBody(unify, .modTxt, paste(c(.head, .epi), collapse = "\n"))
+        if (!is.null(.body)) {
+          .head <- c(.param, .cmtPre, .body)
+          .unified <- TRUE
+        }
+      }
+      .modTxt <- paste(c(.head, .epi), collapse = "\n")
       # (the forward model too: it can size the pool, and the peers it declares less than read by position)
       .modTxt <- .foceiPoolParamLine(.modTxt)
       # no splitBolus() in the augmented model -- it translates the already-split
@@ -3362,6 +3406,9 @@
         # joined here so a failed background build takes this tryCatch's fallback
         .nlmixr2estCompileAsyncJoin(.nlmixr2estRxode2(.modTxt, "rxOuter", eventSens = "jump", ui = ui))
       })
+      if (.foceiStateLag(.augMod) && .foceiRxSortsAgain()) {
+        return(.foceiAnalyticNote("an alag() reads a state"))
+      }
       # a layout rxode2's dose jumps refuse: use the full grid instead
       if (minimal && .dosed && !.foceiSymGuardOk(.augMod)) {
         return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj))
@@ -3397,6 +3444,7 @@
         minimal = minimal,
         adj = .adj,
         hs = .hs,
+        innerUnified = .unified,
         hsWhy = .hsWhy
       )
     },
