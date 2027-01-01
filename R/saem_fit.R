@@ -238,6 +238,7 @@
   ueQ = sqrt(3 / 5),
   ueTol = 1e-7,
   mixProb = numeric(0),
+  mixProbFix = logical(0),
   mixProbMethod = c("regress", "regularized", "annealed"),
   mixProbStepExp = 1,
   emStepExp = 1,
@@ -957,6 +958,7 @@
   nMix <- max(1L, length(mixProb))
   cfg$nMix <- nMix
   cfg$mixProb <- mixProb
+  cfg$mixProbFix <- as.integer(mixProbFix)
   cfg$par.hist <- matrix(
     0,
     cfg$niter,

@@ -1031,6 +1031,33 @@
   .blk
 }
 
+#' Scores of the free proportions when others are fix()ed
+#'
+#' The last proportion is the remainder, so the score of \code{p_j} is
+#' \code{r_j/p_j - r_K/p_K}.
+#'
+#' @param r subjects x components responsibilities
+#' @param p every component's probability
+#' @param free indices of the estimated proportions
+#' @return subjects x free score matrix on the probability scale
+#' @noRd
+.mixProbHeldScore <- function(r, p, free) {
+  .k <- length(p)
+  sweep(r[, free, drop = FALSE], 2, p[free], "/") - r[, .k] / p[.k]
+}
+
+#' Probability-scale covariance from `.mixProbHeldScore()`
+#' @param d score matrix
+#' @return the covariance block, or \code{NULL} if unusable
+#' @noRd
+.mixProbHeldCovBlock <- function(d) {
+  .blk <- try(solve(crossprod(d)), silent = TRUE)
+  if (inherits(.blk, "try-error") || !all(is.finite(.blk)) || any(diag(.blk) <= 0)) {
+    return(NULL)
+  }
+  .blk
+}
+
 #' Append a mixture-proportion block to a covariance that has none
 #'
 #' \code{saem} excludes the mixture proportions from its kernel parameter vector
@@ -1088,7 +1115,14 @@
   # score is N*(mean(r) - p), so any absolute tolerance on the mean silently
   # loosens with the number of subjects (0.01 is a score of 1 at N=100 and 100
   # at N=10000).  s' I^-1 s is on a chi-square scale and does not drift with N.
-  .d <- sweep(.r[, .free, drop = FALSE], 2, .pi[.free], "-")
+  # with a fix()ed proportion the free ones maximize a constrained likelihood,
+  # whose score is not r - p
+  .held <- any(.mix$fixed)
+  if (.held) {
+    .d <- .mixProbHeldScore(.r, .pi, .free)
+  } else {
+    .d <- sweep(.r[, .free, drop = FALSE], 2, .pi[.free], "-")
+  }
   .s <- colSums(.d)
   .stat <- tryCatch(as.numeric(crossprod(.s, solve(crossprod(.d), .s))), error = function(e) NA_real_)
   if (!is.finite(.stat) || .stat > 1e-3) {
@@ -1100,7 +1134,11 @@
     .covWarn("mixture proportion SE skipped; not at the score-zero point")
     return(invisible(NULL))
   }
-  .blk <- .mixProbCovBlock(.r[, .free, drop = FALSE], .pi[.free])
+  if (.held) {
+    .blk <- .mixProbHeldCovBlock(.d)
+  } else {
+    .blk <- .mixProbCovBlock(.r[, .free, drop = FALSE], .pi[.free])
+  }
   if (is.null(.blk)) {
     return(invisible(NULL))
   }
@@ -1115,7 +1153,7 @@
   assign("cov", .out, envir = env)
   .nlmixr2CovConditionUpdate(env)
   .updateParFixedRefreshSeFromCov(env, .out, onlyMissing = TRUE)
-  .mixWarnBoundary(.pi)
+  .mixWarnBoundary(.pi[c(.free, length(.pi))])
   invisible(NULL)
 }
 

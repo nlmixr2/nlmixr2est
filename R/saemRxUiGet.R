@@ -859,6 +859,17 @@ rxUiGet.saemMixProb <- function(x, ...) {
 }
 
 #' @export
+rxUiGet.saemMixProbFix <- function(x, ...) {
+  .ui <- x[[1]]
+  .mp <- .ui$mixProbs
+  if (length(.mp) == 0L) {
+    return(logical(0))
+  }
+  .idf <- .ui$iniDf
+  .idf$fix[match(.mp, .idf$name)] %in% TRUE
+}
+
+#' @export
 rxUiGet.saemNMix <- function(x, ...) {
   .ui <- x[[1]]
   if (length(.ui$mixProbs) > 0) {

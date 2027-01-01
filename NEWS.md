@@ -2,6 +2,9 @@
 
 ## Bug fixes
 
+- `est = "saem"` estimated a mixing probability that was `fix()`ed (e.g. `p1 <- fix(0.3)`).  It now stays at its
+  value, and the other probabilities share the rest (#2698).
+
 - `$etaBar`, the eta normality tests and the inter-occasion shrinkage counted an occasion that a subject does
   not have as a deviation of 0.  Only the occasions present in the data count now; `$iov` itself is unchanged
   (#2570).

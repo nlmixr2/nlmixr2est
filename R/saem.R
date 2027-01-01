@@ -344,6 +344,7 @@
         revisitUninformativeEtas = rxode2::rxGetControl(ui, "handleUninformativeEtas", TRUE) &&
           rxode2::rxGetControl(ui, "revisitUninformativeEtas", FALSE),
         mixProb = ui$saemMixProb,
+        mixProbFix = ui$saemMixProbFix,
         mixProbMethod = rxode2::rxGetControl(ui, "mixProbMethod", "regress"),
         mixProbStepExp = rxode2::rxGetControl(ui, "mixProbStepExp", 1),
         emStepExp = rxode2::rxGetControl(ui, "emStepExp", 1),
@@ -841,6 +842,8 @@
     if (.sumP >= 1.0) {
       .estMixClamped <- .estMixClamped / (.sumP + 1e-6)
     }
+    .mixFixed <- .ui$saemMixProbFix
+    .estMixClamped[.mixFixed] <- .ui$theta[.ui$mixProbs][.mixFixed]
     # Check collapse against the raw (pre-clamp) estimate, not the
     # clamp/raw difference: a component collapsed near 0 (e.g. 1e-8)
     # changes by only ~1e-6 in absolute terms when clamped to 1e-6, so
