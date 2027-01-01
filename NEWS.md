@@ -202,6 +202,8 @@
   their third-order equations.  A call takes about half the time for 4 and 8 state models with 4 etas, and the set-up
   of these models a fraction of what it took.  The matrix is unchanged to the tolerance of the solve.  Needs an rxode2
   with `.rxAdjointExpand(contract = )`; with another one the fit keeps the quasi-Newton approximation and says so.
+  A lag time that moves with a parameter is not covered beside a prediction that reads the time since a dose, or beside
+  a covariate in a `d/dt()` equation: the fit says so.
 
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints run on FOCEi's inner problem
   and take the objective's Hessian from one solve of the second-order model, instead of two solves per eta of the

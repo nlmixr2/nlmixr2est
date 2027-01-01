@@ -778,6 +778,62 @@ nmTest({
     }
   })
 
+  # a lag time with an eta; `ode` and `pred` multiply the rate of absorption and the prediction
+  .lagModel <- function(ode = "1", pred = "1") {
+    eval(str2lang(sprintf(
+      "function() {
+        ini({
+          tcl <- 1
+          tv <- 3.45
+          tlag <- -1
+          twt <- 0.3
+          eta.cl ~ 0.3
+          eta.v ~ 0.1
+          eta.lag ~ 0.05
+          add.sd <- 0.7
+        })
+        model({
+          cl <- exp(tcl + eta.cl)
+          v <- exp(tv + eta.v)
+          cwt <- exp(twt * (WT - 70) / 70)
+          alag(depot) <- exp(tlag + eta.lag)
+          d/dt(depot) <- -1.5 * depot
+          d/dt(center) <- 1.5 * depot - cl / v * %s * center
+          cp <- center / v * %s
+          cp ~ add(add.sd)
+        })
+      }",
+      ode,
+      pred
+    )))
+  }
+
+  test_that("Laplace sweep Hessian: a moving lag time declines beside tad() in the prediction or a covariate in an equation", {
+    .skip()
+    .d <- nlmixr2data::theo_sd
+    .d <- .d[.d$ID %in% 1:4, ]
+    # (the matrix was wrong by 1e-3)
+    .r <- .lapSweepProbe(.lagModel(pred = "cwt * (1 + 0.05 * tad0(depot))"), .d, ref = "none")
+    expect_true(is.character(.r$h))
+    expect_null(.r$n)
+    expect_match(.r$why, "a prediction that reads the time since a dose whose lag time moves")
+    # (rxode2 wrote past its dLagJac buffer)
+    .r <- .lapSweepProbe(.lagModel(ode = "cwt"), .d, ref = "none")
+    expect_true(is.character(.r$h))
+    expect_null(.r$n)
+    expect_match(.r$why, "an equation that reads a covariate beside a lag time that moves")
+  })
+
+  test_that("Laplace sweep Hessian: a covariate in the prediction beside a moving lag time is served", {
+    .skip()
+    .d <- nlmixr2data::theo_sd
+    .d <- .d[.d$ID %in% 1:4 & (.d$EVID != 0 | .d$TIME > 1.5), ]
+    .r <- .lapSweepProbe(.lagModel(pred = "cwt"), .d)
+    expect_true(is.matrix(.r$h) && all(is.finite(.r$h)))
+    expect_gte(.r$n, 1L)
+    expect_lt(.rel(.r$h, .r$fd), 1e-5)
+  })
+
   test_that("Laplace sweep plan: a flag as dirLL (#2207's serves check) reads #2201's decline table", {
     .skip()
     ui <- rxode2::rxUiDecompress(rxode2::assertRxUi(.gaussOne))

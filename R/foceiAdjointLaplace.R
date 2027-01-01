@@ -564,6 +564,33 @@ NULL
   c(.def, unname(.sv), unname(.sg), t2)
 }
 
+#' Why a lag time that moves with a direction keeps the model off the Laplace sweep, or `NULL`
+#'
+#' The pair rows do not carry the move of `tad()`, `tlast()`, ... in the outputs.  A covariate in an equation makes
+#' rxode2 write that model's `dLagJac` covariate block, whose buffer it sizes by the pool model's parameters: this
+#' model has more (the weights), so the write runs past the buffer.
+#' @param eLines the base equations, dosing modifiers and eta sensitivities
+#' @param outs the outputs, as text
+#' @param dirs the directions
+#' @param covs the model's covariates
+#' @return character(1) or `NULL`
+#' @noRd
+.foceiLapSweepLagWhy <- function(eLines, outs, dirs, covs) {
+  .l <- .foceiUnbracket(unlist(strsplit(eLines, "\n", fixed = TRUE)))
+  .lag <- grep("^\\s*(alag|lag)\\(", .l, value = TRUE)
+  .reads <- function(.txt, .syms) any(vapply(.syms, function(.v) any(.foceiReads(.txt, .v)), logical(1)))
+  if (!.reads(.lag, dirs)) {
+    return(NULL)
+  }
+  if (.reads(outs, "(tad|tafd|tlast|tfirst)0?")) {
+    return("a prediction that reads the time since a dose whose lag time moves with a parameter is not covered")
+  }
+  if (.reads(grep("^\\s*d/dt\\(", .l, value = TRUE), gsub(".", "\\.", covs, fixed = TRUE))) {
+    return("an equation that reads a covariate beside a lag time that moves with a parameter is not covered")
+  }
+  NULL
+}
+
 #' The sweep Hessian's model of an ll() / est = "laplace" fit (`options(nlmixr2est.outerHessianSweep = TRUE)`)
 #'
 #' The forward model of the FOCEI sweep: the model states x, their tangents S along every direction (the etas and the
@@ -594,6 +621,9 @@ NULL
   .mt <- as.character(s$..mtime)
   # (the outputs may read the time with nonmem = TRUE: they are read at observation records, where the record time is t)
   .why <- .foceiHessianSweepTimeWhy(ui, .foceiUnbracket(paste(eLines, collapse = "\n")), .mt)
+  if (is.null(.why)) {
+    .why <- .foceiLapSweepLagWhy(eLines, outs, .dirs, ui$allCovs)
+  }
   if (!is.null(.why)) {
     return(.foceiAnalyticNote(.why))
   }
