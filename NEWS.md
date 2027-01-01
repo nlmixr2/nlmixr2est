@@ -114,12 +114,15 @@
   of the whole augmented model.  The values do not change.  An older rxode2 works as before;
   `options(nlmixr2est.adjointBlocks = FALSE)` switches the declaration off.
 
+- The inner exact Hessian of a `ll()` or conditional Laplace fit, and the full second-order outer grid of a
+  model with modeled `f()`, `alag()`, `rate()` or `dur()`, solve each second-order sensitivity pair once.
+
 - FOCEi reads each record's model outputs from rxode2's store of the solve instead of evaluating the model a
   second time, so a `linCmt()` objective evaluation is faster.  Results are unchanged.  Needs an rxode2 whose
   `rxLhsStoreSet()` keeps peer-model rows and transform values.
 
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
-  Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
+  Hessian sweeps, `covMethod = "analytic"`, `dropZeroSens`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
 - The forward outer model of a `fast = TRUE` fit is now written from a shared expression
   graph, which cuts the set-up time of large models (warfarin PK/PD Laplace: 181 to 61.5 s).
@@ -621,6 +624,15 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- An M4 observation (`CENS` with a finite `LIMIT`) whose two bounds are far from the prediction now has its
+  exact log-likelihood, gradient and Hessian.  With both cdfs near 1 (a prediction more than about 8 SD past
+  the `LIMIT`) the log-likelihood was a floor of about -700 instead of a value near 0; with both near 0 the
+  derivatives were 0, so the row did not move the etas or the parameters.  The same applies to `t()` and
+  `cauchy()` endpoints (#2338).
+- An M2 or M3 observation (`CENS` / `LIMIT`) whose prediction lies far on the unlikely side of the limit now has
+  its exact derivatives.  More than about 8 SD away the score of the inner problem was infinite (M3) or 0 (M2), and
+  from about 20 SD the second and third derivatives were wrong by orders of magnitude, without a message: the etas
+  could stay at 0 and the `fast = TRUE` gradient was wrong.
 - An error refusing a model's priors named the internal variable `'.ui'`; it now
   names the model passed to `nlmixr2()`, e.g. `'withPrior'` (#1995).
 - A general-likelihood `est = "saem"` fit with an exact phi1 Hessian peer (`saemControl(phi1Hessian = TRUE)`)
@@ -1322,8 +1334,9 @@
   four-point form; standard errors move by less than 1%.
   `impmapControl(covCrossLegs = 4)` (or `impCovControl(covCrossLegs = 4)` for
   `setCov(fit, "imp")`) restores the four-point form (#1696).
-- `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
-  fast)`, so on for `fast = TRUE`) leaves structurally zero sensitivity states, such as the depot's
+- `foceiControl(dropZeroSens = TRUE)` (default `getOption("nlmixr2est.dropZeroSens",
+  TRUE)`; the old name `sensPrune=` and option `nlmixr2est.sensPrune` still work, with a
+  one-time message for the argument; giving both with different values is an error) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
   FOCEi-family fit.  The objective and gradients are unchanged to solver
   tolerance.  It needs an rxode2 whose `.rxSens()` has `prune=` and has no
