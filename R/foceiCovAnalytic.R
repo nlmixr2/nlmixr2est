@@ -1617,8 +1617,14 @@
       dimnames(.covNat) <- list(fullNm, fullNm)
       # the op_focei cov-param block (structural + residual thetas, by name) decides
       # success; the native covR = Rinv path (issue #666 fix) reports these SEs directly.
-      .ct <- .covNat[covParams, covParams, drop = FALSE]
-      .R0 <- .foceiAnalyticSolve(.ct)
+      # An indefinite full information has no inverse to take a theta block from (the full
+      # matrix is then rejected at install): what is reported is covMethod "r" of the thetas
+      # alone, the inverse of the theta-only R
+      .R0 <- if (.covGuard(.covNat)$ok) {
+        .foceiAnalyticSolve(.covNat[covParams, covParams, drop = FALSE])
+      } else {
+        Rfull[covParams, covParams, drop = FALSE]
+      }
       if (is.null(.R0)) {
         # inversion failed -> FD, and do NOT leave a stale .analyticCov
         return(.foceiAnalyticFallback("a theta block of the covariance that would not invert", scope = FALSE))
@@ -1738,8 +1744,8 @@
   # still carries an add()/prop() location scale would slip past the err-based checks below and
   # be assembled as Gaussian (silently wrong).  The gradient is already shielded upstream by the
   # needOptimHess -> fast=FALSE downgrade (focei.R), but covType="analytic" has no such
-  # downgrade, so gate it here.  "norm" and its explicit-Gaussian spelling "dnorm" (used for the
-  # Gaussian endpoints of a mixed model) stay in scope; everything else falls back to FD.
+  # downgrade, so gate it here.  "norm" and "dnorm" pass here (the gradient takes "dnorm" by its
+  # ll() route); the covariance declines "dnorm" in .foceiAnalyticDataDecline().
   .dist <- tryCatch(as.character(ui$predDfFocei$distribution), error = function(e) NULL)
   if (!length(.dist)) {
     .dist <- tryCatch(as.character(ui$predDf$distribution), error = function(e) character(0))
@@ -2071,14 +2077,14 @@
   if (is.null(am$key)) {
     return(data)
   }
-  .fp <- tryCatch(digest::digest(data), error = function(e) NULL)
+  .fp <- tryCatch(digest::digest(list(data, am$rxControl)), error = function(e) NULL)
   if (is.null(.fp)) {
     return(data)
   } # cannot fingerprint -> translate fresh (no cache)
   .ek <- paste0(am$key, "|et|", nrow(data), "|", .fp)
   .et <- get0(.ek, envir = .foceiAnalyticEtCache, inherits = FALSE)
   if (is.null(.et)) {
-    .et <- tryCatch(rxode2::etTrans(data, am$augMod), error = function(e) NULL)
+    .et <- tryCatch(.nmEtTransSolve(data, am$augMod, am$rxControl), error = function(e) NULL)
     if (is.null(.et)) {
       return(data)
     }
@@ -2390,19 +2396,26 @@
 .foceiAnalyticDoseVars <- function(.s) {
   grep("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = .s, all.names = TRUE), value = TRUE)
 }
+#' Does the model have modeled dose parameters?  (`..eventVars` holds them before pruning)
+#' @param .s pruned sensitivity environment
+#' @return logical
+#' @noRd
+.foceiAnalyticDosed <- function(.s) {
+  length(.foceiAnalyticDoseVars(.s)) > 0L || length(get0("..eventVars", envir = .s, inherits = FALSE)) > 0L
+}
 #' Can the 2nd-order sensitivities use rxode2's symmetric (unordered pair) layout?
 #'
-#' Not with a modeled f()/alag()/rate()/dur() or an mtime(): their event jumps index the
-#' full ordered pair grid, so a symmetric build integrates wrong 2nd-order states.
+#' Modeled dose parameters need an rxode2 that addresses their jumps in that layout.  An `mtime()` or time
+#' switch keeps the ordered grid: a moving one gives other values in the two layouts.
 #' @param .s pruned sensitivity environment
 #' @return logical
 #' @noRd
 .foceiAnalyticSymOk <- function(.s) {
   # ..mtime also carries rx_time_pk and fixed time switches, which are not jumps
-  length(.foceiAnalyticDoseVars(.s)) == 0L &&
+  (!.foceiAnalyticDosed(.s) || .foceiSymDoseOk()) &&
     !any(grepl("^mtime\\(", get0("..mtime", envir = .s, inherits = FALSE))) &&
     !any(vapply(
-      c("..mtimeOrd", "..mtimeVars", "..eventVars"),
+      c("..mtimeOrd", "..mtimeVars"),
       function(.v) {
         length(get0(.v, envir = .s, inherits = FALSE)) > 0L
       },
@@ -2430,7 +2443,8 @@
   llik = .foceiOuterLlik(ui),
   minimal = FALSE,
   adj = NULL,
-  unify = NULL
+  unify = NULL,
+  sym = TRUE
 ) {
   order <- as.integer(order)
   # the ll() route (third) has its own symmetric layout (.symL below): the minimal grid is for FOCEI / FOCE
@@ -2458,6 +2472,7 @@
       # the log-density partials are shared without it too (see .foceiLapPartials())
       if (isTRUE(llik) && isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE))) "|shl",
       if (minimal) "|min",
+      if (!sym) "|nosym",
       if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
       if (!is.null(adj)) {
         # the facts with their names: the per-compartment dose kinds differ only in which compartment holds them
@@ -2482,7 +2497,7 @@
   )
   if (!is.null(.key)) {
     .hit <- get0(.key, envir = .foceiAnalyticAugCache, inherits = FALSE)
-    if (!is.null(.hit)) return(.hit)
+    if (!is.null(.hit)) return(.foceiAugControl(.hit, ui))
   }
   .foceiAnalyticNote(NULL)
   .res <- tryCatch(
@@ -2564,20 +2579,21 @@
       # right.  Bailing on the empty expansion made every such model fall back to finite
       # differences.
       .s1 <- .nmRxSens(.s, .tDirs, share = .foceiOuterShare(ui))
-      # (sensPrune leaves every state out when none of them depends on the directions: that expansion is
+      # (dropZeroSens leaves every state out when none of them depends on the directions: that expansion is
       # empty by design, and the symbolic derivatives below are then exact)
       if (length(.st) > 0L && length(.s1) == 0L && !(isTRUE(.s$..nmSensPrune) && length(.s$..sensZero) > 0L)) {
         return(.foceiAnalyticNote("no state sensitivities"))
       }
       # modeled f()/alag()/rate()/dur(): the dose jumps need rxode2 to know the pair layout
-      .dosed <- length(.foceiAnalyticDoseVars(.s)) > 0L
+      .dosed <- .foceiAnalyticDosed(.s)
       if (.dosed && minimal && !.foceiSymDoseOk()) {
         minimal <- FALSE
       }
       .etaM <- .e3t
       # the full grid (not the minimal one, not ll()) reads each unordered pair once (i before j), so the
-      # symmetric layout stores each pair once; not with event jumps (.foceiAnalyticSymOk)
-      .symF <- !minimal &&
+      # symmetric layout stores each pair once (.foceiAnalyticSymOk() says when)
+      .symF <- sym &&
+        !minimal &&
         !isTRUE(third) &&
         order >= 2L &&
         "symmetric" %in% names(formals(rxode2::.rxSens)) &&
@@ -2617,7 +2633,7 @@
       # refusal used to be swallowed by `.toRx()` below and emitted as the
       # literal symbol `.l` into the model text (#1115).  `S()` is idempotent on
       # a Basic, so this is a no-op for every expression that already worked.
-      .Dn <- function(.e, .v) symengine::D(symengine::S(.e), symengine::S(.v))
+      .Dn <- function(.e, .v) symengine::D(symengine::S(.e), .foceiSEsym(.v))
       # Name of a sensitivity state.  A direction that moves no state has none (zero).  In the symmetric
       # layout (.symL) each unordered set of directions is one state: a direction that is not an eta first,
       # then the etas in order (a theta-theta pair has no state and is never asked for).
@@ -2757,7 +2773,11 @@
             )
             for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
               .m <- .covMap[[.cd]]
-              .sc <- if (!is.null(.m$scaleSE)) .m$scaleSE else symengine::S(.m$scale)
+              .sc <- .m$scaleSE
+              if (is.null(.sc)) {
+                .scTxt <- .m$scale # rxToSE() is NSE: a plain variable
+                .sc <- .foceiSEparse(rxode2::rxToSE(.scTxt))
+              }
               for (.nd in .sp$nodes) {
                 .dd <- symengine::expand(.Dn(.nd, .cd) - .sc * .Dn(.nd, .m$etaDir))
                 if (!.rxFoceiCarryIsZero(.dd)) {
@@ -3407,9 +3427,19 @@
       if (.foceiStateLag(.augMod) && .foceiRxSortsAgain()) {
         return(.foceiAnalyticNote("an alag() reads a state"))
       }
-      # a layout rxode2's dose jumps refuse: use the full grid instead
-      if (minimal && .dosed && !.foceiSymGuardOk(.augMod)) {
-        return(.foceiAnalyticAugModelDirs(ui, dirs, order, third, llik, minimal = FALSE, adj = adj))
+      # a layout rxode2's dose jumps refuse: use the full ordered grid instead
+      if ((minimal || .symF) && .dosed && !.foceiSymGuardOk(.augMod)) {
+        return(.foceiAnalyticAugModelDirs(
+          ui,
+          dirs,
+          order,
+          third,
+          llik,
+          minimal = FALSE,
+          adj = adj,
+          unify = unify,
+          sym = FALSE
+        ))
       }
       list(
         augMod = .augMod,
@@ -3455,7 +3485,7 @@
     }
     assign(.key, .res, envir = .foceiAnalyticAugCache)
   }
-  .res
+  .foceiAugControl(.res, ui)
 }
 
 #' The second-order sensitivities the third-order differencing works on, as one vector
@@ -4866,6 +4896,21 @@
   TRUE
 }
 
+#' The augmented model with the fit's solve settings
+#'
+#' Set on every return and never cached: a model outlives its fit.
+#' @param am augmented model, or `NULL`
+#' @param ui the fit's ui
+#' @return `am` with `rxControl`
+#' @noRd
+.foceiAugControl <- function(am, ui) {
+  if (!is.null(am)) {
+    am$rxControl <- rxode2::rxGetControl(ui, "rxControl", NULL)
+    am$cores <- .optExprCores(ui)
+  }
+  am
+}
+
 # rxSolve() of an augmented model leaves its (wider) event-sensitivity shape installed;
 # .foceiAnalyticRxSolve() puts back the shape that was live on entry.
 .foceiEsShapeSave <- function() {
@@ -4886,6 +4931,62 @@
     tryCatch(rxode2::rxEventSensDeactivate(), error = function(e) NULL)
   }
   invisible(.ok)
+}
+
+# The settings of a fit that its augmented solves leave out: rxSolve()'s defaults hold there
+.foceiAnalyticSolveOwn <- list(
+  # The integrator.  The augmented model is written as ODEs (also for matExp(), whose method = "indLin" does not
+  # solve them), is solved forward (not by an adjoint method) and at a tolerance that low order methods do not reach
+  method = c(
+    "method",
+    "stiff2",
+    "dense",
+    "cvodeLinSolver",
+    "autoSwitchMaxStiff",
+    "autoSwitchMaxNonstiff",
+    "autoSwitchStiffFirst",
+    "autoSwitchNonstifftol",
+    "autoSwitchStifftol",
+    "autoSwitchDtfac",
+    "autoSwitchSwitchMax",
+    "lsodaSensBlock",
+    "band",
+    "useLinCmt"
+  ),
+  # The sensitivities are the result here: not at the looser tolerances of the fit
+  tolerance = c("atolSens", "rtolSens", "ssAtolSens", "ssRtolSens"),
+  # One row for each observation, in memory
+  rows = c("from", "to", "by", "length.out", "file", "chunkSize", "serializeFile", "updateObject", "keep", "drop"),
+  # Nothing is simulated
+  simulation = c("omega", "sigma", "thetaMat", "nStud", "nSub", "resample", "simVariability")
+)
+
+#' The rxSolve() settings of an augmented solve
+#'
+#' The fit's own solve settings (covariate interpolation, maxsteps, steady-state
+#' tolerances, ...), but for those of `.foceiAnalyticSolveOwn`, with what the
+#' augmented solve sets itself on top.
+#' @inheritParams .foceiAnalyticRxSolve
+#' @param extra further settings that win over the fit's
+#' @return list of arguments
+#' @noRd
+.foceiAnalyticSolveArgs <- function(aug, tol, extra = list()) {
+  .own <- c(
+    list(
+      cores = if (is.null(aug$cores)) 0L else aug$cores, # the fit's rxControl threads
+      returnType = "data.frame",
+      addDosing = NULL, # observation (EVID 0) records only
+      atol = tol[1],
+      rtol = tol[length(tol)]
+    ),
+    extra
+  )
+  .fit <- as.list(aug$rxControl)
+  # a fit expands these to its inner model's states (rxControlUpdateSens()), the model's own first
+  for (.n in intersect(c("ssAtol", "ssRtol"), names(.fit))) {
+    .fit[[.n]] <- .fit[[.n]][1]
+  }
+  c(.fit[setdiff(names(.fit), c(names(.own), unlist(.foceiAnalyticSolveOwn)))], .own)
 }
 
 #' Solve an augmented sensitivity model at its observation (EVID 0) records
@@ -4916,17 +5017,8 @@
       as.data.frame(do.call(
         rxode2::rxSolve,
         c(
-          list(
-            aug$augMod,
-            params = params,
-            events = .foceiAnalyticEvents(aug, ev), # reuse the pre-translated events
-            cores = if (is.null(aug$cores)) 0L else aug$cores, # the fit's rxControl threads
-            returnType = "data.frame",
-            addDosing = NULL, # observation (EVID 0) records only
-            atol = tol[1],
-            rtol = tol[length(tol)]
-          ),
-          .ddeArgs
+          list(aug$augMod, params = params, events = .foceiAnalyticEvents(aug, ev)), # pre-translated events
+          .foceiAnalyticSolveArgs(aug, tol, .ddeArgs)
         )
       )),
       warning = function(w) invokeRestart("muffleWarning")
@@ -5073,7 +5165,8 @@
 #' Why the data or the objective's control keeps the analytic covariance on FD
 #'
 #' Only the laplace censored determinant stays on FD (gauss is analytic), and the
-#' analytic R differentiates the Gauss-Newton determinant, not detHessian='conditional'.
+#' analytic R differentiates the Gauss-Newton determinant, not detHessian='conditional'
+#' nor the exact Hessian of a Laplace or dnorm() objective.
 #' @param ui the fit's ui
 #' @param data the fit's data
 #' @param hasCens `.foceiAnalyticHasCens(data)`
@@ -5089,6 +5182,14 @@
   if (identical(rxode2::rxGetControl(ui, "detHessian", "focei"), "conditional")) {
     return("detHessian='conditional'")
   }
+  # a Laplace objective has the exact ETA Hessian in its log-determinant; so has a dnorm()
+  # endpoint.  The est test covers setCov(), whose ui keeps the Gaussian endpoint.
+  if (
+    isTRUE(rxode2::rxGetControl(ui, "est", "") %in% c("laplace", "mlaplace", "ilaplace")) ||
+      any(ui$predDfFocei$distribution == "dnorm")
+  ) {
+    return("the exact Laplace Hessian (est = \"laplace\" or a dnorm() endpoint)")
+  }
   NULL
 }
 
@@ -5100,7 +5201,16 @@
 #' @noRd
 .foceiCovAnalyticCalc <- function(fit) {
   .foceiAnalyticWhyReset()
-  ui <- fit$finalUi
+  ui <- rxode2::rxUiDecompress(fit$finalUi)
+  # a fit whose model was put back (a fix()ed parameter) has no control on it, where the gates, the
+  # residual model and the solves read the fit's settings
+  if (!exists("control", envir = ui, inherits = FALSE)) {
+    .ctl <- unclass(tryCatch(fit$foceiControl, error = function(e) NULL))
+    .ctl$rxControl <- fit$control$rxControl
+    .ctl$est <- fit$est
+    assign("control", .ctl, envir = ui)
+    on.exit(rm("control", envir = ui), add = TRUE)
+  }
   if (!.hasRxSens()) {
     return(.foceiAnalyticFallback("an rxode2 without symbolic sensitivities"))
   }
@@ -5149,16 +5259,18 @@
   if (length(.sm0) > 0L && any(.sm0 != 0L)) {
     return(.foceiAnalyticFallback("a repeated (SAME) omega block"))
   }
+  # read the residual models before the data declines, as the fit does: a Laplace or dnorm()
+  # reason must not stand in for a non-normal endpoint
+  ef <- .foceiAnalyticErrFull(ui)
+  if (is.null(ef)) {
+    return(.foceiAnalyticFallback("a residual error model the analytic covariance cannot read", keep = TRUE))
+  }
   # censored (M2/M3/M4): FOCEI and FOCE with censOption="gauss" are in scope (censored score
   # partials + Gauss-Newton determinant); only the laplace censored determinant uses FD.
   .hasCens <- .foceiAnalyticHasCens(fit$dataSav)
   .why <- .foceiAnalyticDataDecline(ui, fit$dataSav, .hasCens)
   if (!is.null(.why)) {
     return(.foceiAnalyticFallback(.why))
-  }
-  ef <- .foceiAnalyticErrFull(ui)
-  if (is.null(ef)) {
-    return(.foceiAnalyticFallback("a residual error model the analytic covariance cannot read", keep = TRUE))
   }
 
   # AGQ scope -- see .foceiCalcRanalytic for why this must gate above the routing (IOV is

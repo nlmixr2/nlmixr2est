@@ -69,7 +69,7 @@
             .fm <- ui$foceiModel
           }
           if (inherits(.fm$outer, "rxode2") && !is.null(.fm$outerMeta)) {
-            c(list(augMod = .fm$outer), .fm$outerMeta)
+            .foceiAugControl(c(list(augMod = .fm$outer), .fm$outerMeta), ui)
           } else {
             NULL
           }
@@ -112,7 +112,7 @@
           {
             .fmN <- ui$foceiModel
             if (inherits(.fmN$outerNode, "rxode2") && !is.null(.fmN$outerNodeMeta)) {
-              c(list(augMod = .fmN$outerNode), .fmN$outerNodeMeta)
+              .foceiAugControl(c(list(augMod = .fmN$outerNode), .fmN$outerNodeMeta), ui)
             } else {
               .foceiAnalyticAugModelDirs(ui, st$dir$dirs, order = 1L)
             }
@@ -447,6 +447,10 @@
     .trLamD <- lapply(am$lamD, function(n) .sol[[n]])
   }
   .idcol <- if ("id" %in% names(.sol)) .sol$id else .sol$ID
+  # rxSolve() returns no id column when it solved one subject
+  if (is.null(.idcol)) {
+    .idcol <- rep(1L, nrow(.sol))
+  }
   .byIdSol <- split(seq_len(nrow(.sol)), as.character(.idcol))
   Es <- vector("list", length(ids))
   for (i in seq_along(ids)) {
