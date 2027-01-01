@@ -2759,7 +2759,11 @@
             )
             for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
               .m <- .covMap[[.cd]]
-              .sc <- if (!is.null(.m$scaleSE)) .m$scaleSE else symengine::S(.m$scale)
+              .sc <- .m$scaleSE
+              if (is.null(.sc)) {
+                .scTxt <- .m$scale # rxToSE() is NSE: a plain variable
+                .sc <- .foceiSEparse(rxode2::rxToSE(.scTxt))
+              }
               for (.nd in .sp$nodes) {
                 .dd <- symengine::expand(.Dn(.nd, .cd) - .sc * .Dn(.nd, .m$etaDir))
                 if (!.rxFoceiCarryIsZero(.dd)) {
@@ -4850,6 +4854,7 @@
 .foceiAugControl <- function(am, ui) {
   if (!is.null(am)) {
     am$rxControl <- rxode2::rxGetControl(ui, "rxControl", NULL)
+    am$cores <- .optExprCores(ui)
   }
   am
 }
@@ -4925,6 +4930,10 @@
     extra
   )
   .fit <- as.list(aug$rxControl)
+  # a fit expands these to its inner model's states (rxControlUpdateSens()), the model's own first
+  for (.n in intersect(c("ssAtol", "ssRtol"), names(.fit))) {
+    .fit[[.n]] <- .fit[[.n]][1]
+  }
   c(.fit[setdiff(names(.fit), c(names(.own), unlist(.foceiAnalyticSolveOwn)))], .own)
 }
 
@@ -5141,9 +5150,13 @@
 .foceiCovAnalyticCalc <- function(fit) {
   .foceiAnalyticWhyReset()
   ui <- rxode2::rxUiDecompress(fit$finalUi)
-  # a returned focei fit has no control on its model, where the solves read the fit's rxControl
+  # a fit whose model was put back (a fix()ed parameter) has no control on it, where the gates, the
+  # residual model and the solves read the fit's settings
   if (!exists("control", envir = ui, inherits = FALSE)) {
-    assign("control", list(rxControl = fit$control$rxControl), envir = ui)
+    .ctl <- unclass(tryCatch(fit$foceiControl, error = function(e) NULL))
+    .ctl$rxControl <- fit$control$rxControl
+    .ctl$est <- fit$est
+    assign("control", .ctl, envir = ui)
     on.exit(rm("control", envir = ui), add = TRUE)
   }
   if (!.hasRxSens()) {

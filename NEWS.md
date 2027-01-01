@@ -401,11 +401,20 @@
   indefinite matrix's inverse.
 
 - `covMethod = "analytic"`, and the analytic solves made one subject at a time, now use the fit's solve settings
-  (`rxControl(covsInterpolation =, method =, maxsteps =, addlKeepsCov =)` and the others).  With linear covariates the
-  standard error of a covariate slope could be twice too large, without a message (#2690).
+  (`rxControl(covsInterpolation =, maxsteps =, addlKeepsCov =)` and the others), except the integrator (`method =`) and
+  the sensitivity tolerances.  With linear covariates the standard error of a covariate slope could be twice too large,
+  without a message (#2690).
+
+- `setCov(fit, "analytic")` reads the settings of a fit with a `fix()`ed parameter: a Laplace, FO or
+  `detHessian = "conditional"` fit got the FOCEi covariance without a message, and `addProp` and `nAGQ` were ignored.
+
+- An `ar()` residual error in a model with a dot in a state name stopped with `SymEngine exception: Parse error`.
+
+- `covMethod = "s"`: a subject whose step failed gave a score from values of another point; it now takes the pooled
+  gradient and does not count.
 
 - `covMethod = "s"`: a subject that adds only to the random-effect parameters no longer counts for the thetas, and with
-  a prior (or a penalty) as many subjects as parameters are enough, since the scores then do not sum to zero.
+  a prior (or a penalty) on a theta as many subjects as parameters are enough, since the scores then do not sum to zero.
 
 - A lagged calculated variable in a model with a variable called `tad` or `podo` stopped with
   `SymEngine exception: Parse error`.

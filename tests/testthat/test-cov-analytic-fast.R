@@ -137,5 +137,28 @@ nmTest({
     .args <- .foceiAnalyticSolveArgs(list(rxControl = .rx), 1e-10)
     expect_length(intersect(names(.args), unlist(.foceiAnalyticSolveOwn)), 0L)
     expect_true(all(unlist(.foceiAnalyticSolveOwn) %in% names(.rx)))
+    # the fit expands the steady-state tolerances to its inner model's states
+    .rx <- rxode2::rxControlUpdateSens(rxode2::rxControl(ssAtol = 1e-8, ssAtolSens = 1e-6), 2L, 4L)
+    expect_identical(.foceiAnalyticSolveArgs(list(rxControl = .rx), 1e-10)$ssAtol, 1e-8)
+  })
+
+  # the fit of a model with a fix()ed parameter has no control on its model
+  test_that("setCov() reads the settings of a fit whose model no longer carries them", {
+    .mod <- suppressMessages(rxode2::ini(rxode2::rxode2(.caAddProp), prop.sd <- fix(0.1)))
+    .fit <- function(...) {
+      suppressWarnings(suppressMessages(nlmixr2(
+        .mod,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(print = 0, calcTables = FALSE, ...)
+      )))
+    }
+    .in <- .fit(covMethod = "analytic", addProp = "combined1")
+    expect_match(.in$covMethod, "analytic")
+    .after <- .fit(covMethod = "", addProp = "combined1")
+    suppressMessages(setCov(.after, "analytic"))
+    expect_equal(sqrt(diag(.after$cov)), sqrt(diag(.in$cov))[rownames(.after$cov)], tolerance = 1e-5)
+    .cond <- .fit(covMethod = "", fast = TRUE, detHessian = "conditional")
+    expect_error(suppressMessages(setCov(.cond, "analytic")), "detHessian='conditional'", fixed = TRUE)
   })
 })

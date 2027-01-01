@@ -62,4 +62,29 @@ nmTest({
     f <- .nlmixr(mod, d, "focei", control = foceiControl(print = 0L, calcTables = FALSE, covMethod = "r"))
     expect_error(setCov(f, "analytic"), "a non-normal likelihood endpoint", fixed = TRUE)
   })
+
+  test_that("setCov(\"analytic\") declines a Laplace fit of a model with a fix()ed parameter", {
+    mod <- function() {
+      ini({
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- fix(0.7)
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d / dt(center) <- -cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    f <- .nlmixr(
+      mod,
+      nlmixr2data::theo_sd,
+      "laplace",
+      control = laplaceControl(print = 0L, calcTables = FALSE, covMethod = "", maxOuterIterations = 0L)
+    )
+    expect_error(setCov(f, "analytic"), "the exact Laplace Hessian", fixed = TRUE)
+  })
 })

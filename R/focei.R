@@ -3256,7 +3256,7 @@ attr(rxUiGet.foceiThetaS, "rstudio") <- emptyenv()
     if (length(.callTxt) == 1L) {
       .txt <- gsub(.callTxt, "rx_arCall_", .txt, fixed = TRUE)
     }
-    .resid <- symengine::S(rxode2::rxToSE(.txt))
+    .resid <- .foceiLagToSE(.txt, .s)
     if (length(.callTxt) == 1L) {
       # the call as the linCmt() terms find it
       .resid <- symengine::subs(.resid, symengine::S("rx_arCall_"), .call)

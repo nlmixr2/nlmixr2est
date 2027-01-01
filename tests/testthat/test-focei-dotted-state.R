@@ -145,4 +145,12 @@ nmTest({
       laplaceControl(print = 0, maxOuterIterations = 2, fast = TRUE, covMethod = "")
     )
   })
+
+  test_that("an ar() residual error with a dot in a state name", {
+    # needs the rxode2 parser for names with a dot
+    skip_if_not(exists(".rxSEparse", envir = asNamespace("rxode2")))
+    .ctl <- foceiControl(print = 0, maxOuterIterations = 0, covMethod = "", calcTables = FALSE)
+    .f <- lapply(c("cen.tral", "cen_tral"), .fit, "cp ~ add(sd) + ar(0.3)", "focei", .ctl)
+    expect_equal(.f[[1]]$objf, .f[[2]]$objf, tolerance = 1e-8)
+  })
 })
