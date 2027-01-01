@@ -108,7 +108,8 @@
 - The forward outer model of a `fast = TRUE` fit is now written from a shared expression
   graph, which cuts the set-up time of large models (warfarin PK/PD Laplace: 181 to 61.5 s).
   The gradient is unchanged to round-off, but a fit can take a slightly different optimizer
-  path.  `foceiControl(outerShare = FALSE)` restores the previous text.  It needs an rxode2
+  path.  `foceiControl(outerShare = FALSE)` restores the previous text. It does so
+  for the log-density partials too.  It needs an rxode2
   with `.rxSens(share = )` (nlmixr2/rxode2#2221); a fit using `adjointGrad = TRUE` or the
   outer Hessian sweep, and a `linCmt()` model (whose repeated `linCmtB()` calls only the unshared text
   shares), keeps the unshared text.
@@ -439,6 +440,16 @@
   `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
   the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
 
+- `est = "laplace"` with `fast = TRUE`, and other fits whose inner search is `n1qn1` with an exact or
+  finite-difference eta Hessian: where that Hessian is not positive definite at the start of a subject's
+  search, the starting matrix now keeps the size of the curvature.  It had eigenvalues near 0, so the first
+  step was very long and a subject could end at a wrong eta.  An oral and IV model with an eta on
+  `alag(central)` had an objective of 5508 instead of -88 at the same parameters.
+  Such a Hessian is also no longer kept to start the searches of the finite-difference gradient and covariance.
+
+- With `foceiControl(maxInnerIterations = 0)` the etas are held at the ones given, and every analytic outer
+  gradient (and `nlmixr2ObjGrad()`) is now the derivative of the objective at those etas.  Before, it added
+  `d eta-hat / d theta` as if they were the conditional modes and could be far off, for the omega entries too.
 - A covariance computed after the fit (`setCov()`, the recompute of a mu-referenced fit) and an
   objective added later (`setOfv()`, `addCwres()`) took the final omega estimates as the scale of an
   `invWishart()` prior instead of the values in `ini()`, giving wrong standard errors and objectives.
