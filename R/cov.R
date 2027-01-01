@@ -742,7 +742,7 @@
 #' @return logical
 #' @noRd
 .foceiIsMuFamily <- function(est) {
-  grepl("^(m|i)(focei|foce|focep|agq|laplace)$", est)
+  isTRUE(grepl("^(m|i)(focei|foce|focep|agq|laplace)$", est))
 }
 
 #' Base est whose full model the post-fit covariance recompute runs on
