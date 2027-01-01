@@ -153,7 +153,8 @@ nmTest({
       expect_false(any(grepl("L-BFGS-B", c(.warn, .f$runInfo, .f$optim$message))), info = est)
       .f
     }
-    .nm <- .run("neldermead", reltol = 1e-8)
+    .nm <- .run("neldermead")
+    expect_equal(.nm$optimControl$reltol, 1e-5)
     # Nelder-Mead and SANN never count a gradient, and SANN always uses `maxit`
     expect_true(is.na(.nm$optim$counts[[2]]))
     expect_equal(.nm$objf, 216.15, tolerance = 1e-3)
@@ -162,6 +163,7 @@ nmTest({
     expect_true(is.na(.sann$optim$counts[[2]]))
     .bfgs <- .run("bfgs")
     .cg <- .run("cg")
+    expect_equal(.bfgs$objf, 216.15, tolerance = 1e-3)
     expect_equal(.cg$objf, 216.15, tolerance = 1e-3)
     expect_false(identical(.bfgs$optim$counts, .cg$optim$counts))
     # the bounds still reach L-BFGS-B
