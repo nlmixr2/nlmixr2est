@@ -2440,9 +2440,9 @@
 #'
 #' `cp <- central/v + 0.2*add.sd`, a bias correction `exp(add.sd^2/2)`, the SD in f(), an ODE, an initial value
 #' or the time of a switch: such a theta moves the predictions, so it is a structural direction (df/dtheta and
-#' dR/dtheta) in every analytic derivative, not a residual one (df/dsigma = 0).  Decided on the expanded model, not on the lines: a parameter read
-#' only by lines that no prediction uses stays a residual one.  A fixed one needs no derivative, and an estimated
-#' boxCox/yeoJohnson lambda has a direction of its own: neither is listed.
+#' dR/dtheta) in every analytic derivative, not a residual one (df/dsigma = 0).  Decided on the expanded model, not
+#' on the lines: a parameter read only by lines that no prediction uses stays a residual one.  A fixed one needs no
+#' derivative, and an estimated boxCox/yeoJohnson lambda has a direction of its own: neither is listed.
 #' @param ui model UI
 #' @return their theta numbers
 #' @noRd
