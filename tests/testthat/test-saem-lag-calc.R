@@ -24,18 +24,12 @@ nmTest({
     .d
   }
 
-  .lagCalcModel <- function(
-    term,
-    err = "cp ~ add(add.sd)",
-    ini = "add.sd <- 0.5",
-    tcl = "tcl <- 0",
-    cl = "exp(tcl + eta.cl)"
-  ) {
+  .lagCalcModel <- function(term, err = "cp ~ add(add.sd)", ini = "add.sd <- 0.5") {
     eval(str2lang(sprintf(
       "function() {
-        ini({ %s; tv <- 2.1; eta.cl ~ 0.1; %s })
+        ini({ tcl <- 0; tv <- 2.1; eta.cl ~ 0.1; %s })
         model({
-          cl <- %s
+          cl <- exp(tcl + eta.cl)
           v <- exp(tv)
           kw <- wt / 70
           d/dt(central) <- -cl / v * central
@@ -43,9 +37,7 @@ nmTest({
           %s
         })
       }",
-      tcl,
       ini,
-      cl,
       term,
       err
     )))
@@ -55,15 +47,7 @@ nmTest({
     .ctl <- switch(
       est,
       # a lag() model has no exact Newton step; the column model takes its optimizer
-      saem = saemControl(
-        print = 0,
-        nBurn = 30,
-        nEm = 30,
-        seed = 42,
-        covMethod = "",
-        nonMuThetaOpt = "nelderMead",
-        ...
-      ),
+      saem = saemControl(print = 0, nBurn = 30, nEm = 30, seed = 42, covMethod = "", nonMuThetaOpt = "nelderMead", ...),
       focei = foceiControl(print = 0, covMethod = ""),
       nlme = nlmeControl(verbose = FALSE, returnObject = TRUE)
     )
@@ -120,21 +104,26 @@ nmTest({
     .d <- rbind(.d, .d2)
     .d <- .d[order(.d$id, .d$time, -.d$evid, .d$cmt), ]
     .d$lw <- ave(.d$wt / 70, .d$id, FUN = function(x) c(0, head(x, -1)))
-    .expectLagIsColumn(
-      .d,
-      "ef <- 2 * cp\ncp ~ add(add.sd)\nef ~ add(b.sd)",
-      "add.sd <- 0.5; b.sd <- 0.5"
-    )
+    .expectLagIsColumn(.d, "ef <- 2 * cp\ncp ~ add(add.sd)\nef ~ add(b.sd)", "add.sd <- 0.5; b.sd <- 0.5")
   })
 
   test_that("saem mix() with a lag()ged calculated variable", {
     skip_on_cran()
     .mix <- function(term) {
-      .lagCalcModel(
-        term,
-        tcl = "tcl1 <- -0.2; tcl2 <- 0.5; p1 <- 0.5",
-        cl = "mix(exp(tcl1 + eta.cl), p1, exp(tcl2 + eta.cl))"
-      )
+      eval(str2lang(sprintf(
+        "function() {
+          ini({ tcl1 <- -0.2; tcl2 <- 0.5; p1 <- 0.5; tv <- 2.1; eta.cl ~ 0.1; add.sd <- 0.5 })
+          model({
+            cl <- mix(exp(tcl1 + eta.cl), p1, exp(tcl2 + eta.cl))
+            v <- exp(tv)
+            kw <- wt / 70
+            d/dt(central) <- -cl / v * central
+            cp <- central / v * (1 + 0.3 * %s)
+            cp ~ add(add.sd)
+          })
+        }",
+        term
+      )))
     }
     .d <- .lagCalcData()
     .expectSameFit(.lagCalcFit(.mix("lag0(kw)"), .d), .lagCalcFit(.mix("lw"), .d))
@@ -172,7 +161,9 @@ nmTest({
     }
     .d <- .lagCalcData()
     .s <- rxode2::rxSolve(
-      rxode2::rxode2("cl <- exp(tcl)\nd/dt(central) <- -cl / 6.7 * central\nc0 <- central / 6.7\ncp <- c0 + 0.5 * lag0(c0)"),
+      rxode2::rxode2(
+        "cl <- exp(tcl)\nd/dt(central) <- -cl / 6.7 * central\nc0 <- central / 6.7\ncp <- c0 + 0.5 * lag0(c0)"
+      ),
       data.frame(id = 1:12, tcl = 0.2 + 0.3 * sin(5 * (1:12))),
       .d[, c("id", "time", "evid", "amt", "cmt")],
       returnType = "data.frame",
@@ -184,6 +175,96 @@ nmTest({
     .ref <- .lagCalcFit(.m, .d, "focei")
     expect_equal(.f$theta[["tv"]], .ref$theta[["tv"]], tolerance = 0.01)
     expect_equal(.f$theta[["add.sd"]], .ref$theta[["add.sd"]], tolerance = 0.05)
+  })
+
+  test_that("saem: a dose record has its own time when alag() reads the dose history", {
+    skip_on_cran()
+    .sim <- rxode2::rxode2({
+      alag(central) <- 1 + dosenum()
+      d/dt(central) <- -0.1 * central
+      stamp <- time
+      cp <- central / 10 + th * lag0(stamp)
+    })
+    .ev <- as.data.frame(rxode2::et(rxode2::et(amt = 80, cmt = "central"), 3))
+    .d <- do.call(
+      rbind,
+      lapply(1:24, function(i) {
+        .p <- rxode2::rxSolve(.sim, c(th = 2 + 0.2 * sin(5 * i)), .ev, returnType = "data.frame")
+        data.frame(
+          ID = i,
+          TIME = c(0, 3),
+          AMT = c(80, 0),
+          EVID = c(1, 0),
+          CMT = "central",
+          DV = c(NA, .p$cp[.p$time == 3] + 0.05 * sin(7 * i))
+        )
+      })
+    )
+    .m <- function() {
+      ini({
+        th0 <- 1
+        eta.th ~ 0.04
+        add.sd <- 0.1
+      })
+      model({
+        th <- th0 + eta.th
+        alag(central) <- 1 + dosenum()
+        d/dt(central) <- -0.1 * central
+        stamp <- time
+        cp <- central / 10 + th * lag0(stamp)
+        cp ~ add(add.sd)
+      })
+    }
+    .f <- suppressWarnings(suppressMessages(
+      nlmixr2(.m, .d, "saem", saemControl(print = 0L, nBurn = 100, nEm = 100, seed = 42))
+    ))
+    expect_equal(.f$theta[["th0"]], 2, tolerance = 0.05)
+  })
+
+  test_that("saem: a dose record after a reset has its own time when alag() reads time", {
+    skip_on_cran()
+    .sim <- rxode2::rxode2({
+      alag(central) <- 0.5 + 0.2 * time
+      d/dt(central) <- -0.1 * central
+      stamp <- time
+      cp <- central / 10 + th * lag0(stamp) / 5
+    })
+    .ev <- data.frame(
+      time = c(0, 3, 5, 0, 4, 6),
+      amt = c(80, 0, 0, 80, 0, 0),
+      evid = c(1, 0, 0, 4, 0, 0),
+      cmt = "central"
+    )
+    .w <- .ev$evid == 0
+    .d <- do.call(
+      rbind,
+      lapply(1:24, function(i) {
+        .p <- rxode2::rxSolve(.sim, c(th = 2 + 0.2 * sin(5 * i)), .ev, returnType = "data.frame")
+        .x <- cbind(id = i, .ev, dv = NA_real_)
+        .x$dv[.w] <- .p$cp + 0.05 * sin(7 * i * 1:4)
+        .x
+      })
+    )
+    .m <- function() {
+      ini({
+        th0 <- 1
+        eta.th ~ 0.04
+        add.sd <- 0.1
+      })
+      model({
+        th <- th0 + eta.th
+        alag(central) <- 0.5 + 0.2 * time
+        d/dt(central) <- -0.1 * central
+        stamp <- time
+        cp <- central / 10 + th * lag0(stamp) / 5
+        cp ~ add(add.sd)
+      })
+    }
+    .f <- suppressWarnings(suppressMessages(
+      nlmixr2(.m, .d, "saem", saemControl(print = 0L, nBurn = 100, nEm = 100, seed = 42, covMethod = ""))
+    ))
+    expect_equal(.f$theta[["th0"]], 2, tolerance = 0.02)
+    expect_equal(.f$theta[["add.sd"]], 0.036, tolerance = 0.1)
   })
 
   test_that("nlme defines a lag()ged calculated variable", {

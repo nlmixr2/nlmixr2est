@@ -949,8 +949,9 @@ static inline bool saemWalkRecord(rx_solving_options_ind *ind, int j, LhsWalk &w
   int kk = getIndIx(ind, j);
   int evid = getIndEvid(ind, kk);
   if (evid != 0 && !(_saemLhsHist && lhsWalkOnly(evid))) return false;
-  lhsWalkRecord(ind, j, w);
-  calc(getTime(kk, ind));
+  double t = 0.0;
+  lhsWalkRecord(ind, j, w, &t);
+  calc(t);
   return evid == 0;
 }
 
