@@ -109,7 +109,8 @@ nmTest({
     # the Laplace kernel has no clamp: its gradient was that of the free objective
     expect_gt(attr(nlmixr2ObjGrad(.free), "nAnalyticGradDirect"), 0)
     expect_error(nlmixr2ObjGrad(.clamped), "no analytic gradient")
-    expect_match(.free$covMethod, "analytic")
+    # (the analytic covariance is that of the FOCEi determinant: no Laplace fit takes it)
+    expect_no_match(.free$covMethod, "analytic")
     expect_no_match(.clamped$covMethod, "analytic")
     expect_error(setCov(.clamped, "imp"), .clampMsg)
     # the FOCEi objective is evaluated without nodes, so without the clamp

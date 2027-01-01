@@ -710,7 +710,9 @@ nmTest({
     expect_null(.foceiLapAdjTable$control$censoring(.x))
     .x$ui <- list2env(list(predDfFocei = data.frame(distribution = "dnorm", transform = "untransformed")))
     expect_null(.foceiLapAdjTable$control$censoring(.x))
-    .x$ui <- list(predDfFocei = data.frame(distribution = c("dnorm", "pois"), transform = c("lnorm", "untransformed")))
+    .x$ui <- list2env(list(
+      predDfFocei = data.frame(distribution = c("dnorm", "pois"), transform = c("lnorm", "untransformed"))
+    ))
     expect_null(.foceiLapAdjTable$control$censoring(.x))
     .x$facts$evBad <- TRUE
     expect_match(.foceiLapAdjTable$control$events(.x), "replace, multiply", fixed = TRUE)

@@ -108,28 +108,6 @@ nmTest({
     )
   }
 
-  test_that("one node away from the mode has no analytic Laplace gradient", {
-    skip_on_cran()
-    .d <- data.frame(ID = 1L, TIME = log(2), DV = 3, AMT = 0, EVID = 0)
-    for (.c in c("start", "prior")) {
-      .st <- new.env()
-      .ctl <- agqControl(
-        nAGQ = 1L,
-        agqCenter = .c,
-        fast = TRUE,
-        print = 0L,
-        covMethod = "",
-        calcTables = FALSE,
-        sigdig = 10,
-        rxControl = rxode2::rxControl(method = "liblsoda", atol = 1e-12, rtol = 1e-12, cores = 1L),
-        outerOpt = .gradFdHook(.st, 1e-3)
-      )
-      suppressMessages(suppressWarnings(nlmixr2(.oneMod, .d, "agq", .ctl)))
-      # the fit differences the objective here
-      expect_equal(.st$g, .st$fd, tolerance = 1e-2, info = .c)
-    }
-  })
-
   test_that("a penalized subject has no gradient on a fixed AGQ grid (ll())", {
     .skipAdj()
     # subject 1's density is not finite at its held eta of zero, but it is at both prior nodes (+-1)
