@@ -23,8 +23,9 @@ nmTest({
   }
 
   .blkData <- function() {
-    set.seed(3)
     .tt <- c(0.5, 1, 2, 4, 8, 13, 16, 25)
+    .n <- length(.tt)
+    .e <- rxode2::rxWithSeed(3, matrix(rxode2::rxnorm(n = 12L * .n), ncol = 12L))
     .d <- do.call(
       rbind,
       lapply(seq_len(6L), function(i) {
@@ -33,7 +34,7 @@ nmTest({
           data.frame(
             ID = i,
             TIME = .tt,
-            DV = 8 * exp(-0.1 * .tt) * exp(rnorm(length(.tt), 0, 0.1)) + rnorm(length(.tt), 0, 0.2),
+            DV = 8 * exp(-0.1 * .tt + 0.1 * .e[, i]) + 0.2 * .e[, 6L + i],
             AMT = 0,
             EVID = 0,
             CMT = "center"
@@ -49,7 +50,7 @@ nmTest({
   .blkGrad <- function(blocks, mod = .blkMod, adjoint = TRUE, prune = TRUE, est = "focei") {
     .g <- NULL
     .map <- NULL
-    .orig <- nlmixr2est:::.foceiAdjointSetup
+    .orig <- .foceiAdjointSetup
     testthat::local_mocked_bindings(
       .foceiAdjointSetup = function(...) {
         .r <- .orig(...)

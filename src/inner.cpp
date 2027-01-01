@@ -25198,10 +25198,6 @@ static int adjCb(int cSub, int pass, int nPrev, const double *grad, const double
     return adjCb0(cSub, pass, nPrev, grad, nobs, nBase, np, outSeed, X);
   });
 }
-// THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at
-// (theta, ebes) with the user's solver, and between each forward solve and its backward sweep adjCb, which reads
-// the outputs, hands the engine its seed sets and takes the quadratures of every set.
-// 0, or the decline site (a subject rxode2 refused is counted in adjRefusedSubjects).
 // Output seeds, no pair rows; with the blocks of the base states (hess = 3) the engine sweeps adjoints of the states
 // alone (an engine with that sweep has rxode2AdjXComb; an older one takes the seeds alone)
 static void adjPairSetBlocks(const FoceiGradPooledSetup &G) {
@@ -25213,6 +25209,10 @@ static void adjPairSetBlocks(const FoceiGradPooledSetup &G) {
                G.adjNout, 3);
   op_focei.nAdjBlock++;
 }
+// THE engine call of the adjoint route (the seeded sweep): the subjects' forward solves of the adjoint model at
+// (theta, ebes) with the user's solver, and between each forward solve and its backward sweep adjCb, which reads
+// the outputs, hands the engine its seed sets and takes the quadratures of every set.
+// 0, or the decline site (a subject rxode2 refused is counted in adjRefusedSubjects).
 static int adjSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals, const arma::mat &ebes,
                     const arma::mat &Oi, int cores, rx_solving_options *op, int nsub, int neta,
                     std::vector<VaeOuterE> &Es, std::vector<AdjSub> &S, const AdjMode &mode) {
