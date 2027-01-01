@@ -89,7 +89,7 @@ test_that("an observation between two moving stops takes a smaller step or says 
   expect_true(is.numeric(h[[1]]), info = h[[1]])
   expect_equal(h[[1]], h[[2]], tolerance = 1e-4)
   h <- movingStopHessians(2.000001, doses = c(0, 2e-6), steps = 1e-3)
-  expect_match(h[[1]], "between two event times")
+  expect_match(h[[1]], "subject 1: observation between two moving event times")
 })
 
 # DV is such that eta = 0 is the inner optimum, with a residual at the observation next to the stop
@@ -237,7 +237,7 @@ test_that("an ll() gradient between two moving stops takes a smaller step", {
   t <- sort(c(seq(0.2, 1.9, 0.1), seq(2.1, 11.9, 0.1), seq(12.2, 13.9, 0.1), seq(14.1, 23, 0.1), 2 - 3e-5, 14 + 3e-5))
   data <- movingStopTwo(t, c(0, 12), 100)
   g <- movingStopGradient(movingStopLl, data = data, looser = TRUE)
-  expect_false(any(grepl("lies between", g$warned)))
+  expect_false(any(grepl("between two moving", g$warned)))
   # -86.7 with both observations farther from the stops, -964 with the jumps in the difference
   expect_equal(g$analytic[2], -86.7, tolerance = 0.05)
   # the other two were 0.011 and 0.008, or 3 and 452, by the step search
@@ -245,8 +245,25 @@ test_that("an ll() gradient between two moving stops takes a smaller step", {
   # one stop inside and one outside half the step
   data <- movingStopTwo(c(0.5, 1, 1.5, 2.0001, 3, 4, 6, 8, 11), c(0, 4e-4), 50)
   g <- movingStopGradient(movingStopLl, data = data)
-  expect_false(any(grepl("lies between", g$warned)))
+  expect_false(any(grepl("between two moving", g$warned)))
   expect_equal(g$analytic[1:3], g$difference[1:3], tolerance = 0.01)
+})
+
+test_that("a declined gradient names the subject between two moving stops by its ID", {
+  skip_on_cran()
+  data <- movingStopTwo(c(0.5, 1, 1.5, 2.000001, 3, 4, 6, 8, 11), c(0, 2e-6), 50)
+  data$ID <- 7L
+  for (type in c("conditional", "ll")) {
+    g <- if (type == "ll") {
+      movingStopGradient(movingStopLl, data = data, analytic = FALSE)
+    } else {
+      movingStopGradient(movingStopModel, detHessian = "conditional", data = data, analytic = FALSE)
+    }
+    w <- grep("outer gradient", g$warned, value = TRUE)
+    expect_match(w, "subject 7: observation between two moving event times", all = FALSE, info = type)
+    # each renders on one line of runInfo
+    expect_true(all(nchar(w) < 75), info = type)
+  }
 })
 
 test_that("the analytic covariance sees an observation between two moving stops", {
@@ -542,7 +559,7 @@ test_that("a smooth ll() block that curves fast in a parameter is not read as a 
     })
   )
   g <- movingStopGradient(m, data = d)
-  expect_false(any(grepl("two event times", g$warned)))
+  expect_false(any(grepl("between two moving", g$warned)))
 })
 
 test_that("a probe outside a parameter's domain keeps the per-subject third-order differences", {

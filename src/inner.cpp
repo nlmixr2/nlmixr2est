@@ -10516,7 +10516,8 @@ static bool analyticOuterGradDirectCounted(double *theta, double *g) {
   return false;
 }
 
-static std::string foceiHessianWhy;   // why the last exact outer Hessian, or difference in a gradient, was refused
+// why the last exact outer Hessian (named in the error foceiOuterH raises), or difference in a gradient, was refused
+static std::string foceiHessianWhy;
 
 static void analyticOuterGradWarnDecline() {
   if (op_focei.warnedAnalyticFallback) return;
@@ -10524,9 +10525,8 @@ static void analyticOuterGradWarnDecline() {
   if (op_focei.outerWatch && !op_focei.outerSeenGrad &&
       !declineIsTransient(op_focei.firstDeclineSite)) return;
   op_focei.warnedAnalyticFallback = 1;
-  static std::string why;   // static: with options(warn = 2) the warning does not return
-  why = foceiHessianWhy.empty() ? "" : " (" + foceiHessianWhy + ")";
-  Rf_warning("analytic outer gradient declined%s; used finite differences", why.c_str());
+  Rf_warning("analytic outer gradient declined; used finite differences");
+  if (!foceiHessianWhy.empty()) Rf_warning("outer gradient: %s", foceiHessianWhy.c_str());
 }
 
 // The objective at theta the gradient kernel reads, reusing the last one when it is there.
@@ -24814,8 +24814,12 @@ static bool llGradFdThetas(const LlGradCtx &c, int p, std::vector<double> &thp,
 }
 
 static void diffBetweenEvents(int id) {
-  foceiHessianWhy = "an observation of subject " + std::to_string(id + 1) +
-    " lies between two event times that move with an eta, too close to difference on either side";
+  std::string label = std::to_string(id + 1);
+  if (op_foceiFitEnvSet && op_foceiFitEnv.exists("idLvl")) {
+    RObject lvl = op_foceiFitEnv["idLvl"];
+    if (TYPEOF(lvl) == STRSXP && id < Rf_length(lvl)) label = CHAR(STRING_ELT(lvl, id));
+  }
+  foceiHessianWhy = "subject " + label + ": observation between two moving event times";
 }
 
 // One subject's Hessian block as the one row of a difference, for the block is a sum over observations.
@@ -24862,13 +24866,6 @@ static bool llHdiffPair(bool useHess2, const LlGradCtx &c, int kk, double n, con
   return llHdiffNode(useHess2, c, kk, n, ebP, Hp) && llHdiffNode(useHess2, c, kk, -n, ebM, Hm);
 }
 
-// Per-subject dH/dX for one outer direction by central difference of the inner Hessian.
-// A theta that moves by value (kk >= 0) can have a large 3rd derivative of H (a residual
-// scale such as prop.sd: H ~ theta^-2), which biases the 2-point difference by O(hFD^2),
-// so it takes the 4-point difference (O(hFD^4)).  Eta-only directions keep 2 points, as
-// does a theta within 4 hFD of 0 (the outer node must not cross it), unless the two points
-// lie on different sides of an event that moves past an observation (DiffPoints).
-// `Hc`: the block at the centre, from the caller's own solve.
 // Whether the 2-point difference must be replaced by the 4-point one: a theta that moves by value
 // (kk >= 0) at 4 hFD or more from 0, or a subject whose block jumps between the +-h points.
 static bool llHdiffNeedFour(const LlGradCtx &c, int kk, const arma::mat &ebP, const std::vector<arma::mat> &Hc,
@@ -24903,6 +24900,13 @@ static bool llHdiffRefine(bool useHess2, const LlGradCtx &c, int kk, const arma:
   }
 }
 
+// Per-subject dH/dX for one outer direction by central difference of the inner Hessian.
+// A theta that moves by value (kk >= 0) can have a large 3rd derivative of H (a residual
+// scale such as prop.sd: H ~ theta^-2), which biases the 2-point difference by O(hFD^2),
+// so it takes the 4-point difference (O(hFD^4)).  Eta-only directions keep 2 points, as
+// does a theta within 4 hFD of 0 (the outer node must not cross it), unless the two points
+// lie on different sides of an event that moves past an observation (DiffPoints).
+// `Hc`: the block at the centre, from the caller's own solve.
 static bool llHdiffFill(bool useHess2, const LlGradCtx &c, const std::vector<double> &thp,
                         const std::vector<double> &thm, int kk, const arma::mat &ebP, const arma::mat &ebM,
                         const std::vector<arma::mat> &Hc, std::vector<arma::mat> &dH) {
@@ -34561,7 +34565,6 @@ struct FoceiHessianSubjects {
 // solve of the outer model by liblsoda with its steps recorded and ONE seeded reverse sweep of those steps over
 // z = (x, dx/deta), with the pair quadratures of rxode2's engine (tangents: the model's own sensitivity states),
 // give those contractions for every pair of directions: Q(s, t) = sum_o gam d2f + del d2R + alpha . d2a + beta . d2aR.
-// why the last outer Hessian call was refused (named in the error foceiOuterH raises, so R's warning says it)
 struct HsCtx {
   const FoceiGradPooledSetup *G;
   rx_solving_options *op;
