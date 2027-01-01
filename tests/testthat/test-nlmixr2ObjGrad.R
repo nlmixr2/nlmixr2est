@@ -288,4 +288,29 @@ nmTest({
     expect_equal(colSums(gi), og$gradient, tolerance = 1e-8)
     expect_equal(sum(og$individual$OBJI), og$objective, tolerance = 1e-8)
   })
+  test_that("nlmixr2ObjGrad() says that inter-occasion variability is not supported", {
+    .m <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        iov.cl ~ 0.05 | occ
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + iov.cl)
+        v <- exp(tv)
+        d / dt(depot) <- -ka * depot
+        d / dt(central) <- ka * depot - cl / v * central
+        cp <- central / v
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .d$occ <- ifelse(.d$TIME < 5, 1, 2)
+    fit <- .nlmixr(.m, .d, "focei", .ogCtl(maxOuterIterations = 0L))
+    expect_error(nlmixr2ObjGrad(fit), "does not support inter-occasion variability")
+  })
 })

@@ -369,6 +369,17 @@
 
 ## Bug fixes
 
+- The nlm family (`nlm`, `nlminb`, `bobyqa`, `optim`, ...) scored a censored record of a transformed endpoint
+  (`lnorm()`, `boxCox()`, `yeoJohnson()`, `logitNorm()`, `probitNorm()`) with the untransformed prediction and limit but
+  the transformed standard deviation.  Estimates from such fits change.
+- `nlmixr2ObjGrad()` of a fit with inter-occasion variability says that it is not supported instead of failing with
+  "missing value where TRUE/FALSE needed".
+- `nlmObjectiveSetup(gradient = TRUE)` had no exact gradient for the `alag()` and `f()` parameters of a `linCmt()`
+  model, and stopped for a model with both `linCmt()` and ODEs.  It now solves these models as ODEs, as a fit does.
+- The nlm family scored a censored record of an `ar()` endpoint with a zero variance, which ruined the fit.  The record
+  is now scored as uncensored, with a warning (#1001).
+- `est = "trust"` no longer warns that censoring is ignored for `t()` and `cauchy()`, which it handles.
+
 - `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
   regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were
   too low and adding a mu-referenced covariate had no penalty (#2656).

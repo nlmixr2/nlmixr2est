@@ -430,6 +430,23 @@ getValidNlmixrCtl.nlm <- function(control) .getValidCtl(control, "nlmControl", "
   })
 }
 
+#' Mark the `ar()` endpoints of an nlm-family model
+#'
+#' Their `rx_r_` is 0 (`.fixCensRNuLine()`), which an endpoint with a zero
+#' variance can have too; -1 tells `NlmCensObs` (src/nlm.cpp) that there is no
+#' scale to correct a censored row with.
+#' @param errLines list of each endpoint's lines
+#' @return `errLines` with `rx_r_ ~ -1` for the `ar()` endpoints
+#' @noRd
+.nlmMarkArR <- function(errLines) {
+  lapply(errLines, function(.lines) {
+    if (!is.list(.lines) || !.errLinesAr(.lines)) {
+      return(.lines)
+    }
+    lapply(.lines, function(.l) if (identical(.l, quote(rx_r_ ~ 0))) quote(rx_r_ ~ -1) else .l)
+  })
+}
+
 #' @export
 rxUiGet.nlmModel0 <- function(x, ...) {
   .ui <- rxode2::rxUiDecompress(x[[1]])
@@ -460,7 +477,7 @@ rxUiGet.nlmModel0 <- function(x, ...) {
     # as in rxUiGet.foceiModel0: a pruned endpoint must not leave rx_rll_ at 0
     .prefix <- c(.prefix, list(quote(rx_rll_ ~ 1)))
   }
-  .errLines <- .nlmAddTbsJacobian(rxGetDistributionFoceiLines(.ui), .predDf)
+  .errLines <- .nlmMarkArR(.nlmAddTbsJacobian(rxGetDistributionFoceiLines(.ui), .predDf))
   .nlmFamilyModel0(.ui, .errLines, .prefix, quote(rx_pred_ <- -rx_pred_))
 }
 attr(rxUiGet.nlmModel0, "rstudio") <- quote(rxModelVar({}))
@@ -635,6 +652,27 @@ attr(rxUiGet.nlmParams, "rstudio") <- "params()"
   list(f_line = .f_line, r_line = .r_line, nu_line = .nu_line)
 }
 
+#' Lines setting an observation's distribution and transform-both-sides
+#'
+#' The censoring correction (`nlmCensObs()`, src/nlm.cpp) reads them from the
+#' individual after `calc_lhs`.
+#'
+#' @param .s symengine environment
+#' @return character vector of `rx_yj_`, `rx_lambda_`, `rx_hi_`, `rx_low_` lines
+#' @noRd
+.nlmTransformLines <- function(.s) {
+  vapply(
+    c("rx_yj_", "rx_lambda_", "rx_hi_", "rx_low_"),
+    function(v) {
+      # assigned first: rxFromSE() reads its argument unevaluated
+      .val <- paste(get(v, envir = .s))
+      paste0(v, "~", rxode2::rxFromSE(.val))
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+}
+
 #' Flag the THETAs that dosing parameters (alag/F/rate/dur) depend on
 #'
 #' @param s symengine environment
@@ -797,6 +835,7 @@ rxUiGet.nlmRxModel <- function(x, ...) {
       .ddt,
       ## DDE non-constant delay() pre-history (base past(state,tau)<-expr)
       rxode2::.rxPastBaseLinesFromEnv(.s),
+      if (.spec$censFR) .nlmTransformLines(.s),
       .prd,
       .fr$f_line,
       .fr$r_line,
@@ -1006,14 +1045,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
   }
   .prd <- get("rx_pred_", envir = .s)
   .prd <- paste0("rx_pred_=", rxode2::rxFromSE(.prd))
-  .yj <- paste(get("rx_yj_", envir = .s))
-  .yj <- paste0("rx_yj_~", rxode2::rxFromSE(.yj))
-  .lambda <- paste(get("rx_lambda_", envir = .s))
-  .lambda <- paste0("rx_lambda_~", rxode2::rxFromSE(.lambda))
-  .hi <- paste(get("rx_hi_", envir = .s))
-  .hi <- paste0("rx_hi_~", rxode2::rxFromSE(.hi))
-  .low <- paste(get("rx_low_", envir = .s))
-  .low <- paste0("rx_low_~", rxode2::rxFromSE(.low))
+  .transform <- .nlmTransformLines(.s)
   .ddt <- .s$..ddt
   if (is.null(.ddt)) {
     .ddt <- character(0)
@@ -1049,10 +1081,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
       ## DDE non-constant delay() pre-history: base past(state,tau)<-expr + the
       ## per-sensitivity-compartment histories (analytic gradient/Jacobian).
       .s$..pastLines,
-      .yj,
-      .lambda,
-      .hi,
-      .low,
+      .transform,
       # the carry's covariate copies are lagged, so they are real lhs ahead of
       # rx_pred_ (looked up by name)
       attr(.s$..linCmtCarryThetaPairs, "carryCovInterval")$copies,
@@ -1083,10 +1112,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
       ## DDE non-constant delay() pre-history (base past(state,tau)<-expr; the
       ## pred-only model has no sensitivity compartments)
       .s$..pastBaseLines,
-      .yj,
-      .lambda,
-      .hi,
-      .low,
+      .transform,
       .prd,
       .fr$f_line,
       .fr$r_line,
@@ -1297,6 +1323,22 @@ nlmObjectiveSetup <- function(
   .ui <- rxode2::.copyUi(rxode2::assertRxUi(ui))
   if (is.null(control)) {
     control <- if (!is.null(.ui$control)) .ui$control else nlmControl()
+  }
+  if (gradient) {
+    ## a fit solves linCmt() as ODEs when the model also has ODEs, or when it
+    ## estimates a dosing theta (alag(), f(), ...); the gradient is used here
+    ## whatever the control's solveType
+    .odeCtl <- control
+    .odeCtl$solveType <- 2L
+    for (.hook in list(.preProcessLinCmtOde, .uiApplyOdeLinCmtDose)) {
+      .ode <- .hook(.ui, "nlm", data, .odeCtl)
+      if (!is.null(.ode)) {
+        .ui <- rxode2::.copyUi(.ode$ui)
+        if (!is.null(.ode$data)) {
+          data <- .ode$data
+        }
+      }
+    }
   }
   .ui$control <- control
   .ctl <- .ui$control

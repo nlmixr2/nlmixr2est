@@ -1810,6 +1810,20 @@ rxGetDistributionFoceiLines <- function(line) {
   isTRUE(nlmixr2global$rxArNorm)
 }
 
+#' Whether an endpoint's error lines are those of an `ar()` residual
+#' @param lines list of model line expressions
+#' @return logical
+#' @noRd
+.errLinesAr <- function(lines) {
+  any(vapply(
+    lines,
+    function(.l) {
+      is.call(.l) && length(.l) == 3L && is.name(.l[[2]]) && grepl("^rx_arPhi_", as.character(.l[[2]]))
+    },
+    logical(1)
+  ))
+}
+
 #' Restore a real `rx_r_` variance, and expose `rx_nu_`, for llik-forced
 #' norm/dnorm/t/cauchy endpoints
 #'
@@ -1854,15 +1868,7 @@ rxGetDistributionFoceiLines <- function(line) {
   # hand the censoring correction the wrong scale (and rx_pred_f_ the marginal,
   # not conditional, location).  Leave the AR lines alone; censoring stays
   # uncorrected (and warned, .preProcessCensDistWarn) for those endpoints.
-  if (
-    any(vapply(
-      lines,
-      function(.l) {
-        is.call(.l) && length(.l) == 3L && is.name(.l[[2]]) && grepl("^rx_arPhi_", as.character(.l[[2]]))
-      },
-      logical(1)
-    ))
-  ) {
+  if (.errLinesAr(lines)) {
     return(lines)
   }
   .hasRll <- any(vapply(

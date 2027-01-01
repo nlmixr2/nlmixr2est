@@ -43,6 +43,7 @@ extern "C" {
     double f;               // prediction
     double dv;              // observation
     double r;               // residual variance
+    // r and both cotangents are NaN for an ar() endpoint of the nlm family
     double dLL_df;          // d(LL)/d(f)   cotangent (the essential read)
     double dLL_dr;          // d(LL)/d(r)   cotangent
     const double *df_deta;  // [neta] base d(f)/d(eta) (NULL when neta == 0)
