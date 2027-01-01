@@ -3268,7 +3268,7 @@
       # the linCmt() slots and their derivatives, for the adjoint gradient's sweep (lcSlots) or the outer Hessian; a
       # model with its own first and second order (not .fromTape) that they do not serve keeps the differenced third
       .fromTape <- isTRUE(lcSlots) || .tape
-      .lc <- NULL
+      .lc <- .lcWhy <- NULL
       if (isTRUE(lcSlots) || (.lcHess && order >= 2L && !minimal)) {
         .lc <- if (!is.null(.lcc)) {
           "a time-varying linCmt() parameter"
@@ -3284,7 +3284,7 @@
           if (.fromTape) {
             return(.foceiAnalyticNote(.lc))
           }
-          .foceiLinCmtHessSay(ui, .lc)
+          .lcWhy <- .lc
           .lc <- NULL
         }
         if (.fromTape) {
@@ -3458,6 +3458,8 @@
         minimal = minimal,
         # the sensitivity columns are 0 here ([.foceiLinCmtZeroFirst()])
         fromTape = .fromTape,
+        # why a linCmt() outer Hessian has no third order of its own (said by rxUiGet.foceiOuter())
+        lcWhy = .lcWhy,
         adj = .adj,
         hs = .hs,
         hsWhy = .hsWhy

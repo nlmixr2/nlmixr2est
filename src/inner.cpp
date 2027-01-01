@@ -4677,7 +4677,7 @@ static void etaHessFallbackWarn() {
   if (why == 0) {
     warning(_("exact eta Hessian not finite for %d subjects; used the finite difference"), n);
   } else {
-    warning(_("the linCmt() sweep has no exact eta Hessian for %d subjects (%s); used the finite difference"),
+    warning(_("linCmt() eta Hessian differenced for %d subjects (%s)"),
             n, lcSweepWhy(why));
   }
 }
@@ -22495,9 +22495,9 @@ static int lhLen(int m, int order) {
 static arma::mat lhD(const OuterCols &G, const LcVals &S) {
   return arma::mat(S.D.data(), G.lc.nDir, G.lc.nLane).t();
 }
-// out [sum][.]: the weighted sums of the concentration and their derivatives in the slots; 0 or the reason
+// out [sum][.]: the weighted sums of the concentration f and their derivatives in the slots; 0 or the reason
 static int lhThird(rx_solving_options_ind *ind, const LcCols &C, const LcVals &S, const std::vector<int> &obsRow,
-                   int nW, const double *w, int order, double *out) {
+                   const arma::vec &f, int nW, const double *w, int order, double *out) {
   std::vector<int> lane;
   std::vector<double> th;
   lcLanes(C, S.slot, lane, th);
@@ -22506,9 +22506,11 @@ static int lhThird(rx_solving_options_ind *ind, const LcCols &C, const LcVals &S
   const size_t n = (size_t)nW * lhLen(a.nLane, order);
   // a value that is not finite refuses the subject: the matrix products below may skip it beside a 0
   if (lcThirdFn(ind, &a)) return std::all_of(out, out + n, [](double v) { return std::isfinite(v); }) ? 0 : -1;
-  // (3: no record changes the central amount before an observation: the sums are 0)
-  if (a.why == 3) std::fill(out, out + n, 0.0);
-  return a.why == 3 ? 0 : a.why;
+  // 3, no row: nothing reached the central compartment and the sums are 0, unless a dose lane's bolus is at the time of
+  // the only observations
+  if (a.why != 3 || arma::any(f != 0.0)) return a.why;
+  std::fill(out, out + n, 0.0);
+  return 0;
 }
 // df and dR of every observation in the directions, to the second order, into E; R = R(f, sigma)
 static int lhFill(rx_solving_options_ind *ind, const OuterCols &G, const LcVals &S, const std::vector<int> &obsRow,
@@ -22516,7 +22518,7 @@ static int lhFill(rx_solving_options_ind *ind, const OuterCols &G, const LcVals 
   const int nobs = (int)obsRow.size(), m = G.lc.nLane, nd = G.nd, len = lhLen(m, 2);
   const arma::mat w(nobs, nobs, arma::fill::eye);
   std::vector<double> out((size_t)len * nobs);
-  const int why = lhThird(ind, G.lc, S, obsRow, nobs, w.memptr(), 2, out.data());
+  const int why = lhThird(ind, G.lc, S, obsRow, E.f, nobs, w.memptr(), 2, out.data());
   if (why != 0) return why;
   const arma::mat D = lhD(G, S);
   arma::mat H(m, m);

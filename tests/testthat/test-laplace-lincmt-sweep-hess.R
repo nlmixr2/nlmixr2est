@@ -70,4 +70,35 @@ nmTest({
     expect_null(.foceiLinCmtInnerHessWhy(.ui(TRUE, FALSE, "dur"), .d))
     expect_match(.foceiLinCmtInnerHessWhy(.ui(FALSE, FALSE, "dur"), .d), "linCmt()", fixed = TRUE)
   })
+
+  test_that("a residual variance that reads a linCmt() amount is not served, also with an eta on f() only", {
+    skip_on_cran()
+    skip_if_not(.sweepOk(), "rxode2 or rxode2lincmt without the sweep of one solve")
+    .why <- function(sd) {
+      .f <- eval(str2lang(sprintf(
+        "function() {
+          ini({tcl <- 0; tv <- 2.3; tf <- -0.35; a <- 0.1; b <- 0.01; eta.f ~ 0.04})
+          model({
+            cl <- exp(tcl); v <- exp(tv); cp <- linCmt(); f(central) <- exp(tf + eta.f)
+            w <- sqrt(a^2 + (b * %s)^2)
+            cp ~ add(w)
+          })
+        }",
+        sd
+      )))
+      .foceiLinCmtInnerHessWhy(rxode2::rxUiDecompress(rxode2::rxode2(.f)), .lcDoseData(FALSE, "f"))
+    }
+    expect_null(.why("cp"))
+    expect_match(.why("central"), "reads a linCmt() amount", fixed = TRUE)
+  })
+
+  test_that("the models with and without the sweep do not share a cached bundle", {
+    skip_on_cran()
+    skip_if_not(.sweepOk(), "rxode2 or rxode2lincmt without the sweep of one solve")
+    .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.lcDoseModel(TRUE, FALSE, "f")))
+    .ui$control <- laplaceControl()
+    .with <- rxUiGet.foceiModelDigest(list(.ui))
+    withr::local_options(nlmixr2est.lincmtEntries = FALSE)
+    expect_false(identical(rxUiGet.foceiModelDigest(list(.ui)), .with))
+  })
 })

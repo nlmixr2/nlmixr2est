@@ -86,8 +86,8 @@
   doses.  An eta in `rate()` or `dur()`, or in the `f()` of an infusion given by its rate, needs an rxode2lincmt that
   reports `"doseDirs"`; without it such a model is solved as ODEs or declined with a message.
 
-- A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
-  `fit$env$declines`.
+- A fit that takes its models from the cache says again why the outer Hessian sweep is not used, or why the third order
+  of a `linCmt()` model is finite-differenced, and records it in `fit$env$declines`.
 
 - Fitting the last fitted model with a `dnorm()`, `t()` or `cauchy()` endpoint again reuses the models its
   tables need instead of building them again.

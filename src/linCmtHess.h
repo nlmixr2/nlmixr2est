@@ -114,7 +114,7 @@ static int lhCbRun(rx_solving_options_ind *ind, int cSub, const LhCtx &X) {
   w += be.cols(0, ne - 1).each_col() % S.r.col(0);
   const int len = lhLen(m, 3);
   std::vector<double> out((size_t)len * ne);
-  const int why = lhThird(ind, G.lc, S, obsRow, ne, w.memptr(), 3, out.data());
+  const int why = lhThird(ind, G.lc, S, obsRow, E.f, ne, w.memptr(), 3, out.data());
   if (why != 0) { X.why[(size_t)cSub] = why; return 0; }
   arma::mat &T = X.corr[(size_t)cSub];
   T.zeros(G.nd + G.nsg, G.nd + G.nsg);

@@ -71,8 +71,12 @@
   }
   .F <- symengine::S("rx_lcF_")
   .rF <- symengine::subs(symengine::S(.rvar), .pc$call, .F)
+  # (an eta of a dose parameter is no argument of the amount's call: its derivative would read 0)
+  if (.foceiLinCmtReadsAmount(str2lang(.foceiEcSe(.rF)), sub("()", "", .foceiVaryNames(), fixed = TRUE))) {
+    return("a residual variance that reads a linCmt() amount besides the prediction")
+  }
   if (any(vapply(eta, function(.v) !.rxFoceiCarryIsZero(symengine::D(.rF, symengine::S(.v))), logical(1)))) {
-    return("an eta in the residual variance besides the prediction")
+    return("an eta or theta in the residual variance besides the prediction")
   }
   list(txt = .txt, used = .used, sl = .sl, F = .F, rF = .rF)
 }

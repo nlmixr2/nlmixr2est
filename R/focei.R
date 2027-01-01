@@ -4109,12 +4109,17 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' outer model cannot ([.foceiLinCmtNoSecondOrder()]) and is not built ([.foceiAnalyticAugModelDirs()]), so a decline of
 #' the sweep ends in the finite-difference gradient.
 #' @param ui rxode2 ui
-#' @param adjointGrad the fit's `adjointGrad` (the ui has no control yet while the control is made)
+#' @param adjointGrad,tape the fit's `adjointGrad` and [.foceiLinCmtTapeDoses()] (while the control is made the ui has
+#'   none, or that of an earlier fit)
 #' @return logical
 #' @noRd
-.foceiLinCmtNoOuter <- function(ui, adjointGrad = rxode2::rxGetControl(ui, "adjointGrad", FALSE)) {
+.foceiLinCmtNoOuter <- function(
+  ui,
+  adjointGrad = rxode2::rxGetControl(ui, "adjointGrad", FALSE),
+  tape = .foceiLinCmtTapeDoses(ui)
+) {
   .foceiLinCmtNoSecondOrder(ui) &&
-    !.foceiLinCmtTapeDoses(ui) &&
+    !tape &&
     (!isTRUE(adjointGrad) ||
       !.foceiLinCmtHasSecondOrder() ||
       .foceiLinCmtIniModeled(ui))
@@ -5943,7 +5948,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 42: the default Laplace finite-difference Hessian and the linCmt() dose directions key the bundle.
   ## Version 43: an adjoint model is kept only for checked dosing modifiers, and the bundle gained stateLag and fdWhy.
   ## Version 44: one layout of the linCmt() slot columns (.foceiLinCmtSlotLines()).
-  .cacheFormat <- 44L
+  ## Version 45: a residual variance that reads a linCmt() amount is not read from the tape.
+  .cacheFormat <- 45L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -5967,7 +5973,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     if (.conditional) "conditionalInner1",
     # (the default Laplace route may leave the second-order model out, a requested conditional Hessian not)
     if (isTRUE(rxode2::rxGetControl(.ui, "detHessFd", FALSE))) "detHessFd",
-    if (.foceiUsesLinCmt(.ui) && isTRUE(unname(.rxode2Optional()["linCmtAdjSetThread"]))) "linCmtHessSweep1",
+    if (.foceiUsesLinCmt(.ui) && is.null(.foceiLinCmtTapeSolveWhy(.ui$control))) "linCmtHessSweep1",
     if (.rxFoceiLinCmtDoseDirs()) "linCmtDoseDirs2",
     .ui$predDfFocei$distribution,
     all(is.na(.iniDf$neta1)),
@@ -6162,6 +6168,11 @@ rxUiGet.foceiModel <- function(x, ...) {
     .hs <- attr(.ret, "hsDecline")
     if (!is.null(.hs)) {
       do.call(.foceiHessianSweepSay, c(list(x[[1]]), .hs))
+    }
+    # and why the third order of a linCmt() model is differenced
+    .lc <- .ret$outerMeta$lcWhy
+    if (!is.null(.lc)) {
+      .foceiLinCmtHessSay(x[[1]], .lc)
     }
     return(.ret)
   }
@@ -8181,7 +8192,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   ui <- rxode2::rxUiDecompress(ui)
   .foceiNoteConstCovs(ui, data)
-  .foceiLinCmtNoOuter(ui, control$adjointGrad)
+  .foceiLinCmtNoOuter(ui, control$adjointGrad, tape = FALSE)
 }
 
 #' Does a model covariate change within a subject of the data (or can the data not tell)?
@@ -8374,7 +8385,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   # re-attempting the symengine build on every outer-gradient call.
   .tape <- if (isTRUE(.control$fast) && .foceiUsesLinCmt(.ui)) .foceiLinCmtTapeWhy(.ui, .control) else NA
   .control$linCmtTapeDoses <- if (is.null(.tape)) TRUE
-  if (isTRUE(.control$fast) && !is.null(.tape) && .foceiLinCmtNoOuter(.ui, .control$adjointGrad)) {
+  if (isTRUE(.control$fast) && !is.null(.tape) && .foceiLinCmtNoOuter(.ui, .control$adjointGrad, FALSE)) {
     .why <- if (is.na(.tape)) .foceiLinCmtTimingWhy(.ui) else .tape
     .minfo(
       paste0(

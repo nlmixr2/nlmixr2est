@@ -29,9 +29,9 @@ typedef int (*lcAdjObs_t)(rx_solving_options_ind *ind, lcAdjObsArgs *a);
 // its reasons (linCmtAdjObsArgs::why)
 static inline const char *lcSweepWhy(int why) {
   switch (why) {
-  case 3: return "no record of the solve";
-  case 4: return "a dosing record it does not follow";
-  case 6: return "dosing records that do not give the amounts of the solve";
+  case 3: return "no record";
+  case 4: return "a dosing record";
+  case 6: return "amounts differ";
   default: return "bad arguments";
   }
 }
@@ -56,6 +56,7 @@ typedef int (*lcThird_t)(rx_solving_options_ind *ind, lcThirdArgs *a);
 static inline const char *lcThirdWhy(int why) {
   switch (why) {
   case 0: return "its solve or sensitivities were not usable";
+  case 3: return "its only samples are at the time of a dose";
   case 4: return "it has a dosing record the third-order run does not follow";
   case 6: return "two of its disposition rates nearly coincide";
   default: return "its records are not in the order of the solve";

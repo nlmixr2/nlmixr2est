@@ -1102,6 +1102,9 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (.plan$ask && !is.null(.plan$why) && is.null(.am$cols$lc)) {
     .foceiHessianSweepSay(.ui, .plan$why)
   }
+  if (!is.null(.am$lcWhy)) {
+    .foceiLinCmtHessSay(.ui, .am$lcWhy)
+  }
   if (!is.null(.am) && !is.null(.why)) {
     .am$adjWhy <- .why
   }

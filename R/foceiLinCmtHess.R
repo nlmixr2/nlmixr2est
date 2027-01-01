@@ -48,8 +48,15 @@
   if (!.foceiLinCmtInnerDoses()) {
     return("the inner problem has no sensitivity to every dose parameter")
   }
+  # the directions of the outer model: a theta without an error type may be in the residual variance
+  .ini <- ui$iniDf
+  .th <- .ini$ntheta[!is.na(.ini$ntheta) & is.na(.ini$err) & !.ini$fix]
   .sc <- tryCatch(
-    .foceiLinCmtSlotScope(ui, ui$loadPruneSens, .foceiLinCmtEtaSyms(ui)),
+    .foceiLinCmtSlotScope(
+      ui,
+      ui$loadPruneSens,
+      c(.foceiLinCmtEtaSyms(ui), paste0("THETA_", .th, "_", recycle0 = TRUE))
+    ),
     error = function(e) conditionMessage(e)
   )
   if (is.character(.sc)) {

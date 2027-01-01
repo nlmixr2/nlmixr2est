@@ -337,4 +337,81 @@ nmTest({
       .expectHess(.lcHess(.lcDoseModel(TRUE, .x[[2]], .x[[1]]), .d, "foce"))
     }
   })
+
+  test_that("a subject whose only sample is at the time of its bolus is refused beside an estimated f()", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtThirdOk() && .foceiLinCmtInnerDoses())
+    skip_if_not(isTRUE(unname(.rxode2Optional()["linCmtAdjSetThread"])), "rxode2 without the tape of one thread")
+    # (no row of the tape: its derivatives were taken as 0 while its concentration is not)
+    .d <- .lcDoseData(FALSE, "f")
+    .o <- .d[.d$ID == 5 & .d$EVID == 0, ][1, ]
+    .o$TIME <- 0
+    .o$DV <- 8
+    .d <- rbind(.d[.d$ID != 5 | .d$TIME == 0, ], .o)
+    .r <- tryCatch(.lcHess(.lcDoseModel(TRUE, FALSE, "f"), .d), error = function(e) conditionMessage(e))
+    if (is.character(.r)) {
+      expect_match(.r, "a subject was refused")
+    } else {
+      # an rxode2lincmt that gives the row
+      .expectHess(.r)
+      expect_equal(.r$h, .lcHess(.lcDoseModel(FALSE, FALSE, "f"), .d)$h, tolerance = 1e-5)
+    }
+  })
+
+  test_that("a residual sd that is a theta of the model keeps the analytic gradient beside f()", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtThirdOk() && .foceiLinCmtInnerDoses())
+    skip_if_not(isTRUE(unname(.rxode2Optional()["linCmtAdjSetThread"])), "rxode2 without the tape of one thread")
+    .m <- function() {
+      ini({
+        tcl <- 0
+        tv <- 2.3
+        tf <- -0.35
+        tw <- -1
+        eta.cl ~ 0.09
+        eta.v ~ 0.09
+        eta.f ~ 0.04
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        cp <- linCmt()
+        f(central) <- exp(tf + eta.f)
+        w <- exp(tw)
+        cp ~ add(w)
+      })
+    }
+    .f <- suppressMessages(suppressWarnings(nlmixr2(
+      .m,
+      .lcDoseData(FALSE, "f"),
+      "focei",
+      foceiControl(print = 0L, fast = TRUE, maxOuterIterations = 1L, covMethod = "", calcTables = FALSE)
+    )))
+    # (the tape does not serve it, so it is solved as ODEs)
+    expect_gt(.f$env$nAnalyticGradDirect, 0L)
+  })
+
+  test_that("a fit from the cached models says again why its third order is differenced", {
+    skip_on_cran()
+    skip_if_not(.foceiLinCmtThirdOk())
+    .d <- nlmixr2data::theo_sd
+    .d$WT <- .d$WT + .d$TIME
+    for (.i in 1:2) {
+      .f <- suppressMessages(suppressWarnings(nlmixr2(
+        .one,
+        .d,
+        "focei",
+        foceiControl(
+          print = 0L,
+          fast = TRUE,
+          maxOuterIterations = 1L,
+          covMethod = "",
+          calcTables = FALSE,
+          outerOpt = "nlminb",
+          outerTrustHessian = "analytic"
+        )
+      )))
+      expect_match(.f$env$declines$linCmtHessian, "time-varying", label = paste("fit", .i))
+    }
+  })
 })
