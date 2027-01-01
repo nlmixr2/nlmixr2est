@@ -232,7 +232,9 @@ nmTest({
   # $scaleInfo (and of the parameter vectors behind it)
   .modFixKa <- .mod |> rxode2::ini(tka = fix(0.45))
   .scaleInfoFixed <- function(literalFix, ..., model = .modFixKa) {
-    .ctlS <- foceiControl(print = 0, calcTables = FALSE, literalFix = literalFix, ...)
+    # a literal fix moves the last digits, which can tip a subject over the decrement search's threshold (#2110) and
+    # change the steps the searches compare
+    .ctlS <- foceiControl(print = 0, calcTables = FALSE, literalFix = literalFix, etaDecrementTol = Inf, ...)
     suppressMessages(suppressWarnings(nlmixr(model, theo_sd, "focei", control = .ctlS)))$scaleInfo
   }
 

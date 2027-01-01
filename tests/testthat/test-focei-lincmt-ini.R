@@ -125,13 +125,14 @@ nmTest({
     skip_on_cran()
     skip_if_not(.linCmtIniCapable(), "rxode2 / rxode2lincmt without linCmt() cmt(0)")
     .d <- .iniData()
-    # the objective is flat near its optimum, so both fits need tight tolerances to agree;
-    # a list (not an rxControl() object) keeps sigdig scaling the fields it does not name
+    # the objective is flat near its optimum, so both fits need tight tolerances to agree (with the inner
+    # modes finished tightly, #2110); a list (not an rxControl() object) keeps sigdig scaling the fields it does not name
     .ctl <- foceiControl(
       covMethod = "",
       print = 0,
       calcTables = FALSE,
       sigdig = 9,
+      etaDecrementTol = 1e-8,
       rxControl = list(atol = 1e-10, rtol = 1e-10, atolSens = 1e-10, rtolSens = 1e-10)
     )
     .fl <- suppressMessages(nlmixr2(.iniLin, .d, "focei", control = .ctl))

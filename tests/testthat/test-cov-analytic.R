@@ -1987,14 +1987,16 @@ nmTest({
         .f0$finalUi,
         .d,
         "focei",
-        # etaPolish moves only fast=TRUE etas to the mode; hold it off to compare the routes
+        # etaPolish moves only fast=TRUE etas to the mode, and the decrement search (#2110) ends inside the solve
+        # noise wherever each route's own evaluations start it; hold both off to compare the routes
         foceiControl(
           print = 0L,
           covMethod = "analytic",
           fast = fast,
           sigdig = 4,
           maxOuterIterations = 0L,
-          etaPolish = "none"
+          etaPolish = "none",
+          etaDecrementTol = Inf
         )
       )))
       expect_equal(.covBaseName(.f$covMethod), "analytic") # a fallback would compare the wrong thing
