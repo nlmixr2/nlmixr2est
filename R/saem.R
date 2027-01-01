@@ -2339,6 +2339,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
     rxode2::rxAssignControlValue(.ui, "rxControl", .rxc)
   }
   .data <- env$data
+  .foceiNoteConstCovs(.ui, .data)
   .ret <- new.env(parent = emptyenv())
   .ret$table <- env$table
   # the fold and the finalizer remove exactly these (.saemPseudoEtaRecord())
@@ -2398,6 +2399,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
     )
     # Must run before .saemMixFix(), or ui$theta silently falls back to ini()
     # values for every param.
+    .ret$est <- "saem"
     .nlmixr2FitUpdateParams(.ret)
     # Builds mixList/mixNum/mixIcov; must run before nlmixr2CreateOutputFromUi.
     .saemMixFix(.ret, .ui)
@@ -2415,7 +2417,6 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
       rm(list = "control", envir = .ui)
     }
     .ret$message <- "" # no message for now
-    .ret$est <- "saem"
     .saemControlToFoceiControl(.ret)
     # later hooks (IOV, bounded transforms) can drop the temporary-eta transforms
     .ui <- .saemRestorePseudoTransforms(.ui, env$saemPseudoTransforms)

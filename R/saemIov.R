@@ -1104,6 +1104,7 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   .iov <- get0("iov", envir = env, inherits = FALSE)[[info$occVar]]
   .psi <- parts$psi[names(parts$psi) %in% names(.iov)]
   if (is.data.frame(.iov) && length(.psi) > 0L) {
+    .iov <- .iov[.iovPresentRows(env$origData, .iov[[1]], .iov[[info$occVar]], info$occVar), , drop = FALSE]
     .pm <- diag(unname(.psi), length(.psi))
     dimnames(.pm) <- list(names(.psi), names(.psi))
     .ret[[info$occVar]] <- .saemIovShrinkCols(.pm, .iov[, c(names(.iov)[1], names(.psi)), drop = FALSE], .rows)
@@ -1155,7 +1156,7 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
     if ("Back-transformed" %in% names(.row)) {
       # the copy's own estimate first, so the copy's back-transform is matched
       .x <- c(.pf[.tn[1], "Estimate"], .e, .e - .qn * .se, .e + .qn * .se)
-      .y <- .updateParFixedBackTransformRow(env$ui, .th, .x, .row[["Back-transformed"]])
+      .y <- .nlmixr2WithFitEnvir(.updateParFixedBackTransformRow(env$ui, .th, .x, .row[["Back-transformed"]]), env)
       .y <- if (is.null(.y)) rep(NA_real_, 3L) else .y[-1]
       .row[["Back-transformed"]] <- .y[1]
       if (all(c("CI Lower", "CI Upper") %in% names(.row))) {
