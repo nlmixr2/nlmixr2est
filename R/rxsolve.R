@@ -37,10 +37,12 @@
   ## it is a promise, and forcing it re-derives the model from the fit
   ## (nlmixr2/rxode2#1289)
   if (!.isPred && !is.null(nlmixr2global$nlmixr2SimInfo)) {
-    .thetaMat <- nlmixr2global$nlmixr2SimInfo$thetaMat
     if (is.null(.rxControl$thetaMat) && !.isPred) {
+      .thetaMat <- .simThetaMat(nlmixr2global$nlmixr2SimInfo$thetaMat)
       if (is.null(.thetaMat)) {
-        warning("fit has no covariance matrix, so thetas are fixed across studies", call. = FALSE)
+        if (is.null(nlmixr2global$nlmixr2SimInfo$thetaMat)) {
+          warning("fit has no covariance matrix, so thetas are fixed across studies", call. = FALSE)
+        }
       } else {
         .minfo("using population uncertainty from fitted model (`thetaMat`)")
         .rxControl$thetaMat <- .thetaMat
