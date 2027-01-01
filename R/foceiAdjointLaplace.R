@@ -403,7 +403,7 @@ NULL
     if (!is.null(.nu) && any(.rxFoceiCarryFreeSyms(symengine::S(.nu)) %in% c(.eta, split$adjTheta))) {
       return(.foceiAnalyticNote("censored observations of a t endpoint with an estimated nu are not covered"))
     }
-    # the transform and df columns are plain outputs: the sweep's tangent layout (.cSe) does not carry them
+    # the gradient's only: the sweep serves untransformed Gaussian rows (.foceiLapSweepCensWhy()), without these outputs
     .tbs <- vapply(
       c("rx_yj_", "rx_lambda_", "rx_low_", "rx_hi_", "rx_nu_"),
       function(.v) {
@@ -421,7 +421,7 @@ NULL
     .outs <- c(
       .outs,
       vapply(.cSe, .toRx, ""),
-      setNames(.tbs, c("rx_cyj_", "rx_clam_", "rx_clo_", "rx_chi_", "rx_cnu_"))
+      if (!sweep) setNames(.tbs, c("rx_cyj_", "rx_clam_", "rx_clo_", "rx_chi_", "rx_cnu_"))
     )
   }
   if (sweep) {
