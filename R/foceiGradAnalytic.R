@@ -90,7 +90,7 @@
           !isTRUE(am$adjSweepServes)
       ) {
         .foceiAdjointSay(if (is.null(am$adjWhy)) "the adjoint model did not build" else am$adjWhy, ui)
-        .foceiAdjointUndo(ui)
+        .foceiAdjointUndo(ui, e$data)
       }
       .cols <- tryCatch(.vaeOuterCols(am), error = function(.) NULL)
       if (is.null(.cols)) {

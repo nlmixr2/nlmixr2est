@@ -192,7 +192,14 @@ nmTest({
       .mod,
       .d,
       est = "focei",
-      control = foceiControl(print = 0, covMethod = "", calcTables = FALSE, scaleAdapt = 3L, scaleLinear = "inverse")
+      control = foceiControl(
+        print = 0,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = FALSE,
+        scaleAdapt = 3L,
+        scaleLinear = "inverse"
+      )
     )))
     # the 1/|init| scale is used as given; a rescaled restart ran
     expect_equal(.f$scaleInfo$scaleC[1:2], c(1 / 9, 1 / 6))

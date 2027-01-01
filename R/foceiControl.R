@@ -150,6 +150,8 @@
   "covGradDefault",
   # TRUE when dropZeroSens was defaulted, so a rebuilt control re-reads the option
   "dropZeroSensDefault",
+  # the value fast="auto" resolved to; a rebuild restores "auto" while fast still equals it
+  "fastAuto",
   # the routes that declined, route to reason (.foceiDecline(), R/foceiDecline.R): kept on the ui during
   # set-up, so a control rebuilt from it (the refits) must accept it
   "declines",
@@ -161,6 +163,15 @@
   # every fit -- internal so a built control round-trips.
   "priorSpec"
 )
+
+#' Was this `fast` picked by `fast="auto"` (and not changed since)?
+#' @param fast the control's `fast`
+#' @param fastAuto the control's `fastAuto`: the value `"auto"` resolved to
+#' @return logical
+#' @noRd
+.foceiFastWasAuto <- function(fast, fastAuto) {
+  is.logical(fastAuto) && length(fastAuto) == 1L && !is.na(fastAuto) && identical(fast, fastAuto)
+}
 
 #' Control Options for FOCEi
 #'
@@ -443,6 +454,13 @@
 #'     \code{outerOpt="trust"} the curvature comes from the damped-BFGS update
 #'     (\code{outerTrustHessian="auto"}); the exact outer Hessian is
 #'     \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
+#'
+#'     The default, \code{"auto"}, chooses by model: a closed-form model (no
+#'     ODEs and no \code{linCmt()}) fit by \code{focei}, \code{foce} or
+#'     \code{focep} (or their mu-referenced variants) that is in the analytic
+#'     scope above uses \code{fast=TRUE} with its default outer optimizer
+#'     (unless another gradient-based \code{outerOpt} is given); every other
+#'     fit uses \code{fast=FALSE}.
 #' @param dropZeroSens When \code{TRUE}, the inner and outer
 #'   sensitivity models leave out structurally zero sensitivity states (zero
 #'   initial value, no direct parameter term and depending only on other zero
@@ -794,7 +812,7 @@
 #'   radius for \code{outerOpt="trust"}, in the scaled-parameter space the
 #'   outer problem optimizes in.  \code{NULL} (default) derives
 #'   \code{outerTrustRinit} from \code{RcppTrust::bobyqa()}'s own default-rhobeg
-#'   formula and \code{outerTrustRmax} as \code{8 * outerTrustRinit}.
+#'   formula and \code{outerTrustRmax} as \code{100 * outerTrustRinit}.
 #'
 #' @param outerTrustFterm,outerTrustMterm Function-value and predicted-decrease
 #'   convergence tolerances for \code{outerOpt="trust"}.  \code{NULL}
@@ -1731,7 +1749,7 @@ foceiControl <- function(
   covGrad = fast, #
   corWarn = 0.95,
   covFull = TRUE, #
-  fast = FALSE, #
+  fast = "auto", #
   dropZeroSens = .foceiDropZeroSensOption(),
   sensPrune = NULL,
   outerShare = TRUE,
@@ -1836,7 +1854,7 @@ foceiControl <- function(
   ## trust-region OUTER optimizer (outerOpt="trust")
   outerTrustHessian = c("auto", "analytic", "hybrid", "bfgs", "fd"),
   outerTrustRinit = NULL, # NULL -> min(0.95, 0.2*max(abs(par)))
-  outerTrustRmax = NULL, # NULL -> 8*outerTrustRinit
+  outerTrustRmax = NULL, # NULL -> 100*outerTrustRinit
   outerTrustFterm = NULL, # NULL -> 10^(-sigdig-2)
   outerTrustMterm = NULL, # NULL -> outerTrustFterm
   outerTrustRelStep = 1e-3,
@@ -2002,6 +2020,15 @@ foceiControl <- function(
   checkmate::assertLogical(outerShare, any.missing = FALSE, len = 1)
   # a defaulted covGrad follows the final fast (a rebuilt control, the derivative-free downgrade)
   .covGradDefault <- missing(covGrad) || isTRUE(list(...)$covGradDefault)
+  # a fast picked by fast="auto" is picked again when a built control is rebuilt
+  .fastAutoWas <- list(...)$fastAuto
+  .fastAuto <- .foceiFastWasAuto(fast, .fastAutoWas)
+  # an auto-resolved control whose fast was then set: its optimizer follows the new fast
+  .fastReset <- .fastAuto || (is.logical(.fastAutoWas) && length(.fastAutoWas) == 1L)
+  if (.fastAuto) {
+    fast <- "auto"
+  }
+  .outerOptMissing <- missing(outerOpt)
   # a defaulted dropZeroSens is re-read from the option (a rebuilt control, the derivative-free downgrade)
   .dropZeroSensDefault <- (missing(dropZeroSens) && is.null(sensPrune)) || isTRUE(list(...)$dropZeroSensDefault)
   # a defaulted rel.tol is recomputed when a built control is rebuilt (e.g. under fast=TRUE)
@@ -2322,10 +2349,17 @@ foceiControl <- function(
   .covRe <- .covRecomputeArgs(mget(.covRecomputeArgNames()))
   covPrecursor <- .covPrecursorCheck(covPrecursor)
   checkmate::assertFlag(covShortcut)
-  checkmate::assertFlag(covGrad)
+  if (!.covGradDefault) {
+    # a defaulted covGrad is set from the resolved fast below
+    checkmate::assertFlag(covGrad)
+  }
   .corWarnCheck(corWarn)
   checkmate::assertFlag(covFull)
-  checkmate::assertFlag(fast)
+  if (is.character(fast)) {
+    fast <- match.arg(fast, "auto")
+  } else {
+    checkmate::assertFlag(fast)
+  }
   priorMethod <- match.arg(priorMethod)
   .xtra <- list(...)
   .bad <- names(.xtra)
@@ -2342,6 +2376,12 @@ foceiControl <- function(
     .outerOptTxt <- .xtra$outerOptTxt
   }
   .outerOptDefault <- isTRUE(.xtra$outerOptDefault)
+  if (.fastReset && .outerOptDefault) {
+    # the optimizer went with the auto-picked fast, so it is defaulted again
+    .xtra$outerOptFun <- NULL
+    .outerOptMissing <- TRUE
+    outerOpt <- "bobyqa"
+  }
   outerOptFun <- NULL
   # NA: an unregistered optimizer function, never replaced or downgraded
   outerOptGradient <- .xtra$outerOptGradient
@@ -2377,7 +2417,7 @@ foceiControl <- function(
     # records that the default was taken so a *f wrapper (.foceiFastCtl) can
     # re-default a round-tripped control under fast=TRUE, and a fit downgraded
     # to fast=FALSE (.foceiDowngradeFast) goes back to bobyqa.
-    if (missing(outerOpt)) {
+    if (.outerOptMissing) {
       outerOpt <- if (!isTRUE(fast)) {
         "bobyqa"
       } else if (isTRUE(nAGQ == 0) && !adjointGrad) {
@@ -3109,6 +3149,15 @@ foceiControl <- function(
   fun = NULL,
   extra = character(0)
 ) {
+  if (.foceiFastWasAuto(object$fast, object$fastAuto)) {
+    # deparse what was asked for: the rebuild puts back fast="auto"
+    object <- tryCatch(do.call(type, unclass(object)), error = function(e) {
+      # a control its constructor cannot take back (np fits) only resolves to FALSE,
+      # whose optimizer and rel.tol are already the defaults
+      object$fast <- "auto"
+      object
+    })
+  }
   .ret0 <- eval(str2lang(paste0(type, "()")))
   .ret <- .deparseSigdigDefault(.ret0, object, type)
   .outerOpt <- character(0)

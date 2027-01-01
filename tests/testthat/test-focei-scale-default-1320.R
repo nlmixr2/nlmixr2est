@@ -71,7 +71,8 @@ nmTest({
     skip_on_cran()
     rxode2::setRxThreads(1L)
     on.exit(rxode2::setRxThreads(NULL), add = TRUE)
-    .ctl <- foceiControl(print = 0, covMethod = "", calcTables = FALSE)
+    # scaleAdapt is a bobyqa feature; fast="auto" would resolve these closed-form fits to trust
+    .ctl <- foceiControl(print = 0, covMethod = "", calcTables = FALSE, fast = FALSE)
     .theo <- function() {
       ini({
         tka <- 0.45

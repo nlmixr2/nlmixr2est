@@ -40,7 +40,9 @@ nmTest({
       mod,
       d,
       "focei",
-      control = foceiControl(print = 0, covMethod = "", calcTables = FALSE, ...)
+      # fast = FALSE: the kink is the inner search's stop; fast = "auto" resolves to the
+      # analytic route, whose search reaches the stationary point
+      control = foceiControl(print = 0, covMethod = "", calcTables = FALSE, fast = FALSE, ...)
     ))
   }
   # -2 x the individual objective, up to a constant

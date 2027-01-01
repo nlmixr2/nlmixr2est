@@ -139,7 +139,7 @@ nmTest({
       .m1114,
       .d1114,
       est = "focei",
-      control = foceiControl(print = 0, scaleType = "norm", outerOpt = "nlminb")
+      control = foceiControl(print = 0, scaleType = "norm", outerOpt = "nlminb", fast = FALSE)
     )
     fitNorm <- .r$fit
     # The fit is reported honestly: no worse-than-initial warning ...
@@ -170,7 +170,7 @@ nmTest({
       .m1114,
       .d1114,
       est = "focei",
-      control = foceiControl(print = 0, scaleType = "norm", outerOpt = "nlminb", innerOpt = "n1qn1")
+      control = foceiControl(print = 0, scaleType = "norm", outerOpt = "nlminb", innerOpt = "n1qn1", fast = FALSE)
     )
     fitN1 <- .r$fit
     expect_false(any(grepl(.worseRegex, .r$w)))
@@ -200,7 +200,7 @@ nmTest({
       .m1114,
       .d1114,
       est = "focei",
-      control = foceiControl(print = 0, outerOpt = "nlminb", scaleLinear = "inverse")
+      control = foceiControl(print = 0, outerOpt = "nlminb", scaleLinear = "inverse", fast = FALSE)
     )
     fitDefault <- .r$fit
     expect_false(any(grepl(.worseRegex, .r$w)))
@@ -298,6 +298,34 @@ nmTest({
       expect_true(is.finite(.fit$objf))
       expect_equal(.foceiCalcGrad(), 0L, info = paste0("covMethod = '", .cov, "'"))
     }
+  })
+
+  test_that("issue 2098: outer trust is not held to short steps while the omega collapses", {
+    .region <- .trustOuterRegion(c(1, -2), list())
+    expect_equal(.region$rinit, 0.4)
+    expect_equal(.region$rmax, 100 * .region$rinit)
+    expect_equal(.trustOuterRegion(c(1, -2), list(outerTrustRmax = 3))$rmax, 3)
+    .ctl <- list(print = 0, calcTables = FALSE, covMethod = "")
+    .fitTrust <- suppressWarnings(suppressMessages(nlmixr(
+      .m1114,
+      .d1114,
+      est = "focei",
+      control = do.call(foceiControl, c(.ctl, list(fast = TRUE, outerOpt = "trust")))
+    )))
+    .fitBobyqa <- suppressWarnings(suppressMessages(nlmixr(
+      .m1114,
+      .d1114,
+      est = "focei",
+      control = do.call(foceiControl, c(.ctl, list(fast = FALSE)))
+    )))
+    expect_equal(.fitTrust$control$outerOptTxt, "trust")
+    expect_equal(.fitTrust$optReturn$convergence, 0L)
+    # an 8x radius cap walked eta.slope's omega toward zero in ~290 capped steps
+    expect_lt(.fitTrust$optReturn$iterations, 100L)
+    # the omega starts at 2.5e-6 and both optimizers take it to ~2.8e-7
+    expect_lt(.fitTrust$omega[1, 1], 1e-6)
+    expect_equal(.fitTrust$omega[1, 1], .fitBobyqa$omega[1, 1], tolerance = 0.1)
+    expect_equal(.fitTrust$objf, .fitBobyqa$objf, tolerance = 1e-3)
   })
 
   test_that(".foceiFinalOfvWorse: band of 1% with a 0.1 floor, non-finite final", {

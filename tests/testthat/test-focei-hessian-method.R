@@ -98,7 +98,7 @@ nmTest({
         .ui,
         .poisData,
         est = "focei",
-        control = foceiControl(print = 0L, innerOpt = "trust", hessianMethod = .hm)
+        control = foceiControl(print = 0L, innerOpt = "trust", hessianMethod = .hm, fast = FALSE)
       )
     }
     .fFd <- .fit("fd")
@@ -128,6 +128,7 @@ nmTest({
           print = 0L,
           innerOpt = "trust",
           hessianMethod = "fd",
+          fast = FALSE,
           maxOuterIterations = 0L
         )
       )
@@ -295,13 +296,13 @@ nmTest({
       .oneCmt,
       nlmixr2data::theo_sd,
       est = "focei",
-      control = foceiControl(print = 0L, hessEtaStepMin = 0)
+      control = foceiControl(print = 0L, hessEtaStepMin = 0, fast = FALSE)
     )
     .fNorm1 <- .nlmixr(
       .oneCmt,
       nlmixr2data::theo_sd,
       est = "focei",
-      control = foceiControl(print = 0L, hessEtaStepMin = 0.5)
+      control = foceiControl(print = 0L, hessEtaStepMin = 0.5, fast = FALSE)
     )
     expect_equal(.fNorm1$objf, .fNorm0$objf, tolerance = 1e-8)
   })
@@ -318,13 +319,13 @@ nmTest({
         .poisMod,
         .poisData,
         est = "focei",
-        control = foceiControl(print = 0L, innerOpt = .io, hessEtaStepMin = 0)
+        control = foceiControl(print = 0L, innerOpt = .io, hessEtaStepMin = 0, fast = FALSE)
       )
       .f1 <- .nlmixr(
         .poisMod,
         .poisData,
         est = "focei",
-        control = foceiControl(print = 0L, innerOpt = .io, hessEtaStepMin = 0.5)
+        control = foceiControl(print = 0L, innerOpt = .io, hessEtaStepMin = 0.5, fast = FALSE)
       )
       expect_true(is.finite(.f0$objf), info = .io)
       expect_true(is.finite(.f1$objf), info = .io)
@@ -339,13 +340,13 @@ nmTest({
       .poisMod,
       .poisData,
       est = "focei",
-      control = foceiControl(print = 0L, innerOpt = "trust", hessEtaStepMin = 0)
+      control = foceiControl(print = 0L, innerOpt = "trust", hessEtaStepMin = 0, fast = FALSE)
     )
     .fT1 <- .nlmixr(
       .poisMod,
       .poisData,
       est = "focei",
-      control = foceiControl(print = 0L, innerOpt = "trust", hessEtaStepMin = 0.5)
+      control = foceiControl(print = 0L, innerOpt = "trust", hessEtaStepMin = 0.5, fast = FALSE)
     )
     expect_false(isTRUE(all.equal(.fT1$objf, .fT0$objf, tolerance = 1e-8)))
   })
