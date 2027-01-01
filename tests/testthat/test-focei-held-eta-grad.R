@@ -486,7 +486,8 @@ nmTest({
     }
     # setCov() after the fit, at a point whose information is positive definite
     .quiet <- function(x) suppressMessages(suppressWarnings(x))
-    .m <- .quiet(nlmixr2(.one, .d, "focei", foceiControl(print = 0L, covMethod = "", calcTables = FALSE)))
+    # sigdig = 5: with looser solves the steps of "r" alone move its standard errors by up to 0.4%
+    .m <- .quiet(nlmixr2(.one, .d, "focei", foceiControl(print = 0L, covMethod = "", calcTables = FALSE, sigdig = 5)))
     .held <- function(covMethod) {
       .quiet(nlmixr2(
         .m$finalUi,
@@ -495,6 +496,7 @@ nmTest({
         foceiControl(
           print = 0L,
           calcTables = FALSE,
+          sigdig = 5,
           covMethod = covMethod,
           maxInnerIterations = 0L,
           maxOuterIterations = 0L,
