@@ -85,6 +85,9 @@ test_that("iovMethod='theta' estimates the occasion variance the way twoLevel do
   expect_equal(.iov0, .iov2, tolerance = 0.2)
   # the two per-occasion etas are ONE variance: 4 thetas + 3 IIV + 1 IOV
   for (.f in list(.f0, .f2)) {
+    # correcting df must not compute the deferred -2LL: it is a quadrature over
+    # every per-occasion eta
+    expect_true(is.na(get("objective", envir = .f$env)))
     .l <- suppressMessages(logLik(.f))
     expect_equal(attr(.l, "df"), 8)
     expect_equal(suppressMessages(AIC(.f)), -2 * as.numeric(.l) + 2 * 8)
