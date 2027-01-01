@@ -16837,6 +16837,13 @@ static bool foceiCovSweepAsked() {
   SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.outerHessianSweep"));
   return TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 1;
 }
+// Can the modes be predicted from the center?  FOCEI and FOCE with a finite d eta/d x of the kernel's shape;
+// the exact Laplace and AGQ re-converge them
+static bool foceiFdFullPredOk(const arma::mat &ebes0, const arma::cube &etaP0) {
+  const FoceiGradPooledSetup &G = _gradPooled;
+  return !G.isLL && G.nAGQ <= 1 && etaP0.n_slices == ebes0.n_rows && etaP0.n_rows == ebes0.n_cols &&
+    etaP0.n_cols == (arma::uword)(G.nth + G.nsg + G.nom) && etaP0.is_finite();
+}
 static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
                               std::vector<double> &h, bool needS, arma::mat &R, arma::mat &S) {
   std::vector<int> row;
@@ -16851,10 +16858,7 @@ static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
   arma::mat H;
   // no predictor (a kernel that gives no d eta/d x), or a perturbed point it cannot
   // evaluate: re-converge the modes at x0 +- h instead
-  // predicted modes for FOCEI and FOCE; the exact Laplace and AGQ re-converge them
-  const bool pred = !_gradPooled.isLL && _gradPooled.nAGQ <= 1 && etaP0.n_slices == ebes0.n_rows && etaP0.n_rows == ebes0.n_cols &&
-    etaP0.n_cols == (arma::uword)(_gradPooled.nth + _gradPooled.nsg + _gradPooled.nom) && etaP0.is_finite();
-  bool ok = pred && foceiFdFullGradDiff(c, row, x0, true, 1e-4, ebes0, etaP0, h, H);
+  bool ok = foceiFdFullPredOk(ebes0, etaP0) && foceiFdFullGradDiff(c, row, x0, true, 1e-4, ebes0, etaP0, h, H);
   if (!ok) {
     h = h0;
     ok = foceiFdFullGradDiff(c, row, x0, false, 1e-3, ebes0, etaP0, h, H);

@@ -95,8 +95,8 @@ nmTest({
 
   .odeMod <- function(eta) {
     eval(str2lang(paste0(
-      "function() {\n ini({ tcl <- -0.1; tv <- 2.6; eta.cl ~ 0.05; eta.s ~ 0.05; add.sd <- 0.4 })\n",
-      " model({ cl <- exp(tcl + eta.cl); v <- exp(tv)\n d/dt(central) <- -cl / v * central\n",
+      "function() {\n ini({ tcl <- -0.1; eta.cl ~ 0.05; eta.s ~ 0.05; add.sd <- 0.4 })\n",
+      " model({ cl <- exp(tcl + eta.cl); v <- 13.5\n d/dt(central) <- -cl / v * central\n",
       " cp <- central / v * exp(",
       eta,
       ")\n cp ~ add(add.sd) })\n}"
@@ -134,5 +134,25 @@ nmTest({
     .na <- .fit("rxNaSensId(eta.s)")
     expect_true(any(grepl("eta sensitivity not a number", .na$runInfo)))
     expect_equal(.na$theta, .ref$theta, tolerance = 1e-3)
+  })
+
+  test_that("the residual moment of npag and npb reads the prediction model's solve of such a subject", {
+    skip_on_cran()
+    .naFun()
+    withr::defer({
+      rxode2::rxRmFun("rxNaSensId")
+      rxode2::rxRmFun("rxNaSensD")
+    })
+    .ctl <- list(
+      npag = npagControl(print = 0L, calcTables = FALSE, covMethod = "", cycles = 5L),
+      npb = npbControl(print = 0L, calcTables = FALSE, covMethod = "", burnin = 20L, nsamp = 20L)
+    )
+    for (.e in names(.ctl)) {
+      .fit <- function(eta) suppressMessages(suppressWarnings(nlmixr2(.odeMod(eta), .data, .e, .ctl[[.e]])))
+      .ref <- .fit("eta.s")
+      .na <- .fit("rxNaSensId(eta.s)")
+      expect_true(any(grepl("eta sensitivity not a number", .na$runInfo)), info = .e)
+      expect_equal(.na$theta, .ref$theta, tolerance = 1e-3, info = .e)
+    }
   })
 })
