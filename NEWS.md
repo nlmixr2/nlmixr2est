@@ -4250,6 +4250,14 @@
 
 ### nlm family
 
+- `est = "optim"` runs the requested `method` on a model with a bounded parameter (#2645).  Any model
+  with a residual error parameter such as `add.sd` ran L-BFGS-B instead, including `est = "neldermead"`,
+  `"sann"`, `"bfgs"` and `"cg"`.  Only "L-BFGS-B" and "Brent" are now given the bounds; the other methods
+  keep residual error parameters inside theirs with a log or logit scale.
+
+- `optimControl(abstol = )` defaults to `-Inf`, as in `stats::optim()`.  The positive default ended
+  Nelder-Mead and BFGS at once when the objective was negative (#2645).
+
 - The gradient of the nlm-family methods (`nlm`, `nlminb`, `optim`, `n1qn1`,
   `lbfgsb3c`, `trust`, `nls`) finite-differences each subject with that
   subject's own step where it needs one (censored observations, or the dosing

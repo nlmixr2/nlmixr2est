@@ -29,10 +29,10 @@
   })
 }
 
-.likPenProbe <- function(est, mod, ridge = TRUE, tol = 0.05) {
+.likPenProbe <- function(est, mod, ridge = TRUE, tol = 0.05, ctl = list()) {
   .cf <- paste0(est, "Control")
   .ctl <- if (exists(.cf, mode = "function")) {
-    do.call(.cf, list(print = 0L))
+    do.call(.cf, c(list(print = 0L), ctl))
   } else {
     getValidNlmixrControl(list(print = 0L), est)
   }
@@ -79,7 +79,9 @@ test_that("likelihood penalties reach the nonparametric methods", {
 test_that("likelihood penalties reach the nlm family", {
   skip_on_cran()
   for (.est in c("nlm", "nlminb", "optim", "bobyqa", "newuoa", "n1qn1", "lbfgsb3c", "trust")) {
-    .likPenProbe(.est, .likPenPop, tol = 0.5)
+    # Nelder-Mead's relative tolerance stops it early, at a point that depends on the offset
+    .ctl <- if (.est == "optim") list(reltol = 1e-9) else list()
+    .likPenProbe(.est, .likPenPop, tol = 0.5, ctl = .ctl)
   }
 })
 
