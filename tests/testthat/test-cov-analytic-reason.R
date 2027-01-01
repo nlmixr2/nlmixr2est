@@ -291,7 +291,13 @@ nmTest({
       .calls$n <- .calls$n + 1L
       if (.calls$n == 1L) solve(m) else .foceiAnalyticNote("a test singular block")
     })
-    .r <- .arFit()
+    # near the optimum: the theta block is taken from the full inverse only where the full R is
+    # positive definite
+    .r <- .arFit(
+      model = .arMod |>
+        rxode2::ini(tka = 0.472, tcl = 1.012, tv = 3.46, add.sd = 0.696) |>
+        rxode2::ini(eta.ka ~ 0.398, eta.cl ~ 0.07, eta.v ~ 0.0196)
+    )
     expect_identical(.calls$n, 2L)
     .why <- "a theta block of the covariance that would not invert (a test singular block)"
     .arExpectReason(
