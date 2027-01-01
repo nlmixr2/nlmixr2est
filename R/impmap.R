@@ -1254,7 +1254,7 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   # mean of an eta, no covariates): impOuter's M-step shifts each such theta by
   # the mean conditional eta.  Covariate mu-groups are excluded here because they
   # are handled by the regression update (updateMuGroups) instead.
-  ui$foceiOptEnv # builds foceiMuGroupTheta (the covariate-group thetas)
+  .foceiAsDataBuilds(ui, env$data, ui$foceiOptEnv) # builds foceiMuGroupTheta (the covariate-group thetas)
   .iniDf <- ui$iniDf
   .th <- .iniDf[!is.na(.iniDf$ntheta), ]
   .thNames <- .th[order(.th$ntheta), "name"]
