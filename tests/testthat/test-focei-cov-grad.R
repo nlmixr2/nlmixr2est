@@ -131,6 +131,7 @@ nmTest({
       .g <- .covGradFit(.m, fast = TRUE, covGrad = TRUE, covMethod = "r", interaction = .int)
       .a <- .covGradFit(.m, fast = TRUE, covMethod = "analytic", interaction = .int)
       expect_true(isTRUE(.g$env$covRGrad), info = .int)
+      expect_identical(.g$env$covRGradModes, "predicted", info = .int)
       expect_equal(sqrt(diag(.g$cov)), sqrt(diag(.a$cov)), tolerance = 2e-3, info = .int)
     }
   })
@@ -144,6 +145,7 @@ nmTest({
     .full <- function(fit) fit$env$covStore[[1]]$full
     expect_true(isTRUE(.on$env$covRGrad))
     expect_true(isTRUE(.full(.on)$grad))
+    expect_identical(.full(.on)$gradModes, "predicted")
     expect_false(isTRUE(.full(.off)$grad))
   })
 
@@ -208,6 +210,8 @@ nmTest({
     # a refit's legs get covMaxInnerIterations, so the exact gradient still serves
     .re <- .setCovRefit(.on)
     expect_true(isTRUE(.re$env$covRGrad))
+    # the record of the modes goes with a stored R too
+    expect_identical(.re$env$covRGradModes, "predicted")
   })
 
   test_that("covGrad: a prior and a penalty fall back to the stencil", {
@@ -257,7 +261,7 @@ nmTest({
     expect_equal(.q0$cov, .q1$cov, tolerance = 1e-12)
   })
 
-  test_that("covGrad: the exact Laplace and AGQ (modes re-converged) agree with the stencil", {
+  test_that("covGrad: the exact Laplace and AGQ (predicted modes) agree with the stencil", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .m <- .covGradModels()$theo
@@ -276,12 +280,110 @@ nmTest({
       .on <- do.call(.fit, c(list(.c$est, .c$ctl), .extra))
       expect_false(isTRUE(.off$env$covRGrad), info = .n)
       expect_true(isTRUE(.on$env$covRGrad), info = .n)
+      expect_identical(.on$env$covRGradModes, "predicted", info = .n)
       expect_equal(.on$objf, .off$objf, tolerance = 1e-8, info = .n)
       # the same tolerances as the FOCEI comparison above: the stencil is the noisy side
       expect_equal(sqrt(diag(.on$cov)), sqrt(diag(.off$cov)), tolerance = 2e-2, info = .n)
       expect_equal(.on$env$.fdFullS, .off$env$.fdFullS, tolerance = 5e-2, info = .n)
       expect_equal(.on$env$.fdFullR, .off$env$.fdFullR, tolerance = 5e-2, info = .n)
     }
+  })
+
+  # a covariance step at a fit's estimates and modes
+  .covGradAt <- function(f0, data, est, ctl, ...) {
+    .ctl <- do.call(
+      ctl,
+      list(
+        print = 0,
+        fast = TRUE,
+        maxOuterIterations = 0L,
+        etaMat = .fitEtaMat(f0),
+        calcTables = FALSE,
+        ...
+      )
+    )
+    suppressWarnings(nlmixr(f0$finalUi, data, est, .ctl))
+  }
+
+  test_that("covGrad R from predicted modes agrees with the analytic covariance (AGQ)", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .m <- .covGradModels()$theo
+    .f0 <- suppressWarnings(nlmixr(
+      .m$model,
+      .m$data,
+      "agq",
+      agqControl(print = 0, fast = TRUE, nAGQ = 3L, covMethod = "", calcTables = FALSE)
+    ))
+    .a <- .covGradAt(.f0, .m$data, "agq", agqControl, nAGQ = 3L, covMethod = "analytic")
+    expect_match(.a$covMethod, "^analytic")
+    # default tolerances, on both ODE solvers
+    for (.s in c("liblsoda", "dop853")) {
+      .g <- .covGradAt(
+        .f0,
+        .m$data,
+        "agq",
+        agqControl,
+        nAGQ = 3L,
+        covMethod = "r",
+        rxControl = rxode2::rxControl(method = .s)
+      )
+      expect_identical(.g$env$covRGradModes, "predicted", info = .s)
+      expect_equal(sqrt(diag(.g$cov)), sqrt(diag(.a$cov)), tolerance = 1e-5, info = .s)
+    }
+  })
+
+  test_that("covGrad R from predicted modes: an ll() fit moves neither with the solver nor its tolerance", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # covMethod = "analytic" does not cover ll(): the reference is the same R from tight dop853 solves,
+    # and the stencil
+    .mod <- function() {
+      ini({
+        tka <- 0.46; tcl <- 1; tv <- 3.45
+        eta.ka ~ 0.4; eta.cl ~ 0.07; eta.v ~ 0.02
+        add.sd <- 0.7
+        nu <- fix(6)
+      })
+      model({
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd) + dt(nu)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .f0 <- suppressWarnings(nlmixr(
+      .mod,
+      .d,
+      "laplace",
+      laplaceControl(print = 0, fast = TRUE, covMethod = "", calcTables = FALSE)
+    ))
+    .g <- .covGradAt(.f0, .d, "laplace", laplaceControl, covMethod = "r")
+    .t <- .covGradAt(
+      .f0,
+      .d,
+      "laplace",
+      laplaceControl,
+      covMethod = "r",
+      rxControl = rxode2::rxControl(method = "dop853", atol = 1e-11, rtol = 1e-11),
+      covSolveTol = 1e-12
+    )
+    .s <- .covGradAt(
+      .f0,
+      .d,
+      "laplace",
+      laplaceControl,
+      covMethod = "r",
+      covGrad = FALSE,
+      covSolveTol = 1e-12,
+      covInnerTol = 1e-12
+    )
+    expect_identical(.g$env$covRGradModes, "predicted")
+    expect_identical(.t$env$covRGradModes, "predicted")
+    expect_equal(sqrt(diag(.g$cov)), sqrt(diag(.t$cov)), tolerance = 1e-5)
+    expect_equal(sqrt(diag(.g$cov)), sqrt(diag(.s$cov)), tolerance = 1e-2)
   })
 
   test_that("covGrad: an external likelihood contribution declines it, with a message", {

@@ -40,7 +40,7 @@
     .thetaMat <- nlmixr2global$nlmixr2SimInfo$thetaMat
     if (is.null(.rxControl$thetaMat) && !.isPred) {
       if (is.null(.thetaMat)) {
-        warning("fit has no covariance matrix, so thetas are fixed across studies", call. = FALSE)
+        .covWarn("fit has no covariance matrix, so thetas are fixed across studies")
       } else {
         .minfo("using population uncertainty from fitted model (`thetaMat`)")
         .rxControl$thetaMat <- .thetaMat

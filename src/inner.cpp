@@ -17259,11 +17259,10 @@ static bool foceiCovSweepAsked() {
   SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.outerHessianSweep"));
   return TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 1;
 }
-// Can the modes be predicted from the center?  FOCEI and FOCE with a finite d eta/d x of the kernel's shape;
-// the exact Laplace and AGQ re-converge them
+// Can the modes be predicted from the center?  Needs a finite d eta/d x of the kernel's shape.
 static bool foceiFdFullPredOk(const arma::mat &ebes0, const arma::cube &etaP0, int nom) {
   const FoceiGradPooledSetup &G = _gradPooled;
-  return !G.isLL && G.nAGQ <= 1 && etaP0.n_slices == ebes0.n_rows && etaP0.n_rows == ebes0.n_cols &&
+  return etaP0.n_slices == ebes0.n_rows && etaP0.n_rows == ebes0.n_cols &&
     etaP0.n_cols == (arma::uword)(G.nth + G.nsg + nom) && etaP0.is_finite();
 }
 // a large asymmetry of the differenced Hessian means noise
@@ -17271,7 +17270,8 @@ static bool foceiFdFullHSym(const arma::mat &H) {
   return H.is_finite() && arma::norm(H - H.t(), "fro") <= 1e-2 * arma::norm(H, "fro");
 }
 static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
-                              std::vector<double> &h, bool needS, arma::mat &R, arma::mat &S) {
+                              std::vector<double> &h, bool needS, arma::mat &R, arma::mat &S,
+                              bool &predicted) {
   std::vector<int> row;
   if (!foceiFdFullGradOk(c) || !foceiFdFullRows(c, row)) return false;
   // the centre: the exact gradient at the solved modes, its per-subject scores for S, and
@@ -17284,7 +17284,8 @@ static bool foceiFdFullGradRS(const FdFullCtx &c, const std::vector<double> &x0,
   arma::mat H;
   // no predictor (a kernel that gives no d eta/d x), or a perturbed point it cannot
   // evaluate: re-converge the modes at x0 +- h instead
-  bool ok = foceiFdFullPredOk(ebes0, etaP0, c.nom) && foceiFdFullGradDiff(c, row, x0, true, 1e-4, ebes0, etaP0, h, H);
+  predicted = foceiFdFullPredOk(ebes0, etaP0, c.nom) && foceiFdFullGradDiff(c, row, x0, true, 1e-4, ebes0, etaP0, h, H);
+  bool ok = predicted;
   if (!ok) {
     h = h0;
     ok = foceiFdFullGradDiff(c, row, x0, false, 1e-3, ebes0, etaP0, h, H);
@@ -17319,18 +17320,21 @@ static bool foceiFdFullTrySweep(Environment e, const FdFullCtx &c, const std::ve
 }
 // covGrad (follows fast): R from central differences of the exact gradient at relative
 // steps and S from the exact per-subject scores, ahead of the Gill step search they do
-// not need; the stencil on a decline.  e$covRGrad is TRUE when this served.
+// not need; the stencil on a decline.  e$covRGrad is TRUE when this served, and
+// e$covRGradModes says how the modes at x0 +- h were found.
 static bool foceiFdFullTryGrad(Environment e, const FdFullCtx &c, const std::vector<double> &x0, bool needS,
                                FdFullResult &res) {
   if (!op_focei.covGrad || !foceiFdFullFastOn()) return false;
   CovStageScope _st(covStFullR);
   arma::mat Rg, Sg;
   std::vector<double> hg(c.nth + c.nom, NA_REAL);
-  if (!foceiFdFullGradRS(c, x0, hg, needS, Rg, Sg)) return false;
+  bool predicted = false;
+  if (!foceiFdFullGradRS(c, x0, hg, needS, Rg, Sg, predicted)) return false;
   res.R = Rg;
   res.h = hg;
   if (needS) { res.S = Sg; res.okS = true; }
   e["covRGrad"] = true;
+  e["covRGradModes"] = predicted ? "predicted" : "re-converged";
   return true;
 }
 // The full stage about the fit: a step search per coordinate (the estimation's settings,
@@ -17467,6 +17471,9 @@ static bool foceiFdFullFromStore(Environment e, bool needS, FdFullResult &res) {
   // whether the exact gradient gave the stored R (covGrad), carried to this fit
   const bool grad = st.containsElementNamed("grad") && as<bool>(st["grad"]);
   if (grad) e["covRGrad"] = true;
+  if (grad && st.containsElementNamed("gradModes") && !Rf_isNull(st["gradModes"])) {
+    e["covRGradModes"] = st["gradModes"];
+  }
   res.okS = foceiFdFullStoreS(st, np, res.S);
   if (needS && !res.okS) {
     FdFullStateGuard _restore;
