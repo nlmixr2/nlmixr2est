@@ -152,7 +152,8 @@
       if (length(.omFix) != length(st$omNames)) {
         return(NULL)
       }
-      .parNames <- c(setdiff(.thEst, .foceiMuSkipThetaNames(ui, .thAll)), st$omNames[!.omFix])
+      .thMap <- setdiff(.thEst, .foceiMuSkipThetaNames(ui, .thAll))
+      .parNames <- c(.thMap, st$omNames[!.omFix])
       .gMap <- match(.parNames, .kernelNames)
       if (anyNA(.gMap)) {
         return(NULL)
@@ -228,6 +229,8 @@
           canVanish = isTRUE(st$ef$canVanish),
           thPos = .thPos,
           gMap = .gMap,
+          ## 0-based theta number of gMap's leading entries
+          gTh = as.integer(.thRows$ntheta[match(.thMap, .thRows$name)] - 1L),
           ## the gradient's names, in optimizer order, read off the ui the fit ran on
           parNames = .kernelNames[.gMap + 1L]
         ),
