@@ -151,7 +151,10 @@ nmTest({
     .acc <- new.env(parent = emptyenv())
     .acc$msg <- character(0)
     withCallingHandlers(
-      .sim <- .covSite(".rxSolveGetControlForNlmixr", rxode2::rxSolve(one.compartment.fit.saem, .simInfoEv(), nStud = 2)),
+      .sim <- .covSite(
+        ".rxSolveGetControlForNlmixr",
+        rxode2::rxSolve(one.compartment.fit.saem, .simInfoEv(), nStud = 2)
+      ),
       message = function(m) {
         .acc$msg <- c(.acc$msg, conditionMessage(m))
         invokeRestart("muffleMessage")
