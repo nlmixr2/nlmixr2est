@@ -609,9 +609,13 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
 .saemModelText <- function(x, ..., sensPars = character(0)) {
   .newton <- length(sensPars) > 0L
   .pruned <- NULL
+  # a linCmt() lag, rate or duration without a derivative would leave its phi0 where it starts
+  if (.newton && !is.null(.foceiLinCmtTimingWhy(x[[1]]))) {
+    return(NULL)
+  }
   .s <- if (.newton) {
     .pruned <- .saemPrune(x)
-    .loadSymengine(.pruned, promoteLinSens = TRUE)
+    .loadSymengine(.pruned, promoteLinSens = TRUE, linCmtLag = .foceiLinCmtLagServed(x[[1]]))
   } else {
     rxUiGet.loadPruneSaem(x, ...)
   }
@@ -1008,6 +1012,9 @@ rxUiGet.saemModelPred <- function(x, ...) {
     # theta would otherwise read it before it is assigned.
     .mtimeLinesStr(.s),
     .ret,
+    # the model's own doses read the values the model computes with, before the aliases below
+    # set the parameters back to their population values
+    .modelDoseLines(x[[1]], "rxSaemPred"),
     .thetaEtaLines,
     .foceiToCmtLinesAndDvid(x[[1]])
   )

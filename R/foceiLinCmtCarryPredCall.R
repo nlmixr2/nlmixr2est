@@ -35,7 +35,7 @@
 #' `rx_pred_` is either the call itself (add/prop endpoints) or an ll()
 #' expression embedding it; in both cases the concentration the carry
 #' differentiates is that single call.  NULL when there is no call, more
-#' than one distinct call, or the call is not the 15-argument value form.
+#' than one distinct call, or the call is not the 15- or 16-argument value form.
 #'
 #' @return list(call = symengine FunctionSymbol, args = its arguments,
 #'   bare = is `rx_pred_` the call itself, predSym = `rx_pred_` with the
@@ -56,9 +56,12 @@
   }
   .call <- .calls[[1L]]
   .args <- symengine::get_args(.call)
-  if (length(.args) != 15L) {
+  # a 16th argument is the estimated lag the solve ignores (rxode2 carries it
+  # for the derivative rules); the carry works on the 15 value arguments
+  if (!(length(.args) %in% 15:16)) {
     return(NULL)
   }
+  .args <- .args[1:15]
   # the value form (which1 = -1); a sensitivity read inside rx_pred_ is not
   # something the carry can stand in for
   if (!isTRUE(all.equal(suppressWarnings(as.numeric(paste(.args[[6]]))), -1))) {
