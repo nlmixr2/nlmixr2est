@@ -222,6 +222,11 @@
   names still work and warn.  A finite bound is now an error for a method that
   does not apply it (FOCE, FOCEI, imp, ...); it used to be ignored (#1835).
 
+- `saemControl()` gains `llikLow`/`llikHi`, the same names as the quadrature
+  methods, for the log-likelihood of each `ll()` (or other non-normal)
+  observation.  The default upper bound, 700, is the one saem already used, so
+  default fits are unchanged (#1835).
+
 ## Performance
 
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints run on FOCEi's inner problem
