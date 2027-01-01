@@ -2971,6 +2971,10 @@ foceiControl <- function(
   if (!is.null(.xtra$est)) {
     .ret$est <- .xtra$est
   }
+  if (!is.null(.xtra$foceiLinCmtFdEta)) {
+    # says that the fit's data, not the call, set linCmtSensCarry = "none"
+    .ret$foceiLinCmtFdEta <- as.integer(.xtra$foceiLinCmtFdEta)
+  }
   if (!is.null(.xtra$covMaxInnerIterations)) {
     checkmate::assertCount(.xtra$covMaxInnerIterations, positive = TRUE)
     .ret$covMaxInnerIterations <- as.integer(.xtra$covMaxInnerIterations)

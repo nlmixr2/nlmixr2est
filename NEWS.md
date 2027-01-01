@@ -286,7 +286,7 @@
 
 - `linCmt()` models with a time-varying covariate and `evid = 2` records: the sensitivity carry is
   off for them, and the FOCEi family now differences those etas, so the objective is the ODE
-  model's (it was only approximate).
+  model's (it was only approximate).  A refit with the control of such a fit differences them too.
 
 - `linCmt()` models with a time-varying covariate and steady-state doses (`fast = TRUE`):
   - Records coded with classic event ids (for example `EVID = 110`) had a silently wrong outer
@@ -295,7 +295,7 @@
   - Records coded with an `SS` column switched the sensitivity carry off, so the objective was
     only approximate.  It now equals the ODE model's (for example 77.65 is corrected to 76.80),
     so such fits give different results than before.
-  - This needs an rxode2lincmt with nlmixr2/rxode2lincmt#67, and for `ss = 2` an rxode2 with
+  - This needs an rxode2lincmt with nlmixr2/rxode2lincmt#107, and for `ss = 2` an rxode2 with
     nlmixr2/rxode2#2923.  With an older one the carry is off for such data, classic event ids
     included: the FOCEi family differences those etas instead, without an analytic gradient, and
     says that its objective is approximate.

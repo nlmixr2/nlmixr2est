@@ -247,6 +247,20 @@ test_that("evid=2 rows fall back to the standard gradient with a runInfo note", 
     nlmixr2est::nlmixr2(ode, d, est = "focei", control = .carryFitCtl("auto"))
   ))
   expect_equal(fit$objective, ofit$objective, tolerance = 1e-4)
+  # a refit with the fit's own control, whose carry is already off, differences them too
+  refit <- suppressWarnings(suppressMessages(
+    nlmixr2est::nlmixr2(.carryModCov, d, est = "focei", control = fit$foceiControl)
+  ))
+  expect_identical(refit$foceiControl$foceiLinCmtFdEta, 1L)
+  expect_equal(refit$objective, fit$objective, tolerance = 1e-7)
+  expect_true(any(grepl("carry gradient off", unlist(refit$runInfo))))
+  # and with data the carry can follow, the carry is back
+  d0 <- d[d$evid != 2, ]
+  refit <- suppressWarnings(suppressMessages(
+    nlmixr2est::nlmixr2(.carryModCov, d0, est = "focei", control = fit$foceiControl)
+  ))
+  expect_identical(refit$foceiControl$linCmtSensCarry, "auto")
+  expect_null(refit$foceiControl$foceiLinCmtFdEta)
 })
 
 test_that("linear covariate interpolation on a varying eligible covariate is an error", {
