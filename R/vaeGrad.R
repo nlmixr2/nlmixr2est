@@ -58,7 +58,9 @@
     fDirIdx = as.integer(.cm$fDirIdx - 1L),
     nd = length(.dirs),
     hasR = .hasR,
-    hasT = .hasT
+    hasT = .hasT,
+    # vaeOuterSolve_() pools only when this is the registered model
+    md5 = rxode2::rxModelVars(am$augMod)$md5
   )
   # the 3rd-order eta block of an ll() outer model (absent: dH/dX is differenced)
   if (!is.null(.cm$f3)) {
@@ -86,6 +88,12 @@
       .o$lap$cens <- .lp(.cm$lap$cens)
       if (is.null(.o$lap$cens) || any(.o$lap$cens < 0L)) {
         return(NULL)
+      }
+      if (length(.cm$lap$censAux)) {
+        .o$lap$censAux <- .lp(.cm$lap$censAux)
+        if (is.null(.o$lap$censAux) || any(.o$lap$censAux < 0L)) {
+          return(NULL)
+        }
       }
     }
     .o$i3 <- as.integer(.cm$i3 - 1L)
