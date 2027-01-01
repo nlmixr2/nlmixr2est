@@ -124,7 +124,9 @@
           {
             .fmA <- if (is.null(e$model)) ui$foceiModel else e$model
             if (
-              inherits(.fmA$outerNode, "rxode2") && !is.null(.fmA$outerNodeMeta) && isTRUE(.fmA$outerNodeMeta[["adj"]]$plain)
+              inherits(.fmA$outerNode, "rxode2") &&
+                !is.null(.fmA$outerNodeMeta) &&
+                isTRUE(.fmA$outerNodeMeta[["adj"]]$plain)
             ) {
               c(list(augMod = .fmA$outerNode), .fmA$outerNodeMeta)
             }
