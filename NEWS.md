@@ -76,6 +76,10 @@
 
 ## New features
 
+- With an rxode2 that has `rxSimBounds()`, `vpcSim()` (and npde) uses the simulation model of rxode2 for censored data
+  with a `LIMIT` instead of a second truncated model.  The bounds then also apply to t and Cauchy residuals,
+  and `vpcSim(simBounds = FALSE)` ignores them.
+
 - A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the
   installed second-order sensitivities would be silently wrong; such a fit also runs with `fast = FALSE` (the analytic gradient reads the same sensitivities): an estimated `alag()`, `rate()` or `dur()`
   (theta or eta); reset, replace, multiply or classic compartment-off records (nlmixr2/rxode2#2927 with
@@ -368,6 +372,11 @@
   from before at the inner solver's tolerance.  Quadrature (`nAGQ > 1`) is unchanged.
 
 ## Bug fixes
+
+- `vpcSim()`, the VPC, `npde` and `augPred()` no longer stop with a syntax error for a model with an `ar()` residual
+  error.  The simulations need an rxode2 with nlmixr2/rxode2#3087 fixed; with an older one `vpcSim()` says so, because
+  the residual variability after a dose would be too large (#2615).  With a `LIMIT` in the data the residual is
+  truncated there, given the previous residual.
 
 - `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
   regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were

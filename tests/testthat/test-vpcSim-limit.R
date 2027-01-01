@@ -133,4 +133,43 @@ nmTest({
     expect_true(all(.sim$sim[.sim$CMT == "cp"] > 0))
     expect_lt(min(.sim$sim[.sim$CMT == "eff"]), 0)
   })
+
+  test_that("t residuals are truncated by the simulation model of rxode2", {
+    skip_if_not(.rxHasSimBounds())
+    .t <- .add |> model(cp ~ add(add.sd) + t(nu)) |> ini(nu = 5)
+    .fit <- .posthoc(.t, .censData(.add, 0.5, 0))
+    .sim <- vpcSim(.fit, n = 50)$sim
+    expect_true(all(is.finite(.sim) & .sim > 0))
+    expect_lt(min(vpcSim(.fit, n = 50, simBounds = FALSE)$sim), 0)
+  })
+
+  test_that("rxSolve() of a fit simulates inside the bounds", {
+    skip_if_not(.rxHasSimBounds())
+    .fit <- .posthoc(.add, .censData(.add, 0.5, 0))
+    .sim <- function(...) suppressMessages(rxode2::rxSolve(.fit, nStud = 50, seed = 1, returnType = "data.frame", ...))
+    expect_true(all(.sim()$sim > 0))
+    expect_lt(min(.sim(simBounds = FALSE)$sim), 0)
+  })
+
+  test_that("the bounds are added to every form of params", {
+    skip_if_not(.rxHasSimBounds())
+    .fit <- .posthoc(.add, .censData(.add, 0.5, 0))
+    .b <- function(params) .vpcSimBoundParams(params, .fit$ui, .fit$origData)
+    .v <- .b(c(a = 1))
+    .bnd <- .v[setdiff(names(.v), "a")]
+    expect_gt(length(.bnd), 0)
+    .m <- .b(cbind(a = 1:2, b = 3:4))
+    expect_equal(dim(.m), c(2L, 2L + length(.bnd)))
+    expect_equal(.m[2, ], c(a = 2, b = 4, .bnd))
+    expect_equal(.b(data.frame(a = 1:2, b = 3:4)), as.data.frame(.m))
+    # a bound that is there is kept
+    .m[, names(.bnd)] <- -1
+    expect_equal(.b(.m), .m)
+  })
+
+  test_that("an rxode2 without rxSimBounds() still has the bounds", {
+    .fit <- .posthoc(.add, .censData(.add, 0.5, 0))
+    .old <- with_mocked_bindings(vpcSim(.fit, n = 50), .rxHasSimBounds = function() FALSE)
+    expect_true(all(.old$sim > 0))
+  })
 })
