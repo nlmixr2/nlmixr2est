@@ -616,6 +616,11 @@
 - The `fast = TRUE` gradient of an `ll()` / Laplace fit whose `linCmt()` reads a time-varying
   covariate was wrong (1 to 25%): the third-order block dropped the concentration's chain
   terms.  dH/dX is now differenced there, which matches central differences (#1903).
+- An M4 observation (`CENS` with a finite `LIMIT`) whose two bounds are far from the prediction now has its
+  exact log-likelihood, gradient and Hessian.  With both cdfs near 1 (a prediction more than about 8 SD past
+  the `LIMIT`) the log-likelihood was a floor of about -700 instead of a value near 0; with both near 0 the
+  derivatives were 0, so the row did not move the etas or the parameters.  The same applies to `t()` and
+  `cauchy()` endpoints (#2338).
 - An M2 or M3 observation (`CENS` / `LIMIT`) whose prediction lies far on the unlikely side of the limit now has
   its exact derivatives.  More than about 8 SD away the score of the inner problem was infinite (M3) or 0 (M2), and
   from about 20 SD the second and third derivatives were wrong by orders of magnitude, without a message: the etas
