@@ -32,10 +32,10 @@ nmTest({
       })
     })))
   }
-  .fit <- function(sd, ..., ui = .model(sd), outer = 0L) {
+  .fit <- function(sd, ..., ui = .model(sd), outer = 0L, data = .data) {
     suppressMessages(suppressWarnings(nlmixr2(
       ui,
-      .data,
+      data,
       "focei",
       foceiControl(
         print = 0L,
@@ -47,15 +47,184 @@ nmTest({
     )))
   }
 
+  # one model per way of reading the residual parameter
+  .reads <- function(..., sd = 0.7, ini = list()) {
+    .lines <- as.call(c(
+      as.name("{"),
+      quote(cl <- exp(tcl + eta.cl)),
+      quote(v <- exp(tv)),
+      ...,
+      quote(cp ~ add(add.sd))
+    ))
+    .iniB <- as.call(c(
+      as.name("{"),
+      quote(tcl <- 1),
+      quote(tv <- 3.4),
+      quote(eta.cl ~ 0.09),
+      call("<-", quote(add.sd), sd),
+      ini
+    ))
+    eval(call("function", NULL, call("{", call("ini", .iniB), call("model", .lines))))
+  }
+  .ode <- quote(d/dt(central) <- -cl / v * central)
+  .cp <- quote(cp <- central / v)
+  .obs <- quote(cp <- central / v + 0.2 * add.sd)
+  .shapes <- list(
+    "the prediction only" = function(sd) .reads(.ode, .obs, sd = sd),
+    "alag()" = function(sd) .reads(.ode, quote(alag(central) <- 0.2 * add.sd), .cp, sd = sd),
+    "the ODE" = function(sd) .reads(quote(d/dt(central) <- -cl / v * central * (1 + 0.2 * add.sd)), .cp, sd = sd),
+    "the initial value" = function(sd) .reads(.ode, quote(central(0) <- 10 * add.sd), .cp, sd = sd),
+    "an eta on it" = function(sd) {
+      .reads(.ode, quote(cp <- central / v + 0.2 * (add.sd + eta.b)), sd = sd, ini = list(quote(eta.b ~ 0.04)))
+    }
+  )
+  .gradCheck <- function(g, ref, adj, info) {
+    expect_gt(attr(g, "nAnalyticGradDirect"), 0)
+    if (adj) {
+      expect_gt(attr(g, "nAdjSeeded"), 0)
+    }
+    expect_equal(g$gradient[names(ref)], ref, tolerance = 1e-3, info = info)
+  }
+
   test_that("the analytic gradient of a residual parameter that the prediction reads equals differences", {
     skip_on_cran()
     h <- 1e-4
-    fd <- (.fit(0.7 + h, fast = FALSE, covMethod = "")$objective -
-      .fit(0.7 - h, fast = FALSE, covMethod = "")$objective) /
+    .shapes[["the prediction and f()"]] <- .model
+    for (nm in names(.shapes)) {
+      .m <- .shapes[[nm]]
+      fd <- (.fit(ui = .m(0.7 + h), fast = FALSE, covMethod = "")$objective -
+        .fit(ui = .m(0.7 - h), fast = FALSE, covMethod = "")$objective) /
+        (2 * h)
+      for (adj in c(FALSE, TRUE)) {
+        g <- nlmixr2ObjGrad(.fit(ui = .m(0.7), fast = TRUE, covMethod = "", adjointGrad = adj))
+        .gradCheck(g, c(add.sd = fd), adj, paste(nm, "adjointGrad", adj))
+      }
+    }
+  })
+
+  test_that("with two endpoints, and with the parameter fixed", {
+    skip_on_cran()
+    h <- 1e-4
+    .two <- function(sd) {
+      utils::removeSource(eval(bquote(function() {
+        ini({
+          tcl <- 1
+          tv <- 3.4
+          eta.cl ~ 0.09
+          add.sd <- .(sd)
+          eff.sd <- 0.5
+        })
+        model({
+          cl <- exp(tcl + eta.cl)
+          v <- exp(tv)
+          d/dt(central) <- -cl / v * central
+          cp <- central / v
+          eff <- 10 - cp + 0.3 * add.sd
+          cp ~ add(add.sd)
+          eff ~ add(eff.sd)
+        })
+      })))
+    }
+    .obs2 <- .data[.data$EVID == 0, ]
+    .d2 <- rbind(
+      cbind(.data, CMT = ifelse(.data$EVID == 1, "central", "cp")),
+      cbind(transform(.obs2, DV = 10 - DV + rep(c(0.3, -0.2, 0.1), 8)), CMT = "eff")
+    )
+    .d2 <- .d2[order(.d2$ID, .d2$TIME, -.d2$EVID), ]
+    fd <- (.fit(ui = .two(0.7 + h), fast = FALSE, covMethod = "", data = .d2)$objective -
+      .fit(ui = .two(0.7 - h), fast = FALSE, covMethod = "", data = .d2)$objective) /
+      (2 * h)
+    .fixed <- function(tcl) {
+      .u <- rxode2::rxode2(.reads(.ode, .obs, sd = quote(fix(0.7))))
+      .u <- rxode2::rxUiDecompress(.u)
+      .ini <- .u$iniDf
+      .ini$est[.ini$name == "tcl"] <- tcl
+      assign("iniDf", .ini, .u)
+      .u
+    }
+    expect_identical(.foceiResidReadThetas(.fixed(1)), integer(0))
+    fdFix <- (.fit(ui = .fixed(1 + h), fast = FALSE, covMethod = "")$objective -
+      .fit(ui = .fixed(1 - h), fast = FALSE, covMethod = "")$objective) /
       (2 * h)
     for (adj in c(FALSE, TRUE)) {
-      g <- nlmixr2ObjGrad(.fit(0.7, fast = TRUE, covMethod = "", adjointGrad = adj))$gradient
-      expect_equal(g[["add.sd"]], fd, tolerance = 1e-3, info = paste("adjointGrad", adj))
+      g <- nlmixr2ObjGrad(.fit(ui = .two(0.7), fast = TRUE, covMethod = "", adjointGrad = adj, data = .d2))
+      .gradCheck(g, c(add.sd = fd), adj, paste("two endpoints, adjointGrad", adj))
+      g <- nlmixr2ObjGrad(.fit(ui = .fixed(1), fast = TRUE, covMethod = "", adjointGrad = adj))
+      .gradCheck(g, c(tcl = fdFix), adj, paste("fixed, adjointGrad", adj))
+    }
+  })
+
+  test_that("with an eta on it the exact Hessian is still served", {
+    skip_on_cran()
+    out <- NULL
+    probe <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+      if (is.null(out)) {
+        fn(par)
+        gr(par)
+        H <- control$hessian(par)
+        h <- 1e-3
+        E <- diag(h, length(par))
+        f0 <- fn(par)
+        d2 <- function(i, j) {
+          if (i == j) {
+            return((fn(par + E[, i]) - 2 * f0 + fn(par - E[, i])) / h^2)
+          }
+          (fn(par + E[, i] + E[, j]) -
+            fn(par + E[, i] - E[, j]) -
+            fn(par - E[, i] + E[, j]) +
+            fn(par - E[, i] - E[, j])) /
+            (4 * h^2)
+        }
+        i <- seq_along(par)
+        out <<- list(H = H, fd = outer(i, i, Vectorize(d2)))
+      }
+      list(x = par, convergence = 0L, message = "probe")
+    }
+    .fit(ui = .shapes[["an eta on it"]](0.7), fast = TRUE, covMethod = "", outerOpt = probe, sigdig = 8, outer = 1L)
+    expect_equal(out$H, out$fd, tolerance = 1e-5, ignore_attr = TRUE)
+  })
+
+  test_that("inter-occasion variability keeps the analytic covariance", {
+    skip_on_cran()
+    one <- function() {
+      ini({
+        mu <- 1
+        eta.mu ~ 0.09
+        iov.mu ~ 0.08 | occ
+        add.sd <- 0.7
+      })
+      model({
+        cp <- mu + eta.mu + iov.mu + 0.2 * add.sd
+        cp ~ add(add.sd)
+      })
+    }
+    d <- withr::with_seed(1, {
+      d <- expand.grid(k = 1:2, occ = 1:2, ID = 1:12)
+      d$DV <- 1.14 + rnorm(12, 0, 0.3)[d$ID] + rnorm(24, 0, 0.28)[(d$ID - 1) * 2 + d$occ] + rnorm(48, 0, 0.7)
+      d
+    })
+    d$TIME <- (d$occ - 1) * 2 + d$k
+    d$AMT <- 0
+    d$EVID <- 0
+    d <- d[order(d$ID, d$TIME), ]
+    for (est in c("focei", "foce")) {
+      .f <- function(ui, ...) {
+        suppressMessages(suppressWarnings(nlmixr2(
+          ui,
+          d,
+          est,
+          do.call(
+            paste0(est, "Control"),
+            list(print = 0L, calcTables = FALSE, rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11), ...)
+          )
+        )))
+      }
+      opt <- .f(one, covMethod = "")$finalUi
+      an <- .f(opt, fast = TRUE, covMethod = "analytic", maxOuterIterations = 0L)
+      num <- .f(opt, fast = FALSE, covMethod = "r", hessEps = 1e-4, maxOuterIterations = 0L)
+      expect_equal(an$covMethod, "analytic (full)")
+      n <- rownames(num$cov)
+      expect_equal(sqrt(diag(an$cov))[n], sqrt(diag(num$cov))[n], tolerance = 1e-2, info = est)
     }
   })
 
