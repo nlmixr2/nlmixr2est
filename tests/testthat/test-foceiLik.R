@@ -286,3 +286,13 @@ test_that("foceiLikLoad() / foceiLikUnload() inside a running fit stop, a fit re
   expect_true(foceiLikUnload())
   expect_error(foceiLikLoad(.foceiLikMod, d, "focei"), NA)
 })
+
+test_that("a fit of a method without the FOCEi problem replaces a loaded system too", {
+  skip_on_cran()
+  d <- .foceiLikData()
+  h <- foceiLikLoad(.foceiLikMod, d, "focei")
+  on.exit(foceiLikUnload(), add = TRUE)
+  # stops before any FOCEi set-up
+  expect_error(suppressMessages(nlmixr2(.foceiLikMod, d, "notAMethod")))
+  expect_error(foceiLikRun(h$initPar, matrix(0, h$nid, h$neta)), "a fit replaces one")
+})
