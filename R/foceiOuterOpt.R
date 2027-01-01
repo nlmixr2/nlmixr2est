@@ -189,34 +189,33 @@ foceiOuterOptRegister <- function(
   control$outerOptTxt <- name
   control$outerOptGradient <- .e$gradient
   control$outerOptBounded <- .e$bounded
+  control$outerOptHessian <- .e$hessian
   control
 }
 
 #' Is the outer optimizer a user-registered one declared with `hessian = TRUE`?
 #'
 #' Like `outerOpt = <function>` it is called with `control$hessian` and the fit builds the
-#' grid that Hessian reads.
-#' @param name `outerOptTxt` of the fit's control
+#' grid that Hessian reads.  The flag travels in the control with the optimizer's function, so a
+#' saved control does not depend on the registry (a built-in optimizer's flag is `FALSE`).
+#' @param ui model UI holding the fit's control
 #' @noRd
-.foceiOuterOptUserHessian <- function(name) {
-  .e <- .foceiOuterOptLookup(name)
-  !is.null(.e) && !isTRUE(.foceiOuterOptEnv$builtin[name]) && isTRUE(.e$hessian)
+.foceiOuterOptUserHessian <- function(ui) {
+  isTRUE(rxode2::rxGetControl(ui, "outerOptHessian", FALSE))
 }
 
 #' The `control$hessian` function of a fit's outer optimizer
 #'
 #' Called from C++.  A user-registered optimizer without `hessian = TRUE` runs on the minimal
 #' grid; its Hessian error then says how to register it.
-#' @param name `outerOptTxt` of the fit's control
+#' @param control the fit's control
 #' @param hessian [foceiOuterH()]
 #' @noRd
-.foceiOuterHessianFun <- function(name, hessian) {
-  .e <- .foceiOuterOptLookup(name)
-  if (
-    is.null(.e) ||
-      isTRUE(.foceiOuterOptEnv$builtin[name]) ||
-      isTRUE(.e$hessian)
-  ) {
+.foceiOuterHessianFun <- function(control, hessian) {
+  .foceiOuterOptInit()
+  name <- control$outerOptTxt
+  # only a registered optimizer has a FALSE flag (a function's is NA)
+  if (!isFALSE(control$outerOptHessian) || isTRUE(.foceiOuterOptEnv$builtin[name])) {
     return(hessian)
   }
   function(theta, relStep = 1e-3) {
@@ -226,7 +225,7 @@ foceiOuterOptRegister <- function(
         .msg <- conditionMessage(e)
         # only a refused grid (status -4) is helped by registering with hessian = TRUE, which a
         # derivative-free optimizer cannot do; a point outside the bounds (status -2) is not
-        if (isTRUE(.e$gradient) && grepl("(status -4)", .msg, fixed = TRUE)) {
+        if (isTRUE(control$outerOptGradient) && grepl("(status -4)", .msg, fixed = TRUE)) {
           .msg <- paste0(
             .msg,
             "\nregister the optimizer with foceiOuterOptRegister(\"",

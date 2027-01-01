@@ -35,6 +35,7 @@
     .l$outerOptFun <- NULL
     .l$outerOptGradient <- NULL
     .l$outerOptBounded <- NULL
+    .l$outerOptHessian <- NULL
     .l$outerOptDefault <- NULL
   }
   .l$fast <- TRUE

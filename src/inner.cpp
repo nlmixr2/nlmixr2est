@@ -14237,8 +14237,7 @@ void foceiCustomFun(Environment e, RObject optFun = R_NilValue){
   Function g = as<Function>(nlmixr2["foceiOuterG"]);
   List ctl = clone(as<List>(e["control"]));
   Function hessFun = as<Function>(nlmixr2[".foceiOuterHessianFun"]);
-  ctl["hessian"] = hessFun(ctl.containsElementNamed("outerOptTxt") ? ctl["outerOptTxt"] : R_NilValue,
-                           nlmixr2["foceiOuterH"]);
+  ctl["hessian"] = hessFun(ctl, nlmixr2["foceiOuterH"]);
   ctl["outerRecord"] = nlmixr2[".foceiOuterRecord"];
   ctl["outerHold"] = nlmixr2[".foceiOuterHold"];
   Function opt = as<Function>(optFun.isNULL() ? RObject(ctl["outerOptFun"]) : optFun);

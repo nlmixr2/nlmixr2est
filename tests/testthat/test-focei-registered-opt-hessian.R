@@ -29,24 +29,20 @@ test_that("a registered optimizer with hessian = TRUE gets the same outer Hessia
       list(x = par, convergence = 0L, message = "Hessian probe")
     }
   }
-  fit <- function(outerOpt) {
-    .nlmixr(
-      model,
-      data,
-      "focei",
-      control = foceiControl(
-        fast = TRUE,
-        outerOpt = outerOpt,
-        innerOpt = "n1qn1",
-        epsilon = 1e-10,
-        maxInnerIterations = 1000L,
-        print = 0,
-        covMethod = "",
-        calcTables = FALSE
-      )
+  control <- function(outerOpt) {
+    foceiControl(
+      fast = TRUE,
+      outerOpt = outerOpt,
+      innerOpt = "n1qn1",
+      epsilon = 1e-10,
+      maxInnerIterations = 1000L,
+      print = 0,
+      covMethod = "",
+      calcTables = FALSE
     )
   }
-  fit(optimizer("custom"))
+  fit <- function(ctl) .nlmixr(model, data, "focei", control = ctl)
+  fit(control(optimizer("custom")))
   name <- "hessProbeRegistered"
   foceiOuterOptRegister(
     name,
@@ -54,20 +50,42 @@ test_that("a registered optimizer with hessian = TRUE gets the same outer Hessia
     gradient = TRUE,
     hessian = TRUE
   )
-  withr::defer(rm(list = name, envir = .foceiOuterOptRegistry()))
-  fit(name)
+  # (unregistered again below)
+  withr::defer(suppressWarnings(rm(list = name, envir = .foceiOuterOptRegistry())))
+  savedControl <- control(name)
+  fit(savedControl)
   expect_true(is.matrix(seen$custom))
   expect_equal(seen$registered, seen$custom, tolerance = 1e-8)
-  expect_true(.foceiOuterOptUserHessian(name))
-  expect_false(.foceiOuterOptUserHessian("nlminb"))
-  expect_false(.foceiOuterOptUserHessian("custom"))
-  expect_false(.foceiOuterOptUserHessian(NULL))
   foceiOuterOptRegister("hessProbeNoHess", optimizer("nohess"), gradient = TRUE)
   withr::defer(rm(list = "hessProbeNoHess", envir = .foceiOuterOptRegistry()))
-  expect_false(.foceiOuterOptUserHessian("hessProbeNoHess"))
-  fit("hessProbeNoHess")
+  fit(control("hessProbeNoHess"))
   expect_true(is.character(seen$nohess))
   expect_match(seen$nohess, "hessian = TRUE", fixed = TRUE)
+  # a saved control keeps its Hessian when the name is registered differently, or not at all
+  foceiOuterOptRegister(name, optimizer("registered"), gradient = TRUE)
+  seen$registered <- NULL
+  fit(savedControl)
+  expect_equal(seen$registered, seen$custom, tolerance = 1e-8)
+  rm(list = name, envir = .foceiOuterOptRegistry())
+  seen$registered <- NULL
+  fit(savedControl)
+  expect_equal(seen$registered, seen$custom, tolerance = 1e-8)
+})
+
+test_that("the control carries the hessian flag of its outer optimizer", {
+  name <- "hessFlagProbe"
+  foceiOuterOptRegister(name, function(par, fn, gr, ...) NULL, gradient = TRUE, hessian = TRUE)
+  withr::defer(rm(list = name, envir = .foceiOuterOptRegistry()))
+  ctl <- foceiControl(outerOpt = name, fast = TRUE)
+  expect_true(ctl$outerOptHessian)
+  expect_false(foceiControl(outerOpt = "nlminb")$outerOptHessian)
+  expect_true(is.na(foceiControl(outerOpt = function(...) NULL)$outerOptHessian))
+  # a control built before the flag existed takes it from the registry
+  old <- ctl
+  old$outerOptHessian <- NULL
+  expect_true(do.call(foceiControl, old)$outerOptHessian)
+  foceiOuterOptRegister(name, function(par, fn, gr, ...) NULL, gradient = TRUE)
+  expect_true(do.call(foceiControl, ctl)$outerOptHessian)
 })
 
 test_that("foceiOuterOptRegister() refuses hessian = TRUE for a derivative-free optimizer", {
@@ -92,7 +110,10 @@ test_that("the registration hint is only added where registering with hessian = 
   }
   register("hintGrad", TRUE)
   register("hintFree", FALSE)
-  msg <- function(name, f) tryCatch(.foceiOuterHessianFun(name, f)(1), error = conditionMessage)
+  msg <- function(name, f) {
+    ctl <- suppressWarnings(foceiControl(outerOpt = name, fast = TRUE))
+    tryCatch(.foceiOuterHessianFun(ctl, f)(1), error = conditionMessage)
+  }
   expect_match(msg("hintGrad", refused), "hessian = TRUE", fixed = TRUE)
   expect_false(grepl("hessian = TRUE", msg("hintFree", refused), fixed = TRUE))
   expect_false(grepl("hessian = TRUE", msg("hintGrad", point), fixed = TRUE))

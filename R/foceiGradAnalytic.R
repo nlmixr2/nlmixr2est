@@ -1017,7 +1017,7 @@
   }
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     (.opt == "custom" ||
-      .foceiOuterOptUserHessian(.opt) ||
+      .foceiOuterOptUserHessian(ui) ||
       (.opt == "nlminb" && .cur == "analytic") ||
       (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || (.cur == "auto" && .foceiOuterAutoExact()))))
 }

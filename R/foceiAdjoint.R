@@ -408,7 +408,7 @@
     trustHessian = function(x) {
       if (identical(rxode2::rxGetControl(x$ui, "outerTrustHessian", "auto")[1L], "analytic")) {
         "outerTrustHessian = \"analytic\" is not covered"
-      } else if (.foceiOuterOptUserHessian(rxode2::rxGetControl(x$ui, "outerOptTxt", ""))) {
+      } else if (.foceiOuterOptUserHessian(x$ui)) {
         # (the same: control$hessian needs the full second-order grid)
         "an outer optimizer registered with hessian = TRUE is not covered"
       }

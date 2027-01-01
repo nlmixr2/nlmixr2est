@@ -54,6 +54,7 @@
   "outerOptTxt",
   "outerOptGradient",
   "outerOptBounded",
+  "outerOptHessian",
   "skipCov",
   "foceiMuRef",
   "foceiMuCovEta",
@@ -2313,13 +2314,17 @@ foceiControl <- function(
   # NA: an unregistered optimizer function, never replaced or downgraded
   outerOptGradient <- .xtra$outerOptGradient
   outerOptBounded <- .xtra$outerOptBounded
-  if (is.null(outerOptGradient) || is.null(outerOptBounded)) {
+  outerOptHessian <- .xtra$outerOptHessian
+  if (is.null(outerOptGradient) || is.null(outerOptBounded) || is.null(outerOptHessian)) {
     # a control built before the flags existed: take them from the registry
     .e <- .foceiOuterOptLookup(.xtra$outerOptTxt)
     if (is.null(outerOptGradient)) {
       outerOptGradient <- if (is.null(.e)) NA else .e$gradient
     }
-    if (is.null(outerOptBounded)) outerOptBounded <- if (is.null(.e)) NA else .e$bounded
+    if (is.null(outerOptBounded)) {
+      outerOptBounded <- if (is.null(.e)) NA else .e$bounded
+    }
+    if (is.null(outerOptHessian)) outerOptHessian <- if (is.null(.e)) NA else .e$hessian
   }
   if (is.null(.xtra$outerOptFun) && checkmate::testIntegerish(outerOpt, lower = 0, upper = 1, len = 1)) {
     # the C++ optimizers' index, as a built control stores it
@@ -2355,6 +2360,7 @@ foceiControl <- function(
     outerOptFun <- .ent$fun
     outerOptGradient <- .ent$gradient
     outerOptBounded <- .ent$bounded
+    outerOptHessian <- .ent$hessian
     outerOpt <- .ent$cpp
   } else if (is(outerOpt, "function")) {
     outerOptFun <- outerOpt
@@ -2362,6 +2368,7 @@ foceiControl <- function(
     .outerOptTxt <- "custom"
     outerOptGradient <- NA
     outerOptBounded <- NA
+    outerOptHessian <- NA
   }
   # A derivative-free outer optimizer never consumes the analytic 'fast' gradient,
   # so computing it is wasted work: downgrade to fast=FALSE with a warning.
@@ -2866,6 +2873,7 @@ foceiControl <- function(
     outerOptTxt = .outerOptTxt,
     outerOptGradient = outerOptGradient,
     outerOptBounded = outerOptBounded,
+    outerOptHessian = outerOptHessian,
     outerOptFallback = outerOptFallback,
     outerOptDefault = .outerOptDefault,
     relTolDefault = .relTolDefault,
