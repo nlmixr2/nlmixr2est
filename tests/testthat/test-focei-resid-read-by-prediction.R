@@ -74,6 +74,9 @@ nmTest({
     "alag()" = function(sd) .reads(.ode, quote(alag(central) <- 0.2 * add.sd), .cp, sd = sd),
     "the ODE" = function(sd) .reads(quote(d/dt(central) <- -cl / v * central * (1 + 0.2 * add.sd)), .cp, sd = sd),
     "the initial value" = function(sd) .reads(.ode, quote(central(0) <- 10 * add.sd), .cp, sd = sd),
+    "the time of a switch" = function(sd) {
+      .reads(quote(d/dt(central) <- -cl / v * central * (1 + 3 * (t >= 5 * add.sd))), .cp, sd = sd)
+    },
     "an eta on it" = function(sd) {
       .reads(.ode, quote(cp <- central / v + 0.2 * (add.sd + eta.b)), sd = sd, ini = list(quote(eta.b ~ 0.04)))
     }
@@ -184,47 +187,85 @@ nmTest({
     expect_equal(out$H, out$fd, tolerance = 1e-5, ignore_attr = TRUE)
   })
 
+  # occasion etas in a nonlinear prediction, which the variance reads: every scaled derivative is nonzero
+  .iovData <- rxode2::rxWithSeed(1, {
+    d <- expand.grid(k = 1:5, occ = 1:3, ID = 1:20)
+    d$tpd <- c(1, 4, 8, 16, 30)[d$k]
+    cl <- exp(1 + rxode2::rxnorm(n = 20, sd = 0.3)[d$ID] + rxode2::rxnorm(n = 60, sd = 0.22)[(d$ID - 1) * 3 + d$occ])
+    p <- 100 / exp(3.4) * exp(-cl / exp(3.4) * d$tpd) + 0.06
+    d$DV <- p + rxode2::rxnorm(n = 300, sd = 0.3) + p * rxode2::rxnorm(n = 300, sd = 0.15)
+    d$TIME <- (d$occ - 1) * 40 + d$tpd
+    d$AMT <- 0
+    d$EVID <- 0
+    d[order(d$ID, d$TIME), ]
+  })
+  .iovSe <- function(ui, est, data, tol) {
+    .f <- function(ui, ...) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        ui,
+        data,
+        est,
+        do.call(
+          paste0(est, "Control"),
+          list(print = 0L, calcTables = FALSE, rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11), ...)
+        )
+      )))
+    }
+    opt <- .f(ui, covMethod = "")$finalUi
+    an <- .f(opt, fast = TRUE, covMethod = "analytic", maxOuterIterations = 0L)
+    num <- .f(opt, fast = FALSE, covMethod = "r", hessEps = 1e-4, maxOuterIterations = 0L)
+    expect_equal(an$covMethod, "analytic (full)")
+    n <- rownames(num$cov)
+    expect_equal(sqrt(diag(an$cov))[n], sqrt(diag(num$cov))[n], tolerance = tol, info = est)
+  }
+
   test_that("inter-occasion variability keeps the analytic covariance", {
     skip_on_cran()
     one <- function() {
       ini({
-        mu <- 1
-        eta.mu ~ 0.09
-        iov.mu ~ 0.08 | occ
-        add.sd <- 0.7
+        tcl <- 1
+        tv <- 3.4
+        eta.cl ~ 0.09
+        iov.cl ~ 0.05 | occ
+        add.sd <- 0.3
+        prop.sd <- 0.15
       })
       model({
-        cp <- mu + eta.mu + iov.mu + 0.2 * add.sd
+        cl <- exp(tcl + eta.cl + iov.cl)
+        v <- exp(tv)
+        cp <- 100 / v * exp(-cl / v * tpd) + 0.2 * add.sd
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    for (est in c("focei", "foce")) {
+      .iovSe(one, est, .iovData, 2e-3)
+    }
+  })
+
+  test_that("censored rows count in the analytic covariance with inter-occasion variability", {
+    skip_on_cran()
+    one <- function() {
+      ini({
+        tcl <- 1
+        tv <- 3.4
+        eta.cl ~ 0.09
+        iov.cl ~ 0.05 | occ
+        add.sd <- 0.3
+      })
+      model({
+        cl <- exp(tcl + eta.cl + iov.cl)
+        v <- exp(tv)
+        cp <- 100 / v * exp(-cl / v * tpd)
         cp ~ add(add.sd)
       })
     }
-    d <- withr::with_seed(1, {
-      d <- expand.grid(k = 1:2, occ = 1:2, ID = 1:12)
-      d$DV <- 1.14 + rnorm(12, 0, 0.3)[d$ID] + rnorm(24, 0, 0.28)[(d$ID - 1) * 2 + d$occ] + rnorm(48, 0, 0.7)
-      d
-    })
-    d$TIME <- (d$occ - 1) * 2 + d$k
-    d$AMT <- 0
-    d$EVID <- 0
-    d <- d[order(d$ID, d$TIME), ]
+    d <- .iovData
+    d$CENS <- as.integer(d$DV < 0.3)
+    d$DV <- pmax(d$DV, 0.3)
+    expect_gt(sum(d$CENS), 10)
+    # without the censored terms the standard errors are off by 1e-2
     for (est in c("focei", "foce")) {
-      .f <- function(ui, ...) {
-        suppressMessages(suppressWarnings(nlmixr2(
-          ui,
-          d,
-          est,
-          do.call(
-            paste0(est, "Control"),
-            list(print = 0L, calcTables = FALSE, rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11), ...)
-          )
-        )))
-      }
-      opt <- .f(one, covMethod = "")$finalUi
-      an <- .f(opt, fast = TRUE, covMethod = "analytic", maxOuterIterations = 0L)
-      num <- .f(opt, fast = FALSE, covMethod = "r", hessEps = 1e-4, maxOuterIterations = 0L)
-      expect_equal(an$covMethod, "analytic (full)")
-      n <- rownames(num$cov)
-      expect_equal(sqrt(diag(an$cov))[n], sqrt(diag(num$cov))[n], tolerance = 1e-2, info = est)
+      .iovSe(one, est, d, 2e-3)
     }
   })
 

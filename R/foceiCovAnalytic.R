@@ -1618,10 +1618,11 @@
       }
       # the C++ (f,R) assembler serves every variance structure; the symbolic per-subject
       # assembly is kept for what it alone covers (IOV, AGQ nodes).  It has no term for a residual
-      # parameter that the predictions read, so the (f,R) assembler takes that with IOV too
+      # parameter that the predictions read, nor for a censored row: the (f,R) assembler takes those with IOV too
       .general <- isTRUE(ef$residRead) ||
+        .hasCensD ||
         (length(iovVars) == 0L &&
-          (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) <= 1L || isTRUE(ef$foceiOnly) || .hasCensD))
+          (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) <= 1L || isTRUE(ef$foceiOnly)))
       Rfull <- if (.general) {
         .assembleRFR()
       } else {
@@ -2437,9 +2438,9 @@
 }
 #' Residual-error thetas that the model reads besides the variance
 #'
-#' `cp <- central/v + 0.2*add.sd`, a bias correction `exp(add.sd^2/2)`, the SD in f(), an ODE or an initial value:
-#' such a theta moves the predictions, so it is a structural direction (df/dtheta and dR/dtheta) in every analytic
-#' derivative, not a residual one (df/dsigma = 0).  Decided on the expanded model, not on the lines: a parameter read
+#' `cp <- central/v + 0.2*add.sd`, a bias correction `exp(add.sd^2/2)`, the SD in f(), an ODE, an initial value
+#' or the time of a switch: such a theta moves the predictions, so it is a structural direction (df/dtheta and
+#' dR/dtheta) in every analytic derivative, not a residual one (df/dsigma = 0).  Decided on the expanded model, not on the lines: a parameter read
 #' only by lines that no prediction uses stays a residual one.  A fixed one needs no derivative, and an estimated
 #' boxCox/yeoJohnson lambda has a direction of its own: neither is listed.
 #' @param ui model UI
@@ -2467,10 +2468,9 @@
       } else {
         .st <- rxode2::rxStateOde(.s)
         .nm <- c("rx_pred_", paste0("rx__d_dt_", .st, "__"), paste0("rx_", .st, "_ini_0__"), .foceiAnalyticDoseVars(.s))
-        unique(unlist(lapply(.nm[.nm %in% ls(.s, all.names = TRUE)], function(.n) {
-          .e <- get(.n, envir = .s) # rxFromSE() is NSE: hand it a plain variable
-          .foceiSensVars(.e)
-        })))
+        # the time of a switch (`t >= 2*add.sd`) is kept apart from the line that reads it
+        .ex <- c(mget(.nm[.nm %in% ls(.s, all.names = TRUE)], envir = .s), .s$..tswVal)
+        unique(unlist(lapply(.ex, function(.e) .foceiSensVars(.e))))
       }
     },
     error = function(e) NULL

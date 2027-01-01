@@ -2,9 +2,13 @@
 
 ## Bug fixes
 
-- A residual-error parameter that the predictions, an ODE, `f()`, `alag()` or an initial value also read (e.g.
-  `cp <- central/v + 0.2*add.sd`, or a bias correction `exp(add.sd^2/2)`) had a wrong analytic gradient and analytic
-  covariance with `fast = TRUE` / `covType = "analytic"` (#2699).  It now has the derivative of a structural parameter.
+- The analytic covariance of a model with inter-occasion variability and censored data treated the censored
+  observations as measured ones.  It now has the censored terms (#2701).
+
+- A residual-error parameter that the predictions, an ODE, `f()`, `alag()`, an initial value or the time of a switch
+  (`t >= 5*add.sd`) also read (e.g. `cp <- central/v + 0.2*add.sd`, or a bias correction `exp(add.sd^2/2)`) had a
+  wrong analytic gradient and analytic covariance with `fast = TRUE` / `covType = "analytic"` (#2699).  It now has the
+  derivative of a structural parameter.
 
 - An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
   model returned a wrong objective).  The subject takes finite differences and the fit says so.
