@@ -69,7 +69,7 @@
             .fm <- ui$foceiModel
           }
           if (inherits(.fm$outer, "rxode2") && !is.null(.fm$outerMeta)) {
-            c(list(augMod = .fm$outer), .fm$outerMeta)
+            .foceiAugControl(c(list(augMod = .fm$outer), .fm$outerMeta), ui)
           } else {
             NULL
           }
@@ -112,7 +112,7 @@
           {
             .fmN <- ui$foceiModel
             if (inherits(.fmN$outerNode, "rxode2") && !is.null(.fmN$outerNodeMeta)) {
-              c(list(augMod = .fmN$outerNode), .fmN$outerNodeMeta)
+              .foceiAugControl(c(list(augMod = .fmN$outerNode), .fmN$outerNodeMeta), ui)
             } else {
               .foceiAnalyticAugModelDirs(ui, st$dir$dirs, order = 1L)
             }
@@ -152,7 +152,8 @@
       if (length(.omFix) != length(st$omNames)) {
         return(NULL)
       }
-      .parNames <- c(setdiff(.thEst, .foceiMuSkipThetaNames(ui, .thAll)), st$omNames[!.omFix])
+      .thMap <- setdiff(.thEst, .foceiMuSkipThetaNames(ui, .thAll))
+      .parNames <- c(.thMap, st$omNames[!.omFix])
       .gMap <- match(.parNames, .kernelNames)
       if (anyNA(.gMap)) {
         return(NULL)
@@ -228,6 +229,8 @@
           canVanish = isTRUE(st$ef$canVanish),
           thPos = .thPos,
           gMap = .gMap,
+          ## 0-based theta number of gMap's leading entries
+          gTh = as.integer(.thRows$ntheta[match(.thMap, .thRows$name)] - 1L),
           ## the gradient's names, in optimizer order, read off the ui the fit ran on
           parNames = .kernelNames[.gMap + 1L]
         ),
@@ -444,6 +447,10 @@
     .trLamD <- lapply(am$lamD, function(n) .sol[[n]])
   }
   .idcol <- if ("id" %in% names(.sol)) .sol$id else .sol$ID
+  # rxSolve() returns no id column when it solved one subject
+  if (is.null(.idcol)) {
+    .idcol <- rep(1L, nrow(.sol))
+  }
   .byIdSol <- split(seq_len(nrow(.sol)), as.character(.idcol))
   Es <- vector("list", length(ids))
   for (i in seq_along(ids)) {
@@ -1025,13 +1032,15 @@
   .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
   .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
   # "auto" is BFGS (for trust unless .foceiOuterAutoExact()), "bfgs" and "fd" read no exact Hessian, the
-  # hybrid reseeds from it; a custom optimizer is handed control$hessian whatever outerTrustHessian says
+  # hybrid reseeds from it; a custom optimizer (or one registered with hessian = TRUE) is handed
+  # control$hessian whatever outerTrustHessian says
   # (a NULL setting is the Hessian for .nlminb() and "auto" for .trustOuterMethod())
   if (is.null(.cur)) {
     .cur <- if (.opt == "nlminb") "analytic" else "auto"
   }
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     (.opt == "custom" ||
+      .foceiOuterOptUserHessian(ui) ||
       (.opt == "nlminb" && .cur == "analytic") ||
       (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || (.cur == "auto" && .foceiOuterAutoExact()))))
 }

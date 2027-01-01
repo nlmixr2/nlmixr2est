@@ -34,6 +34,7 @@
   if (is.null(.E)) {
     return(list())
   }
+  # (`S()` for numbers, thetas and etas; `.foceiSEsym()` for a state or a covariate)
   .S <- symengine::S
   .isZero <- .rxFoceiCarryIsZero
   .allEta <- unique(unlist(lapply(.E, function(.x) grep("^ETA_[0-9]+_$", .rxFoceiCarryFreeSyms(.x), value = TRUE))))
@@ -43,7 +44,7 @@
       .x <- symengine::subs(.x, .S(.e), .S(0))
     }
     for (.k in .st) {
-      .x <- symengine::subs(.x, .S(.k), .S(1))
+      .x <- symengine::subs(.x, .foceiSEsym(.k), .S(1))
     }
     .x
   }
@@ -56,13 +57,14 @@
   # an estimated IOV magnitude can sit on its lower bound 0, a pole of any scale it divides
   .iovMag <- paste0("THETA_", .ini$ntheta[!is.na(.ini$ntheta) & grepl("^nlmixr2iov", .ini$backTransform)], "_")
   .okSyms <- setdiff(c(.thAll, .fixedTh, constCovs), setdiff(.iovMag, .fixedTh))
+  .okSyms <- .foceiSEname(.okSyms)
   # symengine keeps symbols that cancel inside a function argument; drop one only when dc/dsym == 0
   .dropInert <- function(.x) {
     for (.v in setdiff(.rxFoceiCarryFreeSyms(.x), .okSyms)) {
-      if (!.isZero(symengine::expand(symengine::D(.x, .S(.v))))) {
+      if (!.isZero(symengine::expand(symengine::D(.x, symengine::Symbol(.v))))) {
         return(.x)
       }
-      .x <- symengine::subs(.x, .S(.v), .S(0))
+      .x <- symengine::subs(.x, symengine::Symbol(.v), .S(0))
     }
     .x
   }
@@ -78,8 +80,8 @@
         .sy <- union(.rxFoceiCarryFreeSyms(.d), .rxFoceiCarryFreeSyms(.ref))
         for (.k in seq_along(.sy)) {
           .val <- .S(0.31 + (.k * 0.6180339887) %% 1)
-          .d <- symengine::subs(.d, .S(.sy[.k]), .val)
-          .ref <- symengine::subs(.ref, .S(.sy[.k]), .val)
+          .d <- symengine::subs(.d, symengine::Symbol(.sy[.k]), .val)
+          .ref <- symengine::subs(.ref, symengine::Symbol(.sy[.k]), .val)
         }
         .vd <- as.double(symengine::evalf(.d))
         .vr <- as.double(symengine::evalf(.ref))
@@ -87,6 +89,16 @@
       },
       error = function(e) FALSE
     )
+  }
+  # the plain expand() proves most identities and is much cheaper than the deep one
+  .provenZero <- function(.d) {
+    for (.f in list(identity, .foceiMuRefExpandDeep)) {
+      .x <- tryCatch(symengine::expand(.f(.d)), error = function(e) NULL)
+      if (!is.null(.x) && .isZero(.x)) {
+        return(TRUE)
+      }
+    }
+    FALSE
   }
   .res <- list()
   for (.th in .thDirs) {
@@ -104,6 +116,10 @@
       .tried <- character(0)
       for (.w in which(!.zTh & !.zEt[[.eta]])) {
         .cw <- tryCatch(.dropInert(.zeroEta(.dTh[[.w]] / .dEt[[.eta]][[.w]])), error = function(e) NULL)
+        # cleaned before the checks: a cancelled exponent (a^(t - t)) would keep a theta that is not there
+        if (!is.null(.cw)) {
+          .cw <- tryCatch(.foceiMuRefExpandDeep(.cw), error = function(e) .cw)
+        }
         # a scale whose symbols cannot be listed is refused, not assumed constant
         .fs <- if (is.null(.cw)) {
           NULL
@@ -118,7 +134,7 @@
           next
         }
         # a pole of the scale inside the parameter domain turns the reused column into Inf * 0
-        if (!.foceiMuRefExtPoleFree(.cw, constCovs, .thBounds)) {
+        if (!.foceiMuRefExtPoleFree(.cw, .foceiSEname(constCovs), .thBounds)) {
           next
         }
         # the same candidate from another expression would repeat the same proof
@@ -135,10 +151,7 @@
         }
         .proven <- all(vapply(
           .diff,
-          function(.d) {
-            .d <- tryCatch(symengine::expand(.d), error = function(e) NULL)
-            !is.null(.d) && .isZero(.d)
-          },
+          .provenZero,
           logical(1)
         ))
         if (.proven) {
@@ -154,6 +167,38 @@
     }
   }
   .res
+}
+
+#' `symengine::expand()` that also expands inside exp(), log() and powers
+#'
+#' `expand()` leaves `exp(2 * a + 2 * b - (a + b))` as it is, so two equal terms written with different
+#' exponent sums do not cancel; the arguments are rebuilt from expanded parts first.
+#' @param x symengine expression
+#' @param maxNodes nodes visited before giving up with an error: shared subexpressions are walked once
+#'   per use, so a deeply nested model would otherwise never finish
+#' @return symengine expression
+#' @noRd
+.foceiMuRefExpandDeep <- function(x, maxNodes = 10000L) {
+  .n <- 0L
+  .walk <- function(.x) {
+    .n <<- .n + 1L
+    if (.n > maxNodes) {
+      stop("expression too large for the deep expansion", call. = FALSE)
+    }
+    .t <- symengine::get_type(.x)
+    if (!(.t %in% c("Add", "Mul", "Pow", "Log"))) {
+      return(.x)
+    }
+    .a <- lapply(symengine::get_args(.x), .walk)
+    switch(
+      .t,
+      Add = Reduce(`+`, .a),
+      Mul = Reduce(`*`, .a),
+      Pow = .a[[1]]^symengine::expand(.a[[2]]),
+      log(symengine::expand(.a[[1]]))
+    )
+  }
+  .walk(x)
 }
 
 #' The model expressions a direction-reuse proof covers

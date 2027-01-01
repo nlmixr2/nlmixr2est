@@ -14,6 +14,97 @@
 #
 # Author: Hajar Besbassi & Matt Fidler
 
+#' Methods that set a mixture proportion themselves, so do not use its bounds
+#'
+#' @noRd
+.mixBoundsUnusedEst <- c(
+  "saem",
+  "imp",
+  "impmap",
+  "its",
+  "qrpem",
+  "npag",
+  "mnpag",
+  "inpag",
+  "npb",
+  "mnpb",
+  "inpb",
+  "vae"
+)
+
+#' Does an estimation leave the bounds of its mixture proportions unused?
+#'
+#' @param mix names of the mixture proportions
+#' @param est estimation method, or NULL when not known
+#' @param control control object; an unbounded outer optimizer uses no bounds,
+#'   and a mixture proportion gets no bounded transform
+#' @return TRUE for the methods of `.mixBoundsUnusedEst`, for an unbounded
+#'   optimizer, and with more than two components (`.foceiMixBounds()`)
+#' @noRd
+.mixBoundsUnused <- function(mix, est, control = NULL) {
+  length(mix) > 1L || .mixBoundsUnusedMethod(est, control)
+}
+
+#' Does a method leave them unused whatever the number of components?
+#' @inheritParams .mixBoundsUnused
+#' @return logical
+#' @noRd
+.mixBoundsUnusedMethod <- function(est, control = NULL) {
+  if (is.null(est)) {
+    return(FALSE)
+  }
+  # boundedTransform = FALSE does not make the optimizer a bounded one
+  if (is.list(control)) {
+    control$boundedTransform <- NULL
+  }
+  est %in% .mixBoundsUnusedEst || .isUnboundedMethod(est, control)
+}
+
+#' Does a run only evaluate, so that it leaves the mixture proportions alone?
+#'
+#' @param est estimation method
+#' @param control control object
+#' @return logical
+#' @noRd
+.mixEvalOnly <- function(est, control) {
+  if (est %in% c("posthoc", "output", "none", "rxSolve", "simulate", "simulation", "predict")) {
+    return(TRUE)
+  }
+  .n <- if (est %in% c("imp", "impmap", "its", "qrpem")) {
+    control$nIter
+  } else if (!(est %in% .mixBoundsUnusedEst)) {
+    # the others of .mixBoundsUnusedEst estimate whatever maxOuterIterations is
+    control$maxOuterIterations
+  }
+  length(.n) == 1L && isTRUE(.n == 0)
+}
+
+#' Warn when the bounds of an estimated mixture proportion are not applied
+#'
+#' @inheritParams .preProcessBoundedTransform
+#' @return nothing, called for the warning
+#' @noRd
+.warnMixBounds <- function(ui, est, control) {
+  .mix <- ui$mixProbs
+  .iniDf <- ui$iniDf
+  # a single free parameter goes to the bounded stats::optimize (.foceiFamilyControl())
+  .unused <- .mixBoundsUnusedMethod(est, control) &&
+    (est %in% .mixBoundsUnusedEst || sum(!.iniDf$fix) != 1L)
+  if (!(.unused || length(.mix) > 1L) || .mixEvalOnly(est, control)) {
+    return(invisible(NULL))
+  }
+  .w <- which(.iniDf$name %in% .mix & !.iniDf$fix)
+  if (!any(.iniDf$lower[.w] > 0 | .iniDf$upper[.w] < 1, na.rm = TRUE)) {
+    return(invisible(NULL))
+  }
+  if (.unused) {
+    warning("bounds on mixture proportions are not applied with this method", call. = FALSE)
+  } else {
+    warning("bounds on mixture proportions need two components; ignored", call. = FALSE)
+  }
+  invisible(NULL)
+}
+
 #' Identify which parameters need a bounded transform
 #'
 #' Scans the ui's iniDf for theta parameters with finite lower and/or upper
@@ -40,10 +131,12 @@
   }
   # a mu7 log typical value keeps its log bounds for the method to enforce
   .mu7 <- .mu7LogThetas(ui)
+  # mix() takes the proportion itself, which is estimated on the mlogit scale
+  .mix <- ui$mixProbs
   .transforms <- list()
   for (i in seq_len(nrow(.thetaDf))) {
     .name <- .thetaDf$name[i]
-    if (.name %in% c(.saemCov, .mu7)) {
+    if (.name %in% c(.saemCov, .mu7, .mix)) {
       next
     }
     .lo <- .thetaDf$lower[i]
@@ -434,6 +527,7 @@
   nlmixr2global$postEstimationBoundedTransform <- FALSE
   nlmixr2global$transformMu <- FALSE
 
+  .warnMixBounds(ui, est, control)
   if (!.isUnboundedMethod(est, control)) {
     return(NULL)
   }

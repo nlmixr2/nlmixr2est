@@ -277,7 +277,7 @@
   # them; otherwise every Psi build would solve sensitivity states nobody reads
   .control$combSens <- isTRUE(.control$npRegressNewton)
   rxode2::rxAssignControlValue(ui, "combSens", .control$combSens)
-  .env <- ui$foceiOptEnv # builds foceiMuGroupTheta (covariate mu-groups)
+  .env <- .foceiAsDataBuilds(ui, env$data, ui$foceiOptEnv) # builds foceiMuGroupTheta (covariate mu-groups)
   .iniDf <- ui$iniDf
   .th <- .iniDf[!is.na(.iniDf$ntheta), ]
   .thNames <- .th[order(.th$ntheta), "name"]
@@ -366,7 +366,7 @@
   # cached on disk (rxUiGet.foceiModel), so this does not build it twice.
   .control$npEndpointCmt <- tryCatch(
     {
-      .inner <- rxode2::rxModelVars(ui$foceiModel$inner)
+      .inner <- rxode2::rxModelVars(.foceiAsDataBuilds(ui, env$data, ui$foceiModel)$inner)
       .basis <- c(.inner$state, .inner$stateExtra)
       .cmt <- match(as.character(ui$predDf$cond), .basis)
       if (anyNA(.cmt)) {

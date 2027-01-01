@@ -3,6 +3,7 @@
 
 #include "../inst/include/nlmixr2est.h"
 #include "../inst/include/nlmixr2est_types.h"
+#include <RcppArmadillo.h>
 #include <RcppEigen.h>
 #include <Rcpp.h>
 #include <string>
@@ -15,6 +16,22 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
+// censRowPartials_
+Rcpp::List censRowPartials_(double cens, double dv, double lim, double f, double r, double nu);
+RcppExport SEXP _nlmixr2est_censRowPartials_(SEXP censSEXP, SEXP dvSEXP, SEXP limSEXP, SEXP fSEXP, SEXP rSEXP, SEXP nuSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type cens(censSEXP);
+    Rcpp::traits::input_parameter< double >::type dv(dvSEXP);
+    Rcpp::traits::input_parameter< double >::type lim(limSEXP);
+    Rcpp::traits::input_parameter< double >::type f(fSEXP);
+    Rcpp::traits::input_parameter< double >::type r(rSEXP);
+    Rcpp::traits::input_parameter< double >::type nu(nuSEXP);
+    rcpp_result_gen = Rcpp::wrap(censRowPartials_(cens, dv, lim, f, r, nu));
+    return rcpp_result_gen;
+END_RCPP
+}
 // cholSE_
 NumericMatrix cholSE_(NumericMatrix A, double tol);
 RcppExport SEXP _nlmixr2est_cholSE_(SEXP ASEXP, SEXP tolSEXP) {
@@ -178,6 +195,21 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// censTailPartials_
+Rcpp::NumericVector censTailPartials_(double cens, double dv, double lim, double f, double r);
+RcppExport SEXP _nlmixr2est_censTailPartials_(SEXP censSEXP, SEXP dvSEXP, SEXP limSEXP, SEXP fSEXP, SEXP rSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type cens(censSEXP);
+    Rcpp::traits::input_parameter< double >::type dv(dvSEXP);
+    Rcpp::traits::input_parameter< double >::type lim(limSEXP);
+    Rcpp::traits::input_parameter< double >::type f(fSEXP);
+    Rcpp::traits::input_parameter< double >::type r(rSEXP);
+    rcpp_result_gen = Rcpp::wrap(censTailPartials_(cens, dv, lim, f, r));
+    return rcpp_result_gen;
+END_RCPP
+}
 // foceiRAllFoceFR_
 arma::mat foceiRAllFoceFR_(const arma::mat& a, const arma::cube& A, const arma::cube& Ath, const arma::mat& aRe, const arma::mat& aRc, const arma::cube& ARe, const arma::cube& ARc, const arma::mat& dvSens, const arma::mat& dvSens2, const arma::ivec& censv, const arma::vec& limv, const arma::vec& fv, const arma::vec& yv, const arma::vec& R0v, const arma::mat& ehat, const arma::ivec& obsOffset, const arma::mat& Oi, const arma::cube& dOi, const arma::cube& d2Oi, const arma::mat& d2LD, int neta, int ndir, int ndirP, int nom, const arma::ivec& dirP, int ncores);
 RcppExport SEXP _nlmixr2est_foceiRAllFoceFR_(SEXP aSEXP, SEXP ASEXP, SEXP AthSEXP, SEXP aReSEXP, SEXP aRcSEXP, SEXP AReSEXP, SEXP ARcSEXP, SEXP dvSensSEXP, SEXP dvSens2SEXP, SEXP censvSEXP, SEXP limvSEXP, SEXP fvSEXP, SEXP yvSEXP, SEXP R0vSEXP, SEXP ehatSEXP, SEXP obsOffsetSEXP, SEXP OiSEXP, SEXP dOiSEXP, SEXP d2OiSEXP, SEXP d2LDSEXP, SEXP netaSEXP, SEXP ndirSEXP, SEXP ndirPSEXP, SEXP nomSEXP, SEXP dirPSEXP, SEXP ncoresSEXP) {
@@ -276,6 +308,17 @@ BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     rcpp_result_gen = Rcpp::wrap(foceiIndEventCounts_());
+    return rcpp_result_gen;
+END_RCPP
+}
+// foceiLhsStoreN_
+double foceiLhsStoreN_(bool reset);
+RcppExport SEXP _nlmixr2est_foceiLhsStoreN_(SEXP resetSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< bool >::type reset(resetSEXP);
+    rcpp_result_gen = Rcpp::wrap(foceiLhsStoreN_(reset));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -446,6 +489,16 @@ BEGIN_RCPP
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< NumericVector >::type tol(tolSEXP);
     rcpp_result_gen = Rcpp::wrap(covProbeSolveTolRestore_(tol));
+    return rcpp_result_gen;
+END_RCPP
+}
+// foceiFitRunning_
+bool foceiFitRunning_();
+RcppExport SEXP _nlmixr2est_foceiFitRunning_() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(foceiFitRunning_());
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1956,6 +2009,22 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< SEXP >::type inTol(inTolSEXP);
     Rcpp::traits::input_parameter< SEXP >::type inAbs(inAbsSEXP);
     rcpp_result_gen = Rcpp::wrap(saemNelderTest(inTol, inAbs));
+    return rcpp_result_gen;
+END_RCPP
+}
+// boundedMin1DTest
+double boundedMin1DTest(Rcpp::Function fn, double x0, double lo, double hi, bool whole, bool resid);
+RcppExport SEXP _nlmixr2est_boundedMin1DTest(SEXP fnSEXP, SEXP x0SEXP, SEXP loSEXP, SEXP hiSEXP, SEXP wholeSEXP, SEXP residSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::Function >::type fn(fnSEXP);
+    Rcpp::traits::input_parameter< double >::type x0(x0SEXP);
+    Rcpp::traits::input_parameter< double >::type lo(loSEXP);
+    Rcpp::traits::input_parameter< double >::type hi(hiSEXP);
+    Rcpp::traits::input_parameter< bool >::type whole(wholeSEXP);
+    Rcpp::traits::input_parameter< bool >::type resid(residSEXP);
+    rcpp_result_gen = Rcpp::wrap(boundedMin1DTest(fn, x0, lo, hi, whole, resid));
     return rcpp_result_gen;
 END_RCPP
 }
