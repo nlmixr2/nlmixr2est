@@ -123,6 +123,8 @@ nmTest({
       # some subjects replayed, and never the steady-state ones (at most 10 of 12 in each of the 5 gradients)
       expect_gt(.on$keep[["replayed"]], 0)
       expect_lte(.on$keep[["replayed"]], 50)
+      # (the records the worker threads still hold are counted)
+      expect_gte(.on$keep[["kept"]], .on$keep[["replayed"]])
       expect_equal(.off$keep[["replayed"]], 0)
     }
   })

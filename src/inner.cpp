@@ -3522,6 +3522,7 @@ struct AdjKeepLast {
   std::vector<double> lastEta;  // per subject: the eta of its last inner solve of this objective
   std::vector<int> nSolve;      // per subject: its inner solves so far in this objective (empty: nothing is kept)
   double stepTol = 1e-3;        // a solve is kept when it moves the etas less than this from the last one
+  double atol = NA_REAL, rtol = NA_REAL;   // the shared tolerances when the objective started
   int nKept = 0, nReplay = 0;   // records kept at the end of an objective, and replayed by a gradient
 };
 static AdjKeepLast _akl;
@@ -13900,10 +13901,13 @@ void foceiOuterFinal(double *x, Environment e){
   // innerOpt1() would keep a warm-start eta it should have reset and foceiOfv0()
   // would skip its ODE-tolerance retry (issue 1114).
   op_focei.calcGrad = 0;
-  _finalObfCalc = true;
-  double fmin = foceiOfv0(x);
-  fmin = foceiFinalBestEta(x, fmin);
-  _finalObfCalc = false;
+  double fmin;
+  {
+    ScopedRestore<bool> finalObf(_finalObfCalc);   // (an error must not leave it set for the next fit)
+    _finalObfCalc = true;
+    fmin = foceiOfv0(x);
+    fmin = foceiFinalBestEta(x, fmin);
+  }
   fmin = foceiEbeCheck(e, x, fmin);
   // Natural-scale final objective for the worse-than-initial guard; the same
   // un-scaling nlmixr2EnvSetup() applies before reporting.
@@ -25453,6 +25457,7 @@ static void adjKeepBegin() {
   _akl.nSolve.assign((size_t)nsub, 0);
   SEXP st = Rf_GetOption1(Rf_install("nlmixr2est.adjKeepStep"));
   _akl.stepTol = TYPEOF(st) == REALSXP && Rf_length(st) == 1 ? REAL(st)[0] : 1e-3;
+  rxGetSolveAtolRtol(&_akl.atol, &_akl.rtol);
   nmAdjKeepCtl(0, nsub, NULL);   // (nothing kept by an earlier objective or fit may be replayed)
   nmAdjKeepCtl(1, 0, lay);
   adjRegister(G, adjKeepCbNone, NULL);   // (the record has the form the gradient's solve asks for)
@@ -25463,6 +25468,11 @@ static void adjKeepEnd() {
   _akl.on = false;
   nmAdjKeepCtl(1, 0, NULL);
   adjUnregister();
+  // a retry on another thread can loosen the shared tolerances between a solve and the key of its record
+  double atol = NA_REAL, rtol = NA_REAL;
+  rxGetSolveAtolRtol(&atol, &rtol);
+  if (atol != _akl.atol || rtol != _akl.rtol) nmAdjKeepCtl(4, -1, NULL);
+  nmAdjKeepCtl(6, 0, NULL);   // (hands in the records the worker threads still hold, for the count)
   for (size_t i = 0; i < _akl.nSolve.size(); ++i) _akl.nKept += nmAdjKeepCtl(5, (int)i, NULL);
 }
 // the solve at the modes may replay every subject's kept record
