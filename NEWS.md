@@ -219,6 +219,11 @@
 
 ## Performance
 
+- The forward outer model of a `fast = TRUE` fit (FOCEi, Laplace, AGQ and `ll()`) is now
+  compiled at `-O1`: about half the gcc time (warfarin PK/PD Laplace outer model 8.3 to 4.1 s)
+  with the same solve speed and results.  A session `options(rxode2.compile.O=)` still takes
+  precedence (#1872).
+
 - Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints run on FOCEi's inner problem
   and take the objective's Hessian from one solve of the second-order model, instead of two solves per eta of the
   log-density model.  The objective is the same.  This includes `linCmt()` models.  The log-density
@@ -248,7 +253,6 @@
   each iteration, instead of the whole population.  Converged subjects keep their etas, so
   estimates and objective are unchanged; the cost per objective evaluation drops with the
   number of converged subjects.
-
 - `est = "laplace"` / `ll()` with `fast = TRUE` and a floored residual model (`prop()`, `add()` +
   `prop()`) builds its outer and inner Hessian models much faster: a derivative of the floored
   standard deviation is now taken piece by piece (`ifelse(c, da, db)`), not through symengine's
