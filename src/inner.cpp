@@ -10500,8 +10500,9 @@ static void loadGradPooledSetupLs(List st, FoceiGradPooledSetup &G) {
   G.lsKap = as<int>(st["lsKap"]);
   G.lsType = _ivFrom(st["lsType"]); G.lsSrc = _ivFrom(st["lsSrc"]); G.lsScale = _ivFrom(st["lsScale"]);
   if (st.containsElementNamed("lsCens")) { G.lsCens = as<int>(st["lsCens"]); G.lsCt = as<int>(st["lsCt"]); }
+  // censored: predf, f1, lkap (neta + 2), cf, cr, cf1, cr1, ckf, ckr (2 neta + 4) and the five transform outputs
   G.lsOn = G.lsKap >= 0 && (int)G.lsType.size() == G.nth && G.hsDim[3] == 0 &&
-    G.hsDim[2] == (G.lsCens >= 0 && G.lsCt >= 0 ? 3 * G.neta + 6 : G.neta + 2);
+    G.hsDim[2] == (G.lsCens >= 0 && G.lsCt >= 0 ? 3 * G.neta + 11 : G.neta + 2);
 }
 // The sweep Hessian's companion model (hsTrans), when rxode2 has the engine entry points
 static void loadGradPooledSetupSweepCols(List st, FoceiGradPooledSetup &G);
