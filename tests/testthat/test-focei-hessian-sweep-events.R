@@ -512,6 +512,7 @@ nmTest({
     # ... or the dose history (a second dose, so that tad() is not zero); equations that read the time
     .two <- .rec(.d, 8.2, 1, 150, 1)
     expect_lt(.both(.two, mod = lagF(quote(f(depot) <- exp(0.2 * eta.cl) * (1 + 0.01 * tad())))), 1e-6)
+    expect_lt(.both(.two, mod = lagF(quote(f(depot) <- exp(0.2 * eta.cl) * (1 + 0.01 * tlast())))), 1e-6)
     expect_lt(.both(.d, mod = lagF(ka = quote((ka * (1 + 0.2 * cos(t / 4)))))), 1e-6)
     # additional doses and a replace record on the compartment whose f() and lag read an eta
     .addl <- .d
@@ -641,7 +642,7 @@ nmTest({
       .main(.mod(.h, .lag), "time since a dose whose lag time moves")
       expect_lt(.both(.d, mod = .mod(.h, quote(f(depot) <- exp(tlag + eta.d)))), 1e-6)
     }
-    # the dose history in a modifier: a lag, and tlast() in f() under a moving lag
+    # the dose history in a modifier: a lag, and tlast0() in f() under a moving lag
     .main(
       .mod(0, quote(alag(depot) <- exp(tlag + eta.d) * (1 + 0.02 * tad0()))),
       "an alag(), rate() or dur() that reads the time since a dose"
@@ -650,7 +651,7 @@ nmTest({
       alag(depot) <- exp(tlag + eta.d)
       f(depot) <- 1 + 0.05 * tlast0()
     })
-    .main(.mod(0, .f), "an f() that reads tlast() or tfirst()")
+    .main(.mod(0, .f), "an f() that reads tlast0() or tfirst0()")
   })
 
   test_that("records the sweep does not cover keep main's Hessian with the message", {

@@ -93,8 +93,8 @@
 #' the record time and a `d/dt()` line the continuous time; which of the two a companion line reads follows the
 #' companion's own statements, not the model's, so no equation may read the time (dosing modifiers may).
 #' A lag time that moves with a parameter moves `tad()`, `tlast()`, ... of the equations between the doses, which the
-#' pair rows do not carry; nor do they carry a `tlast()` or `tfirst()` that moves in `f()`, or any dose history in
-#' `alag()`, `rate()` or `dur()` (`tad()` and `tafd()` in `f()` are served).
+#' pair rows do not carry; nor do they carry a `tlast0()` or `tfirst0()` that moves in `f()`, or any dose history in
+#' `alag()`, `rate()` or `dur()` (`f()` may read `tad()`, `tlast()`, ...).
 #' @param ui model UI holding the fit's control
 #' @param modTxt augmented-model body (time switches inlined)
 #' @param mtime the generated `mtime()` lines
@@ -117,8 +117,8 @@
     if (any(.foceiReads(.eq, .hist))) {
       return("equations that read the time since a dose whose lag time moves with a parameter are not covered")
     }
-    if (any(.foceiReads(.dose("f"), "(tlast|tfirst)0?"))) {
-      return("an f() that reads tlast() or tfirst() of a lag time that moves with a parameter is not covered")
+    if (any(.foceiReads(.dose("f"), "(tlast|tfirst)0"))) {
+      return("an f() that reads tlast0() or tfirst0() of a lag time that moves with a parameter is not covered")
     }
   }
   if (.foceiHessianSweepRecordTime(ui) && any(.foceiReads(.eq, "(t|time|rx_time_pk|(tad|tafd)0?)"))) {
