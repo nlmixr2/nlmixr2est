@@ -206,6 +206,17 @@ nmTest({
     }
   }
 
+  test_that("the deep expansion cancels exponent sums that expand() leaves", {
+    .isZero <- function(.x) as.character(symengine::expand(.x)) == "0"
+    .x <- symengine::S("exp(2 * (a + b) - a) - exp(a + 2 * b)")
+    expect_false(.isZero(.x))
+    expect_true(.isZero(.foceiMuRefExpandDeep(.x)))
+    # the same inside log() and for a symbol as the base
+    expect_true(.isZero(.foceiMuRefExpandDeep(symengine::S("log(2 * (a + b) - a) - log(a + 2 * b)"))))
+    expect_true(.isZero(.foceiMuRefExpandDeep(symengine::S("w^(2 * (a + b) - a) - w^(a + 2 * b)"))))
+    expect_false(.isZero(.foceiMuRefExpandDeep(symengine::S("exp(2 * (a + b) - a) - exp(a + b)"))))
+  })
+
   test_that("covariate exponents on both Michaelis-Menten parameters reuse their etas", {
     .m <- .extMap(.extUi(.mmMod()))
     expect_setequal(names(.m), c("THETA_4_", "THETA_5_"))

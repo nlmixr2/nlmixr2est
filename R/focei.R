@@ -5553,9 +5553,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
   ## Version 29: a Laplace fit's Gaussian endpoints keep the zero-variance guard under propZero = "legacy".
-  ## Version 37 (30-36: other open pull requests): extended mu-referencing expands inside exponents, so more
+  ## Version 45 (30-44: main and other open pull requests): extended mu-referencing expands inside exponents, so more
   ## thetas reuse an eta's sensitivity states.
-  .cacheFormat <- 37L
+  .cacheFormat <- 45L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.

@@ -88,6 +88,16 @@
       error = function(e) FALSE
     )
   }
+  # the plain expand() proves most identities and is much cheaper than the deep one
+  .provenZero <- function(.d) {
+    for (.f in list(identity, .foceiMuRefExpandDeep)) {
+      .x <- tryCatch(symengine::expand(.f(.d)), error = function(e) NULL)
+      if (!is.null(.x) && .isZero(.x)) {
+        return(TRUE)
+      }
+    }
+    FALSE
+  }
   .res <- list()
   for (.th in .thDirs) {
     .thS <- .S(.th)
@@ -103,7 +113,11 @@
       .c <- NULL
       .tried <- character(0)
       for (.w in which(!.zTh & !.zEt[[.eta]])) {
-        .cw <- tryCatch(.dropInert(.zeroEta(.dTh[[.w]] / .dEt[[.eta]][[.w]])), error = function(e) NULL)
+        # cleaned before the checks: a cancelled exponent (a^(t - t)) would keep a theta that is not there
+        .cw <- tryCatch(
+          .foceiMuRefExpandDeep(.dropInert(.zeroEta(.dTh[[.w]] / .dEt[[.eta]][[.w]]))),
+          error = function(e) NULL
+        )
         # a scale whose symbols cannot be listed is refused, not assumed constant
         .fs <- if (is.null(.cw)) {
           NULL
@@ -131,10 +145,7 @@
         }
         .proven <- all(vapply(
           .diff,
-          function(.d) {
-            .d <- tryCatch(symengine::expand(.foceiMuRefExpandDeep(.d)), error = function(e) NULL)
-            !is.null(.d) && .isZero(.d)
-          },
+          .provenZero,
           logical(1)
         ))
         if (.proven) {
@@ -145,8 +156,6 @@
       if (is.null(.c)) {
         next
       }
-      # a cancelled exponent (a^(t - t)) would keep a theta in the scale that is not there
-      .c <- .foceiMuRefExpandDeep(.c)
       .res[[.th]] <- list(etaDir = .eta, scale = rxode2::rxFromSE(.c), scaleSE = .c)
       break
     }
