@@ -410,22 +410,8 @@ nmTest({
     expect_false(.f$evPairs)
   })
 
-  # the records as the solve sees them
-  .tr <- function(d) {
-    .m <- function() {
-      ini({
-        tk <- 0.1
-        add.sd <- 0.2
-      })
-      model({
-        k <- exp(tk)
-        d / dt(depot) <- -k * depot
-        d / dt(center) <- k * depot - k * center
-        center ~ add(add.sd)
-      })
-    }
-    .foceiAdjointRecords(rxode2::rxode2(.m), d)
-  }
+  # (the dose kinds read the data's records as they are)
+  .tr <- function(d) d
 
   test_that("classic EVID infusions are read as infusions, not boluses", {
     .k <- function(evid, amt = 10) {

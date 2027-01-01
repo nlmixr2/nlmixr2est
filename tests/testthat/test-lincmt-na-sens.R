@@ -33,7 +33,7 @@ nmTest({
         ")\n cp <- linCmt(cl, v)\n cp ~ add(add.sd) })\n}"
       )
     ))
-    .ctl <- if (est == "laplace") laplaceControl else foceiControl
+    .ctl <- switch(est, laplace = laplaceControl, fo = foControl, foi = foiControl, foceiControl)
     suppressMessages(suppressWarnings(nlmixr2(
       .m,
       .data,
@@ -50,7 +50,7 @@ nmTest({
       rxode2::rxRmFun("rxNaSensD")
     })
     for (.p in c("alag", "f")) {
-      for (.e in c("focei", "laplace")) {
+      for (.e in c("focei", "laplace", "fo", "foi")) {
         .ref <- .fit(.p, "eta.p", .e)
         .na <- .fit(.p, "rxNaSensId(eta.p)", .e)
         .info <- paste(.p, .e)

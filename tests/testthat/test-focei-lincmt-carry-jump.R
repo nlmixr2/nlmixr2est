@@ -20,15 +20,16 @@
 test_that("f()/alag() etas on a time-varying kernel become carry pairs", {
   skip_if_not(.carryJumpCapable())
   p <- .foceiLinCmtCarryPairs(.carryUiJump())
+  if (.rxFoceiLinCmtDoseDirs()) {
+    # the kernel's own dose sensitivities follow the covariate: the slot channel alone
+    expect_equal(p$slot, 1L)
+    expect_true(is.na(p$fD) && is.na(p$lagD))
+    return(invisible())
+  }
   # eta.cl: slot channel; eta.f: event-only (F depends on wt through dlnF)
   expect_equal(p$slot[1:2], c(1L, NA))
   expect_true(all(is.na(p$fD[-2])) && !is.na(p$fD[2]))
   expect_equal(p$fCmt[2], "depot")
-  if (.rxFoceiLinCmtDoseDirs()) {
-    # eta.lag: the kernel's own dose sensitivity follows the covariate
-    expect_equal(nrow(p), 2L)
-    return(invisible())
-  }
   # eta.lag: event-only (lag on a time-varying kernel)
   expect_equal(nrow(p), 3L)
   expect_true(all(is.na(p$lagD[-3])) && !is.na(p$lagD[3]))
@@ -125,6 +126,7 @@ test_that("a covariate-driven alag() is rejected (bias to the status quo)", {
 
 test_that("the jump block is emitted with the pin, amounts/lag trackers and indicators", {
   skip_if_not(.carryJumpCapable())
+  skip_if(.rxFoceiLinCmtDoseDirs(), "the kernel's dose sensitivities replace the jump block")
   txt <- suppressMessages(.carryUiJump()$foceiEnv)$..inner
   expect_true(grepl(", -8, 0,", txt, fixed = TRUE))
   expect_true(grepl("rx_lcCarryPin_~", txt, fixed = TRUE))
@@ -132,10 +134,8 @@ test_that("the jump block is emitted with the pin, amounts/lag trackers and indi
   expect_true(grepl("rx_lcCarryUA0_~", txt, fixed = TRUE))
   expect_equal(lengths(regmatches(txt, gregexpr("rx_lcCarryAdv_~", txt))), 1L)
   expect_true(grepl("rx__sens_rx_pred__BY_ETA_2___=rx_lcCarryS1r1_/", txt))
-  # the lag's trackers, without the kernel's own dose sensitivities
-  .lag <- !.rxFoceiLinCmtDoseDirs()
   for (.v in c("rx_lcCarryDel_~ifelse(", "rx_lcCarryKP1_~", "rx_lcCarryUL0_~", "BY_ETA_3___=rx_lcCarryS2r1_/")) {
-    expect_equal(grepl(.v, txt, fixed = TRUE), .lag, label = .v)
+    expect_true(grepl(.v, txt, fixed = TRUE), label = .v)
   }
 })
 
@@ -146,15 +146,15 @@ test_that("a model with no jump channel emits no pin or trackers", {
   expect_false(grepl("rx_lcCarryA0_", txt, fixed = TRUE))
 })
 
-# exact, or NA where the kernel refuses: by direction it has no derivative for a dose whose landing reads other
-# covariates than its record (a fit solves such a model as ODEs, .linCmtDoseDirsWhy())
+# exact, or NA for both etas of the dose (eta.f and eta.lag) where the kernel refuses: by direction it has no
+# derivative for a dose whose landing reads other covariates than its record (a fit solves such a model as ODEs,
+# .linCmtDoseDirsWhy())
 .expectLagErr <- function(err, label) {
-  if (.rxFoceiLinCmtDoseDirs()) {
-    err <- err[!is.na(err)]
-  } else {
-    expect_false(anyNA(err), label = label)
+  if (.rxFoceiLinCmtDoseDirs() && all(is.na(err[2:3]))) {
+    err <- err[1]
   }
-  expect_true(all(err < 1e-6), label = label)
+  expect_false(anyNA(err), label = label)
+  expect_lt(max(err), 1e-6, label = label)
 }
 
 test_that("f()+alag()+covariate gradients match FD for every eta; naive fails cl and lag", {
@@ -233,8 +233,12 @@ test_that("an additive f() shape with a covariate needs the carry and matches FD
     `ETA[1]` = 0.3
   )
   p <- .foceiLinCmtCarryPairs(suppressMessages(nlmixr2est::nlmixr2(mod)))
-  expect_equal(nrow(p), 1L)
-  expect_true(isTRUE(p$fCov))
+  if (.rxFoceiLinCmtDoseDirs()) {
+    expect_equal(nrow(p), 0L)
+  } else {
+    expect_equal(nrow(p), 1L)
+    expect_true(isTRUE(p$fCov))
+  }
   rC <- .carryJumpFd(mod, pars, ev)
   expect_lt(max(rC$err), 1e-6)
   rN <- .carryJumpFd(mod, pars, ev, carry = "none")

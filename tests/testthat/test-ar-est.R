@@ -340,3 +340,96 @@ nmTest({
     }
   })
 })
+
+# one ar() endpoint, as linCmt() or as ODEs; WT changes at the second dose
+.arOneModel <- function(err, lin, cl = "exp(tcl + eta.cl)") {
+  eval(parse(
+    text = paste0(
+      "function() {\n ini({ tcl <- 0; tv <- log(10); eta.cl ~ 0.1; eta.f ~ 0.1; add.sd <- 0.5; rho <- 0.8 })\n",
+      " model({ cl <- ",
+      cl,
+      "; v <- exp(tv)\n f(central) <- exp(eta.f)\n ",
+      if (lin) "cp <- linCmt()" else "d/dt(central) <- -cl / v * central\n cp <- central / v",
+      "\n cp ~ ",
+      err,
+      " + ar(rho) })\n}"
+    )
+  ))
+}
+.arOneData <- function() {
+  .tm <- c(1, 2, 3.5, 5, 8, 12)
+  .d <- do.call(
+    rbind,
+    lapply(1:3, function(i) {
+      .y <- 10 * (exp(-0.1 * .tm) + (.tm > 4.2) * exp(-0.1 * (.tm - 4.2))) * exp(0.3 * sin(i + .tm))
+      .r <- data.frame(
+        ID = i,
+        TIME = c(0, 4.2, .tm),
+        EVID = c(1, 1, 0 * .tm),
+        AMT = c(100, 100, 0 * .tm),
+        DV = c(NA, NA, .y)
+      )
+      .r[order(.r$TIME), ]
+    })
+  )
+  .d$CMT <- "central"
+  .d$WT <- ifelse(.d$TIME < 4, 60, 95)
+  .d
+}
+.arOneFit <- function(model, est) {
+  .ctl <- if (est == "laplace") laplaceControl else foceiControl
+  .nlmixr(
+    model,
+    .arOneData(),
+    est,
+    .ctl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      maxOuterIterations = 0L,
+      epsilon = 1e-10,
+      rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11, cores = 1L)
+    )
+  )
+}
+
+nmTest({
+  test_that("laplace with a transformed ar() endpoint ends at the mode of the likelihood written out", {
+    skip_on_cran()
+    .f <- .arOneFit(.arOneModel("lnorm(add.sd)", FALSE), "laplace")
+    .mode <- vapply(
+      split(.arOneData(), .arOneData()$ID),
+      function(d) {
+        .o <- d$EVID == 0
+        .t <- d$TIME[.o]
+        .phi <- c(0, 0.8^diff(.t))
+        .ll <- function(e) {
+          .k <- exp(e[1]) / 10
+          .cp <- 10 * exp(e[2]) * (exp(-.k * .t) + (.t > 4.2) * exp(-.k * (.t - 4.2)))
+          .r <- log(d$DV[.o]) - log(.cp)
+          sum(dnorm(.r, .phi * c(0, head(.r, -1)), 0.5 * sqrt(1 - .phi^2), log = TRUE)) - sum(e^2) / 0.2
+        }
+        optim(c(0, 0), .ll, method = "BFGS", control = list(fnscale = -1, reltol = 1e-14))$par
+      },
+      numeric(2)
+    )
+    expect_equal(unname(t(as.matrix(.f$eta[, -1]))), unname(.mode), tolerance = 1e-4)
+  })
+
+  test_that("ar() on a linCmt() prediction with etas on f() and a changing parameter equals the ODE model", {
+    skip_on_cran()
+    .tv <- "exp(tcl + eta.cl + 0.75 * log(WT / 70))"
+    for (.x in list(
+      c("lnorm(add.sd)", "exp(tcl + eta.cl)"),
+      c("add(add.sd) + boxCox(0.5)", "exp(tcl + eta.cl)"),
+      c("add(add.sd)", .tv)
+    )) {
+      for (.est in c("focei", "laplace")) {
+        .l <- .arOneFit(.arOneModel(.x[1], TRUE, .x[2]), .est)
+        .o <- .arOneFit(.arOneModel(.x[1], FALSE, .x[2]), .est)
+        expect_equal(.l$objf, .o$objf, tolerance = 1e-6, info = paste(.x[1], .est))
+        expect_equal(as.matrix(.l$eta[, -1]), as.matrix(.o$eta[, -1]), tolerance = 1e-4, info = paste(.x[1], .est))
+      }
+    }
+  })
+})

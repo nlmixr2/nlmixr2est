@@ -489,11 +489,25 @@
 #' @param evid numeric EVID column
 #' @return list: `cls`, the record is a classic one; `kind`, its 10000s digit (1 rate, 2 duration infusion,
 #'   4 replace, 5 multiply, 6-9 modeled rate / duration); `flag`, its last two digits (30 compartment off,
-#'   40 steady-state constant infusion).  Both are 0 for other records.
+#'   9, 10 and 40 steady state, 40 a constant infusion, 19 and 20 `SS = 2`) with the `SS = 3` forms 12, 11 and 13
+#'   read as 9, 10 and 40; `ss3`, it is one of these; `cmt`, the compartment counted from 1.  As rxode2's
+#'   `.getWh()` reads them.  0 / `FALSE` / `NA` (`cmt`) for other records.
 #' @noRd
 .foceiClassicEvid <- function(evid) {
   .cls <- is.finite(evid) & evid > 100
-  list(cls = .cls, kind = ifelse(.cls, (evid %/% 10000) %% 10, 0), flag = ifelse(.cls, evid %% 100, 0))
+  .n <- length(evid)
+  .ret <- list(cls = .cls, kind = rep(0, .n), flag = rep(0, .n), ss3 = rep(FALSE, .n), cmt = rep(NA_real_, .n))
+  if (any(.cls)) {
+    .code <- unique(evid[.cls])
+    .wh <- vapply(.code, rxode2::.getWh, integer(5))[, match(evid[.cls], .code), drop = FALSE]
+    .ret$kind[.cls] <- .wh["whI", ]
+    .ret$flag[.cls] <- .wh["wh0", ]
+    # .getWh() reads the SS = 3 flags as their SS = 1 forms
+    .ret$ss3[.cls] <- .wh["wh0", ] != evid[.cls] %% 100
+    # .getWh() counts compartments from 0
+    .ret$cmt[.cls] <- .wh["cmt", ] + 1
+  }
+  .ret
 }
 
 #' Do event records turn a compartment off (classic EVID xx30, or a negative `CMT`)?
@@ -578,7 +592,7 @@
 #' @noRd
 .foceiHessianSweepPrepare <- function(ui, data) {
   if (.foceiHessianSweep() && .foceiHessianSweepOpt(ui)) {
-    rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, data))
+    rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, .foceiDoseData(ui, data)))
   }
   invisible(NULL)
 }

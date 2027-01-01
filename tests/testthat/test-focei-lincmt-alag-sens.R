@@ -506,12 +506,12 @@ nmTest({
   })
 
   test_that("the structural d(rx_pred_f_)/d(eta) rows get the alag()/f() correction", {
-    # the AR(1) lagged term and the censored-llik M2/M3/M4 gradient read
-    # rx__sens_rx_pred_f__BY_ETA_n___, which needs the same correction
+    # the AR(1) lagged term (rx_arSn_1_n_) and the censored-llik M2/M3/M4
+    # gradient (rx__sens_rx_pred_f__BY_ETA_n___) need the same correction
     .rows <- function(lines) {
       list(
-        f = lines[grepl("^rx__sens_rx_pred_f__BY_ETA_2___=", lines)],
-        lag = lines[grepl("^rx__sens_rx_pred_f__BY_ETA_3___=", lines)]
+        f = lines[grepl("^(rx__sens_rx_pred_f__BY_ETA_2___|rx_arSn_1_2_)=", lines)],
+        lag = lines[grepl("^(rx__sens_rx_pred_f__BY_ETA_3___|rx_arSn_1_3_)=", lines)]
       )
     }
     .check <- function(r) {
