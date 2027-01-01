@@ -6011,7 +6011,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 41: the dose terms beside the linCmt() eta carry; ar() from the residual's own line.
   ## Version 42: the default Laplace finite-difference Hessian and the linCmt() dose directions key the bundle.
   ## Version 43: an adjoint model is kept only for checked dosing modifiers, and the bundle gained stateLag and fdWhy.
-  .cacheFormat <- 43L
+  ## Version 45 (44: another open pull request): extended mu-referencing expands inside exponents, so more
+  ## thetas reuse an eta's sensitivity states.
+  .cacheFormat <- 45L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -6698,6 +6700,34 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
   stop("could not build the omega inverse for: ", paste(.nm, collapse = ", "), call. = FALSE)
 }
 
+#' The bounds of mixture proportions on the scale they are estimated on
+#'
+#' A proportion is estimated as `mlogit(p)` but its `ini()` bounds are on the
+#' probability.  With two components that is `logit(p)`, so the bounds carry
+#' over.  With more, a box on the proportions is not a box on the estimated
+#' scale: bounds inside (0, 1) are not applied (`.preProcessBoundedTransform()`
+#' warns).
+#'
+#' @param ui rxode2 UI object
+#' @param name theta names
+#' @param lower,upper the `ini()` bounds of those thetas
+#' @param unused the method or optimizer does not apply them either
+#' @return list(lower, upper) on the estimation scale
+#' @noRd
+.foceiMixBounds <- function(ui, name, lower, upper, unused = FALSE) {
+  .mix <- ui$mixProbs
+  .w <- which(name %in% .mix)
+  .lo <- pmax(lower[.w], 0)
+  .up <- pmin(upper[.w], 1)
+  if (unused || length(.mix) > 1L) {
+    .lo[] <- 0
+    .up[] <- 1
+  }
+  lower[.w] <- stats::qlogis(.lo)
+  upper[.w] <- stats::qlogis(.up)
+  list(lower = lower, upper = upper)
+}
+
 #'  This sets up the initial omega/eta estimates and the boundaries for the whole system
 #'
 #' @param ui rxode2 UI object
@@ -6757,6 +6787,18 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
       numeric(1),
       USE.NAMES = FALSE
     )
+    # a theta reset and the covariance's boundary check read these bounds too
+    .control <- get0("control", envir = ui, inherits = FALSE)
+    .est <- get0("est", envir = env, inherits = FALSE)
+    .b <- .foceiMixBounds(
+      ui,
+      .iniDf$name[.w],
+      .lower,
+      .upper,
+      unused = .foUnbounded(.control) || any(c(.est, .control$est) %in% .mixBoundsUnusedEst)
+    )
+    .lower <- .b$lower
+    .upper <- .b$upper
     env$thetaIni <- ui$thetaIniMix
     env$mixIdx <- ui$thetaMixIndex
     env$thetaIni <- setNames(env$thetaIni, paste0("THETA[", seq_along(env$thetaIni), "]"))
@@ -8368,6 +8410,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # internal and one-dimensional: never downgrades fast on a round trip
     .control$outerOptGradient <- NA
     .control$outerOptBounded <- TRUE
+    .control$outerOptHessian <- NA
   }
   .foceiAssertInnerLbfgsb3c(.control$innerOpt)
   .optimHess <- any(.ui$predDfFocei$distribution != "norm")

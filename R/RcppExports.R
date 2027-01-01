@@ -63,6 +63,10 @@ foceiIndEventCounts_ <- function() {
     .Call(`_nlmixr2est_foceiIndEventCounts_`)
 }
 
+foceiLhsStoreN_ <- function(reset) {
+    .Call(`_nlmixr2est_foceiLhsStoreN_`, reset)
+}
+
 foceiInnerLp <- function(eta, id = 1L) {
     .Call(`_nlmixr2est_foceiInnerLp`, eta, id)
 }
@@ -833,6 +837,10 @@ saemFormGTest <- function(inA, inB, inFt, inC, inAddProp) {
 
 saemNelderTest <- function(inTol, inAbs) {
     .Call(`_nlmixr2est_saemNelderTest`, inTol, inAbs)
+}
+
+boundedMin1DTest <- function(fn, x0, lo, hi, whole = TRUE, resid = FALSE) {
+    .Call(`_nlmixr2est_boundedMin1DTest`, fn, x0, lo, hi, whole, resid)
 }
 
 saemGainsTest <- function(inKiter, inNBurn, inNiter, inBurnShift, inMixExp, inEmExp) {
