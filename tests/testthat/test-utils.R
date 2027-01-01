@@ -112,12 +112,12 @@ nmTest({
     # a missing TIME is no record at all to etTrans()
     .d$TIME[2] <- NA
     expect_false(.nmObsRows(.d)[2])
-    # with no DV, a nonzero AMT, negative too, is a dose after 5.1.8, as is an
-    # EVID 0 record; up to 5.1.8 both are observations
+    # with no DV, a nonzero AMT, negative too, keeps a missing-EVID record, and up
+    # to 5.1.8 an EVID 0 one, which later rxode2 reads as a dose
     .d <- data.frame(TIME = 1:6, EVID = c(NA, NA, NA, 0, 0, 0), DV = NA, AMT = c(50, -50, 0, 50, -50, 0))
     .old <- is.null(.nmRxFun("etTransEvid")) && utils::packageVersion("rxode2") <= "5.1.8"
-    expect_identical(.nmObsRows(.d), c(.old, .old, FALSE, .old, .old, FALSE))
-    # a NaN DV is a value; a NaN AMT is a nonzero amount (a dose after 5.1.8 when DV is NA)
+    expect_identical(.nmObsRows(.d), c(TRUE, TRUE, FALSE, .old, .old, FALSE))
+    # a NaN DV is a value; a NaN AMT is a nonzero amount up to 5.1.8 and missing later
     .d <- data.frame(TIME = 1:3, EVID = 0, DV = c(NaN, NaN, NA), AMT = c(50, 0, NaN))
     expect_identical(.nmObsRows(.d), c(TRUE, TRUE, .old))
     # DV and TIME are read as FOCEi reads them, so "." is a missing DV
@@ -492,7 +492,7 @@ nmTest({
     # (with a zero AMT, EVID 2 after rxode2 5.1.8), MDV 1 with
     # a zero AMT is EVID 2, and other values are truncated
     .m <- .nmWithEvid(data.frame(AMT = c(100, 0, 50, 0, 0, 0), MDV = c(1, 1, 0, NA, 2, 0.5)))
-    .mdvNa <- if (is.null(.nmRxFun("etTransEvid"))) 1L else 2L
+    .mdvNa <- if (is.null(.nmRxFun("etTransEvid")) && utils::packageVersion("rxode2") <= "5.1.8") 1L else 2L
     expect_identical(.m$EVID, c(1L, 2L, 0L, .mdvNa, 2L, 0L))
     expect_null(.m$MDV)
     # data with an EVID column is unchanged
@@ -511,13 +511,33 @@ nmTest({
     }
     testthat::local_mocked_bindings(.nmRxFun = .utNoRxFun)
     # an EVID 0 record with no DV and an amount is an observation up to 5.1.8 and a
-    # dose after it, and a missing MDV is a dose
+    # dose after it; a missing MDV with nothing to dose is a dose, then EVID 2
     .rel <- utils::packageVersion("rxode2") <= "5.1.8"
-    expect_identical(.nmObsRows(.d), c(.rel, FALSE, .rel, TRUE))
-    expect_identical(.nmWithEvid(.m)$EVID, c(1L, 1L, 1L, 1L))
+    expect_identical(.nmObsRows(.d), c(.rel, FALSE, TRUE, TRUE))
+    expect_identical(.nmWithEvid(.m)$EVID, c(if (.rel) 1L else 2L, 1L, 1L, 1L))
     expect_identical(.nmEtTransEvid(.n), c(2L, NA, 2L))
     expect_identical(.nmWithEvid(data.frame(AMT = c(0, NA, 5)))$EVID, c(0L, 0L, 1L))
     expect_identical(.nmWithEvid(data.frame(AMT = 0, RATE = c(0, NA, 10, -1)))$EVID, c(0L, 0L, 1L, 1L))
+  })
+
+  test_that("the fallback reads the records as etTransEvid() does after rxode2 5.1.8", {
+    .ask <- .nmRxFun("etTransEvid")
+    skip_if(is.null(.ask), "the installed rxode2 has no etTransEvid()")
+    .g <- expand.grid(
+      EVID = c(0, 1, 2, NA, 3e9),
+      DV = c(4, NA, NaN),
+      MDV = c(0, 1, NA),
+      AMT = c(0, NA, NaN, 50),
+      RATE = c(0, 10),
+      DUR = c(0, -2),
+      CMT = c(2, -2, -0.5),
+      TIME = c(1, NA)
+    )
+    # with an EVID column, with MDV standing in for it, and with neither
+    for (.drop in list("MDV", "EVID", c("EVID", "MDV"), character(0))) {
+      .d <- as.list(.g[setdiff(names(.g), .drop)])
+      expect_identical(.nmEtTransEvid518(.d, nrow(.g)), .ask(.d))
+    }
   })
 
   test_that("the later etTrans() readings are pinned when the installed rxode2 has them", {

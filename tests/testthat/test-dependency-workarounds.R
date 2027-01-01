@@ -441,7 +441,7 @@ test_that("slot-146 work-around: rxode2's rxPeerSolvable()", {
 })
 
 .depEtTransEvidRemove <- paste(
-  "rxode2's etTransEvid(): remove .nmEtTransEvid518() and .nmCmtOff(), and call",
+  "rxode2's etTransEvid(): remove .nmEtTransEvid518(), .nmEtTransEvid518Col(), .nmRateDurIsDose() and .nmCmtOff(), and call",
   "rxode2::etTransEvid() without the NULL check in .nmEtTransEvid() (R/utils.R);",
   "the fallback test and the etTransEvid checks in test-utils.R; and this block"
 )

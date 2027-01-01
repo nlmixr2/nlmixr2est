@@ -37,13 +37,13 @@
   suppressWarnings(as.double(x))
 }
 
-#' Which records turn a compartment off: a negative or "-name" CMT
+#' Which records turn a compartment off: a negative (once truncated) or "-name" CMT
 #' @param cmt the CMT column
 #' @return logical, one per row
 #' @noRd
 .nmCmtOff <- function(cmt) {
   if (is.numeric(cmt)) {
-    return(!is.na(cmt) & cmt < 0)
+    return(!is.na(cmt) & cmt <= -1)
   }
   .c <- as.character(cmt)
   !is.na(.c) & startsWith(.c, "-")
@@ -131,44 +131,73 @@
   .f(.d)
 }
 
-#' rxode2 5.1.8's reading of the records, which has no `etTransEvid()`
+#' Which records carry a rate or duration that is dose information
+#' @param d list of numeric columns
+#' @param n number of records
+#' @return logical, one per record: a RATE or DUR that is positive or modeled (-1, -2)
+#' @noRd
+.nmRateDurIsDose <- function(d, n) {
+  .ret <- rep(FALSE, n)
+  for (.x in d[intersect(names(d), c("RATE", "DUR"))]) {
+    .ret <- .ret | (.x > 0 | .x %in% c(-1, -2)) %in% TRUE
+  }
+  .ret
+}
+
+#' The EVID column of [.nmEtTransEvid518()], before the DV, MDV and CMT are read
 #'
-#' Up to 5.1.8 it keeps an EVID 0 record with a missing DV and a nonzero AMT as
-#' an observation; later versions read it as a dose.  It reads a missing MDV
-#' standing in for the EVID as a dose.
+#' @inheritParams .nmEtTransEvid518
+#' @param amt the amounts, 0 without an AMT column
+#' @param off logical, the records whose CMT turns a compartment off
+#' @param later is the installed rxode2 later than 5.1.8?
+#' @return integer vector, one per record
+#' @noRd
+.nmEtTransEvid518Col <- function(d, n, amt, off, later) {
+  if (!is.null(d$EVID)) {
+    .evid <- suppressWarnings(as.integer(d$EVID))
+    .evid[is.na(.evid)] <- 0L
+    return(.evid)
+  }
+  .rate <- .nmRateDurIsDose(d, n)
+  if (is.null(d$MDV)) {
+    return(ifelse((.nmIsNA(amt) | amt %in% 0) & !.rate, 0L, 1L))
+  }
+  .evid <- suppressWarnings(as.integer(d$MDV))
+  .evid[.evid %in% 1L & amt %in% 0] <- 2L
+  if (later && !is.null(d$AMT)) {
+    .evid[is.na(.evid) & amt %in% 0 & !.rate & !off] <- 2L
+  }
+  .evid[is.na(.evid)] <- 1L
+  .evid
+}
+
+#' The reading of the records by an rxode2 without `etTransEvid()`
+#'
+#' rxode2 5.1.8 keeps an EVID 0 record with a missing DV and a nonzero AMT as
+#' an observation, and reads a missing MDV standing in for the EVID as a dose.
+#' Later versions read the first as a dose and the second, with a zero AMT and
+#' no rate or duration, as EVID 2; a NaN AMT is missing to them.
 #' @param d list of columns, as [.nmEtTransEvid()] makes it
 #' @param n number of records
 #' @return as [.nmEtTransEvid()]
 #' @noRd
 .nmEtTransEvid518 <- function(d, n) {
+  .later <- utils::packageVersion("rxode2") > "5.1.8"
   .amt <- if (is.null(d$AMT)) rep(0, n) else d$AMT
-  .int <- function(x) suppressWarnings(as.integer(.nmAsDouble(x)))
-  .noObs <- rep(FALSE, n)
-  if (!is.null(d$EVID)) {
-    .evid <- .int(d$EVID)
-    .evid[is.na(.evid)] <- 0L
-    if (!is.null(d$MDV)) {
-      .noObs <- .int(d$MDV) %in% 1L
-    }
-  } else if (!is.null(d$MDV)) {
-    .evid <- .int(d$MDV)
-    .evid[.evid %in% 1L & .amt %in% 0] <- 2L
-    .evid[is.na(.evid)] <- 1L
-  } else {
-    .rate <- rep(FALSE, n)
-    for (.x in d[intersect(names(d), c("RATE", "DUR"))]) {
-      .rate <- .rate | (.x > 0 | .x %in% c(-1, -2)) %in% TRUE
-    }
-    .evid <- ifelse((.nmIsNA(.amt) | .amt %in% 0) & !.rate, 0L, 1L)
+  .off <- if (is.null(d$CMT)) rep(FALSE, n) else .nmCmtOff(d$CMT)
+  .evid <- .nmEtTransEvid518Col(d, n, .amt, .off, .later)
+  .noObs <- .off
+  if (!is.null(d$EVID) && !is.null(d$MDV)) {
+    .noObs <- .noObs | suppressWarnings(as.integer(d$MDV)) %in% 1L
   }
   if (!is.null(d$DV)) {
-    .noObs <- .noObs | (.nmIsNA(d$DV) & (.nmIsNA(.amt) | .amt %in% 0))
-  }
-  if (!is.null(d$CMT)) {
-    .noObs <- .noObs | .nmCmtOff(d$CMT)
-  }
-  if (!is.null(d$DV) && utils::packageVersion("rxode2") > "5.1.8") {
-    .evid[.evid %in% 0L & .nmIsNA(d$DV) & !.nmIsNA(.amt) & !(.amt %in% 0)] <- 1L
+    .noDv <- .nmIsNA(d$DV)
+    .noObs <- .noObs | (.noDv & ((if (.later) is.na(.amt) else .nmIsNA(.amt)) | .amt %in% 0))
+    if (.later) {
+      # a missing EVID is not read as that dose, so it stays 0
+      .given <- if (is.null(d$EVID)) rep(TRUE, n) else !is.na(suppressWarnings(as.integer(d$EVID)))
+      .evid[.evid == 0L & .given & .noDv & !.noObs] <- 1L
+    }
   }
   .evid[.noObs & .evid == 0L] <- 2L
   if (!is.null(d$TIME)) {
