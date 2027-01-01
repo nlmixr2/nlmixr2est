@@ -2,6 +2,10 @@
 
 ## Bug fixes
 
+- FOCEi family: an estimate that ended at an upper bound below 1, or at a lower bound below -1, was reported just
+  outside that bound (by about 1e-7 for a bound near 1, more for a large negative lower bound).  With the current
+  lotri such a fit could not be fitted again ("lotri syntax errors above").  The estimate now stays inside its bounds.
+
 - `$etaBar`, the eta normality tests and the inter-occasion shrinkage counted an occasion that a subject does
   not have as a deviation of 0.  Only the occasions present in the data count now; `$iov` itself is unchanged
   (#2570).

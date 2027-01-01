@@ -12442,6 +12442,13 @@ static void impThetaSensFdColLoad(const List &foceiO) {
   }
 }
 
+// How far inside a bound the optimizer stays, capped well below the 1e-4 of the range where .thetaAtBound() warns
+static inline double boundMargin(double bound, double other, double rEps, double aEps) {
+  double margin = 2*(std::fabs(bound)*rEps + aEps);
+  if (R_FINITE(other)) margin = std::min(margin, 1e-5*std::fabs(other - bound));
+  return margin;
+}
+
 NumericVector foceiSetup_(const RObject &obj,
                           const RObject &data,
                           NumericVector theta,
@@ -13593,16 +13600,14 @@ NumericVector foceiSetup_(const RObject &obj,
     j=op_focei.fixedTrans[k];
     ret[k] = op_focei.fullTheta[j];
     if (R_FINITE(lowerIn[j])){
-      op_focei.lower[k] = lowerIn[j];
-      op_focei.lower[k] += 2*(op_focei.lower[k]*op_focei.rEps[k] + op_focei.aEps[k]);
+      op_focei.lower[k] = lowerIn[j] + boundMargin(lowerIn[j], upperIn[j], op_focei.rEps[k], op_focei.aEps[k]);
       // lower bound only = 1
       op_focei.nbd[k]=1;
     } else {
       op_focei.lower[k] = R_NegInf;//std::numeric_limits<double>::lowest();
     }
     if (R_FINITE(upperIn[j])){
-      op_focei.upper[k] = upperIn[j];
-      op_focei.upper[k] -= 2*(op_focei.upper[k]*op_focei.rEps[k] - op_focei.aEps[k]);
+      op_focei.upper[k] = upperIn[j] - boundMargin(upperIn[j], lowerIn[j], op_focei.rEps[k], op_focei.aEps[k]);
       // Upper bound only = 3
       // Upper and lower bound = 2
       op_focei.nbd[k]= 3 - op_focei.nbd[k];
