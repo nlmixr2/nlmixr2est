@@ -200,7 +200,6 @@ nmTest({
     expect_equal(.add$RATE, c(0, 5))
     expect_false(.foceiSensPruneData(.r))
     expect_equal(.linCmtDoseKinds(.r), c("bolus", "other", "inf"))
-    expect_true(.modelDoseInfuses(.ui))
     # nothing is added for a model without dosing calls
     .ui <- rxode2::rxUiDecompress(rxode2::rxode2(.mk("")))
     expect_identical(.foceiDoseData(.ui, .d), .d)
@@ -414,7 +413,7 @@ nmTest({
     .check("if (t > 0.9 & t < 1.2) bolus(center, center)")
   })
 
-  test_that("adjointGrad keeps the forward gradient for an eta in f() next to an infusion of the model", {
+  test_that("adjointGrad gives the forward gradient for an eta in f() next to an infusion of the model", {
     skip_if_not(.resolves)
     skip_on_cran()
     .m <- function() {
@@ -445,9 +444,14 @@ nmTest({
           rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, cores = 1L)
         )
       )))
-      .foceiGradDirect(.f)
+      list(g = .foceiGradDirect(.f), n = .f$env$nAdjSeeded)
     }
-    expect_equal(.grad(TRUE), .grad(FALSE), tolerance = 1e-5)
+    .a <- .grad(TRUE)
+    expect_equal(.a$g, .grad(FALSE)$g, tolerance = 1e-5)
+    # (served by the adjoint where the event jumps move the tangent states)
+    if (.foceiAdjointRxOk() && .foceiAdjointTanJump()) {
+      expect_gt(.a$n, 0L)
+    }
   })
 
   test_that("impmap with combSens moves the thetas when the dose reads a mu-referenced parameter", {

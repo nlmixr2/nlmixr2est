@@ -145,15 +145,6 @@
   invisible()
 }
 
-# Does the model give itself an infusion?
-.modelDoseInfuses <- function(ui) {
-  if (!.modelDoseOwn(ui)) {
-    return(FALSE)
-  }
-  .r <- .nmRxFun(".rxModelDoseRecords")(ui)
-  any(.r$RATE != 0 | .r$DUR != 0)
-}
-
 #' The dose records of a fit: those of the data and those the model gives
 #'
 #' Every rule that asks what kind of records there are reads them here.  A record of the model stands for the call that

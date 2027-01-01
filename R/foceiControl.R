@@ -1506,7 +1506,8 @@
 #'   record is served, steady states included, with an eta in any of `f()`,
 #'   `alag()`, `rate()` and `dur()`, by an rxode2 whose event jumps move the
 #'   tangent states; with an older one an eta there keeps the forward gradient.
-#'   A fit the route does not cover (another solver,
+#'   A fit the route does not cover (another solver, a `rate()` or `dur()` that
+#'   reads time, the dose history or a time-varying covariate,
 #'   `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
 #'   parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, an
 #'   estimated boxCox/yeoJohnson lambda with `LIMIT` (M2/M4) data, ...) says so

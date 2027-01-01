@@ -54,10 +54,11 @@
 
 ## New features
 
-- `adjointGrad = TRUE` serves every dosing record, steady states included, with `"liblsoda"`, `"dop853"`, `"ros4"` and
+- `adjointGrad = TRUE` (FOCE and FOCEi) serves every dosing record, steady states included, with `"liblsoda"`, `"dop853"`, `"ros4"` and
   `"radauiia5"`: any mix of boluses and infusions, an eta in `f()`, `alag()`, `rate()` or `dur()`, replace, multiply,
   compartment-off and EVID 7 records, and several endpoints.  It needs an rxode2 whose event jumps move the tangent
   states of the adjoint model (nlmixr2/rxode2#2928); with an older one these fits use the forward gradient and say so.
+  A `rate()` or `dur()` that reads time, the dose history or a time-varying covariate keeps the forward gradient.
 
 - A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the
   installed second-order sensitivities would be silently wrong; such a fit also runs with `fast = FALSE` (the analytic gradient reads the same sensitivities): an estimated `alag()`, `rate()` or `dur()`

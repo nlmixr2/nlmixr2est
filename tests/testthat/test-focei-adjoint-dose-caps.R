@@ -252,7 +252,7 @@ nmTest({
     expect_match(.why("f(center)=THETA_3_*WT", tv = "WT"), "reading time or a time-varying covariate", fixed = TRUE)
     expect_null(.why("f(center)=THETA_3_*WT"))
     # with the jump rule too: a rate or duration that moves with the clock or a covariate
-    for (.d in c("dur(center)=1+THETA_3_*t", "rate(center)=THETA_3_*WT")) {
+    for (.d in c("dur(center)=1+THETA_3_*t", "rate(center)=THETA_3_*WT", "rate(center)=THETA_3_*dosenum()")) {
       expect_match(.why(.d, TRUE, tv = "WT"), "modeled rate or duration reading time", fixed = TRUE)
     }
     expect_null(.why("alag(center)=THETA_3_*tlast0", TRUE))

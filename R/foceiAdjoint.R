@@ -271,7 +271,10 @@
     # an rxode2 whose event jumps do not move the tangent states; with them the backward sweep is still not the
     # transpose of a modeled rate or duration that moves with the clock or a covariate
     dose = function(x) {
-      .re <- paste(c("t", "time", "tad0?", "tafd0?", "tlast0?", "tfirst", "dose", "podo0?", x$facts$tv), collapse = "|")
+      .re <- paste(
+        c("t", "time", "tad0?", "tafd0?", "tlast0?", "tfirst0?", "dose", "dosenum", "podo0?", x$facts$tv),
+        collapse = "|"
+      )
       .moves <- function(.d) any(.foceiReads(sub("^[^=]*=", "", .d), paste0("(", .re, ")")))
       if (isTRUE(x$facts$jump)) {
         if (.moves(grep("^\\s*(rate|dur)\\(", x$dose, value = TRUE))) {

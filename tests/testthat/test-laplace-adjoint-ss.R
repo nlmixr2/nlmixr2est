@@ -168,11 +168,13 @@ nmTest({
     .ssCheck(.ssMod(dose = "alag(depot) <- exp(tlag)", th = "tlag <- -1"), .ssData(.dose(II = 12, SS = 1)))
   })
 
-  test_that("Laplace adjoint, a modeled rate (theta only) with steady state, bolus and infusion", {
+  test_that("Laplace adjoint, a modeled rate or duration (theta only) with steady state, bolus and infusion", {
     .skipSs()
-    skip("a theta-only modeled rate with steady state gets no analytic gradient, on main too")
+    skip_if_not(.foceiAdjointTanJump(), "this rxode2 does not jump the adjoint's tangent states")
     .d <- rbind(within(.dose(II = 12, SS = 1, RATE = 0), g <- 1L), within(.dose(II = 12, SS = 1, RATE = -1), g <- 2L))
     .ssCheck(.ssMod("1cmt", "ll", "rate(depot) <- exp(trate)", "trate <- 3.9"), .ssData(.d, "ll"))
+    .d$RATE[.d$RATE == -1] <- -2
+    .ssCheck(.ssMod("1cmt", "ll", "dur(depot) <- exp(tdur)", "tdur <- 0.7"), .ssData(.d, "ll"))
   })
 
   test_that("Laplace adjoint, a nonlinear-elimination model with steady state", {
