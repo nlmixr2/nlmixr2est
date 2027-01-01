@@ -2425,7 +2425,7 @@ attr(rxUiGet.foceiModel0ll, "rstudio") <- quote(rxModelVars({}))
   }
   .e <- new.env(parent = env)
   for (.v in names(.rhs)) {
-    assign(.v, symengine::Symbol(.v), envir = .e)
+    assign(.foceiSEname(.v), .foceiSEsym(.v), envir = .e)
   }
   .expand <- function(.i) {
     .se <- rxode2::.rxToSE(str2lang(.rhs[[.i]]))
@@ -2833,7 +2833,7 @@ rxUiGet.loadPruneSens <- function(x, ...) {
 #' @param name sensitivity state name
 #' @noRd
 .nmSensSym <- function(s, name) {
-  if (name %in% s$..sensZero) symengine::S(0) else symengine::S(name)
+  if (name %in% s$..sensZero) symengine::S(0) else symengine::Symbol(name)
 }
 # attr(rxUiGet.loadPruneSens, "desc") <- "load sensitivity with linCmt() promoted"
 attr(rxUiGet.loadPruneSens, "rstudio") <- emptyenv()
@@ -3262,7 +3262,7 @@ attr(rxUiGet.foceiThetaS, "rstudio") <- emptyenv()
     if (length(.callTxt) == 1L) {
       .txt <- gsub(.callTxt, "rx_arCall_", .txt, fixed = TRUE)
     }
-    .resid <- symengine::S(rxode2::rxToSE(.txt))
+    .resid <- .foceiLagToSE(.txt, .s)
     if (length(.callTxt) == 1L) {
       # the call as the linCmt() terms find it
       .resid <- symengine::subs(.resid, symengine::S("rx_arCall_"), .call)
@@ -3547,7 +3547,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .st <- rxode2::rxStateOde(.s)
   .s2 <- .nmRxSens(.s, .etaVars, .etaVars) # 2nd-order state-sensitivity ODEs (rx__sens_<st>_BY_ETA_i__BY_ETA_j__)
   .pred <- if (is.null(pred)) get("rx_pred_", .s) else pred
-  .Dn <- function(.e, .v) symengine::D(.e, symengine::S(.v))
+  .Dn <- function(.e, .v) symengine::D(.e, .foceiSEsym(.v))
   .sn1 <- function(.j, ...) .nmSensSym(.s, paste0("rx__sens_", .j, "_BY_", paste(c(...), collapse = "_BY_"), "__"))
   # a derivative rxode2 does not know stops here (the caller keeps the finite-difference Hessian) instead of
   # turning into a difference with a fixed step inside the exact Hessian; a conditional Hessian the user asked

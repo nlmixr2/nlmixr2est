@@ -128,6 +128,10 @@ covProbeSolveTolRestore_ <- function(tol) {
     .Call(`_nlmixr2est_covProbeSolveTolRestore_`, tol)
 }
 
+foceiFitRunning_ <- function() {
+    .Call(`_nlmixr2est_foceiFitRunning_`)
+}
+
 .foceiOuterRecord <- function(record) {
     .Call(`_nlmixr2est_foceiOuterRecord_`, record)
 }
