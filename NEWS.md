@@ -197,7 +197,7 @@
   mixed with Gaussian endpoints, and models that mix these with other `ll()`
   endpoints (`pois()`, ...), whose censored rows stay uncensored as in the
   objective (#1911).
-- AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
+- AGQ fits with a finite `llikLow`/`llikHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).
 - Fitting now warns when a `logitNorm()`/`probitNorm()` endpoint (alone or with
@@ -207,7 +207,7 @@
 
 - The exact outer Hessian of `outerOpt = "trust"` (main's and the one-sweep one,
   `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
-  `agqLow`/`agqHi`, and with the option the covariance takes its R from the sweep
+  `llikLow`/`llikHi`, and with the option the covariance takes its R from the sweep
   too.  These fits used to have no exact Hessian (#1835).
 - `options(nlmixr2est.outerHessianSweep = TRUE)` now also serves a fit on any error-controlled ODE solver
   (`dop853`, `lsoda`, `ros4`, `cvode`, a composite such as `dop853+ros4`, ...), not only `liblsoda`: the sweep
@@ -216,6 +216,11 @@
 - A `logitNorm()`/`probitNorm()` + `boxCox()` endpoint (lambda not fixed at 1)
   also warns on uncensored DV at or below the midpoint of its bounds, where the
   logit/probit value Box-Cox is applied to is not positive (#2038).
+
+- The log-likelihood clamp of the quadrature methods is now `llikLow`/`llikHi`,
+  names that do not depend on the method, instead of `agqLow`/`agqHi`.  The old
+  names still work and warn.  A finite bound is now an error for a method that
+  does not apply it (FOCE, FOCEI, imp, ...); it used to be ignored (#1835).
 
 ## Performance
 
@@ -579,6 +584,9 @@
   `fit$env$nEtaRidge` counts these searches (`flat`) and the modes they moved (`moved`) (#1811).
 - The inner-mode Newton polish of an `ll()`/Laplace subject with a nearly singular eta Hessian used the score of the
   Hessian's last finite-difference probe instead of the score at the eta, so it could step away from the mode (#1811).
+- `fast = TRUE` Laplace (`nAGQ = 1`) with a clamp (`llikLow`/`llikHi`) that binds
+  used the gradient of the unclamped objective, and `covMethod = "analytic"` its
+  covariance; both now use finite differences (#1835).
 - The inner-mode Newton polish of an `ll()`/Laplace subject is skipped when its eta Hessian is singular to
   its own finite-difference noise (`lambda_min <= 1e-6 lambda_max`), instead of running for every subject (#2235).
 - The outer Hessian sweep's message for an extended mu-referenced scale it cannot carry now names that reason
