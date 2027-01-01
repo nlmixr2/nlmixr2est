@@ -12303,8 +12303,21 @@ static bool foceiControlHoldsEtas(const List &foceiO) {
 // There is one FOCEi inner problem: a setup replaces a system loaded by
 // foceiLikLoad_(), and neither may be loaded or freed while a fit is using it
 static bool foceiLikLoaded = false;
+static int foceiLikGen = 0; // the solve generation of the loaded system
 static const char *foceiLikNone =
-  "no general likelihood system loaded (a fit replaces one): call foceiLikUnload(), then foceiLikLoad()";
+  "no general likelihood system loaded (a fit replaces one, as another rxSolve() or rxSolveFree() does): "
+  "call foceiLikUnload(), then foceiLikLoad()";
+
+// Is a loaded system still the one rxode2 holds?  Another solve has a new
+// generation; rxSolveFree() clears the subjects' solver counters.
+static bool foceiLikReady() {
+  if (!foceiLikLoaded) return false;
+  rx_solve *r = getRxSolve_();
+#ifdef RXODE2_SUBJCONST_API
+  if (r->subjConstGen != foceiLikGen) return false;
+#endif
+  return getSolvingOptionsInd(r, 0)->slvr_counter != NULL;
+}
 static int foceiNFitRunning = 0;
 
 //[[Rcpp::export]]
@@ -30143,6 +30156,9 @@ RObject foceiLikLoad_(Environment e) {
     stop("a general likelihood system is already loaded; call foceiLikUnload() first");
   RObject initPar = vaeInnerSetup_(e);
   foceiLikLoaded = true;
+#ifdef RXODE2_SUBJCONST_API
+  foceiLikGen = getRxSolve_()->subjConstGen;
+#endif
   return initPar;
 }
 
@@ -30159,7 +30175,7 @@ RObject foceiLikUnload_() {
 // updateTheta() so the complete (possibly non-diagonal) Omega block is handled.
 //[[Rcpp::export]]
 RObject foceiLikSetTheta_(NumericVector theta) {
-  if (!foceiLikLoaded) stop(foceiLikNone);
+  if (!foceiLikReady()) stop(foceiLikNone);
   if ((int)theta.size() != (int)op_focei.npars)
     stop("theta length %d != number of estimated parameters %d",
          (int)theta.size(), (int)op_focei.npars);
@@ -30183,7 +30199,7 @@ RObject foceiLikSetTheta_(NumericVector theta) {
 // rxode2 solve slot, serial-outer mixture components, no R API in the loop).
 //[[Rcpp::export]]
 NumericVector foceiLikEval_(NumericMatrix etaMat, int cores, int retType) {
-  if (!foceiLikLoaded) stop(foceiLikNone);
+  if (!foceiLikReady()) stop(foceiLikNone);
   const int nid = etaMat.nrow();
   const int neta = etaMat.ncol();
   NumericVector out(nid);
@@ -30234,7 +30250,7 @@ NumericVector foceiLikEval_(NumericMatrix etaMat, int cores, int retType) {
 // NaN) that has no meaning for a standalone caller.
 //[[Rcpp::export]]
 double foceiLikInnerObjective_(NumericVector theta) {
-  if (!foceiLikLoaded) stop(foceiLikNone);
+  if (!foceiLikReady()) stop(foceiLikNone);
   if ((int)theta.size() != (int)op_focei.npars)
     stop("theta length %d != number of estimated parameters %d",
          (int)theta.size(), (int)op_focei.npars);
@@ -30292,7 +30308,7 @@ static int foceiDimsFlags(rx_solving_options *op) {
 
 extern "C" int nlmixr2FoceiDims(int *nid, int *neta, int *ntheta,
                                 int *npars, int *flags) {
-  if (!foceiLikLoaded) return -1;
+  if (!foceiLikReady()) return -1;
   try {
     rx = getRxSolve_();
     rx_solving_options *op = getSolvingOptions(rx);
@@ -30327,7 +30343,7 @@ static void nlmixr2FoceiSetThetaCb(void *pd) {
 }
 
 extern "C" int nlmixr2FoceiSetTheta(const double *theta, int npars) {
-  if (!foceiLikLoaded) return -1;
+  if (!foceiLikReady()) return -1;
   if (theta == NULL || npars != (int)op_focei.npars) return -2;
   foceiSetThetaData d;
   d.theta = theta;
@@ -30337,7 +30353,7 @@ extern "C" int nlmixr2FoceiSetTheta(const double *theta, int npars) {
 }
 
 extern "C" int nlmixr2FoceiSetOmegaInv(const double *omegaInv, int neta) {
-  if (!foceiLikLoaded) return -1;
+  if (!foceiLikReady()) return -1;
   if (omegaInv == NULL || neta != op_focei.neta || neta <= 0) return -2;
   try {
     // row-major in, but the matrix is required symmetric so storage order is
@@ -30368,7 +30384,7 @@ extern "C" int nlmixr2FoceiSetOmegaInv(const double *omegaInv, int neta) {
 }
 
 extern "C" int nlmixr2FoceiThetaSensIdx(int *idx, int n) {
-  if (!foceiLikLoaded) return -1;
+  if (!foceiLikReady()) return -1;
   // op_focei is a process global and the plain foceiLik load path does not
   // clear impThetaSensIdx, so a stale index from an earlier imp/advi fit in
   // the same session could leak through here; only report indices whose
@@ -30404,7 +30420,7 @@ static void foceiCondBatchReset(rx_solving_options *op) {
 // slots, so two components of one subject must never solve concurrently).
 static int foceiCondBatchCheck(const double *etaIn, const double *out,
                                int nid, int neta) {
-  if (!foceiLikLoaded) return -1;
+  if (!foceiLikReady()) return -1;
   if (etaIn == NULL || out == NULL) return -2;
   if (neta != op_focei.neta || neta <= 0 || op_focei.fo == 1) return -2;
   rx = getRxSolve_();
@@ -30652,7 +30668,7 @@ RObject foceiLikIterPrintStart_(int every, NumericVector initPar,
                                 CharacterVector names,
                                 RObject iterPrintControl = R_NilValue,
                                 RObject xform = R_NilValue) {
-  if (!foceiLikLoaded) stop(foceiLikNone);
+  if (!foceiLikReady()) stop(foceiLikNone);
   // The print vector is CALLER-defined, not the internal focei parameter
   // vector: the internal vector's omega tail is chol(Omega^-1) diagXform
   // values, which a Bayesian sampler neither uses nor understands.  The
@@ -30825,7 +30841,7 @@ extern "C" int nlmixr2FoceiCondBatchThetaGrad(const double *etaIn, int nid,
 // Mixture component count for the blessed component-major layout (#955):
 // 1 for a non-mixture load, K for a K-component mixture; -1 not loaded.
 extern "C" int nlmixr2FoceiNMix(void) {
-  if (!foceiLikLoaded) return -1;
+  if (!foceiLikReady()) return -1;
   return op_focei.mixIdxN + 1;
 }
 
