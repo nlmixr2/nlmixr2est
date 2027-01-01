@@ -1265,3 +1265,75 @@ test_that("linCmt() with an overlapping steady-state infusion is exact only wher
     expect_identical(any(grepl("rxode2lincmt#58", said)), !has)
   }
 })
+
+test_that("linCmt() after a reset is exact only where rxode2lincmt is", {
+  skip_on_cran()
+  one.cmt <- function() {
+    ini({
+      tcl <- 1
+      tv <- 3.4
+      eta.cl ~ 0.1
+      eta.v ~ 0.05
+      prop.sd <- 0.15
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      cp <- linCmt()
+      cp ~ prop(prop.sd)
+    })
+  }
+  ode <- function() {
+    ini({
+      tcl <- 1
+      tv <- 3.4
+      eta.cl ~ 0.1
+      eta.v ~ 0.05
+      prop.sd <- 0.15
+    })
+    model({
+      cl <- exp(tcl + eta.cl)
+      v <- exp(tv + eta.v)
+      d / dt(central) <- -cl / v * central
+      cp <- central / v
+      cp ~ prop(prop.sd)
+    })
+  }
+  d <- do.call(
+    rbind,
+    lapply(1:12, function(i) {
+      .k <- exp(1 + 0.3 * sin(i)) / exp(3.4 + 0.2 * cos(2 * i))
+      .cp <- 100 / exp(3.4 + 0.2 * cos(2 * i)) * exp(-.k * c(1, 4, 8, 1, 4, 8))
+      data.frame(
+        ID = i,
+        TIME = c(0, 1, 4, 8, 12, 13, 16, 20),
+        EVID = c(1, 0, 0, 0, 4, 0, 0, 0),
+        AMT = c(100, 0, 0, 0, 100, 0, 0, 0),
+        CMT = 1,
+        DV = c(0, .cp[1:3], 0, .cp[4:6]) * (1 + 0.15 * sin(7 * i + 1:8))
+      )
+    })
+  )
+  .fit <- function(model) {
+    suppressWarnings(suppressMessages(nlmixr2(
+      model,
+      d,
+      "focei",
+      foceiControl(
+        print = 0L,
+        rxControl = rxode2::rxControl(cores = 1L, atol = 1e-10, rtol = 1e-10),
+        maxOuterIterations = 0L
+      )
+    )))
+  }
+  f <- .fit(one.cmt)
+  has <- exists(".linCmtCapabilities", envir = asNamespace("rxode2lincmt"), inherits = FALSE)
+  expect_identical(isTRUE(f$env$covRGrad), has)
+  if (!has) {
+    expect_match(f$env$covExactNote, "a reset", fixed = TRUE)
+  }
+  # the ODE model's exact standard errors (the stencil is within 2 %)
+  o <- .fit(ode)
+  expect_true(isTRUE(o$env$covRGrad))
+  expect_equal(sqrt(diag(f$cov)), sqrt(diag(o$cov)), tolerance = if (has) 1e-3 else 0.03)
+})

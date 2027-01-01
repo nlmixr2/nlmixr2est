@@ -35,8 +35,8 @@
 
 #' Why the exact derivatives of this model cannot be used on this data, or `NULL` when they can
 #'
-#' The second-order reads of `linCmt()` are wrong for steady-state infusions that overlap until
-#' nlmixr2/rxode2lincmt#58, the first rxode2lincmt with `.linCmtCapabilities()`.
+#' The second-order reads of `linCmt()` are wrong for steady-state infusions that overlap, and after a reset
+#' (`EVID` 3 or 4), until nlmixr2/rxode2lincmt#58, the first rxode2lincmt with `.linCmtCapabilities()`.
 #' @param ui model UI
 #' @param data the fit's data
 #' @return `character(1)` or `NULL`
@@ -46,13 +46,17 @@
     return(NULL)
   }
   .rd <- .foceiEventFrame(data)
-  if (is.null(.rd) || !.foceiSsOverlapInfusion(.rd)) {
+  if (is.null(.rd)) {
     return(NULL)
   }
-  paste0(
-    "linCmt() with a steady-state infusion at least as long as its interval needs a newer rxode2lincmt ",
-    "(nlmixr2/rxode2lincmt#58)"
-  )
+  .what <- if (.foceiSsOverlapInfusion(.rd)) {
+    "a steady-state infusion at least as long as its interval"
+  } else if (any(suppressWarnings(as.numeric(.rd[["EVID"]])) %in% c(3, 4))) {
+    "a reset (EVID 3 or 4)"
+  } else {
+    return(NULL)
+  }
+  paste0("linCmt() with ", .what, " needs a newer rxode2lincmt (nlmixr2/rxode2lincmt#58)")
 }
 
 #' Does the data give a lagged steady-state dose?

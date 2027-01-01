@@ -21,7 +21,8 @@
   `fo = TRUE`, a model the gradient model declines such as a mixture or, in some cases, fixed parameters,
   Laplace until its sweep Hessian serves it) gets the stencil afterwards and says why in one message
   (`fit$env$covExactNote`).  `setCov()` takes the same route with the same message, also on a fit made with
-  `covMethod = ""` or `covFull = FALSE`.  A `linCmt()` model with a steady-state infusion at least as long as `II`
+  `covMethod = ""` or `covFull = FALSE`.  A `linCmt()` model with a reset (`EVID` 3 or 4) or a steady-state
+  infusion at least as long as `II`
   keeps the stencil, also with `fast = TRUE`, unless rxode2lincmt has nlmixr2/rxode2lincmt#58.  The label of a full
   covariance says `|r|` or `r+` only when the full R was repaired.  AGQ fits (`est = "agq"`) take the same route; an `agqCenter = "start"` or
   `"prior"` grid (also with `nAGQ = 1`) keeps the fit's own step, and the analytic gradient no longer serves such a
