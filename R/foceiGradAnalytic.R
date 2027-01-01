@@ -84,7 +84,7 @@
       }
       # an AGQ option only the adjoint route covers, and no adjoint model: the forward route is
       # not this objective's gradient
-      if (isTRUE(st$agqOpt) && is.null(am$adj)) {
+      if (isTRUE(st$agqOpt) && is.null(am[["adj"]])) {
         return(NULL)
       }
       # adjointGrad whose model declined at build time: the forward model runs, said once
@@ -118,13 +118,13 @@
       ## what the nodes used before that optimization existed.
       .colsNode <- NULL
       .nodeAdj <- NULL
-      if (.nAGQ > 1L && !is.null(am$adj)) {
+      if (.nAGQ > 1L && !is.null(am[["adj"]])) {
         # the plain adjoint node model, when it built: its own companion and the columns it carries
         .amA <- tryCatch(
           {
             .fmA <- if (is.null(e$model)) ui$foceiModel else e$model
             if (
-              inherits(.fmA$outerNode, "rxode2") && !is.null(.fmA$outerNodeMeta) && isTRUE(.fmA$outerNodeMeta$adj$plain)
+              inherits(.fmA$outerNode, "rxode2") && !is.null(.fmA$outerNodeMeta) && isTRUE(.fmA$outerNodeMeta[["adj"]]$plain)
             ) {
               c(list(augMod = .fmA$outerNode), .fmA$outerNodeMeta)
             }
@@ -137,7 +137,7 @@
           if (is.null(.colsNode)) .nodeAdj <- NULL
         }
       }
-      if (.nAGQ > 1L && is.null(am$adj)) {
+      if (.nAGQ > 1L && is.null(am[["adj"]])) {
         .amN <- tryCatch(
           {
             .fmN <- ui$foceiModel
@@ -1260,11 +1260,11 @@ rxUiGet.foceiOuterNode <- function(x, ...) {
   # no eta tangents: its seeds sit on f and R, or on L for an ll() endpoint).  Without an adjoint model (declined, or a
   # trust fit whose sweep serves the gradients) the forward kernel runs and takes the forward node model below
   .am <- if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) rxUiGet.foceiOuter(list(.ui))
-  if (!is.null(.am$adj)) {
-    if (isTRUE(.am$adj$plain) || !isTRUE(getOption("nlmixr2est.agqPlainNodes", TRUE))) {
+  if (!is.null(.am[["adj"]])) {
+    if (isTRUE(.am[["adj"]]$plain) || !isTRUE(getOption("nlmixr2est.agqPlainNodes", TRUE))) {
       return(NULL)
     }
-    .ll <- !is.null(.am$adj$lap)
+    .ll <- !is.null(.am[["adj"]]$lap)
     .dirN <- if (.ll) .foceiOuterDirsLL(.ui) else .foceiOuterDirs(.ui, .analyticGradCaller(.ui))
     .split <- if (!is.null(.dirN)) .foceiAdjointSplit(.ui, .dirN)
     if (is.null(.split)) {
