@@ -369,6 +369,11 @@
 
 ## Bug fixes
 
+- `saemControl(muNonCentered = TRUE)` and `omegaNonCentered = TRUE` are now off for a model with
+  inter-occasion variability, where stepping each occasion column on its own broke the mean and variance
+  the columns share and could inflate the occasion variance.  Such a fit, and a mixture fit (which already
+  ignored them), now runs unchanged and says so in `$runInfo` (#1792).
+
 - `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
   regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were
   too low and adding a mu-referenced covariate had no penalty (#2656).
