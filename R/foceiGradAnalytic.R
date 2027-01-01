@@ -152,7 +152,8 @@
       if (length(.omFix) != length(st$omNames)) {
         return(NULL)
       }
-      .parNames <- c(setdiff(.thEst, .foceiMuSkipThetaNames(ui, .thAll)), st$omNames[!.omFix])
+      .thMap <- setdiff(.thEst, .foceiMuSkipThetaNames(ui, .thAll))
+      .parNames <- c(.thMap, st$omNames[!.omFix])
       .gMap <- match(.parNames, .kernelNames)
       if (anyNA(.gMap)) {
         return(NULL)
@@ -228,6 +229,8 @@
           canVanish = isTRUE(st$ef$canVanish),
           thPos = .thPos,
           gMap = .gMap,
+          ## 0-based theta number of gMap's leading entries
+          gTh = as.integer(.thRows$ntheta[match(.thMap, .thRows$name)] - 1L),
           ## the gradient's names, in optimizer order, read off the ui the fit ran on
           parNames = .kernelNames[.gMap + 1L]
         ),
@@ -1026,7 +1029,8 @@
   .opt <- rxode2::rxGetControl(ui, "outerOptTxt", "")
   .cur <- rxode2::rxGetControl(ui, "outerTrustHessian", "auto")
   # "auto" is BFGS (for trust unless the sweep serves the fit), "bfgs" and "fd" read no exact Hessian, the
-  # hybrid reseeds from it; a custom optimizer is handed control$hessian whatever outerTrustHessian says
+  # hybrid reseeds from it; a custom optimizer (or one registered with hessian = TRUE) is handed
+  # control$hessian whatever outerTrustHessian says
   # (a NULL setting is the Hessian for .nlminb() and "auto" for .trustOuterMethod())
   if (is.null(.cur)) {
     .cur <- if (.opt == "nlminb") "analytic" else "auto"
@@ -1037,6 +1041,7 @@
     (if (is.null(auto)) .foceiHessianSweepServes(ui) else auto)
   isTRUE(rxode2::rxGetControl(ui, "fast", FALSE)) &&
     (.opt == "custom" ||
+      .foceiOuterOptUserHessian(ui) ||
       (.opt == "nlminb" && .cur == "analytic") ||
       (.opt == "trust" && (.cur %in% c("analytic", "hybrid") || .auto)))
 }
