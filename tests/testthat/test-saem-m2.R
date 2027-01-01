@@ -109,3 +109,11 @@ test_that("ar() with an optimized residual model and M2 rows keeps its correlati
   # limit out; scored at the wrong SD it gave 0.93 instead of 0.04
   expect_lt(abs(fixef(.fit(TRUE))[["cr"]] - fixef(.fit(FALSE))[["cr"]]), 0.1)
 })
+
+test_that("an estimated boxCox() with M2 rows recovers the exact optimum (#2406)", {
+  skip_on_cran()
+  .f <- .m2Fit(.m2Mod("add(add.sd) + boxCox(lam)", "add.sd <- 0.3; lam <- 0.8"), .m2Data(add = 0.3))
+  # ignoring the limit gave add.sd 0.39 and lam 1.36
+  expect_lt(abs(fixef(.f)[["add.sd"]] - 0.175), 0.05)
+  expect_lt(abs(fixef(.f)[["lam"]] - 0.569), 0.2)
+})
