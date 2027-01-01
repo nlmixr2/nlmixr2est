@@ -843,9 +843,12 @@
     .estMixClamped[.mixFixed] <- .ui$theta[.ui$mixProbs][.mixFixed]
     .sumP <- sum(.estMixClamped)
     if (.sumP >= 1.0) {
-      .estMixClamped[!.mixFixed] <- .estMixClamped[!.mixFixed] *
-        (1 - sum(.estMixClamped[.mixFixed])) /
-        (sum(.estMixClamped[!.mixFixed]) + 1e-6)
+      if (any(.mixFixed)) {
+        # the floor overshot what the fixed ones leave; the kernel values fit
+        .estMixClamped[!.mixFixed] <- .estMix[!.mixFixed]
+      } else {
+        .estMixClamped <- .estMixClamped / (.sumP + 1e-6)
+      }
     }
     # Check collapse against the raw (pre-clamp) estimate, not the
     # clamp/raw difference: a component collapsed near 0 (e.g. 1e-8)
@@ -853,7 +856,7 @@
     # comparing the clamp delta against a tolerance misses the most
     # common collapse case. Rescaling (sum >= 1) is checked separately.
     .collapsed <- any((.estMix < 1e-3 | .estMix > 1 - 1e-3)[!.mixFixed])
-    .rescaled <- .sumP >= 1.0
+    .rescaled <- .sumP >= 1.0 && !all(.mixFixed)
     if (.collapsed || .rescaled) {
       warning(
         "one or more estimated mixture probabilities collapsed toward 0/1 or required ",
