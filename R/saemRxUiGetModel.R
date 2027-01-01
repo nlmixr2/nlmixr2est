@@ -1012,6 +1012,9 @@ rxUiGet.saemModelPred <- function(x, ...) {
     # theta would otherwise read it before it is assigned.
     .mtimeLinesStr(.s),
     .ret,
+    # the model's own doses read the values the model computes with, before the aliases below
+    # set the parameters back to their population values
+    .modelDoseLines(x[[1]], "rxSaemPred"),
     .thetaEtaLines,
     .foceiToCmtLinesAndDvid(x[[1]])
   )
