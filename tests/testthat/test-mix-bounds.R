@@ -149,6 +149,49 @@ nmTest({
     expect_equal(c(.row$lower, .row$upper), c(0, 1))
   })
 
+  test_that("unused mixture bounds stay dropped when the model has a zero omega", {
+    skip_on_cran()
+    .model <- .mixTheo(c(0.495, 0.5, 0.505), "eta.ka ~ 0")
+    .fit <- suppressMessages(suppressWarnings(
+      nlmixr2(.model, nlmixr2data::theo_sd, "imp", impControl(print = 0L, nIter = 3, covMethod = ""))
+    ))
+    expect_gt(abs(.fit$theta[["p1"]] - 0.5), 0.005)
+    .row <- .fit$ui$iniDf[which(.fit$ui$iniDf$name == "p1"), ]
+    expect_equal(c(.row$lower, .row$upper), c(0, 1))
+  })
+
+  test_that("an unbounded outer optimizer warns and drops the mixture bounds it ends outside", {
+    skip_on_cran()
+    .ctl <- foceiControl(print = 0L, covMethod = "", outerOpt = "newuoa", maxOuterIterations = 60L)
+    .w <- testthat::capture_warnings(
+      .fit <- suppressMessages(nlmixr2(.mixTheo(c(0.495, 0.5, 0.505)), nlmixr2data::theo_sd, "focei", .ctl))
+    )
+    .w <- c(.w, .fit$runInfo)
+    expect_true(any(grepl("not applied with this method", .w)))
+    expect_gt(abs(.fit$theta[["p1"]] - 0.5), 0.005)
+    .row <- .fit$ui$iniDf[which(.fit$ui$iniDf$name == "p1"), ]
+    expect_equal(c(.row$lower, .row$upper), c(0, 1))
+    expect_false(any(grepl("estimate at its bound", .w)))
+  })
+
+  test_that("mixture bounds warn by the optimizer, and not for an evaluation", {
+    .ui <- .mixTheo(c(0.2, 0.5, 0.6))
+    .warn <- function(est, control) {
+      testthat::capture_warnings(.preProcessBoundedTransform(.ui, est, NULL, control))
+    }
+    expect_length(.warn("focei", foceiControl()), 0L)
+    for (.bt in c(TRUE, FALSE)) {
+      .ctl <- foceiControl(outerOpt = "newuoa", boundedTransform = .bt)
+      expect_match(.warn("focei", .ctl), "not applied with this method")
+      expect_true(.mixBoundsUnused("p1", "focei", .ctl))
+    }
+    expect_false(.mixBoundsUnused("p1", "focei", foceiControl()))
+    expect_false(.mixBoundsUnused("p1", NULL, NULL))
+    expect_length(.warn("focei", foceiControl(outerOpt = "newuoa", maxOuterIterations = 0L)), 0L)
+    expect_match(.warn("imp", impControl()), "not applied with this method")
+    expect_length(.warn("imp", impControl(nIter = 0L)), 0L)
+  })
+
   test_that("vae shows the range of a probability for bounds it ends outside", {
     skip_on_cran()
     for (.p1 in list(c(0.1, 0.15, 0.2), c(0.495, 0.5, 0.505))) {

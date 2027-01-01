@@ -1208,7 +1208,8 @@ vcov.nlmixr2FitCoreSilent <- vcov.nlmixr2FitCore
   # of a probability; widening them to the estimate would report it at a bound.
   # An applied bound stays, also when the optimizer steps over it by its margin.
   .mix <- tryCatch(.ui$mixProbs, error = function(e) character(0))
-  if (.mixBoundsUnused(.mix, get0("est", envir = x, inherits = FALSE))) {
+  .est <- get0("est", envir = x, inherits = FALSE)
+  if (.mixBoundsUnused(.mix, .est, get0("control", envir = x, inherits = FALSE))) {
     .w <- which(.iniDf$name %in% .mix & (.iniDf$est < .iniDf$lower | .iniDf$est > .iniDf$upper))
     .iniDf$lower[.w] <- 0
     .iniDf$upper[.w] <- 1
