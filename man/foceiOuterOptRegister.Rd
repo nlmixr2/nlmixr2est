@@ -9,7 +9,8 @@ foceiOuterOptRegister(
   fun,
   gradient,
   bounded = TRUE,
-  requires = character(0)
+  requires = character(0),
+  hessian = FALSE
 )
 }
 \arguments{
@@ -19,8 +20,7 @@ foceiOuterOptRegister(
 minimizing \code{fn} from \code{par} within the bounds, returning a list with the
 final parameters \code{x} and, optionally, \code{convergence} (0 for success) and
 \code{message}.  \code{control} is the \code{foceiControl()} list; its \code{hessian}
-function stops with an error for a registered optimizer, since the
-second-order outer sensitivities are not built for it.}
+function needs \code{hessian = TRUE} below and \code{foceiControl(fast = TRUE)}.}
 
 \item{gradient}{\code{TRUE} when \code{fun} uses \code{gr}.  A derivative-free optimizer
 turns \code{fast = TRUE} off (the analytic gradient would be unused), and with
@@ -32,6 +32,14 @@ parameters are then transformed to an unbounded scale before the fit, as
 for \code{"newuoa"}, and \code{fun} cannot be an \code{outerOptFallback}}
 
 \item{requires}{packages \code{fun} needs; checked when the control is built}
+
+\item{hessian}{\code{TRUE} when \code{fun} calls \code{control$hessian} (the exact outer
+Hessian).  With \code{fast = TRUE} the fit then builds the full second-order grid,
+as for \verb{outerOpt = <function>}; otherwise it builds the cheaper minimal grid and
+\code{control$hessian} stops with a hint to register the optimizer with \code{hessian = TRUE}.
+It needs \code{gradient = TRUE}.  \code{control$hessian} can still stop with an error at a
+point (for example outside the bounds or when the model cannot be solved there);
+catch it in \code{fun}, or the fit ends.}
 }
 \value{
 the names of the registered outer optimizers, invisibly

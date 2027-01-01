@@ -465,7 +465,10 @@ nmObjGetFoceiControl.ilaplace <- function(x, ...) {
       # and its defaulted flag travel together, so neither is rebuilt alone
       if (
         !(.n %in% names(.src)) ||
-          .n %in% c("outerOptDefault", "relTolDefault", "fastAuto", "covGrad", "covGradDefault")
+          .n %in% c(
+            "outerOptDefault", "relTolDefault", "fastAuto", "covGrad", "covGradDefault",
+            "dropZeroSens", "dropZeroSensDefault"
+          )
       ) {
         return(TRUE)
       }
