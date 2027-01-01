@@ -277,7 +277,7 @@
   # them; otherwise every Psi build would solve sensitivity states nobody reads
   .control$combSens <- isTRUE(.control$npRegressNewton)
   rxode2::rxAssignControlValue(ui, "combSens", .control$combSens)
-  .env <- ui$foceiOptEnv # builds foceiMuGroupTheta (covariate mu-groups)
+  .env <- .foceiAsDataBuilds(ui, env$data, ui$foceiOptEnv) # builds foceiMuGroupTheta (covariate mu-groups)
   .iniDf <- ui$iniDf
   .th <- .iniDf[!is.na(.iniDf$ntheta), ]
   .thNames <- .th[order(.th$ntheta), "name"]
@@ -347,6 +347,13 @@
   .endVar <- tryCatch(as.character(ui$predDf$cond), error = function(e) character(0))
   .control$npResidOptEnd <-
     .npResidEndpointIdx(.thOrd$condition[.errOpt], .endVar)
+  # one that also moves the predictions is not the moment of the residuals (nor are the others of its endpoint), it is
+  # no scale of the variance alone, and no solve can be reused for it
+  .moves <- .thOrd$ntheta[.errOpt] %in% .residThetaInModel(ui)
+  if (any(.moves)) {
+    .control$npResidOptEnd[.control$npResidOptEnd %in% .control$npResidOptEnd[.moves]] <- -1L
+    .control$npGammaOptimize <- FALSE
+  }
   .control$npResidOptProp <- as.integer(startsWith(.optType, "prop"))
   # per-endpoint compartment (predDf order) so the C++ side can map each observation's
   # cmt (rxode2 getIndCmt, the CMT time-varying covariate) to its endpoint index for the
@@ -359,7 +366,7 @@
   # cached on disk (rxUiGet.foceiModel), so this does not build it twice.
   .control$npEndpointCmt <- tryCatch(
     {
-      .inner <- rxode2::rxModelVars(ui$foceiModel$inner)
+      .inner <- rxode2::rxModelVars(.foceiAsDataBuilds(ui, env$data, ui$foceiModel)$inner)
       .basis <- c(.inner$state, .inner$stateExtra)
       .cmt <- match(as.character(ui$predDf$cond), .basis)
       if (anyNA(.cmt)) {
@@ -397,9 +404,8 @@
     .npMixOptimize <- any(!(!is.na(.mixRows$fix) & .mixRows$fix))
   }
   .control$npMixOptimize <- isTRUE(.npMixOptimize)
-  # freeze flag is now vestigial (the residual step re-solves at the posterior-mean
-  # etas); kept for the C++ signature.  The err-tagged residual params feed only f/r.
-  .control$npResidFreeze <- TRUE
+  # the residual step reuses the solves unless a residual parameter moves them
+  .control$npResidFreeze <- !any(.moves)
   # A non-mu, non-fixed structural fixed-effect theta (err==NA, no eta) is neither a
   # grid dimension nor a residual/likelihood parameter.  With muExpand=TRUE it has
   # been injected as a pseudo-eta (so it is now mu-referenced and not seen here);

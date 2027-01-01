@@ -77,6 +77,12 @@ cp = central/v",
   uiO <- rxode2::linToOde(rxode2::rxode2(.carryModJump))
   fO <- .carryJumpFit(uiO, dat, "none")
   fC <- .carryJumpFit(.carryModJump, dat, "auto")
+  # a lag beside a changing covariate has no derivative by direction: the ODE form
+  if (.rxFoceiLinCmtDoseDirs()) {
+    expect_true(any(grepl("linCmt() solved as ODEs", unlist(fC$runInfo), fixed = TRUE)))
+    expect_equal(fC$objective, fO$objective, tolerance = 1e-6)
+    return(invisible(NULL))
+  }
   fN <- .carryJumpFit(.carryModJump, dat, "none")
   expect_true(grepl("rx_lcCarryPin_", paste(rxode2::rxNorm(fC$env$innerModel), collapse = "")))
   # measured: carry 4.9e-5 vs naive 0.127
