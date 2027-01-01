@@ -92,7 +92,8 @@
 - The forward outer model of a `fast = TRUE` fit is now written from a shared expression
   graph, which cuts the set-up time of large models (warfarin PK/PD Laplace: 181 to 61.5 s).
   The gradient is unchanged to round-off, but a fit can take a slightly different optimizer
-  path.  `foceiControl(outerShare = FALSE)` restores the previous text.  It needs an rxode2
+  path.  `foceiControl(outerShare = FALSE)` restores the previous text. It does so
+  for the log-density partials too.  It needs an rxode2
   with `.rxSens(share = )` (nlmixr2/rxode2#2221); a fit using `adjointGrad = TRUE` or the
   outer Hessian sweep, and a `linCmt()` model (whose repeated `linCmtB()` calls only the unshared text
   shares), keeps the unshared text.
@@ -195,6 +196,10 @@
     - models with `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures
     - a fit that sets an option of the finite-difference Hessian (`hessianMethod`, `optimHessType`,
       `hessEtaStepMin`, `shi21maxInner`)
+
+- The exact outer Hessian of FOCEi is assembled with less work: each second derivative of the determinant
+  matrix is formed once instead of up to four times, and its traces need no matrix products.  With 7 etas
+  this part of a Hessian call takes about a third of the instructions it took before.
 
 - The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
   models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
@@ -370,6 +375,10 @@
   at the limit and ignored `LIMIT`, for every residual error model.  They now use the censored likelihood (M2, M3 and
   M4), as FOCEi does.  The estimates are unchanged (#2577).
 
+- `adjointGrad = TRUE`: the eta tangents of a state whose `x(0)` is an expression are set
+  again at a steady-state dose, as the state is.  With `ssReset = FALSE` they kept the value
+  of the preceding doses, and the gradient could be wrong without a message.
+
 - `nlm`, `nlminb`, `bobyqa`, `optim`, `trust` and the other likelihood optimizers of that family left the
   log-Jacobian of the DV transformation out of the likelihood for `lnorm()`, `boxCox()`, `yeoJohnson()`, `logitNorm()`
   and `probitNorm()` (#2576).  The objective, AIC and BIC could not be compared with `add()` or `prop()` fits, and an
@@ -415,6 +424,16 @@
   `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
   the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
 
+- `est = "laplace"` with `fast = TRUE`, and other fits whose inner search is `n1qn1` with an exact or
+  finite-difference eta Hessian: where that Hessian is not positive definite at the start of a subject's
+  search, the starting matrix now keeps the size of the curvature.  It had eigenvalues near 0, so the first
+  step was very long and a subject could end at a wrong eta.  An oral and IV model with an eta on
+  `alag(central)` had an objective of 5508 instead of -88 at the same parameters.
+  Such a Hessian is also no longer kept to start the searches of the finite-difference gradient and covariance.
+
+- With `foceiControl(maxInnerIterations = 0)` the etas are held at the ones given, and every analytic outer
+  gradient (and `nlmixr2ObjGrad()`) is now the derivative of the objective at those etas.  Before, it added
+  `d eta-hat / d theta` as if they were the conditional modes and could be far off, for the omega entries too.
 - A covariance computed after the fit (`setCov()`, the recompute of a mu-referenced fit) and an
   objective added later (`setOfv()`, `addCwres()`) took the final omega estimates as the scale of an
   `invWishart()` prior instead of the values in `ini()`, giving wrong standard errors and objectives.
@@ -436,6 +455,12 @@
   optimizers (`outerOpt = "newuoa"`) use no bounds: both now warn that narrower bounds are not used. When the
   estimate ends outside bounds that were not used, the fit shows the bounds [0, 1] instead. With more than two
   components the warning comes once, and only where something is estimated.
+- `est = "saem"` took the first output of its model for the prediction.  In a model that reads `lag()`, `lag0()`
+  or `diff()` of a calculated variable that output is the calculated variable, so the estimates were wrong
+  without a message.  The prediction is now found by name, and such a variable is also evaluated at the dose and
+  `EVID = 2` records, as `rxSolve()` does.  A `tte()` endpoint with a covariate on the hazard had the same fault.
+  Fits of other models are unchanged.
+- `est = "nlme"` now defines such a variable in its model instead of stopping with "required for solving".
 
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
