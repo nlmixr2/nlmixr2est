@@ -369,6 +369,13 @@
 
 ## Bug fixes
 
+- The nlm-family methods (`nlm`, `nlminb`, `trust`, ...) now differentiate the previous residual of an
+  `ar()` endpoint, so the gradient of the structural thetas is correct.  The derivative-free ones
+  (`bobyqa`, `newuoa`, ...) no longer stop on these models with "parameter(s) are required for
+  solving" (#2450).
+- The nlm-family methods now finite-difference the thetas of a `linCmt()` model that uses a covariate
+  with `lag()` of a calculated variable; the analytic gradient was wrong when the covariate changed
+  over time (#2450).
 - `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
   regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were
   too low and adding a mu-referenced covariate had no penalty (#2656).
