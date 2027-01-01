@@ -17,3 +17,5 @@
 ^src/(inner\.(cpp|h)|censEst\.(cpp|h))$ ^cens-tbs-jacobian$
 # the censored rows of saem's quadrature objective (#2577)
 ^(R/(saem_fit_aux|saemResidWeight)\.R|src/censEst\.(cpp|h))$ ^saem-cens-loglik$
+# a dose the model gives itself is split by the registered peer's splitBolus() (#2475)
+^src/odeSwap\.(cpp|h)$ ^model-doses$

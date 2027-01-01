@@ -29,6 +29,8 @@ struct OdeModelReg {
   // functions, passed to rxode2's ind_solve_peer(): the solve's own table is the pool model's
 #ifdef RXODE2_PEER_SOLVE_SLOT
   rx_peer_fns peer;
+  // the model's splitBolus() targets (peer.splitBolus points here)
+  std::vector<int> splitBolus;
 #ifdef NLMIXR2EST_PEER_STATE
   // the model's state names (peer.state points here): its own forward-sensitivity layout in a solve on a pool another
   // model sized, whichever model that is
@@ -418,6 +420,18 @@ static void odeSwapRegisterPeer(OdeModelReg &r, SEXP tr, rxSolveF *fns) {
     r.peer.fns.dur != NULL && r.peer.calc_lhs != NULL;
 }
 
+// its own splitBolus() targets: rxode2 splits a dose that the model gives itself by the solved model's targets, not by
+// those of the model that sized the pool
+static void odeSwapRegisterPeerSplit(OdeModelReg &r, const List &mv) {
+  r.splitBolus.clear();
+  if (mv.containsElementNamed("splitBolus")) {
+    IntegerVector sb = as<IntegerVector>(mv["splitBolus"]);
+    r.splitBolus.assign(sb.begin(), sb.end());
+  }
+  r.peer.splitBolus = r.splitBolus.empty() ? NULL : r.splitBolus.data();
+  r.peer.splitBolusN = (int)r.splitBolus.size();
+}
+
 #ifdef NLMIXR2EST_PEER_STATE
 // the model's states by name: liblsoda's chord matrix of a peer is built from its own layout.  Without them the peer
 // that is the installed model solves with that layout and another one with the dense matrix, so the same model gave
@@ -462,6 +476,7 @@ bool odeSwapRegister(int slot, const char *name, SEXP obj, rxSolveF *fns) {
   _odeReg[slot].fns = fns;
 #ifdef RXODE2_PEER_SOLVE_SLOT
   odeSwapRegisterPeer(_odeReg[slot], as<SEXP>(mv["trans"]), fns);
+  odeSwapRegisterPeerSplit(_odeReg[slot], mv);
 #ifdef NLMIXR2EST_PEER_STATE
   odeSwapRegisterPeerState(_odeReg[slot], mv);
 #endif
@@ -733,6 +748,7 @@ void odeSwapClear(int slot) {
   m.peerOk = false;
 #ifdef RXODE2_PEER_SOLVE_SLOT
   std::memset(&m.peer, 0, sizeof(m.peer));
+  m.splitBolus.clear();
 #endif
   m.nSens = 0; m.npars = 0; m.nPriv = 0; m.ndiff = 0; m.ndiffSet = false;
   m.esDims = false; m.esNState = m.esNParam = m.esNParam2 = m.esNParam3 = m.esUseCalcJac = 0;
