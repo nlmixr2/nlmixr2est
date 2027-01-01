@@ -399,6 +399,78 @@ nmTest({
     expect_null(f$env$.covFlat)
   })
 
+  test_that("an effect in large units is not one that moves nothing", {
+    # a step of 0.1 changes the objective by 5e-5, the standard error is 20
+    .units <- function() {
+      ini({
+        tbase <- 1250
+        teff <- 0
+        add.sd <- 100
+      })
+      model({
+        y <- tbase + teff * TRT
+        y ~ add(add.sd)
+      })
+    }
+    d <- data.frame(ID = rep(1:20, each = 5), TIME = rep(1:5, 20))
+    d$TRT <- as.numeric(d$ID > 10)
+    .e <- sin(seq_len(100) * 1.7)
+    .e <- .e - ave(.e, d$TRT)
+    d$DV <- 1250 + 100 * .e / sqrt(mean(.e^2))
+    f <- .fit(.units, d, maxOuterIterations = 0, covMethod = "r")
+    expect_null(f$env$.covFlat)
+    expect_equal(unname(sqrt(diag(f$cov))[c("tbase", "teff")]), c(100 / sqrt(50), 20), tolerance = 0.01)
+  })
+
+  test_that("a switch far from the estimate does not count, and only thetas that act together are kept", {
+    .far <- function() {
+      ini({
+        tcl <- 1
+        tv <- 3.45
+        tsw <- 100
+        xa <- 0
+        xb <- 0
+        xc <- 0
+        add.sd <- 0.7
+        eta.v ~ 0.1
+      })
+      model({
+        k <- exp(tcl - tv) * (1 + (TIME > tsw))
+        v <- exp(tv + eta.v)
+        d/dt(center) <- -k * center
+        cp <- center / v + xa * (xb - xc)
+        cp ~ add(add.sd)
+      })
+    }
+    f <- .fit(.far, nlmixr2data::theo_sd, est = "foce", maxOuterIterations = 0, covMethod = "r")
+    expect_identical(as.character(f$env$.covFlat), "tsw")
+  })
+
+  test_that("a test evaluation that fails does not loosen the next ones", {
+    # a large step of km makes the metabolite, which nothing reads, grow without limit
+    .met <- function() {
+      ini({
+        km <- 0.2
+        tcl <- 1
+        tv <- 3.45
+        tmt <- log(2.5)
+        add.sd <- 0.7
+        eta.v ~ 0.1
+      })
+      model({
+        v <- exp(tv + eta.v)
+        mtime(t1) <- exp(tmt)
+        d/dt(center) <- -exp(tcl) / v * center
+        d/dt(met) <- exp(tcl) / v * center - km * met
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    f <- .fit(.met, nlmixr2data::theo_sd, maxOuterIterations = 0, covMethod = "r")
+    expect_identical(as.character(f$env$.covFlat), c("km", "tmt"))
+    expect_true(is.matrix(f$cov))
+  })
+
   test_that("a flat theta beside a scale relation: no covariance", {
     .m <- function() {
       ini({

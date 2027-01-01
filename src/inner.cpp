@@ -16695,8 +16695,10 @@ struct CovProbeGuard {
   }
 };
 
-// the objective at theta with every subject solved again
+// The objective at theta with every subject solved again.  Each evaluation has its own guard: one that fails loosens the
+// tolerances, and the next is compared with the value at those of the estimates.
 static double foceiCovObjAt(arma::vec theta) {
+  CovProbeGuard _probe;
   updateTheta(theta.memptr());
   for (int id = 0; id < getRxNsubAndMix(rx); ++id) inds_focei[id].setup = 0;
   return foceiOfv0(theta.memptr());
@@ -16740,6 +16742,58 @@ static List foceiCovSingle(const arma::vec &theta, const std::vector<int> &at, s
                       List::create(_["mult"] = mult, _["shift"] = down));
 }
 
+// Is theta j (from 0) on its own scale, not inside exp(), expit() or probitInv()?
+static bool foceiCovPlain(Environment e, int j) {
+  List xform = as<List>(e["xform"]);
+  IntegerVector xPar = as<IntegerVector>(xform["xPar"]), probit = as<IntegerVector>(xform["probitIdx"]);
+  return (j >= xPar.size() || xPar[j] == 0) && (j >= probit.size() || probit[j] == 0);
+}
+
+// The objective with theta k at theta + by, NA when a subject fails
+static double foceiCovObjBy(arma::vec theta, int k, double by) {
+  theta[k] += by;
+  const double f = foceiCovObjAt(theta);
+  return foceiLik0NBad > 0 ? NA_REAL : f;
+}
+
+// A plain theta that foceiCovFlat() does not see may have large units (an additive effect near 0): do larger steps show
+// it?  A step 10 times the last one that showed nothing (1e-4) changes a smooth objective by about 1e-2 at most; a
+// larger change is a switch crossed far from the estimate, which says nothing about the estimate.
+static bool foceiCovUnits(const arma::vec &theta, int k, double f0) {
+  for (double way : {1.0, -1.0}) {
+    for (double by = 1.0; by <= 1e5; by *= 10.0) {
+      const double d = std::fabs(foceiCovObjBy(theta, k, way * by * std::max(std::fabs(theta[k]), 1.0)) - f0);
+      if (d <= 1e-4) continue;
+      if (d <= 0.05) return true;
+      break; // (a failure too)
+    }
+  }
+  return false;
+}
+
+// Thetas that move nothing one by one may do so together (a product of two that are 0): those that take part leave
+// alone (positions in at).  The steps differ, so that they do not cancel.
+static void foceiCovTogether(const arma::vec &theta, const std::vector<int> &at, double f0, std::set<int> &alone) {
+  if (alone.size() < 2) return;
+  auto obj = [&](double way, int without) {
+    arma::vec th = theta;
+    double w = 0.1;
+    for (int i : alone) {
+      if (i != without) th[at[i]] += way * w * std::max(std::fabs(theta[at[i]]), 1.0);
+      w *= 0.8;
+    }
+    const double f = foceiCovObjAt(th);
+    return foceiLik0NBad > 0 ? NA_REAL : f;
+  };
+  std::set<int> acts;
+  for (double way : {1.0, -1.0}) {
+    const double all = obj(way, -1);
+    if (std::fabs(all - f0) <= 1e-4) continue;
+    for (int i : alone) if (!(std::fabs(obj(way, i) - all) <= 1e-4)) acts.insert(i);
+  }
+  for (int i : acts) alone.erase(i);
+}
+
 static CharacterVector foceiCovThetaNames(Environment e, const std::set<int> &which) {
   CharacterVector thetaNames = e["thetaNames"];
   CharacterVector ret;
@@ -16749,7 +16803,7 @@ static CharacterVector foceiCovThetaNames(Environment e, const std::set<int> &wh
 
 // Each theta of the covariance (positions at) by itself: flat takes those that move nothing, rest and vars (their
 // numbers, from 1) the others, f0held is the objective at the held ETAs.  False when the test failed.
-static bool foceiCovAlone(const arma::vec &theta, std::set<int> &flat, std::vector<int> &rest, IntegerVector &vars,
+static bool foceiCovAlone(Environment e, const arma::vec &theta, std::set<int> &flat, std::vector<int> &rest, IntegerVector &vars,
                           double &f0held) {
   std::vector<int> at;
   for (unsigned int k = 0; k < op_focei.npars; ++k) {
@@ -16757,9 +16811,15 @@ static bool foceiCovAlone(const arma::vec &theta, std::set<int> &flat, std::vect
   }
   std::set<int> alone; // positions in at
   try {
-    CovProbeGuard _probe;
     f0held = foceiCovObjAt(theta);
-    for (size_t i = 0; i < at.size(); ++i) foceiCovFlat(foceiCovSingle(theta, at, i), NULL, theta, at, f0held, alone);
+    for (size_t i = 0; i < at.size(); ++i) {
+      std::set<int> one;
+      if (foceiCovFlat(foceiCovSingle(theta, at, i), NULL, theta, at, f0held, one) &&
+          !(foceiCovPlain(e, op_focei.fixedTrans[at[i]]) && foceiCovUnits(theta, at[i], f0held))) {
+        alone.insert((int)i);
+      }
+    }
+    foceiCovTogether(theta, at, f0held, alone);
   } catch (std::exception &) {
     return false; // a failed test says nothing
   }
@@ -16782,14 +16842,13 @@ static bool foceiCovUnidentified(Environment e, const arma::vec &theta, std::set
   std::vector<int> rest;
   IntegerVector vars;
   double f0held;
-  if (!foceiCovAlone(theta, flat, rest, vars, f0held) || rest.empty()) return false;
+  if (!foceiCovAlone(e, theta, flat, rest, vars, f0held) || rest.empty()) return false;
   RObject found = as<Function>(e[".covScaleFind"])(vars);
   if (found.isNULL()) throw Rcpp::internal::InterruptedException(); // R caught it
   List dirs = as<List>(found);
   if (dirs.size() == 0) return false;
   std::set<int> same; // positions in rest
   try {
-    CovProbeGuard _probe;
     // when no single direction is flat, a difference of two of them may be (a prior on a theta they share)
     std::vector<List> open;
     for (int d = 0; d < dirs.size(); ++d) {

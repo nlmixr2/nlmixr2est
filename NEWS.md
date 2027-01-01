@@ -4,9 +4,10 @@
 
 - The FOCEi family no longer reports standard errors for thetas that cannot be told apart, for example clearance,
   volume and bioavailability estimated together, where round-off made the singular information matrix invertible.
-  Directions are read from the model and then tested on the objective at the ETAs of the estimates: when it does not
-  change, no covariance is computed and a warning names the thetas (#2663, #2664).  Priors, penalties, `ar()`, other
-  endpoints and events are part of that objective.  `covMethod = "sa"` / `"imp"` are not checked.
+  Directions are read from the model (when it is written as ODEs) and then tested on the objective at the ETAs of the
+  estimates: when it does not change, no covariance is computed and a warning names the thetas (#2663, #2664).
+  Priors, penalties, `ar()`, other endpoints and events are part of that objective.  `covMethod = "sa"` / `"imp"` are
+  not checked.
   Each theta is tested by itself too: one that moves nothing (an `mtime()` that nothing reads, the effect of a
   covariate that is 0) is held out of the covariance, as a fixed theta is, and a warning names it; its standard
   error is `NA` and the others are those of the model with it fixed.  This also comes before the step search of the
