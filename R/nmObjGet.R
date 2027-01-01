@@ -722,10 +722,8 @@ attr(nmObjGetData.dataMergeInner, "rstudio") <- data.frame(
 nmObjGetData.dataMergeFull <- function(x, ...) {
   .dataMergeFit(x[[1]], preferFit = FALSE, all.x = TRUE, all.y = TRUE)
 }
-attr(
-  nmObjGetData.dataMergeFull,
-  "desc"
-) <- "full join between original and fit dataset (prefer columns in original dataset)"
+attr(nmObjGetData.dataMergeFull, "desc") <-
+  "full join between original and fit dataset (prefer columns in original dataset)"
 attr(nmObjGetData.dataMergeFull, "rstudio") <- data.frame(
   data = "prefer original",
   left = "original",
