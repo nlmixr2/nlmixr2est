@@ -135,7 +135,9 @@ nmTest({
     .again <- sum(grepl("the fit starts again", .a$msg))
     .fin <- all(is.finite(.a$g))
     .n <- .a$env$nAdjCheck
-    .chk <- .a$msg[grepl("reversal check ran on", .a$msg)]
+    # (the one-step engines have no reversal check, so the message does not claim one)
+    expect_false(any(grepl("reversal check", .a$msg)))
+    .chk <- .a$msg[grepl("the adjoint solve failed for", .a$msg, fixed = TRUE)]
     # the subject numbers of the message's list after `what`
     .ids <- function(what) {
       if (!length(.chk)) {

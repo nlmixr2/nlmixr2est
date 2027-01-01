@@ -17283,6 +17283,18 @@ static std::string adjChkPenalText() {
   return ", " + std::to_string(op_focei.nAdjChkPenal) + " penalized by the objective and left out of the gradient" +
     adjChkFailedNames(op_focei.adjChkPenalIds);
 }
+// The one message about the subjects of the adjoint solves, in subject gradients over all the fit's evaluations.  The
+// one-step engines have no reversal check (nAdjChkSolve = 0): only the solves that died are counted there
+static std::string adjChkText() {
+  const std::string fd = std::to_string(op_focei.nAdjChkFailed - op_focei.nAdjChkPenal) +
+    " by the per-subject finite difference" + adjChkFailedNames(op_focei.adjChkFailedIds) + adjChkPenalText();
+  if (op_focei.nAdjChkSolve == 0)
+    return "adjointGrad: the adjoint solve failed for " + std::to_string(op_focei.nAdjChkFailed) +
+      " subject gradients: " + fd;
+  return "adjointGrad: rxode2's reversal check ran on " + std::to_string(op_focei.nAdjChkNeed) +
+    " subject gradients: " + std::to_string(op_focei.nAdjChkVerified) + " verified, " +
+    std::to_string(op_focei.nAdjChkRetight) + " re-solved at a tighter tolerance (and then verified), " + fd;
+}
 // the adjoint route's counters: subjects seeded, and rxode2's reversal check
 static void foceiFinalizeAdjCounts(Environment e) {
   e["nAdjSeeded"] = IntegerVector::create(op_focei.nAdjSeeded);
@@ -17294,15 +17306,8 @@ static void foceiFinalizeAdjCounts(Environment e) {
     _["sticky"] = op_focei.nAdjChkSticky,
     _["solves"] = op_focei.nAdjChkSolve,
     _["resolves"] = op_focei.nAdjChkResolve);
-  if (op_focei.nAdjChkNeed > 0) {
-    // said once per fit, in subject gradients over all its gradient evaluations
-    Rcpp::message(Rcpp::CharacterVector::create(
-      "adjointGrad: rxode2's reversal check ran on " + std::to_string(op_focei.nAdjChkNeed) +
-      " subject gradients: " + std::to_string(op_focei.nAdjChkVerified) + " verified, " +
-      std::to_string(op_focei.nAdjChkRetight) + " re-solved at a tighter tolerance (and then verified), " +
-      std::to_string(op_focei.nAdjChkFailed - op_focei.nAdjChkPenal) + " by the per-subject finite difference" +
-      adjChkFailedNames(op_focei.adjChkFailedIds) + adjChkPenalText()));
-  }
+  // said once per fit
+  if (op_focei.nAdjChkNeed > 0) Rcpp::message(Rcpp::CharacterVector::create(adjChkText()));
   adjChkWarnCost();
 }
 void foceiFinalizeTables(Environment e){
@@ -22892,10 +22897,22 @@ static int adjMostRefused(int n, int nsub) {
   op_focei.adjRefusedSubjects = n;
   return 33;
 }
+// The subjects rxode2's adjoint refused at the etas the Newton came in with: not those whose eta = 0 solve failed
+// (finite-differenced on either route), nor one that only fails at a step the Newton takes back
+static int foceNewtonRefused(const std::vector<VaeOuterE> &Es, const std::vector<VaeOuterE> *E0all,
+                             const arma::mat &etaOut, const arma::mat &ebes) {
+  int n = 0;
+  for (size_t i = 0; i < Es.size(); ++i) {
+    if (Es[i].ok || (E0all != nullptr && !(*E0all)[i].ok)) continue;
+    if (arma::approx_equal(etaOut.row(i), ebes.row(i), "absdiff", 0.0)) n++;
+  }
+  return n;
+}
 // one iteration's solve of every subject at etaOut; false: the adjoint route declined it (the site is recorded)
 static bool foceEbeNewtonSolve(const FoceiGradPooledSetup &G, const std::vector<double> &thVals,
                                const std::vector<VaeOuterE> *E0all, const arma::mat &Oi, int cores,
-                               rx_solving_options *op, int nsub, int neta, const arma::mat &etaOut, AdjKeep *keep,
+                               rx_solving_options *op, int nsub, int neta, const arma::mat &ebes,
+                               const arma::mat &etaOut, AdjKeep *keep,
                                std::vector<VaeOuterE> &Es, std::vector<AdjSub> &adjC) {
   if (!G.adjOn) {
     outerSolveFill(odeSlotOuter, &rxVaeOuter, thVals, etaOut, G, cores, op, nsub, neta, Es);
@@ -22905,8 +22922,7 @@ static bool foceEbeNewtonSolve(const FoceiGradPooledSetup &G, const std::vector<
   int site = adjSolve(G, thVals, etaOut, Oi, cores, op, nsub, neta, Es, adjC,
                       AdjMode{adjEta, true, E0all, nullptr, G.foceType == 1 || E0all == nullptr, G.foceType == 1});
   // (Newton skips a refused subject, so adjRefusedFlag() does not see it)
-  if (site == 0)
-    site = adjMostRefused((int)std::count_if(Es.begin(), Es.end(), [](const VaeOuterE &E) { return !E.ok; }), nsub);
+  if (site == 0) site = adjMostRefused(foceNewtonRefused(Es, E0all, etaOut, ebes), nsub);
   if (site != 0) { op_focei.adjRefusedSite = site; return declineHere(site); }
   return true;
 }
@@ -23025,7 +23041,7 @@ static bool foceEbeNewton(const FoceiGradPooledSetup &G,
   arma::mat solvedEta;   // the etas the last solve below was taken at
   for (int it = 0; it <= maxit; ++it) {
     solvedEta = etaOut;
-    if (!foceEbeNewtonSolve(G, thVals, E0all, Oi, cores, op, nsub, neta, etaOut, keep, Es, adjC)) return false;
+    if (!foceEbeNewtonSolve(G, thVals, E0all, Oi, cores, op, nsub, neta, ebes, etaOut, keep, Es, adjC)) return false;
     bool any = false;
     for (int i = 0; i < nsub; ++i) {
       if (!active[(size_t)i]) continue;
@@ -23764,6 +23780,10 @@ static inline double lapObsLimit(rx_solving_options_ind *ind, int kk) {
   const double lim = hasRxLimit(rx) ? getIndLimit(ind, kk) : R_NegInf;
   return ISNA(lim) ? R_NegInf : lim;
 }
+// Is the row scored by a censored normal or t density with a usable variance?
+static inline bool lapCensScored(bool normal, bool isT, int cens, double lim, double r) {
+  return (normal || isT) && (cens != 0 || R_FINITE(lim)) && R_FINITE(r) && r > 0.0;
+}
 // One observation of lapCensObs(): record kk, row ko of S.cz
 static void lapCensRow(int neta, rx_solving_options_ind *ind, int kk, int ko, VaeOuterE &E, AdjSub &S) {
   const int cT = 4 + 2 * neta;
@@ -23776,7 +23796,7 @@ static void lapCensRow(int neta, rx_solving_options_ind *ind, int kk, int ko, Va
   const bool normal = dist == rxDistributionNorm || dist == rxDistributionDnorm;
   const double nu = S.cz(ko, cT + 4);
   const bool isT = (dist == rxDistributionT || dist == rxDistributionCauchy) && R_FINITE(nu) && nu > 0.0;
-  if (!(normal || isT) || (cens == 0 && !R_FINITE(lim)) || !R_FINITE(r) || r <= 0.0) return;
+  if (!lapCensScored(normal, isT, cens, lim, r)) return;
   const double lam = S.cz(ko, cT + 1), lo = S.cz(ko, cT + 2), hi = S.cz(ko, cT + 3);
   const double dv = _powerD(getIndDv(ind, kk), lam, yj, lo, hi);
   if (R_FINITE(lim)) lim = _powerD(lim, lam, yj, lo, hi);

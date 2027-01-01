@@ -236,4 +236,65 @@ nmTest({
     skip_if_not(any(.res$refused > 0L), "no maxsteps near the edge refuses a subject on this rxode2 build")
     expect_true(any(.res$refused > 0L & .res$again == 0L))
   })
+
+  test_that("FOCE: a subject whose eta = 0 solve fails is differenced, and does not send the fit to the forward gradient", {
+    .skipAdj()
+    skip_if_not_installed("nlmixr2data")
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.3
+        eta.cl ~ 0.1
+        prop.sd <- 0.2
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ prop(prop.sd)
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    # one of three subjects is more than the share that restarts a fit
+    .d <- .d[.d$ID <= 3 & !(.d$EVID == 0 & .d$TIME == 0), ]
+    .fit <- function(adj) {
+      .msg <- character(0)
+      .f <- withCallingHandlers(
+        suppressWarnings(nlmixr2(
+          .mod,
+          .d,
+          "foce",
+          foceControl(
+            print = 0L,
+            covMethod = "",
+            calcTables = FALSE,
+            fast = TRUE,
+            adjointGrad = adj,
+            etaPolish = "none",
+            outerOpt = "nlminb",
+            maxOuterIterations = 0L,
+            sigdig = 6,
+            rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10, cores = 1L)
+          )
+        )),
+        message = function(m) {
+          .msg <<- c(.msg, conditionMessage(m))
+          invokeRestart("muffleMessage")
+        }
+      )
+      list(fit = .f, g = .foceiGradDirect(.f), msg = .msg)
+    }
+    .ref <- .fit(FALSE)
+    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "0")
+    .a <- tryCatch(.fit(TRUE), finally = Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"))
+    expect_false(any(grepl("the fit starts again", .a$msg)))
+    expect_gt(.a$fit$env$nAdjSeeded, 0L)
+    expect_gt(.a$fit$env$nOuterFdInd, 0L)
+    expect_lt(max(abs(.a$g - .ref$g)) / max(abs(.ref$g)), 1e-2)
+  })
 })
