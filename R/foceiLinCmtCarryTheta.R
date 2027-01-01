@@ -127,11 +127,17 @@
   if (rxode2::.rxLinNcmt(ui)["numLin"] <= 0L) {
     return(NULL)
   }
+  .rxCarryThetaCall(s)
+}
+
+#' The factored call when the carry has its parameterization, else NULL
+#' @noRd
+.rxCarryThetaCall <- function(s) {
   # the once-per-row stepping is only validated for pure linCmt() models
   if (length(.rxode2stateOdeNoOutput(s)) > 0L) {
     return(NULL)
   }
-  # the same call several times over (an ifelse() per endpoint) is one call
+  # the same call several times over (an ifelse() per endpoint, a proportional error) is one call
   .fp <- .rxFoceiCarryPredCall(s)
   if (is.null(.fp)) {
     return(NULL)
@@ -144,6 +150,35 @@
     return(NULL)
   }
   .fp
+}
+
+#' The thetas whose `linCmt()` sensitivity the nlm family's gradient carries
+#'
+#' Asked of the model that the method differentiates: its `rx_pred_` is the log-density.
+#' @param ui rxode2 ui
+#' @param type `"nlm"` or `"nls"`
+#' @param data the fit's data
+#' @return character, names in `ui$iniDf`
+#' @noRd
+.rxCarryThetaServed <- function(ui, type, data) {
+  # the carried residual of ar() has no carry
+  if (.foceiUsesAr(ui)) {
+    return(character(0))
+  }
+  .s <- .loadSymengine(.nlmFamilyPrune(list(ui), type), promoteLinSens = TRUE, timeSwitch = FALSE)
+  if (length(.foceiLagDefs(.s)) > 0L) {
+    # the lines chained through a lagged variable replace the carried ones, unless every theta is differenced
+    return(if (.nlmFamilyLagFd(.s)) ui$iniDf$name else character(0))
+  }
+  .fp <- .rxCarryThetaCall(.s)
+  .n <- max(0L, ui$iniDf$ntheta, na.rm = TRUE)
+  .pairs <- if (!is.null(.fp)) .rxCarryThetaDetect(list(ui), .s, paste0("THETA_", seq_len(.n), "_"), .fp)
+  if (is.null(.pairs)) {
+    return(character(0))
+  }
+  # (its gradient walks the evid=2 records, unlike the inner problem's)
+  .d <- .rxFoceiCarryPlainEvid(.foceiDoseData(ui, data))
+  if (is.null(.linCmtCarryDataWhy(.pairs, .d[.d$EVID != 2, , drop = FALSE]))) .pairs$etaName else character(0)
 }
 
 #' Detected theta pairs, slot channels only; NULL when none qualify

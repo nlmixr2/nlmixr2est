@@ -1,6 +1,70 @@
 # nlmixr2est (development version)
 
+## Bug fixes
+
+- An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
+  model returned a wrong objective).  The subject takes finite differences and the fit says so.
+
+- `ar()` with two or more endpoints: `focei`, `foce`, `laplace`, `agq` and `impmap` stopped when one endpoint had
+  `ar()` beside another, and with `ar()` on two endpoints used an eta gradient without the correlation.  This needs
+  the matching rxode2 repair, which keeps each endpoint's previous residual; with an older rxode2 a model with
+  `ar()` and several endpoints now stops and asks for an update (`saem` still fits it).
+- `ar()` on a transformed endpoint (e.g. `lnorm()`): the eta gradient used the untransformed prediction, with
+  `laplace` too, and with a random effect on a `linCmt()` dose parameter.
+- `ar()` with the FOCEi family: the eta gradient at an observation after a dose or `evid=2` record used the previous
+  record's prediction instead of the previous observation's, so the individual estimates were off (ODE models too).
+
+- A `linCmt()` parameter that a random effect moves differently from record to record, through `t`, `tad()`,
+  `dosenum()`, `tlast()` and the like, or through a random effect shared by two parameters that change with a covariate,
+  gave wrong individual estimates and a wrong objective.  Such a model is now solved as ODEs, with a message.  One rule
+  decides this, and which dose parameters need the ODEs, for every estimation method (`"foceif"` as `fast = TRUE`).
+
+- `linCmt()` with a covariate that changes within a subject: a random effect on a parameter with that covariate and also
+  on one of two `f()` or on an initial amount lost the second part of its sensitivity, and beside `ar()`, a replace or a
+  multiply record its sensitivity was wrong, without a message.  The two parts are now added, or the model is solved as
+  ODEs, with a message.  So is a model with steady-state or `evid=2` records, which kept `linCmt()` with an approximate
+  gradient.  The Newton step of `saem` takes the ODE form of a model that changes within a subject.
+- `linCmt()` with a covariate that changes within a subject: a typical value without a random effect had a wrong gradient
+  in the `nlm` family with a proportional error, a covariate exponent (`cl <- exp(tcl) * WT^b`), two typical values in
+  one parameter or a steady-state, replace or multiply record, and in `impmap`, `imp`, `its`, `qrpem`, `emvi` and
+  `fbvi`.  The gradient is now exact, or the model is solved as ODEs, with a message.
+- `linCmt()` with a covariate that changes within a subject and a prediction that reads `lag0()` of the concentration gave
+  wrong individual estimates and a wrong objective; such a model is now solved as ODEs, with a message.
+- `npag` and `npb` with a mixture (`mix()`): the residual-error step could score one component with the solution of
+  another, which gave wrong residual errors and objectives.
+- `npag` and `npb`: a residual-error parameter that the model also reads outside the error line (`cp <- a * sd1`, or in a
+  dose) was set to the spread of the residuals, which ignores that it moves the predictions; it is now optimized.
+- `impmap`: the gradient of a residual-error parameter that also reaches the predictions through a dose modifier or the
+  ODEs missed that part; it is now differenced.
+- `npag` with a mixture and `gammaOptimize = FALSE`: the likelihood of a subject with many observations could underflow
+  to 0 after the mixture update.
+- `foceiLikLoad(combSens = TRUE)` for a model whose theta sensitivities are differenced now loads the separate
+  sensitivity model; its gradient calls failed.
+- `fo` and `foi` failed on a sensitivity that is not a number; they take finite differences as `focei` does.
+- `foceiControl(fast = TRUE)`: the gradient of a typical value or covariate effect was wrong when `dosenum()`, `tlast()`
+  or a similar function stood in the parameter (ODE models too): it was taken as constant within a subject.
+
+- FOCEi family with `linCmt()`: a random effect on `rate()` or `dur()` had a sensitivity of 0, one on `f()` a wrong one
+  for infusions given by their rate, and one on `alag()` none with a steady-state infusion, so the individual estimates
+  and the objective were wrong or the fit stopped.  They now equal those of the same model written as ODEs.  This needs an
+  rxode2 and rxode2lincmt with the dose sensitivities (`linCmtB(which1 = -16)`).
+  With an rxode2lincmt that reports `"doseDirs"`, a covariate or an occasion on `alag()`, or an additive term in a
+  dose parameter, may differ between the doses.  The derivative is taken on the row where the dose acts, so such a
+  covariate must not change between a lagged dose's data time and the time it is given.
+
 ## New features
+
+- A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the
+  installed second-order sensitivities would be silently wrong; such a fit also runs with `fast = FALSE` (the analytic gradient reads the same sensitivities): an estimated `alag()`, `rate()` or `dur()`
+  (theta or eta); reset, replace, multiply or classic compartment-off records (nlmixr2/rxode2#2927 with
+  nlmixr2/rxode2lincmt#58); an infusion with a covariate that changes within a subject (nlmixr2/rxode2lincmt#53).
+  A conditional Hessian that is asked for (`flaplace`, `fagq`, `innerHessian` / `detHessian = "conditional"`) has no
+  finite-difference route and stops for these cases.
+
+- `laplace` without `fast` solves the subjects in parallel again when the data contain doses and the exact
+  inner Hessian is used (before, such fits ran one subject at a time whatever `cores` was).  Each thread solves
+  the second-order model under its own dose-event sensitivities; results are identical for any number of threads.
+  Needs rxode2 with `rxode2EventSensThreadShape()`; with an older rxode2 the loop stays serial.
 
 - A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
   `fit$env$declines`.
@@ -12,13 +76,24 @@
   models a second time at the start of the fit, which also about halves the time of an `nlmixr2ObjGrad()`
   call on such a fit.
 
+- Fits now give the doses a model gives itself (`bolus()`, `evid_()`, `infuse()`, `reset()`, ...); before, they
+  were silently ignored (needs the matching rxode2, which gives the dosing lines).  A model that adds records which
+  are no dose and no reset (`obs()`, `evid_()` with evid 0 or 2) is refused: there is no data behind them.
+  The records such a model gives count, as data records would, wherever a route asks what kinds of records there
+  are.  A dose that depends on a parameter or state is finite-differenced; no second-order or outer model
+  without its derivative is used (`fast = TRUE` runs the `fast = FALSE` fit, said once).
+
+- A `rate()` or `dur()` that reads a state now runs without the analytic outer gradient and second-order
+  models; with `fast = TRUE` and `est = "laplace"` the objective and the etas were wrong, without a message.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
 - The forward outer model of a `fast = TRUE` fit is now written from a shared expression
   graph, which cuts the set-up time of large models (warfarin PK/PD Laplace: 181 to 61.5 s).
   The gradient is unchanged to round-off, but a fit can take a slightly different optimizer
-  path.  `foceiControl(outerShare = FALSE)` restores the previous text.  It needs an rxode2
+  path.  `foceiControl(outerShare = FALSE)` restores the previous text. It does so
+  for the log-density partials too.  It needs an rxode2
   with `.rxSens(share = )` (nlmixr2/rxode2#2221); a fit using `adjointGrad = TRUE` or the
   outer Hessian sweep, and a `linCmt()` model (whose repeated `linCmtB()` calls only the unshared text
   shares), keeps the unshared text.
@@ -83,6 +158,12 @@
   M2/M3/M4) now get the analytic outer gradient when every endpoint is an
   untransformed Gaussian; they used to fall back to `fast = FALSE` (#1902).
 
+- The censored `fast = TRUE` gradient also covers `t()` / `cauchy()`
+  endpoints with a fixed df and transformed endpoints (`lnorm`, `boxCox`,
+  `yeoJohnson`, `logitNorm`, `probitNorm`, ...) with a fixed lambda, alone or
+  mixed with Gaussian endpoints, and models that mix these with other `ll()`
+  endpoints (`pois()`, ...), whose censored rows stay uncensored as in the
+  objective (#1911).
 - AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).
@@ -104,6 +185,21 @@
   logit/probit value Box-Cox is applied to is not positive (#2038).
 
 ## Performance
+
+- Laplace fits (`est = "laplace"`, no options) of Gaussian endpoints run on FOCEi's inner problem
+  and take the objective's Hessian from one solve of the second-order model, instead of two solves per eta of the
+  log-density model.  The objective is the same.  This includes `linCmt()` models.  The log-density
+  form is kept for:
+    - a `linCmt()` model with a modeled `f()`, `lag()`, `rate()`, `dur()` or initial amount (`cmt(0)`)
+    - a `linCmt()` model with an ODE state beside it
+    - a `linCmt()` model with a covariate that changes within a subject
+    - models with `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures
+    - a fit that sets an option of the finite-difference Hessian (`hessianMethod`, `optimHessType`,
+      `hessEtaStepMin`, `shi21maxInner`)
+
+- The exact outer Hessian of FOCEi is assembled with less work: each second derivative of the determinant
+  matrix is formed once instead of up to four times, and its traces need no matrix products.  With 7 etas
+  this part of a Hessian call takes about a third of the instructions it took before.
 
 - The exact outer Hessian from one reverse sweep (`options(nlmixr2est.outerHessianSweep = TRUE)`) now also serves
   models whose mu-referenced typical value multiplies the eta (`CL <- TVCL * exp(eta.cl)`): the theta-theta
@@ -167,6 +263,23 @@
   `prop()`/`pow()` both forms take FOCEi's zero residual-variance rule, and that subject's Hessian comes from finite
   differences.  Models with `linCmt()`, `lag()` of a variable, `ar()`, `delay()`, `matExp()` or mixtures keep the
   log-density form.
+
+- Fits of `ll()` / generalized endpoints (`dpois()`, `t()`, `+ dnorm()`, ...) with `fast = FALSE` take the exact inner
+  Hessian of the objective from one solve of the second-order model, as `fast = TRUE` does, instead of two solves per
+  eta.  On one thread an objective evaluation is 1.5 to 3 times as fast, and the finite-difference error is gone from
+  the objective.  The set-up compiles one more model (2 to 6 seconds in the models tried).   Where the second-order model is not
+  available (censored data, `nAGQ > 1`, mixtures, `tte()`, `lag()` of a calculated variable, `ar()`, `delay()`,
+  `matExp()`) the fit says so and keeps the finite differences.  So does a fit that sets `hessianMethod` to a
+  quasi-Newton update, or `optimHessType`, `hessEtaStepMin` or `shi21maxInner` to another value than
+  the default: only that route reads them.  The reason is kept in `fit$env$declines$innerHessian`.
+- An `ll()` model that uses a function whose second derivative rxode2 does not know keeps the finite-difference inner
+  Hessian, with a message, with and without `fast`.  Before, `fast = TRUE` put a difference with a fixed step in the
+  exact Hessian without saying so.  This covers `f()`, `alag()`, `rate()`, `dur()` and `mtime()`, and the default `laplace` route of a
+  Gaussian endpoint, whose objective had the same error.
+- A subject whose second-order solve fails takes the finite-difference inner Hessian for that evaluation only.  Before,
+  it kept it for the rest of the fit, so the objective depended on the points evaluated earlier.
+- The exact inner Hessian of an `ll()` endpoint now includes a subject likelihood penalty on the etas
+  (`nlmixr2LikPenaltySpec()`), which `fast = TRUE` left out.
 
 - Fewer solves per objective evaluation when the inner optimizer is `n1qn1` (the default Laplace route and FOCEi
   alike).  The inner optimization starts from the Hessian at the subject's last mode instead of one computed at the
@@ -262,6 +375,10 @@
   at the limit and ignored `LIMIT`, for every residual error model.  They now use the censored likelihood (M2, M3 and
   M4), as FOCEi does.  The estimates are unchanged (#2577).
 
+- `adjointGrad = TRUE`: the eta tangents of a state whose `x(0)` is an expression are set
+  again at a steady-state dose, as the state is.  With `ssReset = FALSE` they kept the value
+  of the preceding doses, and the gradient could be wrong without a message.
+
 - `nlm`, `nlminb`, `bobyqa`, `optim`, `trust` and the other likelihood optimizers of that family left the
   log-Jacobian of the DV transformation out of the likelihood for `lnorm()`, `boxCox()`, `yeoJohnson()`, `logitNorm()`
   and `probitNorm()` (#2576).  The objective, AIC and BIC could not be compared with `add()` or `prop()` fits, and an
@@ -273,6 +390,27 @@
   unloaded, e.g. the same `fast = TRUE` fit again after `rxode2::rxClean()`: every model is loaded before the
   C++ set-up binds it.
 
+- A model whose `alag()` reads a state gave a silently wrong `focei` fit: the eta on the lag stayed 0 and the gradient of
+  the lag parameter was 0.  With the matching rxode2 every eta is now finite-differenced for such a model, with a message,
+  `fast = TRUE` and `adjointGrad = TRUE` run the fit of `fast = FALSE`, and a conditional inner or determinant Hessian
+  request is taken back to `"focei"`.  With an older rxode2 the fit is as before and warns that this derivative is not
+  available.  `nlm`-family fits finite-difference every theta with either.
+- `foceiControl(eventSens = "fd")`: a replace, multiply or compartment-off record now resets the inner model's
+  sensitivities (needs the matching rxode2).
+- A finite-difference step of an eta that moves a dose past another record (`foceiControl(eventSens = "fd")` with an
+  eta in `alag()`, and an `alag()` that reads a state) left the solved states in the step's record order, so the
+  objective could be silently wrong (also in FOCE, `npag`, `npb` and `vae`).  The record order is now restored with the
+  states (needs the matching rxode2; with an older one nothing changes).
+- `foceiControl(adjointGrad = TRUE)`: fixes a wrong outer gradient with the same eta in `f()` and `dur()` of a modeled-duration infusion, and with a `RATE` or `DUR` column beside a classic `EVID` (rxode2 does not read those).
+- `foceiControl(adjointGrad = TRUE)`: an eta in a dose modifier is served by the adjoint only for combinations of `f()`, `alag()`, `rate()` and `dur()` in one compartment that are checked against the forward gradient; the others (some gave a wrong gradient, e.g. a number as `f()` beside an eta in `alag()`) take the forward gradient, as do a reset (`EVID` 3 or 4) with infusions and such an eta in `f()` / `alag()`, and `rate()` with `dur()` on one compartment with modeled-duration doses.
+- `linCmt()` models: the rules that choose between `linCmt()` and the ODE form read a classic `EVID` for a compartment
+  above 99, a classic constant infusion with `SS = 3`, and data with `MDV` but no `EVID` as rxode2 does.
+- `adjointGrad = TRUE` counts a steady-state constant infusion at a modeled rate (`AMT = 0`,
+  `RATE = -1`, `SS = 1` or `3`) as a dose, and not as a fixed-rate one.
+- `adjointGrad = TRUE`, the sweep Hessian and the Laplace adjoint read classic `EVID`
+  flags 11, 12 and 13 (`SS = 3`) as the steady-state doses they are.  Before, an eta in
+  `alag()` of a lagged `SS = 3` infusion written that way gave a silently wrong adjoint
+  gradient.  The adjoint also counts an `SS = 3` constant infusion (`AMT = 0`) as a dose.
 - `linCmt()` fits with a lagged dose and a covariate that changes at that dose's record had
   approximate etas and objective (for example 417.27 where the ODE model gives 417.37), without a
   message.  The FOCEi, importance sampling and nlm record walks left out the hidden record rxode2
@@ -351,6 +489,31 @@
 - `est = "vae"`, `"emvi"` and `"fbvi"` fits of an ODE model with an eta in `f()`, `alag()`, `rate()` or
   `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
   the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
+
+- `est = "laplace"` with `fast = TRUE`, and other fits whose inner search is `n1qn1` with an exact or
+  finite-difference eta Hessian: where that Hessian is not positive definite at the start of a subject's
+  search, the starting matrix now keeps the size of the curvature.  It had eigenvalues near 0, so the first
+  step was very long and a subject could end at a wrong eta.  An oral and IV model with an eta on
+  `alag(central)` had an objective of 5508 instead of -88 at the same parameters.
+  Such a Hessian is also no longer kept to start the searches of the finite-difference gradient and covariance.
+
+- With `foceiControl(maxInnerIterations = 0)` the etas are held at the ones given, and every analytic outer
+  gradient (and `nlmixr2ObjGrad()`) is now the derivative of the objective at those etas.  Before, it added
+  `d eta-hat / d theta` as if they were the conditional modes and could be far off, for the omega entries too.
+- A covariance computed after the fit (`setCov()`, the recompute of a mu-referenced fit) and an
+  objective added later (`setOfv()`, `addCwres()`) took the final omega estimates as the scale of an
+  `invWishart()` prior instead of the values in `ini()`, giving wrong standard errors and objectives.
+- Refits made inside the package now find a `backTransform()` function defined where the
+  fit was called: the covariance recomputed after a fit (the mu-referenced FOCEi families,
+  `nlme`, `imp`, `npag`), `nlme` with `tableControl(cwres = TRUE)` and the second fit of
+  `agqRefine = TRUE`.  The parameter table silently showed `exp()` values instead.
+- `setCov()` and other later steps back-transform with the functions of the environment their own fit was
+  called in, not of the latest `nlmixr2()` call.  The objective of an `imp` or `impmap` fit keeps the fit's
+  `priorMethod`, and `nlmixr2CreateOutputFromUi()` no longer reads the omega of an earlier fit.
+- The published FOCEi objective of `est = "imp"`, `"impmap"`, `"qrpem"` and `"its"` fits, and `setOfv(fit, "imp")`, are
+  evaluated with the fit's own `rxControl()`, `addProp` and `propZero`.  They used the defaults, so a fit with
+  `rxControl(covsInterpolation = "nocb")` reported the objective of a `locf` solve.  Estimates are unchanged.
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
@@ -879,9 +1042,12 @@
   its tolerance ladder and the per-subject finite difference of a subject that still fails are those of the FOCEI
   route (one implementation).  An observation at a zero prediction under a proportional error is a constant of the
   objective and is left out of the gradient.  Censored observations (CENS / LIMIT) of a Gaussian endpoint are covered (the
-  censored normal density is seeded with its partials up to the third order).  An eta in a modeled bioavailability,
-  lag, rate or duration, steady-state doses the engine does not cross, censored `t` / `cauchy` or transformed
-  endpoints, `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
+  censored normal density is seeded with its partials up to the third order), on the transformed scale for `lnorm()`,
+  `boxCox()` and the other transforms (#1875); censored `t` / `cauchy` observations with a constant `nu` are seeded
+  with the censored t density's partials, and censored rows of other `ll()` endpoints keep their own density, as in
+  the objective.  An eta in a modeled bioavailability,
+  lag, rate or duration, steady-state doses the engine does not cross, censored `t` endpoints with an estimated `nu`,
+  `linCmt()`, `delay()`, AGQ and another solver keep the forward gradient
   and say why once.  Nothing changes for a fit that does not set the option: `adjointGrad = TRUE` never changes the
   objective.
 

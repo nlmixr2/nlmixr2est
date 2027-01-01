@@ -99,6 +99,10 @@ likInner <- function(eta, id = 1L) {
     .Call(`_nlmixr2est_foceiOuterDeclinedGet`)
 }
 
+foceiLapCensPartials <- function(cens, dv, lim, f, r, yj, lambda, low, hi, nu) {
+    .Call(`_nlmixr2est_foceiLapCensPartials`, cens, dv, lim, f, r, yj, lambda, low, hi, nu)
+}
+
 foceiLapChain <- function(M, lap, iiF, jjF, nd, i3, j3, k3) {
     .Call(`_nlmixr2est_foceiLapChain`, M, lap, iiF, jjF, nd, i3, j3, k3)
 }
@@ -232,6 +236,10 @@ vaeInnerLik <- function(etaMat, cores, grad = FALSE, preds = FALSE) {
 
 vaeOuterSolve_ <- function(thVals, ebes, cols, cores, tol = NA_real_) {
     .Call(`_nlmixr2est_vaeOuterSolve_`, thVals, ebes, cols, cores, tol)
+}
+
+foceiGradShareSweep <- function(on) {
+    invisible(.Call(`_nlmixr2est_foceiGradShareSweep`, on))
 }
 
 #' Analytic outer gradient at a caller-supplied theta / eta / omega

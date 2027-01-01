@@ -754,6 +754,7 @@
   .ui <- env$ui
   .control <- .ui$control
   .data <- env$data
+  .foceiNoteConstCovs(.ui, .data)
   .nlmFamilyLinCmtSs(.ui, .data)
   .ret <- new.env(parent = emptyenv())
   .ret$table <- env$table

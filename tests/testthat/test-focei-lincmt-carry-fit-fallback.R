@@ -228,7 +228,7 @@ test_that("the steady-state read is only in the model of data with a steady stat
   expect_true(grepl(",-15,", txt(s), fixed = TRUE))
 })
 
-test_that("evid=2 rows fall back to the standard gradient with a runInfo note", {
+test_that("evid=2 rows are solved as ODEs with a runInfo note", {
   skip_on_cran()
   skip_if_not(.rxFoceiLinCmtCarryCapable())
   d <- data.frame(
@@ -243,8 +243,7 @@ test_that("evid=2 rows fall back to the standard gradient with a runInfo note", 
   fit <- suppressWarnings(suppressMessages(
     nlmixr2est::nlmixr2(.carryModCov, d, est = "focei", control = .carryFitCtl("auto"))
   ))
-  expect_identical(fit$foceiControl$linCmtSensCarry, "none")
-  expect_true(any(grepl("carry gradient off", unlist(fit$runInfo))))
+  expect_true(any(grepl("linCmt() solved as ODEs", unlist(fit$runInfo), fixed = TRUE)))
   expect_false(grepl("rx_lcCarry", .carryInnerTxt(fit)))
   # without the carry the etas are differenced: the ODE model's objective
   ode <- suppressMessages(rxode2::linToOde(rxode2::assertRxUi(.carryModCov)))
@@ -252,13 +251,13 @@ test_that("evid=2 rows fall back to the standard gradient with a runInfo note", 
     nlmixr2est::nlmixr2(ode, d, est = "focei", control = .carryFitCtl("auto"))
   ))
   expect_equal(fit$objective, ofit$objective, tolerance = 1e-4)
-  # a refit with the fit's own control, whose carry is already off, differences them too
+  # a refit with the fit's own control takes the same route (the differenced etas of a refit, where the carry is
+  # off for the data, are tested below)
   refit <- suppressWarnings(suppressMessages(
     nlmixr2est::nlmixr2(.carryModCov, d, est = "focei", control = fit$foceiControl)
   ))
-  expect_identical(refit$foceiControl$foceiLinCmtFdEta, 1L)
+  expect_true(any(grepl("linCmt() solved as ODEs", unlist(refit$runInfo), fixed = TRUE)))
   expect_equal(refit$objective, fit$objective, tolerance = 1e-7)
-  expect_true(any(grepl("carry gradient off", unlist(refit$runInfo))))
   # and with data the carry can follow, the carry is back
   d0 <- d[d$evid != 2, ]
   refit <- suppressWarnings(suppressMessages(
@@ -698,7 +697,15 @@ test_that("a carry switched off for the data is off with differenced etas in a r
 
 test_that("a linCmt() probe restores the seed 2^31", {
   old <- rxode2::rxGetSeed()
-  on.exit(rxode2::rxSetSeed(if (is.na(old)) 2^31 else if (old == -1L) -1 else old %% 2^32))
+  on.exit(rxode2::rxSetSeed(
+    if (is.na(old)) {
+      2^31
+    } else if (old == -1L) {
+      -1
+    } else {
+      old %% 2^32
+    }
+  ))
   rxode2::rxSetSeed(2^31)
   expect_true(.rxFoceiLinCmtProbe(function() TRUE))
   expect_identical(rxode2::rxGetSeed(), NA_integer_)
