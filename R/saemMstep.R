@@ -57,7 +57,7 @@
   # free phi0 coordinates of the regress refinement (covariates are not)
   .nFree0 <- sum(.upd[seq_along(.pars)][.i0] == "regress")
   # an eta without a theta owns a phi column but is no population parameter
-  .keep <- !(.theta %in% as.character(ui$nonMuEtas))
+  .keep <- !(.theta %in% as.character(.saemMuRef(ui)$nonMuEtas))
   .theta <- sub("^rxBoundedTr[.]", "", .theta[.keep])
   .upd <- .upd[.keep]
   # collapsed IOV: per-occasion rx.<theta>.<level> columns are one theta

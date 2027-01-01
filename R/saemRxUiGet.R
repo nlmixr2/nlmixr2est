@@ -30,7 +30,7 @@
 }
 
 #' @export
-rxUiGet.saemMuRefCovariateDataFrame <- function(x, ...) {
+rxUiGet.saemMuRefCovariateDataFrame <- function(x, ..., all = FALSE) {
   .ui <- x[[1]]
   if (!rxode2::rxGetControl(x[[1]], "muRefCov", getOption("nlmixr2.saemMuRefCov", TRUE))) {
     return(data.frame(theta = character(0), covariate = character(0), covariateParameter = character(0)))
@@ -46,10 +46,12 @@ rxUiGet.saemMuRefCovariateDataFrame <- function(x, ...) {
   if (any(.fixed)) {
     .cov <- .cov[!.fixed, ]
   }
+  .muRef <- .saemMuRef(.ui, all = all)
+  .cov <- .cov[!(.cov$covariateParameter %in% .muRef$covDrop), , drop = FALSE]
   if (length(.cov$theta) > 0L && .saemRefinesPhi0(.ui)) {
     # refinePhi0Lik() back-solves a phi0 column's covariate coefficients to 0,
     # so keep such a covariate in the model as a phi0 of its own
-    .cov <- .cov[.cov$theta %in% .ui$muRefDataFrame$theta, , drop = FALSE]
+    .cov <- .cov[.cov$theta %in% .muRef$mu$theta, , drop = FALSE]
   }
   .cov
 }
@@ -67,8 +69,7 @@ attr(rxUiGet.saemMuRefCovariateDataFrame, "rstudio") <- NA
   if (.saemGeneralLik(ui)) {
     return(TRUE)
   }
-  .ctl <- get0("control", envir = rxode2::rxUiDecompress(ui), inherits = FALSE)
-  (is.null(oldClass(.ctl)) || inherits(.ctl, "saemControl")) &&
+  .saemOwnsUi(ui) &&
     identical(rxode2::rxGetControl(ui, "nonMuTheta", "regress"), "regress") &&
     length(ui$mixProbs) == 0L
 }
@@ -81,7 +82,11 @@ rxUiGet.saemInParsAndMuRefCovariates <- function(x, ...) {
   .muRefFinal <- rxUiGet.saemMuRefCovariateDataFrame(x, ...)
   .cov <- .ui$covariates
   .muCov <- unique(.muRefFinal$covariate)
-  .cov <- .cov[!(.cov %in% .muCov)]
+  # a covariate whose coefficient stayed in the model is still a solve input
+  if (length(.muCov) > 0L) {
+    .inModel <- unlist(lapply(.saemDropMuRefFromModel(.ui), all.vars))
+    .cov <- .cov[!(.cov %in% .muCov) | .cov %in% .inModel]
+  }
   if (length(.ui$predDf$cond) > 1) {
     .cov <- unique(c("CMT", .cov))
   }
@@ -264,7 +269,7 @@ rxUiGet.saemFunction <- function(x, ...) {
 attr(rxUiGet.saemFunction, "rstudio") <- function() {}
 
 #' @export
-rxUiGet.saemFixed <- function(x, ...) {
+rxUiGet.saemFixed <- function(x, ..., all = FALSE) {
   .ui <- x[[1]]
   .df <- .ui$iniDf
   .dft <- .df[!is.na(.df$ntheta), ]
@@ -273,11 +278,11 @@ rxUiGet.saemFixed <- function(x, ...) {
     .dft <- .dft[!(.dft$name %in% .ui$mixProbs), ]
   }
   .dft <- setNames(.dft$fix, paste(.dft$name))
-  .cov <- rxUiGet.saemMuRefCovariateDataFrame(x, ...)
+  .cov <- rxUiGet.saemMuRefCovariateDataFrame(x, ..., all = all)
   if (length(.cov$theta) > 0) {
     .theta <- .dft
     .theta <- .theta[!(names(.theta) %in% .cov$covariateParameter)]
-    .allCovs <- rxUiGet.saemCovars(x, ...)
+    .allCovs <- unique(.cov$covariate)
     .lc <- length(.allCovs)
     .m <- matrix(rep(NA_character_, .lc * length(.theta)), ncol = .lc)
     dimnames(.m) <- list(names(.theta), .allCovs)
@@ -291,22 +296,23 @@ rxUiGet.saemFixed <- function(x, ...) {
     .m <- as.vector(t(.m))
     .dft <- .dft[.m[!is.na(.m)]]
   }
-  .extra <- .ui$nonMuEtas
-  .extra <- setNames(rep(TRUE, length(.extra)), .ui$nonMuEtas)
+  .extra <- .saemMuRef(.ui, all = all)$nonMuEtas
+  .extra <- setNames(rep(TRUE, length(.extra)), .extra)
   c(.dft, .extra)
 }
 #attr(rxUiGet.saemFixed, "desc") <- "Get the saem fixed parameters"
 attr(rxUiGet.saemFixed, "rstudio") <- function() {}
 
-.saemEtaTrans <- function(x, ..., nonMu = FALSE) {
+.saemEtaTrans <- function(x, ..., nonMu = FALSE, all = FALSE) {
   .ui <- x[[1]]
   .etas <- .ui$iniDf[!is.na(.ui$iniDf$neta1), ]
   .etas <- .etas$name[.etas$neta1 == .etas$neta2]
-  .thetas <- rxUiGet.saemParamsToEstimateCov(x, ...)
+  .thetas <- rxUiGet.saemParamsToEstimateCov(x, ..., all = all)
+  .muRef <- .saemMuRef(.ui, all = all)
   if (nonMu) {
-    .thetas <- .thetas[!(.thetas %in% .ui$nonMuEtas)]
+    .thetas <- .thetas[!(.thetas %in% .muRef$nonMuEtas)]
   }
-  .muRefDataFrame <- .ui$muRefDataFrame
+  .muRefDataFrame <- .muRef$mu
   vapply(
     .etas,
     function(eta) {
@@ -316,7 +322,7 @@ attr(rxUiGet.saemFixed, "rstudio") <- function() {}
         .w <- which(.muTheta == .thetas)
         if (length(.w) == 1L) return(.w)
       }
-      if (nonMu && eta %in% .ui$nonMuEtas) {
+      if (nonMu && eta %in% .muRef$nonMuEtas) {
         .w <- which(eta == .etas)
         if (length(.w) == 1L) return(-.w)
       }
@@ -339,7 +345,7 @@ attr(rxUiGet.saemEtaTrans, "rstudio") <- c(1L, 3L)
 
 #' @export
 rxUiGet.saemEtaTransPred <- function(x, ...) {
-  .saemEtaTrans(x, ..., nonMu = TRUE)
+  .saemEtaTrans(x, ..., nonMu = TRUE, all = TRUE)
 }
 #attr(rxUiGet.saemEtaTrans, "desc") <- "Get the saem eta to theta translation"
 attr(rxUiGet.saemEtaTransPred, "rstudio") <- c(1L, 3L)

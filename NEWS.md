@@ -419,6 +419,7 @@
 - `est = "nls"` had the same problem with a transformed DV (#2576).  It now minimizes residuals divided by the
   geometric mean of the transformation's derivative, so the objective is that of the observed data and an estimated
   `lambda` is the maximum-likelihood one.  The residuals in `fit$nls` are on this scale; the reported residual SD is not.
+
 - R no longer crashes (segfault) when a fit uses a compiled model kept in the session whose library was
   unloaded, e.g. the same `fast = TRUE` fit again after `rxode2::rxClean()`: every model is loaded before the
   C++ set-up binds it.
@@ -482,6 +483,14 @@
   runs in the first regression step and every tenth one, and always when the current value is infeasible.  `saem`'s coordinate search
   (`nonMuThetaOpt = "optimize"`) uses the same search.
 
+- `est="saem"`: a theta, eta or covariate coefficient that is also used outside its
+  mu-referenced expression is no longer mu-referenced (#2596).  A theta used alone read the
+  subject's value (`tcl + eta.cl`) there, a covariate coefficient used alone read a placeholder
+  value, and two etas added to or subtracted from each other stopped the fit.  A line that only reports a value
+  (`tvcl <- exp(tcl)`) keeps the mu-reference, and its column in the fit is now the value as
+  written.
+- `est="saem"` used the bounds of the wrong parameter for a theta without an eta when a
+  mu-referenced covariate coefficient came before it (#2596).
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the

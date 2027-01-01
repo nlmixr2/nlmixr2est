@@ -88,7 +88,7 @@
     .e <- .nm[.w]
     .hit <- unique(rbind(.hit, .muRef[.muRef$eta == .e, c("theta", "eta")]))
   }
-  if (is.null(.hit) || nrow(.hit) != 1L) {
+  if (is.null(.hit) || nrow(.hit) != 1L || !(.hit$eta %in% .saemMuRef(ui, all = TRUE)$mu$eta)) {
     return(NULL)
   }
   .hit
@@ -620,6 +620,11 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   .cov <- ui$muRefCovariateDataFrame
   if (is.data.frame(.cov) && any(.cov$theta %in% info$pars$theta)) {
     return("collapsed IOV cannot do a covariate on that theta")
+  }
+  # the rewrite replaces the one sum that has them
+  .etas <- c(info$pars$eta, info$pars$iov)
+  if (any(.foceiNameOccurrence(ui, .etas) != 1L) || anyNA(vapply(.etas, .saemIovLineFor, integer(1), ui = ui))) {
+    return("collapsed IOV needs each random effect used once")
   }
   NULL
 }
