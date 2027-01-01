@@ -6602,14 +6602,15 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
 #' @param ui rxode2 UI object
 #' @param name theta names
 #' @param lower,upper the `ini()` bounds of those thetas
+#' @param unused the method or optimizer does not apply them either
 #' @return list(lower, upper) on the estimation scale
 #' @noRd
-.foceiMixBounds <- function(ui, name, lower, upper) {
+.foceiMixBounds <- function(ui, name, lower, upper, unused = FALSE) {
   .mix <- ui$mixProbs
   .w <- which(name %in% .mix)
   .lo <- pmax(lower[.w], 0)
   .up <- pmin(upper[.w], 1)
-  if (length(.mix) > 1L) {
+  if (unused || length(.mix) > 1L) {
     .lo[] <- 0
     .up[] <- 1
   }
@@ -6677,7 +6678,16 @@ attr(rxUiGet.foceiEtaNames, "rstudio") <- c("eta.ka", "eta.cl", "eta.vc")
       numeric(1),
       USE.NAMES = FALSE
     )
-    .b <- .foceiMixBounds(ui, .iniDf$name[.w], .lower, .upper)
+    # a theta reset and the covariance's boundary check read these bounds too
+    .control <- get0("control", envir = ui, inherits = FALSE)
+    .est <- get0("est", envir = env, inherits = FALSE)
+    .b <- .foceiMixBounds(
+      ui,
+      .iniDf$name[.w],
+      .lower,
+      .upper,
+      unused = .foUnbounded(.control) || any(c(.est, .control$est) %in% .mixBoundsUnusedEst)
+    )
     .lower <- .b$lower
     .upper <- .b$upper
     env$thetaIni <- ui$thetaIniMix

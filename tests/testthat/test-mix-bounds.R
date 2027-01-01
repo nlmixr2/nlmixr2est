@@ -74,6 +74,8 @@ nmTest({
     expect_equal(b$lower, c(-Inf, stats::qlogis(0.2)))
     expect_equal(b$upper, c(Inf, stats::qlogis(0.6)))
     expect_equal(.foceiMixBounds(ui, "p1", 0, 1), list(lower = -Inf, upper = Inf))
+    # bounds the method does not apply do not reach the estimation either
+    expect_equal(.foceiMixBounds(ui, "p1", 0.2, 0.6, unused = TRUE), list(lower = -Inf, upper = Inf))
     ui <- list(mixProbs = c("p1", "p2"))
     expect_silent(b <- .foceiMixBounds(ui, c("p1", "p2"), c(0.1, 0), c(1, 1)))
     expect_equal(b, list(lower = c(-Inf, -Inf), upper = c(Inf, Inf)))
@@ -190,6 +192,35 @@ nmTest({
     expect_length(.warn("focei", foceiControl(outerOpt = "newuoa", maxOuterIterations = 0L)), 0L)
     expect_match(.warn("imp", impControl()), "not applied with this method")
     expect_length(.warn("imp", impControl(nIter = 0L)), 0L)
+    expect_length(.warn("its", itsControl(maxIter = 0L)), 0L)
+    # the estimation bounds follow the optimizer
+    for (.opt in c("nlminb", "newuoa")) {
+      .ui2 <- rxode2::rxUiDecompress(.mixTheo(c(0.2, 0.5, 0.6)))
+      assign("control", foceiControl(outerOpt = .opt), envir = .ui2)
+      .env <- new.env(parent = emptyenv())
+      .env$etaNames <- c("eta.ka", "eta.cl", "eta.v")
+      .foceiOptEnvSetupBounds(.ui2, .env)
+      .w <- which(.ui2$iniDf$name == "p1")
+      .p <- if (.opt == "newuoa") c(0, 1) else c(0.2, 0.6)
+      expect_equal(c(.env$lower[.w], .env$upper[.w]), stats::qlogis(.p), info = .opt)
+    }
+    # one free parameter is estimated by the bounded stats::optimize
+    .ui <- do.call(
+      .mixTheo,
+      list(
+        c(0.2, 0.5, 0.6),
+        "tka <- fix(0.45)",
+        "tcl <- fix(1)",
+        "tcl2 <- fix(1.3)",
+        "tv <- fix(3.45)",
+        "add.sd <- fix(0.7)",
+        "eta.ka ~ fix(0.6)",
+        "eta.cl ~ fix(0.3)",
+        "eta.v ~ fix(0.1)"
+      )
+    )
+    expect_length(.warn("focei", foceiControl(outerOpt = "newuoa")), 0L)
+    expect_match(.warn("imp", impControl()), "not applied with this method")
   })
 
   test_that("vae shows the range of a probability for bounds it ends outside", {

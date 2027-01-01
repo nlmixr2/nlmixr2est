@@ -70,7 +70,7 @@
   if (est %in% c("posthoc", "output", "none", "rxSolve", "simulate", "simulation", "predict")) {
     return(TRUE)
   }
-  .n <- if (est %in% c("imp", "impmap", "qrpem")) control$nIter else control$maxOuterIterations
+  .n <- if (est %in% c("imp", "impmap", "its", "qrpem")) control$nIter else control$maxOuterIterations
   length(.n) == 1L && isTRUE(.n == 0)
 }
 
@@ -81,15 +81,18 @@
 #' @noRd
 .warnMixBounds <- function(ui, est, control) {
   .mix <- ui$mixProbs
-  if (!.mixBoundsUnused(.mix, est, control) || .mixEvalOnly(est, control)) {
+  .iniDf <- ui$iniDf
+  # a single free parameter goes to the bounded stats::optimize (.foceiFamilyControl())
+  .unused <- .mixBoundsUnusedMethod(est, control) &&
+    (est %in% .mixBoundsUnusedEst || sum(!.iniDf$fix) != 1L)
+  if (!(.unused || length(.mix) > 1L) || .mixEvalOnly(est, control)) {
     return(invisible(NULL))
   }
-  .iniDf <- ui$iniDf
   .w <- which(.iniDf$name %in% .mix & !.iniDf$fix)
   if (!any(.iniDf$lower[.w] > 0 | .iniDf$upper[.w] < 1, na.rm = TRUE)) {
     return(invisible(NULL))
   }
-  if (.mixBoundsUnusedMethod(est, control)) {
+  if (.unused) {
     warning("bounds on mixture proportions are not applied with this method", call. = FALSE)
   } else {
     warning("bounds on mixture proportions need two components; ignored", call. = FALSE)
