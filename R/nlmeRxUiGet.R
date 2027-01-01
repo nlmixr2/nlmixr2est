@@ -144,6 +144,9 @@ rxUiGet.nlmeRxModelFD <- function(x, ...) {
     c(
       #.s$..stateInfo["state"],
       #.lhs0,
+      # a lag()ged calculated variable needs its definition, ahead of the ODEs
+      # as for nlm and saem
+      .foceiLagDefs(.s),
       .ddt,
       .prd,
       #.s$..stateInfo["statef"],

@@ -609,9 +609,13 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
 .saemModelText <- function(x, ..., sensPars = character(0)) {
   .newton <- length(sensPars) > 0L
   .pruned <- NULL
+  # a linCmt() lag, rate or duration without a derivative would leave its phi0 where it starts
+  if (.newton && !is.null(.foceiLinCmtTimingWhy(x[[1]]))) {
+    return(NULL)
+  }
   .s <- if (.newton) {
     .pruned <- .saemPrune(x)
-    .loadSymengine(.pruned, promoteLinSens = TRUE)
+    .loadSymengine(.pruned, promoteLinSens = TRUE, linCmtLag = .foceiLinCmtLagServed(x[[1]]))
   } else {
     rxUiGet.loadPruneSaem(x, ...)
   }
@@ -705,6 +709,19 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
   ## no splitBolus() here -- saem solves the pre-split $dataSav, so declaring it
   ## would split the doses twice (see .foceiPreProcessData())
   paste(c(rxUiGet.saemParams(x, ...), .cmt, .ret, .foceiToCmtLinesAndDvid(x[[1]])), collapse = "\n")
+}
+
+#' Does a model read a calculated variable of an earlier record?
+#'
+#' @param rx compiled rxode2 model, or `NULL`
+#' @return `TRUE` when it uses `lag()`, `diff()`, ... of a calculated variable
+#' @noRd
+.saemReadsLhsHist <- function(rx) {
+  if (is.null(rx)) {
+    return(FALSE)
+  }
+  .mv <- rxode2::rxModelVars(rx)
+  .foceiLagRefs(rxode2::rxNorm(.mv), c(.mv$lhs, .mv$slhs), hist = TRUE)
 }
 
 #' Censoring outputs of a general-likelihood saem model
@@ -1008,6 +1025,9 @@ rxUiGet.saemModelPred <- function(x, ...) {
     # theta would otherwise read it before it is assigned.
     .mtimeLinesStr(.s),
     .ret,
+    # the model's own doses read the values the model computes with, before the aliases below
+    # set the parameters back to their population values
+    .modelDoseLines(x[[1]], "rxSaemPred"),
     .thetaEtaLines,
     .foceiToCmtLinesAndDvid(x[[1]])
   )

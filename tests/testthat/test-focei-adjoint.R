@@ -106,9 +106,11 @@ nmTest({
     .skipAdj()
     # an eta in a lag with steady-state doses is not covered (decided from the model text and the data)
     .dss <- .d
+    # (a classic EVID 101 ignores SS and RATE)
+    .dss$EVID <- ifelse(.dss$EVID != 0, 1L, 0L)
     .dss$SS <- ifelse(.dss$EVID != 0, 1L, 0L)
     .dss$II <- ifelse(.dss$EVID != 0, 24, 0)
-    .dss$RATE <- ifelse(.dss$EVID != 0, 50, 0) # (a steady-state INFUSION: declined with or without rxode2's etaDoseSs)
+    .dss$RATE <- ifelse(.dss$EVID != 0, 50, 0)
     .lag <- function() {
       ini({
         tka <- log(1.5)
@@ -131,10 +133,20 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L), .dss)
+    # a steady-state INFUSION, declined with or without rxode2's etaDoseSs
+    .inf <- .dss
+    .r <- .fitMsg(.lag, .ctl(TRUE, iter = 2L), .inf)
     expect_equal(sum(grepl("adjointGrad: .* not covered; fitting as with adjointGrad = FALSE", .r$msg)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
     expect_gt(.r$fit$env$nAnalyticGradDirect, 0L)
+    # without its RATE: a steady-state bolus, which rxode2's etaDoseSs covers
+    .dss$RATE <- 0
+    if (isTRUE(.foceiAdjointDoseCaps()[["etaDoseSs"]])) {
+      .g0 <- .foceiGradDirect(.fitMsg(.lag, .ctl(FALSE, etaPolish = "none"), .dss)$fit)
+      .r <- .fitMsg(.lag, .ctl(TRUE), .dss)
+      expect_gt(.r$fit$env$nAdjSeeded, 0L)
+      expect_equal(.foceiGradDirect(.r$fit), .g0, tolerance = 1e-6)
+    }
     # another solver, an explicit etaPolish (decided from the control)
     .r <- .fitMsg(.adjMod, .ctl(TRUE, iter = 2L, etaPolish = "newton"))
     expect_equal(sum(grepl("adjointGrad: etaPolish is not covered", .r$msg)), 1L)
@@ -290,5 +302,68 @@ nmTest({
       expect_identical(.r1$fit$control$etaPolish, .r0$fit$control$etaPolish)
       expect_identical(.r1$fit$control$outerOptTxt, .r0$fit$control$outerOptTxt)
     }
+  })
+
+  test_that("the tangents of a state whose x(0) is an expression are set again at a steady-state dose", {
+    .skipAdj()
+    # a conserved total: the steady state depends on where its search starts
+    .mod <- function() {
+      ini({
+        tka <- log(1.5)
+        tcl <- log(2.7)
+        tv <- log(31.5)
+        tr <- log(3)
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        d/dt(r) <- -0.2 * center / v * r + 0.3 * rc
+        d/dt(rc) <- 0.2 * center / v * r - 0.3 * rc
+        r(0) <- exp(tr)
+        cp <- center / v + rc
+        cp ~ add(add.sd)
+      })
+    }
+    .dat <- do.call(
+      rbind,
+      lapply(1:2, function(.i) {
+        rbind(
+          data.frame(ID = .i, TIME = c(0, 24), AMT = c(200, 320), EVID = 1, SS = c(0, 1), II = c(0, 12), DV = 0),
+          data.frame(
+            ID = .i,
+            TIME = c(1, 3, 8, 23, 25, 27, 32, 35),
+            AMT = 0,
+            EVID = 0,
+            SS = 0,
+            II = 0,
+            DV = c(5, 6, 4, 1.5, 9, 10, 6, 5) * (1 + 0.1 * .i)
+          )
+        )
+      })
+    )
+    .dat <- .dat[order(.dat$ID, .dat$TIME, -.dat$EVID), ]
+    .grad <- function(adj, reset) {
+      .ctlSs <- .ctl(adj, etaPolish = "none")
+      .ctlSs$rxControl <- rxode2::rxControl(
+        atol = 1e-12,
+        rtol = 1e-12,
+        ssAtol = 1e-12,
+        ssRtol = 1e-12,
+        ssReset = reset
+      )
+      .foceiGradDirect(suppressMessages(suppressWarnings(nlmixr2(.mod, .dat, "focei", .ctlSs))))
+    }
+    # with a reset before the steady state only rxode2's adjoint of that steady state is needed
+    skip_if_not(
+      isTRUE(all.equal(.grad(TRUE, TRUE), .grad(FALSE, TRUE), tolerance = 1e-6)),
+      "this rxode2 has no adjoint of a steady state that depends on its start (nlmixr2/rxode2#2969)"
+    )
+    expect_equal(.grad(TRUE, FALSE), .grad(FALSE, FALSE), tolerance = 1e-6)
   })
 })
