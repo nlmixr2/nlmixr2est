@@ -1308,13 +1308,18 @@ nlmObjectiveSetup <- function(
     control <- if (!is.null(.ui$control)) .ui$control else nlmControl()
   }
   if (gradient) {
-    ## linCmt() has no sensitivity to a dosing theta (alag(), f(), ...); a fit
-    ## solves such a model as ODEs
-    .ode <- .uiApplyOdeLinCmtDose(.ui, "nlm", data, control)
-    if (!is.null(.ode)) {
-      .ui <- rxode2::.copyUi(.ode$ui)
-      if (!is.null(.ode$data)) {
-        data <- .ode$data
+    ## a fit solves linCmt() as ODEs when the model also has ODEs, or when it
+    ## estimates a dosing theta (alag(), f(), ...); the gradient is used here
+    ## whatever the control's solveType
+    .odeCtl <- control
+    .odeCtl$solveType <- 2L
+    for (.hook in list(.preProcessLinCmtOde, .uiApplyOdeLinCmtDose)) {
+      .ode <- .hook(.ui, "nlm", data, .odeCtl)
+      if (!is.null(.ode)) {
+        .ui <- rxode2::.copyUi(.ode$ui)
+        if (!is.null(.ode$data)) {
+          data <- .ode$data
+        }
       }
     }
   }

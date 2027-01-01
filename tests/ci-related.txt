@@ -19,5 +19,9 @@
 ^(R/(saem_fit_aux|saemResidWeight)\.R|src/(censEst\.(cpp|h)|censTail\.h))$ ^saem-cens-loglik$
 # the partials of censored normal rows and the fits that read them (#2480)
 ^src/(censEst\.(cpp|h)|censTail\.h)$ ^(cens-m2m3-tail|focei-cens|focei-ll-fast-cens|focei-grad-lambda-limit|focei-outer-hessian-censor|nlm-cens)$
+# censored rows of a transformed endpoint in the nlm family
+^(src/(nlm\.cpp|censEst\.(cpp|h)|censTail\.h|likContribUtil\.h)|R/(nlm|focei|preProcessCensDistWarn)\.R)$ ^nlm-cens-transform$
+# the ODE form of linCmt() that nlmObjectiveSetup() solves
+^R/(nlm|preProcessLinCmt(Dose|Ode))\.R$ ^nlm-objective-dose-grad$
 # the rows of rxode2's lhs store that likInner0() reads
 ^src/(inner\.(cpp|h)|odeSwap\.(cpp|h)|rxode2Optional\.h)$ ^(focei-lhs-store|lhs-walk-newind)$

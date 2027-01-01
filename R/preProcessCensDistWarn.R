@@ -93,6 +93,10 @@ NULL
     return(list(ui = ui))
   }
   .unsafeDist <- unique(.predDf$distribution[!(.predDf$distribution %in% .safe)])
+  # src/nlm.cpp has no conditional scale of an ar() endpoint to correct with (#1001)
+  if (isTRUE(est %in% .nlmFamily) && any(ui$iniDf$err %in% "ar")) {
+    .unsafeDist <- c(.unsafeDist, "ar()")
+  }
   if (length(.unsafeDist) == 0) {
     return(list(ui = ui))
   }

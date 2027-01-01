@@ -76,6 +76,23 @@ nmTest({
     expect_warning(.preProcessCensDistWarn(.ui, "saem", .dat, NULL), "censoring ignored for 't'")
   })
 
+  test_that("ar() + CENS warns on the nlm family only (#1001)", {
+    .m <- function() {
+      ini({
+        t1 <- 3
+        add.sd <- 0.5
+        cor <- 0.3
+      })
+      model({
+        cp <- t1
+        cp ~ add(add.sd) + ar(cor)
+      })
+    }
+    .ui <- rxode2::rxode2(.m)
+    expect_warning(.preProcessCensDistWarn(.ui, "nlm", .dat, NULL), "censoring ignored for 'ar()'", fixed = TRUE)
+    expect_no_warning(.preProcessCensDistWarn(.ui, "focei", .dat, NULL), message = "censoring ignored")
+  })
+
   test_that("pois() + CENS still warns on focei", {
     # only norm/dnorm/t/cauchy have an M2/M3/M4 correction; a generalized
     # endpoint on any kernel still scores a censored row uncensored
