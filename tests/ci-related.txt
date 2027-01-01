@@ -21,3 +21,5 @@
 ^src/(censEst\.(cpp|h)|censTail\.h)$ ^(cens-m2m3-tail|focei-cens|focei-ll-fast-cens|focei-grad-lambda-limit|focei-outer-hessian-censor|nlm-cens)$
 # the rows of rxode2's lhs store that likInner0() reads
 ^src/(inner\.(cpp|h)|odeSwap\.(cpp|h)|rxode2Optional\.h)$ ^(focei-lhs-store|lhs-walk-newind)$
+# the residual-variance rule shared by the likelihood and the helpers outside it
+^src/(residVar\.h|inner\.cpp|censEst\.h)$ ^resid-var-rule$
