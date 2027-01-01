@@ -150,8 +150,13 @@ test_that("an eta that also drives a modeled alag() is carried with a lag channe
   # eta.cl (ETA_1_) drives the slot AND the lag: the #920 -3 term is gone,
   # the pair carries both channels (lag tracker + pin emitted)
   expect_false(any(grepl("-3, -3", l1, fixed = TRUE)))
-  expect_true(any(grepl("rx_lcCarryLg0_", l1, fixed = TRUE)))
-  expect_true(any(grepl("rx_lcCarryPin_", l1, fixed = TRUE)))
+  if (.rxFoceiLinCmtDoseDirs()) {
+    # the kernel's own dose sensitivity stands beside the slot's carry
+    expect_true(any(grepl(",-16,", gsub(" ", "", l1), fixed = TRUE)))
+  } else {
+    expect_true(any(grepl("rx_lcCarryLg0_", l1, fixed = TRUE)))
+    expect_true(any(grepl("rx_lcCarryPin_", l1, fixed = TRUE)))
+  }
   expect_true(any(grepl("rx__sens_rx_pred__BY_ETA_1___=rx_lcCarryS0r1_/", l1)))
   # eta.v (ETA_2_) is carried as before
   expect_true(any(grepl("rx_lcCarry", l2)))
