@@ -278,6 +278,57 @@
   shrink
 }
 
+#' Warn when two classes of a mixture fit are too close for usable SEs
+#'
+#' The classes of a pair carry label information in proportion to how far the
+#' subjects' posteriors spread from their mean: 0 when every subject has the
+#' same posterior (merged classes), 1 when every subject is classified with
+#' certainty.  Near 0 the observed information of the class parameters is close
+#' to singular or indefinite, so no covariance method has a correct SE.
+#'
+#' @param post subjects x classes matrix of posterior class probabilities
+#' @param chk what \code{.mixCollapseCheck()} returned for \code{post}: classes
+#'   and pairs it already reported are skipped
+#' @param infoTol label information (0 to 1) below which a pair is reported
+#' @param fewTol share of the pair's subjects below which the smaller class is
+#'   reported as having few subjects rather than as merged
+#' @return invisibly, a two-column matrix of the reported class pairs; called
+#'   for its warnings
+#' @noRd
+#' @author Matthew L. Fidler
+.mixMergeCheck <- function(post, chk, infoTol = 0.1, fewTol = 0.05) {
+  .ret <- matrix(integer(0), ncol = 2L)
+  .cls <- setdiff(seq_len(ncol(post)), chk$empty)
+  if (length(.cls) < 2L) {
+    return(invisible(.ret))
+  }
+  .pairs <- t(utils::combn(.cls, 2L))
+  for (.i in seq_len(nrow(.pairs))) {
+    .p <- .pairs[.i, ]
+    if (any(chk$same[, 1L] == .p[1] & chk$same[, 2L] == .p[2])) {
+      next
+    }
+    # the pair's own membership, each subject counted by its share of the pair
+    .n <- post[, .p[1]] + post[, .p[2]]
+    .ok <- is.finite(.n) & .n > 0
+    .n <- .n[.ok]
+    .v <- post[.ok, .p[1]] / .n
+    .m <- sum(.n * .v) / sum(.n)
+    .info <- sum(.n * (.v - .m)^2) / (sum(.n) * .m * (1 - .m))
+    if (is.finite(.info) && .info < infoTol) {
+      .ret <- rbind(.ret, .p, deparse.level = 0)
+      # a nearly empty class says nothing about how alike the components are
+      .msg <- if (min(.m, 1 - .m) < fewTol) {
+        sprintf("mixture class %d has few subjects; its SEs are unreliable", .p[1 + (.m > 0.5)])
+      } else {
+        sprintf("mixture classes %d and %d nearly merged; their SEs are unreliable", .p[1], .p[2])
+      }
+      warning(.msg, call. = FALSE)
+    }
+  }
+  invisible(.ret)
+}
+
 #' Warn when a mixture fit ends with an empty class or two merged classes
 #'
 #' A class is empty when no subject's posterior probability for it reaches
@@ -609,14 +660,17 @@
   names(.mixList) <- paste0("mix", seq_len(.nMix))
 
   # a hard (0/1) membership carries no per-class likelihood to compare, and
-  # soft weights come from one MCMC draw, which overstates the evidence: this
+  # soft weights can come from one iteration's draws, which overstates the evidence: this
   # pair check can miss a merge but not invent one
   .w <- as.matrix(.mixWeights)
   .ll <- NULL
   if (!all(.w == 0 | .w == 1)) {
     .ll <- suppressWarnings(log(.w) - rep(log(.mixProbabilities), each = .nSub))
   }
-  .mixCollapseCheck(.w, .ll)
+  .chk <- .mixCollapseCheck(.w, .ll)
+  # one iteration's draws can spread merged classes; prefer the averaged weights
+  .avg <- .saem$mixWeightsAvg
+  .mixMergeCheck(if (is.matrix(.avg) && identical(dim(.avg), dim(.w))) .avg else .w, .chk)
 
   # Create mixNum: best mixture assignment per subject (1-indexed)
   .mixNum <- data.frame(ID = .etaObf$ID, mixnum = as.integer(.bestMix))
