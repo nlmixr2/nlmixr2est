@@ -163,8 +163,15 @@
   }
   .p <- pmin(pmax(.p, 1e-6), 1 - 1e-6)
   .p <- .p / sum(.p)
+  .ini <- ui2$iniDf
   for (.k in seq_along(.nm)) {
-    ui2 <- setIni(ui2, paste0(.nm[.k], " <- ", signif(.p[.k], 12)))
+    .v <- signif(.p[.k], 12)
+    # vae does not use the bounds: ini() would open only the one the estimate passed
+    .w <- which(.ini$name == .nm[.k])
+    if (isTRUE(.v < .ini$lower[.w] || .v > .ini$upper[.w])) {
+      .v <- paste0("c(0, ", .v, ", 1)")
+    }
+    ui2 <- setIni(ui2, paste0(.nm[.k], " <- ", .v))
   }
   ui2
 }
