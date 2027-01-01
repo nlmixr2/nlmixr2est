@@ -153,23 +153,40 @@ nmTest({
       })
     }
     ctl <- function(control, ...) {
-      control(print = 0L, calcTables = FALSE, sigdig = 8, maxInnerIterations = 300L,
-              rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11), ...)
+      control(
+        print = 0L,
+        calcTables = FALSE,
+        sigdig = 8,
+        maxInnerIterations = 300L,
+        rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11),
+        ...
+      )
     }
     se <- function(est, control, covMethod, ...) {
-      fit <- suppressMessages(suppressWarnings(nlmixr2(mod, nlmixr2data::theo_sd, est,
-        ctl(control, covMethod = covMethod, ...))))
+      fit <- suppressMessages(suppressWarnings(nlmixr2(
+        mod,
+        nlmixr2data::theo_sd,
+        est,
+        ctl(control, covMethod = covMethod, ...)
+      )))
       sqrt(diag(fit$cov))
     }
-    expect_equal(se("agq", agqControl, "analytic", nAGQ = 3), se("agq", agqControl, "r", nAGQ = 3),
-                 tolerance = 0.02)
+    expect_equal(se("agq", agqControl, "analytic", nAGQ = 3), se("agq", agqControl, "r", nAGQ = 3), tolerance = 0.02)
     # the foce gradient took the same variance
-    fit <- suppressMessages(suppressWarnings(nlmixr2(mod, nlmixr2data::theo_sd, "foce",
-      ctl(foceControl, fast = TRUE, covMethod = "", maxOuterIterations = 0L))))
+    fit <- suppressMessages(suppressWarnings(nlmixr2(
+      mod,
+      nlmixr2data::theo_sd,
+      "foce",
+      ctl(foceControl, fast = TRUE, covMethod = "", maxOuterIterations = 0L)
+    )))
     ofv <- function(value) {
       m <- rxode2::ini(fit$finalUi, tka = value)
-      suppressMessages(suppressWarnings(nlmixr2(m, nlmixr2data::theo_sd, "foce",
-        ctl(foceControl, covMethod = "", maxOuterIterations = 0L))))$objf
+      suppressMessages(suppressWarnings(nlmixr2(
+        m,
+        nlmixr2data::theo_sd,
+        "foce",
+        ctl(foceControl, covMethod = "", maxOuterIterations = 0L)
+      )))$objf
     }
     g <- .foceiGradDirect(fit)
     expect_equal(unname(g["tka"]), (ofv(0.45 + 1e-4) - ofv(0.45 - 1e-4)) / 2e-4, tolerance = 0.01)
