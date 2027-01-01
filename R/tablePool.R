@@ -110,6 +110,7 @@
   } else {
     pars <- as.matrix(pars)
   }
+  pars <- .foceiParsForModel(model, pars)
   .idx <- function(x, from) {
     .i <- match(x, from)
     if (anyNA(.i)) {
