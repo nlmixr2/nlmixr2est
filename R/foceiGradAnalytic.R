@@ -611,10 +611,6 @@
   if (.llikClampLaplace(ui)) {
     return(NULL)
   } # only the AGQ kernel applies llikLow/llikHi
-  # one node away from the mode: the Laplace-type gradients differentiate at the mode, not at that node
-  if (.foceiOneNodeFixedGrid(ui)) {
-    return(NULL)
-  }
   # ll()/generalized likelihood (needOptimHess -> interaction=0, EXACT inner
   # Hessian): rx_pred_ is the log-density, so skip the Gaussian ErrFull and set up
   # the direct-log-density core (gradPooledCoreLL in C++).
