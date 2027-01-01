@@ -85,13 +85,22 @@ static inline bool lhsWalkOnly(int evid) {
 //   record up to j is replayed, even in a walk that skips some: the record
 //   after an EVID 3 shifts time back by maxShift, and a dose goes through
 //   handleTlast().  Otherwise tad(), tlast() and dosenum() read NA (#1626).
-static inline void lhsWalkRecord(rx_solving_options_ind *ind, int j, LhsWalk &w) {
-  if (nmHandleTlast != NULL && w.next <= j) {
+//
+// `tRec`, when given, gets record j's time, read after a reset's time shift and
+// before the record's own dose moves dosenum(); its alag() may read either.
+static inline void lhsWalkRecord(rx_solving_options_ind *ind, int j, LhsWalk &w, double *tRec = NULL) {
+  bool replay = nmHandleTlast != NULL && w.next <= j;
+  if (tRec != NULL && !replay) *tRec = getTime(getIndIx(ind, j), ind);
+  if (replay) {
     for (int i = w.next; i <= j; ++i) {
       if (w.evidPrev == 3) ind->curShift -= nmRxGlobal->maxShift;
       int kk = getIndIx(ind, i);
       int evid = getIndEvid(ind, kk);
       w.evidPrev = evid;
+      if (tRec != NULL && i == j) {
+        setIndIdx(ind, j);
+        *tRec = getTime(kk, ind);
+      }
       if (evid == 8 || !isDose(evid)) continue;
       setIndIdx(ind, i);
       getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
