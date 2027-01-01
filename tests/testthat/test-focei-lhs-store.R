@@ -107,6 +107,7 @@ nmTest({
     .lhsStoreCheck(.lhsStoreOde, FALSE, 199.6219265131, rxControl = .lhsStoreRx)
     # the fast fit solves the inner model on a re-based CMT table: no rows are read
     .r <- .lhsStoreFocei(.lhsStoreOde, nlmixr2data::theo_sd, TRUE, rxControl = .lhsStoreRx)
+    expect_lte(.r$n, 0)
     expect_equal(.r$objf, 199.6204285047, tolerance = 1e-7)
   })
 
@@ -114,7 +115,43 @@ nmTest({
     skip_on_cran()
     .r <- .lhsStoreFocei(.lhsStoreLagTwo, nlmixr2data::warfarin, FALSE)
     skip_if(.r$n < 0, "rxode2 without the lhs store rows FOCEi needs")
+    expect_gt(.r$n, 0)
     expect_equal(.r$objf, 11265.03653794, tolerance = 1e-7)
+  })
+
+  # the walk reads one transformation from the individual: endpoints that differ in it need calc_lhs
+  test_that("endpoints with different transformations are not read from the store", {
+    skip_on_cran()
+    .two <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        a <- 0.3
+        b <- 0.2
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        eff <- 1 + cp
+        cp ~ add(a)
+        eff ~ lnorm(b) | eff
+      })
+    }
+    .d <- nlmixr2data::theo_sd
+    .eff <- .d$EVID == 0 & seq_len(nrow(.d)) %% 2 == 0
+    .d$DVID <- ifelse(.eff, "eff", "cp")
+    .d$DV <- .d$DV + .eff
+    .r <- .lhsStoreFocei(.two, .d, FALSE, rxControl = .lhsStoreRx)
+    expect_lte(.r$n, 0)
+    expect_equal(.r$objf, 358.1088247935, tolerance = .lhsStoreOdeTol)
   })
 
   # lambda changes from record to record with a time-varying covariate: the walk needs each
