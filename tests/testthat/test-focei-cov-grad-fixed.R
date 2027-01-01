@@ -170,4 +170,76 @@ nmTest({
     expect_true(isTRUE(.fa$env$covRSweep), info = .fa$env$covSweepWhy)
     expect_equal(sqrt(diag(.fa$cov)), sqrt(diag(f$cov)), tolerance = 1e-3)
   })
+
+  test_that("the exact scores of an inter-occasion model match the objective's differences", {
+    d <- .dat(TRUE)
+    m <- function() {
+      ini({
+        a <- 9
+        b <- 1.5
+        add.sd <- 1
+        eta.a ~ 1
+        iov.a ~ 0.5 | occ
+      })
+      model({
+        cp <- a + eta.a + iov.a + b * t
+        cp ~ add(add.sd)
+      })
+    }
+    .s <- function(covGrad) {
+      .nlmixr(m, d, "focei", foceiControl(print = 0L, fast = TRUE, covMethod = "s", sigdig = 6, covGrad = covGrad))
+    }
+    f <- .s(TRUE)
+    f0 <- .s(FALSE)
+    expect_true(isTRUE(f$env$covRGrad))
+    expect_false(isTRUE(f0$env$covRGrad))
+    expect_identical(f$covMethod, f0$covMethod)
+    expect_equal(sqrt(diag(f$cov)), sqrt(diag(f0$cov)), tolerance = 1e-3)
+  })
+
+  test_that("a theta frozen before the fit does not shift the covariance's rows", {
+    # unused sits before tv and add.sd, whose rows it would shift
+    m <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        unused <- 0.5
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.1
+        eta.v ~ 0.05
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v) + 0 * unused
+        d / dt(depot) <- -ka * depot
+        d / dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .run <- function(...) {
+      .nlmixr(
+        m,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(print = 0L, fast = TRUE, covMethod = "r", sigdig = 6, freezeFlatTheta = TRUE, ...)
+      )
+    }
+    f0 <- .run(covGrad = FALSE)
+    expect_identical(f0$env$frozenTheta, "unused")
+    expect_identical(f0$covMethod, "r (full)")
+    f <- .run()
+    expect_true(isTRUE(f$env$covRGrad))
+    expect_identical(f$covMethod, "r (full)")
+    expect_equal(sqrt(diag(f$cov)), sqrt(diag(f0$cov)), tolerance = 1e-2)
+    withr::local_options(nlmixr2est.outerHessianSweep = TRUE)
+    skip_if_not(.foceiHessianSweep())
+    f <- .run()
+    expect_true(isTRUE(f$env$covRSweep), info = f$env$covSweepWhy)
+    expect_identical(f$covMethod, "r (full)")
+    expect_equal(sqrt(diag(f$cov)), sqrt(diag(f0$cov)), tolerance = 1e-2)
+  })
 })

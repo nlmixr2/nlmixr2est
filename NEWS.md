@@ -11,6 +11,8 @@
   There the sweep Hessian and the predicted modes are used as well, and a
   residual error parameter below 0.1 is differenced with a step relative to
   itself (a small one had standard errors that were too small).
+  A theta that `freezeFlatTheta = TRUE` fixed no longer costs the fit its exact covariance (the sweep Hessian
+  reported the thetas only).
 
 - A `saem` fit with inter-occasion variability no longer computes the `-2LL` while it is built (`logLik = FALSE`, the
   default): correcting the parameter count read `logLik`, which ran the quadrature over every per-occasion eta (with 7

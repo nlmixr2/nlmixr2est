@@ -82,12 +82,11 @@
   if (length(.id) != 1L || !(occVar %in% names(data))) {
     return(rep(TRUE, length(id)))
   }
-  .key <- function(i, o) paste(as.character(i), as.integer(as.character(o)))
+  .key <- function(i, o) paste(as.character(i), as.numeric(as.character(o)))
   .key(id, occ) %in% .key(data[[.id]], data[[occVar]])
 }
 
 #' The ETA estimates behind each `$shrink` column
-#'
 #'
 #' @param fit fit environment, or a list with `ranef` and optionally `ui`,
 #'   `iov`, `origData` and `mixNum`

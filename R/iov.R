@@ -1061,6 +1061,8 @@ nlmixr2iovVarSd <- function(val) {
 
 #' Pool the per-occasion shrinkage columns of one occasion parameter
 #'
+#' A statistic an occasion has too few subjects for is left out of its average.
+#'
 #' @param cols data frame, one `$shrink` column per occasion
 #' @param n number of subjects that have each occasion
 #' @param est occasion variance
@@ -1069,10 +1071,13 @@ nlmixr2iovVarSd <- function(val) {
 .iovShrinkPool <- function(cols, n, est) {
   # plain average when every occasion has the same subjects
   .avg <- function(x, w) {
-    if (all(n == n[1])) {
-      return(sum(x) / length(x))
+    .w <- which(w > 0 & is.finite(x))
+    if (length(.w) == 0L) {
+      return(NA_real_)
     }
-    .w <- which(w > 0)
+    if (all(n == n[1])) {
+      return(sum(x[.w]) / length(.w))
+    }
     sum(x[.w] * w[.w]) / sum(w[.w])
   }
   .row <- function(r) unlist(cols[r, ], use.names = FALSE)

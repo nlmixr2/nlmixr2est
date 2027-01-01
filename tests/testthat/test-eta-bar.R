@@ -232,3 +232,28 @@ nmTest({
     expect_equal(.bar$mean, mean(.iov$iov.cl[.has]))
   })
 })
+
+test_that("an occasion one subject has does not spoil the pooled shrinkage (#2570)", {
+  # the table's other five rows are recomputed, not averaged
+  .rows <- c("mean", "var", "sd", "skewness", "kurtosis", paste0("r", 6:10))
+  .two <- data.frame(
+    a = c(0.1, 0.04, 0.2, 0.5, -0.3, rep(0, 5)),
+    b = c(0.3, NaN, NaN, NaN, NaN, rep(0, 5)),
+    row.names = .rows
+  )
+  .p <- .iovShrinkPool(.two, c(12, 1), 0.09)[[1]]
+  expect_equal(.p[1], (12 * 0.1 + 0.3) / 13)
+  expect_equal(.p[2:5], c(0.04, 0.2, 0.5, -0.3))
+  expect_equal(.iovShrinkPool(.two, c(12, 12), 0.09)[[1]][4:5], c(0.5, -0.3))
+  # equal occasions: the plain average
+  .two$b <- .two$a + 0.1
+  expect_equal(.iovShrinkPool(.two, c(12, 12), 0.09)[[1]][c(1, 2, 4, 5)], .two$a[c(1, 2, 4, 5)] + 0.05)
+})
+
+test_that("an occasion is matched by its value, not its integer part (#2570)", {
+  .d <- data.frame(id = c(1, 1, 2), occ = c(1, 2, 1.5))
+  expect_identical(.iovPresentRows(.d, c(1, 1, 2, 2), c(1, 2, 1, 1.5), "occ"), c(TRUE, TRUE, FALSE, TRUE))
+  # labels as the model's columns spell them
+  .d$occ <- c(1e5, 2, 2)
+  expect_identical(.iovPresentRows(.d, c(1, 2), c("1e+05", "1e+05"), "occ"), c(TRUE, FALSE))
+})
