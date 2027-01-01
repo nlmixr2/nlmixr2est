@@ -460,6 +460,16 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// foceiFitRunning_
+bool foceiFitRunning_();
+RcppExport SEXP _nlmixr2est_foceiFitRunning_() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(foceiFitRunning_());
+    return rcpp_result_gen;
+END_RCPP
+}
 // foceiOuterRecord_
 bool foceiOuterRecord_(bool record);
 RcppExport SEXP _nlmixr2est_foceiOuterRecord_(SEXP recordSEXP) {
