@@ -493,7 +493,6 @@
 - `est = "vae"`, `"emvi"` and `"fbvi"` fits of an ODE model with an eta in `f()`, `alag()`, `rate()` or
   `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
   the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
-
 - `est = "laplace"` with `fast = TRUE`, and other fits whose inner search is `n1qn1` with an exact or
   finite-difference eta Hessian: where that Hessian is not positive definite at the start of a subject's
   search, the starting matrix now keeps the size of the curvature.  It had eigenvalues near 0, so the first
@@ -536,6 +535,13 @@
   the minimal second-order model and the call failed with status -4.  Register it with the new argument
   `hessian = TRUE` to get the exact outer Hessian; without it the error now says so.
 
+- `est = "saem"` with the default `nonMuTheta = "regress"` refined a theta without an eta with the residual SD
+  `add.sd + prop.sd * |f|`, whatever the endpoint's own form was.  A `combined2()` (the default), `pow()` or
+  `propF()` endpoint now uses its own SD there, as in the rest of the fit.  A `pow()` fit
+  could run away (#2406).
+- `est = "saem"` with the default `nonMuTheta = "regress"` read a censored row (`CENS = 1` or `-1`) of a normal
+  endpoint as an observation at the limit when it refined a theta without an eta, which biased that theta and
+  the ones it trades off with.  Such a row now takes its censored likelihood there, as in the rest of the fit (#2385).
 - `est = "saem"` also ignored the `LIMIT` of an M2 row when it optimized a combined, power or Box-Cox/Yeo-Johnson
   residual model (`add() + prop()`, `pow()`, `boxCox()`, ...).  These objectives now condition on it (#2406).
 - `est = "saem"` ignored the `LIMIT` of an M2 row (`CENS = 0` with a `LIMIT`) when it updated an `add()` or `prop()`
