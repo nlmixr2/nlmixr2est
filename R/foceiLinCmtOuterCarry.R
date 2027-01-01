@@ -25,10 +25,8 @@
     return(NULL)
   }
   .txt <- vapply(seq_along(.a), function(i) .foceiEcSe(.a[[i]]), character(1))
-  .slotVars <- lapply(9:15, function(k) all.vars(str2lang(.txt[k])))
   .const <- tryCatch(rxode2::rxGetControl(ui, "foceiConstCovs", NULL), error = function(e) NULL)
-  .tvSyms <- c(setdiff(ui$allCovs, .const), "t", "time")
-  .tvSlot <- vapply(.slotVars, function(.v) any(.v %in% .tvSyms), logical(1))
+  .tvSlot <- vapply(9:15, function(k) .foceiVaries(str2lang(.txt[k]), setdiff(ui$allCovs, .const)), logical(1))
   if (!any(.tvSlot)) {
     return(NULL)
   }

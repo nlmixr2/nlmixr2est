@@ -35,7 +35,8 @@
   .ctl <- switch(
     est,
     focei = foceiControl(maxOuterIterations = 2, covMethod = "", print = 0),
-    saem = saemControl(print = 0, nBurn = 5, nEm = 5)
+    # no covariance: its 500 iterations take minutes and no name depends on it
+    saem = saemControl(print = 0, nBurn = 5, nEm = 5, covMethod = "")
   )
   suppressMessages(suppressWarnings(nlmixr2(model, .iovDottedData(), est = est, control = .ctl)))
 }

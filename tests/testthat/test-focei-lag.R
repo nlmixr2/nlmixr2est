@@ -868,4 +868,63 @@ nmTest({
     .s$..lhs <- c(.lhs, "rx_ar1=1", "rx_lagv1_rx_ar1=rx_ar1")
     expect_identical(.foceiLagDefs(.s), .lhs[c(1:3, 8:9)])
   })
+
+  test_that("a lagged variable with a reserved name is chained like any other", {
+    # a hand-made environment: rxode2 does not yet keep the definition of a lagged `E`
+    .d <- function(v) {
+      s <- new.env()
+      s$..laggedVars <- v
+      s$..lhs <- paste0(v, "=ETA_1_*2")
+      s$rx_pred_ <- .foceiSEparse(paste0("lag0(", .foceiSEname(v), ")"))
+      .l <- .foceiLagSens(s, character(0), "ETA_1_")
+      .l$txt(.l$dfe(s$rx_pred_, "ETA_1_"), "ETA_1_")
+    }
+    for (.v in c("aa", "E", "I", "e")) {
+      expect_identical(.d(.v), "lag0(rx_lsens_1_ETA_1_)")
+    }
+  })
+
+  test_that("a lagged variable called tad or podo is the model's variable", {
+    .mod <- function(nm) {
+      eval(str2lang(sprintf(
+        "function() {
+          ini({
+            a <- 0.5
+            sd <- fix(1)
+            eta ~ 0.5
+          })
+          model({
+            d/dt(cen) <- 0
+            cen(0) <- 1
+            x <- 1 + eta + a
+            %1$s <- lag0(x)
+            u <- %1$s + cen
+            cp <- lag0(%1$s) + lag0(u)
+            cp ~ add(sd)
+          })
+        }",
+        nm
+      )))
+    }
+    .d <- data.frame(
+      ID = rep(1:4, each = 4),
+      TIME = rep(0:3, 4),
+      DV = c(0, 2, 7, 6, 0, 1, 4, 5, 0, 3, 9, 8, 0, 2, 5, 5)
+    )
+    .fit <- function(nm) {
+      suppressWarnings(suppressMessages(nlmixr2(
+        .mod(nm),
+        .d,
+        "focei",
+        foceiControl(print = 0, calcTables = FALSE, maxOuterIterations = 0, covMethod = "r", fast = TRUE)
+      )))
+    }
+    .ref <- .fit("v")
+    for (.nm in c("tad", "podo")) {
+      .f <- .fit(.nm)
+      expect_equal(.f$objf, .ref$objf, tolerance = 1e-8)
+      expect_equal(.f$eta$eta, .ref$eta$eta, tolerance = 1e-6)
+      expect_equal(.f$cov, .ref$cov, tolerance = 1e-5)
+    }
+  })
 })
