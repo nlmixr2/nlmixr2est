@@ -6021,6 +6021,7 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
   ## Version 29: a Laplace fit's Gaussian endpoints keep the zero-variance guard under propZero = "legacy".
+  ## Version 30: the endpoint split of version 20 is taken through the zero-variance guard (#2257).
   ## Version 31: a bundle without the second-order model says why, and its reason covers the dosing modifiers.
   ## Version 35: the outer model and the exact ll() inner Hessian of a linCmt() model carry the estimated lag.
   ## Version 41: the dose terms beside the linCmt() eta carry; ar() from the residual's own line.
