@@ -88,7 +88,8 @@
 <span>  corWarn <span class="op">=</span> <span class="fl">0.95</span>,</span>
 <span>  covFull <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  fast <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  sensPrune <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"nlmixr2est.sensPrune"</span>, <span class="va">fast</span><span class="op">)</span>,</span>
+<span>  dropZeroSens <span class="op">=</span> <span class="fu">.foceiDropZeroSensOption</span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  sensPrune <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  outerShare <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  priorMethod <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"general"</span>, <span class="st">"nwpri"</span>, <span class="st">"tnpri"</span>, <span class="st">"none"</span><span class="op">)</span>,</span>
 <span>  fdOutlierZ <span class="op">=</span> <span class="fl">3.5</span>,</span>
@@ -632,17 +633,23 @@ the outer optimizer defaults to <code>"trust"</code> for FOCEi and FOCE and
 <code>outerTrustHessian="analytic"</code>, and <code>"hybrid"</code> reseeds BFGS from it.</p></dd>
 
 
-<dt id="arg-sensprune">sensPrune<a class="anchor" aria-label="anchor" href="#arg-sensprune"></a></dt>
+<dt id="arg-dropzerosens">dropZeroSens<a class="anchor" aria-label="anchor" href="#arg-dropzerosens"></a></dt>
 <dd><p>When <code>TRUE</code>, the inner and outer
 sensitivity models leave out structurally zero sensitivity states (zero
 initial value, no direct parameter term and depending only on other zero
 states), for example the depot's sensitivity to clearance.  The default is
-<code>getOption("nlmixr2est.sensPrune", fast)</code>, so the fast gradient prunes; with <code>fast=FALSE</code> an
-<code>ll()</code> endpoint's exact inner Hessian prunes too when the option is unset.  It needs an rxode2 whose
+<code>getOption("nlmixr2est.dropZeroSens", TRUE)</code> (the old option
+<code>nlmixr2est.sensPrune</code> is still read when it is unset).  It needs an rxode2 whose
 <code>.rxSens()</code> has <code>prune=</code>; otherwise it has no effect.
 <code>matExp()</code>/<code>indLin()</code>, <code>linCmt()</code> and lag-variable models,
 data with replace/multiply events or a compartment turned off, and fits with a
 registered estimation interceptor, stay unpruned.</p></dd>
+
+
+<dt id="arg-sensprune">sensPrune<a class="anchor" aria-label="anchor" href="#arg-sensprune"></a></dt>
+<dd><p>Deprecated alias of <code>dropZeroSens</code>: a supplied value is
+used as <code>dropZeroSens</code> and a message says so once per session.  Giving both
+with different values is an error.</p></dd>
 
 
 <dt id="arg-outershare">outerShare<a class="anchor" aria-label="anchor" href="#arg-outershare"></a></dt>

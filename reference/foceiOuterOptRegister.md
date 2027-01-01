@@ -12,7 +12,8 @@ foceiOuterOptRegister(
   fun,
   gradient,
   bounded = TRUE,
-  requires = character(0)
+  requires = character(0),
+  hessian = FALSE
 )
 ```
 
@@ -29,9 +30,8 @@ foceiOuterOptRegister(
   the final parameters `x` and, optionally, `convergence` (0 for
   success) and `message`. `control` is the
   [`foceiControl()`](https://nlmixr2.github.io/nlmixr2est/reference/foceiControl.md)
-  list; its `hessian` function stops with an error for a registered
-  optimizer, since the second-order outer sensitivities are not built
-  for it.
+  list; its `hessian` function needs `hessian = TRUE` below and
+  `foceiControl(fast = TRUE)`.
 
 - gradient:
 
@@ -50,6 +50,17 @@ foceiOuterOptRegister(
 - requires:
 
   packages `fun` needs; checked when the control is built
+
+- hessian:
+
+  `TRUE` when `fun` calls `control$hessian` (the exact outer Hessian).
+  With `fast = TRUE` the fit then builds the full second-order grid, as
+  for `outerOpt = <function>`; otherwise it builds the cheaper minimal
+  grid and `control$hessian` stops with a hint to register the optimizer
+  with `hessian = TRUE`. It needs `gradient = TRUE`. `control$hessian`
+  can still stop with an error at a point (for example outside the
+  bounds or when the model cannot be solved there); catch it in `fun`,
+  or the fit ends.
 
 ## Value
 

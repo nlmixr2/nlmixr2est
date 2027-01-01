@@ -48,7 +48,8 @@ foceiControl(
   corWarn = 0.95,
   covFull = TRUE,
   fast = FALSE,
-  sensPrune = getOption("nlmixr2est.sensPrune", fast),
+  dropZeroSens = .foceiDropZeroSensOption(),
+  sensPrune = NULL,
   outerShare = TRUE,
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"),
   fdOutlierZ = 3.5,
@@ -588,19 +589,24 @@ foceiControl(
   Hessian is `outerTrustHessian="analytic"`, and `"hybrid"` reseeds BFGS
   from it.
 
-- sensPrune:
+- dropZeroSens:
 
   When `TRUE`, the inner and outer sensitivity models leave out
   structurally zero sensitivity states (zero initial value, no direct
   parameter term and depending only on other zero states), for example
   the depot's sensitivity to clearance. The default is
-  `getOption("nlmixr2est.sensPrune", fast)`, so the fast gradient
-  prunes; with `fast=FALSE` an `ll()` endpoint's exact inner Hessian
-  prunes too when the option is unset. It needs an rxode2 whose
-  `.rxSens()` has `prune=`; otherwise it has no effect.
+  `getOption("nlmixr2est.dropZeroSens", TRUE)` (the old option
+  `nlmixr2est.sensPrune` is still read when it is unset). It needs an
+  rxode2 whose `.rxSens()` has `prune=`; otherwise it has no effect.
   `matExp()`/`indLin()`, `linCmt()` and lag-variable models, data with
   replace/multiply events or a compartment turned off, and fits with a
   registered estimation interceptor, stay unpruned.
+
+- sensPrune:
+
+  Deprecated alias of `dropZeroSens`: a supplied value is used as
+  `dropZeroSens` and a message says so once per session. Giving both
+  with different values is an error.
 
 - outerShare:
 

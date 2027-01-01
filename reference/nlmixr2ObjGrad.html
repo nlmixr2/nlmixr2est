@@ -119,7 +119,8 @@ and gradient.</p></dd>
     <p>At the fit's own estimates the fit's empirical Bayes estimates are used as-is,
 so the objective equals `fit$objective`.  At any other point the etas are
 re-optimized (warm-started from the fit's) before the objective and gradient
-are evaluated.</p>
+are evaluated.  A fit with `maxInnerIterations = 0` keeps its ETAs at every
+point, and its gradient is the derivative with those ETAs held.</p>
     </div>
 
     <div class="section level2">
@@ -176,15 +177,15 @@ are evaluated.</p>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BB00;">✔</span> done</span>
 <span class="r-in"><span><span class="fu">nlmixr2ObjGrad</span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $objective</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 130.2899</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 130.2898</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $gradient</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         tka         tcl          tv      add.sd      eta.ka      eta.cl </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> -0.08798942  0.10238870 -0.77723828  0.20900137 -0.09393066 -0.17973783 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  0.04614752  0.11066977 -0.83855082 -0.17422117  0.05896849 -0.11772291 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $par</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>       tka       tcl        tv    add.sd    eta.ka    eta.cl </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 0.4002127 1.0283287 3.4292358 0.7822492 0.3279138 0.1206988 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 0.4023454 1.0283282 3.4292849 0.7816733 0.3298013 0.1208131 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $scale</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "untransformed"</span>
@@ -195,15 +196,15 @@ are evaluated.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 0</span>
 <span class="r-in"><span><span class="fu">nlmixr2ObjGrad</span><span class="op">(</span><span class="va">fit</span>, theta <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>tka <span class="op">=</span> <span class="fl">0.5</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $objective</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 130.6228</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 130.6197</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $gradient</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         tka         tcl          tv      add.sd      eta.ka      eta.cl </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   6.7596742   0.1215388 -12.4335188   0.3437925  -1.3291911  -0.1965268 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>          tka          tcl           tv       add.sd       eta.ka       eta.cl </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   6.71173574   0.12927684 -12.18733641  -0.04404058  -1.15372855  -0.13400494 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $par</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>       tka       tcl        tv    add.sd    eta.ka    eta.cl </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 0.5000000 1.0283287 3.4292358 0.7822492 0.3279138 0.1206988 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 0.5000000 1.0283282 3.4292849 0.7816733 0.3298013 0.1208131 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> $scale</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "untransformed"</span>

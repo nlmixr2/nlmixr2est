@@ -130,8 +130,8 @@ impControl()
 #> $fast
 #> [1] FALSE
 #> 
-#> $sensPrune
-#> [1] FALSE
+#> $dropZeroSens
+#> [1] TRUE
 #> 
 #> $outerShare
 #> [1] TRUE
@@ -328,7 +328,7 @@ impControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x56116a4f7cf8>
+#> <bytecode: 0x561c6b239b10>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -520,6 +520,9 @@ impControl()
 #> $outerOptBounded
 #> [1] TRUE
 #> 
+#> $outerOptHessian
+#> [1] FALSE
+#> 
 #> $outerOptFallback
 #> [1] "bobyqa"
 #> 
@@ -532,7 +535,7 @@ impControl()
 #> $covGradDefault
 #> [1] TRUE
 #> 
-#> $sensPruneDefault
+#> $dropZeroSensDefault
 #> [1] TRUE
 #> 
 #> $rmatNorm

@@ -53,7 +53,8 @@ estimation method built on <code><a href="foceiControl.html">foceiControl()</a><
 <span>  <span class="va">fun</span>,</span>
 <span>  <span class="va">gradient</span>,</span>
 <span>  bounded <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  requires <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span></span>
+<span>  requires <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>,</span>
+<span>  hessian <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -70,8 +71,7 @@ estimation method built on <code><a href="foceiControl.html">foceiControl()</a><
 minimizing <code>fn</code> from <code>par</code> within the bounds, returning a list with the
 final parameters <code>x</code> and, optionally, <code>convergence</code> (0 for success) and
 <code>message</code>.  <code>control</code> is the <code><a href="foceiControl.html">foceiControl()</a></code> list; its <code>hessian</code>
-function stops with an error for a registered optimizer, since the
-second-order outer sensitivities are not built for it.</p></dd>
+function needs <code>hessian = TRUE</code> below and <code>foceiControl(fast = TRUE)</code>.</p></dd>
 
 
 <dt id="arg-gradient">gradient<a class="anchor" aria-label="anchor" href="#arg-gradient"></a></dt>
@@ -89,6 +89,16 @@ for <code>"newuoa"</code>, and <code>fun</code> cannot be an <code>outerOptFallb
 
 <dt id="arg-requires">requires<a class="anchor" aria-label="anchor" href="#arg-requires"></a></dt>
 <dd><p>packages <code>fun</code> needs; checked when the control is built</p></dd>
+
+
+<dt id="arg-hessian">hessian<a class="anchor" aria-label="anchor" href="#arg-hessian"></a></dt>
+<dd><p><code>TRUE</code> when <code>fun</code> calls <code>control$hessian</code> (the exact outer
+Hessian).  With <code>fast = TRUE</code> the fit then builds the full second-order grid,
+as for <code>outerOpt = &lt;function&gt;</code>; otherwise it builds the cheaper minimal grid and
+<code>control$hessian</code> stops with a hint to register the optimizer with <code>hessian = TRUE</code>.
+It needs <code>gradient = TRUE</code>.  <code>control$hessian</code> can still stop with an error at a
+point (for example outside the bounds or when the model cannot be solved there);
+catch it in <code>fun</code>, or the fit ends.</p></dd>
 
 </dl></div>
     <div class="section level2">

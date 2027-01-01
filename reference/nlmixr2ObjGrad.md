@@ -70,7 +70,9 @@ analytic gradient evaluations behind the result.
 At the fit's own estimates the fit's empirical Bayes estimates are used
 as-is, so the objective equals \`fit\$objective\`. At any other point
 the etas are re-optimized (warm-started from the fit's) before the
-objective and gradient are evaluated.
+objective and gradient are evaluated. A fit with \`maxInnerIterations =
+0\` keeps its ETAs at every point, and its gradient is the derivative
+with those ETAs held.
 
 ## Examples
 
@@ -127,15 +129,15 @@ fit <- nlmixr2(one.cmt, theo_sd, "focei", control = foceiControl(print = 0))
 #> ✔ done
 nlmixr2ObjGrad(fit)
 #> $objective
-#> [1] 130.2899
+#> [1] 130.2898
 #> 
 #> $gradient
 #>         tka         tcl          tv      add.sd      eta.ka      eta.cl 
-#> -0.08798942  0.10238870 -0.77723828  0.20900137 -0.09393066 -0.17973783 
+#>  0.04614752  0.11066977 -0.83855082 -0.17422117  0.05896849 -0.11772291 
 #> 
 #> $par
 #>       tka       tcl        tv    add.sd    eta.ka    eta.cl 
-#> 0.4002127 1.0283287 3.4292358 0.7822492 0.3279138 0.1206988 
+#> 0.4023454 1.0283282 3.4292849 0.7816733 0.3298013 0.1208131 
 #> 
 #> $scale
 #> [1] "untransformed"
@@ -146,15 +148,15 @@ nlmixr2ObjGrad(fit)
 #> [1] 0
 nlmixr2ObjGrad(fit, theta = c(tka = 0.5))
 #> $objective
-#> [1] 130.6228
+#> [1] 130.6197
 #> 
 #> $gradient
-#>         tka         tcl          tv      add.sd      eta.ka      eta.cl 
-#>   6.7596742   0.1215388 -12.4335188   0.3437925  -1.3291911  -0.1965268 
+#>          tka          tcl           tv       add.sd       eta.ka       eta.cl 
+#>   6.71173574   0.12927684 -12.18733641  -0.04404058  -1.15372855  -0.13400494 
 #> 
 #> $par
 #>       tka       tcl        tv    add.sd    eta.ka    eta.cl 
-#> 0.5000000 1.0283287 3.4292358 0.7822492 0.3279138 0.1206988 
+#> 0.5000000 1.0283282 3.4292849 0.7816733 0.3298013 0.1208131 
 #> 
 #> $scale
 #> [1] "untransformed"

@@ -202,8 +202,8 @@ stieltjesControl()
 #> $fast
 #> [1] FALSE
 #> 
-#> $sensPrune
-#> [1] FALSE
+#> $dropZeroSens
+#> [1] TRUE
 #> 
 #> $outerShare
 #> [1] TRUE
@@ -400,7 +400,7 @@ stieltjesControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x56116a4f7cf8>
+#> <bytecode: 0x561c6b239b10>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -592,6 +592,9 @@ stieltjesControl()
 #> $outerOptBounded
 #> [1] TRUE
 #> 
+#> $outerOptHessian
+#> [1] FALSE
+#> 
 #> $outerOptFallback
 #> [1] "bobyqa"
 #> 
@@ -604,7 +607,7 @@ stieltjesControl()
 #> $covGradDefault
 #> [1] TRUE
 #> 
-#> $sensPruneDefault
+#> $dropZeroSensDefault
 #> [1] TRUE
 #> 
 #> $rmatNorm
@@ -1531,8 +1534,8 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #> $fast
 #> [1] FALSE
 #> 
-#> $sensPrune
-#> [1] FALSE
+#> $dropZeroSens
+#> [1] TRUE
 #> 
 #> $outerShare
 #> [1] TRUE
@@ -1729,7 +1732,7 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x56116a4f7cf8>
+#> <bytecode: 0x561c6b239b10>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg
@@ -1921,6 +1924,9 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #> $outerOptBounded
 #> [1] TRUE
 #> 
+#> $outerOptHessian
+#> [1] FALSE
+#> 
 #> $outerOptFallback
 #> [1] "bobyqa"
 #> 
@@ -1933,7 +1939,7 @@ stieltjesControl(stage1 = "foce", agqGrid = c(5, 2, 0.5, 0.95))
 #> $covGradDefault
 #> [1] TRUE
 #> 
-#> $sensPruneDefault
+#> $dropZeroSensDefault
 #> [1] TRUE
 #> 
 #> $rmatNorm
