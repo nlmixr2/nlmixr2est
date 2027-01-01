@@ -10467,15 +10467,6 @@ List foceiLapChain(const arma::mat &M, List lap, IntegerVector iiF, IntegerVecto
   return List::create(_["A"] = A, _["A3"] = A3);
 }
 
-// The sweep Hessian's view of an adjointGrad fit's setup: the forward sweep model's columns in place of the adjoint's
-static void gradPooledHsViewBuild(const FoceiGradPooledSetup &G) {
-  if (!G.hsOwn) return;
-  _gradPooledHs = G;
-  static_cast<OuterCols &>(_gradPooledHs) = G.hsCols;
-  _gradPooledHs.sigCol = G.hsSigCol;
-  _gradPooledHs.adjOn = false;
-}
-
 // Read the per-fit setup from the list .foceiGradPooledSetup() builds.  Split out of the
 // Environment form so a caller that is not a focei fit -- est="vae" with
 // nonMuTheta="grad", which evaluates this gradient per M-step at its own theta/eta/omega
@@ -19714,17 +19705,7 @@ static void lagModeFromOption() {
   _lagU.clear(); _lagHave.clear(); _lagCorr.clear();
   _lagPi.clear(); _lagPiLast.clear();
 }
-// the sweep Hessian's model of an ll() / est = "laplace" fit (only with outerHessianSweep)
-static void outerSweepDeclare(const List &model) {
-  if (model.containsElementNamed("outerSweep")) odeSwapDeclare(odeSlotOuterCov, "outerSweep", model["outerSweep"]);
-}
-static void outerSweepRegister(const List &model) {
-  if (odeSwapLoaded(odeSlotOuterCov) && model.containsElementNamed("outerSweep")) {
-    odeSwapRegister(odeSlotOuterCov, "outerSweep", model["outerSweep"], &rxOuterCov);
-  }
-}
-
-// the sweep Hessian's model of an adjointGrad FOCE/FOCEI fit (only with outerHessianSweep)
+// the sweep Hessian's model of an ll() / est = "laplace" or adjointGrad FOCE/FOCEI fit (only with outerHessianSweep)
 static void outerSweepDeclare(const List &model) {
   if (model.containsElementNamed("outerSweep")) odeSwapDeclare(odeSlotOuterCov, "outerSweep", model["outerSweep"]);
 }
