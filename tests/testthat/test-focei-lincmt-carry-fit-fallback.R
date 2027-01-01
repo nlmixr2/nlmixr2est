@@ -261,6 +261,36 @@ test_that("evid=2 rows fall back to the standard gradient with a runInfo note", 
   ))
   expect_identical(refit$foceiControl$linCmtSensCarry, "auto")
   expect_null(refit$foceiControl$foceiLinCmtFdEta)
+  # the hooks that choose between linCmt() and ODEs read the call's own value
+  expect_identical(do.call(nlmixr2est::foceiControl, unclass(fit$foceiControl))$linCmtSensCarry, "auto")
+})
+
+test_that("evid=2 rows with a constant covariate: the analytic eta sensitivity is exact and stays", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  d <- .carryFitDat(3L)
+  d$wt <- 60 + 5 * d$id
+  d$dv <- ifelse(d$evid == 0, 3 * exp(-0.02 * d$time), 0)
+  e <- d[d$time < 20 & d$evid == 0, ]
+  e$time <- e$time + 0.7
+  e$evid <- 2
+  d <- rbind(d, e)
+  d <- d[order(d$id, d$time), ]
+  fit <- suppressWarnings(suppressMessages(
+    nlmixr2est::nlmixr2(.carryModCov, d, est = "focei", control = .carryFitCtl("auto"))
+  ))
+  expect_length(fit$foceiControl$foceiLinCmtFdEta, 0)
+  # the conditional inner Hessian stops when an eta is differenced
+  ctl <- nlmixr2est::foceiControl(
+    print = 0,
+    maxOuterIterations = 0L,
+    covMethod = "",
+    calcTables = FALSE,
+    fast = TRUE,
+    detHessian = "conditional"
+  )
+  fit <- suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(.carryModCov, d, est = "focei", control = ctl)))
+  expect_true(is.finite(fit$objective))
 })
 
 test_that("linear covariate interpolation on a varying eligible covariate is an error", {
@@ -471,9 +501,11 @@ test_that("laplace with an iterated steady state and a changing weight: the ODE 
     suppressWarnings(suppressMessages(nlmixr2est::nlmixr2(mod, d, "laplace", ctl)))
   })
   expect_equal(fit[[1]]$objf, fit[[2]]$objf, tolerance = 1e-4)
-  # the exact Hessian was asked for and could not be used: the fit stayed fast and says so
+  # the exact Hessian was asked for and could not be used: the fit stayed fast and says so,
+  # unless rxode2lincmt has the second order there (nlmixr2/rxode2lincmt#107)
   expect_true(fit[[1]]$foceiControl$fast)
-  expect_match(paste(fit[[1]]$runInfo, collapse = "\n"), "exact eta Hessian not finite for 4 subjects")
+  .note <- grep("exact eta Hessian not finite", unlist(fit[[1]]$runInfo), value = TRUE, fixed = TRUE)
+  expect_true(length(.note) == 0L || any(grepl("for 4 subjects", .note, fixed = TRUE)))
 })
 
 test_that("with the carry, a Hessian that is not finite for another reason is not replaced", {

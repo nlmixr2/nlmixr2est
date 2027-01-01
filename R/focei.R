@@ -8172,8 +8172,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .ssNoGrad <- .ss && !.rxFoceiLinCmtCarrySsCapable()
     rxode2::rxAssignControlValue(ui, "foceiLinCmtSsNoGrad", .ssNoGrad)
     rxode2::rxAssignControlValue(ui, "foceiLinCmtSs", .ss)
-    # a restart, or a refit with a fit's own control: the earlier pass turned the
-    # carry off for its data, not the call, so decide again with this data
+    # a restart: the earlier pass turned the carry off, not the call, so decide
+    # again (foceiControl() does the same for a refit with a fit's own control)
     if (!is.null(rxode2::rxGetControl(ui, "foceiLinCmtFdEta", NULL))) {
       rxode2::rxAssignControlValue(ui, "linCmtSensCarry", "auto")
       rxode2::rxAssignControlValue(ui, "foceiLinCmtFdEta", NULL)
@@ -8251,10 +8251,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     }
     if (!is.null(.why)) {
       rxode2::rxAssignControlValue(ui, "linCmtSensCarry", "none")
-      # without the carry these etas have no exact sensitivity: records it cannot follow difference them
-      if (.bad || .ssBad) {
-        rxode2::rxAssignControlValue(ui, "foceiLinCmtFdEta", unique(as.integer(gsub("[^0-9]", "", .pairs$eta))))
-      }
+      # without the carry these etas have no exact sensitivity (unless their covariates are constant within
+      # every subject): records it cannot follow difference them.  Set, also empty, whenever the data turn it off
+      .fd <- if (.bad || .ssBad) .pairs$eta[!.rxFoceiLinCmtCarryConstPairs(.pairs, .const)] else character(0)
+      rxode2::rxAssignControlValue(ui, "foceiLinCmtFdEta", unique(as.integer(gsub("[^0-9]", "", .fd))))
       .say(if (identical(.why, .ssWhy)) .why else paste0(.why, ": linCmt() carry gradient off for this fit"))
     } else if (.ssKeep) {
       .say(.ssWhy)

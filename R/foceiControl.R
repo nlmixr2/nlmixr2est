@@ -127,7 +127,8 @@
   "foceiLinCmtSsNoGrad",
   # whether the data has steady-state records, so the carry reads their part
   "foceiLinCmtSs",
-  # etas the inner problem differences: the data's records turned their carry off
+  # etas the inner problem differences: the data's records turned their carry off.
+  # Not NULL (maybe empty) when the data, not the call, set linCmtSensCarry = "none"
   "foceiLinCmtFdEta",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
@@ -2972,8 +2973,8 @@ foceiControl <- function(
     .ret$est <- .xtra$est
   }
   if (!is.null(.xtra$foceiLinCmtFdEta)) {
-    # says that the fit's data, not the call, set linCmtSensCarry = "none"
-    .ret$foceiLinCmtFdEta <- as.integer(.xtra$foceiLinCmtFdEta)
+    # a fit's own control: its data, not the call, set linCmtSensCarry = "none"
+    .ret$linCmtSensCarry <- "auto"
   }
   if (!is.null(.xtra$covMaxInnerIterations)) {
     checkmate::assertCount(.xtra$covMaxInnerIterations, positive = TRUE)

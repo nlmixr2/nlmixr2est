@@ -4295,8 +4295,9 @@ double likInner0(double *eta, int id) {
         lp = -(lp - curOmegaInv() * etam);
         // A finite prediction without an eta derivative (linCmt() where it has
         // none): FOCEi's Hessian fails the subject, but a Laplace fit would keep
-        // its etas at 0 and return an objective that means nothing
-        if (op_focei.needOptimHess && !densityOnly && !lp.is_finite()) {
+        // its etas at 0 and return an objective that means nothing.  npag/npb read
+        // only the observations' densities, not lp
+        if (op_focei.needOptimHess && !densityOnly && !op_focei.isNpag && !op_focei.isNpb && !lp.is_finite()) {
           return likInner0Fail(fInd);
         }
         // Partially finalize #10
