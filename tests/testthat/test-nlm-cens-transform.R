@@ -132,6 +132,21 @@ nmTest({
     expect_equal(.cotan(-0.1), 0)
   })
 
+  test_that("a censored row with a zero variance is still scored as censored", {
+    .m <- .mod(quote(prop(s)))
+    .d0 <- data.frame(id = 1, time = 1:2, dv = c(2, 3), cens = c(1, 0), limit = NA, evid = 0)
+    # time 1 is predicted as 0: P(0 < 2) = 1
+    body(.m)[[3]][[2]][[2]] <- quote(cp <- t1 * (time > 1.5))
+    on.exit(.nlmFreeEnv())
+    suppressWarnings(suppressMessages(nlmObjectiveSetup(
+      .m,
+      .d0,
+      control = nlmControl(print = 0, propZero = "legacy"),
+      scale = "natural"
+    )))
+    expect_equal(as.numeric(nlmSolveSwitch(c(3.3, 0.25))), -dnorm(3, 3.3, 0.25 * 3.3, log = TRUE), tolerance = 1e-8)
+  })
+
   test_that("a censored ar() row of the nlm family is scored as uncensored (#1001)", {
     .m <- .mod(quote(add(s) + ar(p)), quote(p <- 0.4))
     .d0 <- .d[, c("id", "time", "dv", "evid")]

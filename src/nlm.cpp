@@ -563,10 +563,10 @@ struct NlmCensObs {
   rx_solving_options_ind *ind = NULL;
   // -LL of the censored observation; val is its uncensored -LL, f/r its rx_pred_f_/rx_r_.
   // rx_r_ is on the transformed scale, rx_pred_f_ is not.
-  // An ar() endpoint keeps rx_r_ = 0 (.fixCensRNuLine(), R/focei.R): without a scale to
-  // correct against, its row stays uncensored, as in focei_tCensApplies() (#1001).
+  // An ar() endpoint has rx_r_ = -1 (.nlmMarkArR(), R/nlm.R): without a scale to
+  // correct with, its row stays uncensored (#1001).
   double negLL(double val, double f, double r, const double *lhs, int nuOffset) const {
-    if (!R_FINITE(r) || r <= 0.0) return val;
+    if (r < 0.0) return val;
     f = nlmTbs(ind, f);
     if (dist == rxDistributionT || dist == rxDistributionCauchy) {
       // cauchy is Student-t with nu=1 (#979); .fixCensRNuLine (R/focei.R)
@@ -681,7 +681,7 @@ void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
         // general ll() endpoint keeps d(LL)/d(f)=1 (f is itself the log-density),
         // matching likInner0's non-normal branch.
         if (nlmOp.hasFR && (distC == rxDistributionNorm || distC == rxDistributionDnorm)) {
-          fO = lhs[po + 1]; rO = lhs[po + 2];
+          fO = lhs[po + 1]; rO = std::max(lhs[po + 2], 0.0); // -1: an ar() endpoint
           // rx_r_ is on the transformed scale: take the cotangents there and
           // chain d(LL)/d(f) back to the untransformed rx_pred_f_
           nlmixrLikContribGaussCotan((double)censObs.cens, nlmTbs(ind, dvi), censObs.limit,

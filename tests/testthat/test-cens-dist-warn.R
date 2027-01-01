@@ -61,6 +61,10 @@ nmTest({
       nlmixr2(one.cmt.t, .dat, est = "nlm", control = list(print = 0))
     ))
     expect_false(any(grepl("censoring ignored", fitNlm$runInfo, fixed = TRUE)))
+    expect_no_warning(
+      .preProcessCensDistWarn(rxode2::rxode2(one.cmt.t), "trust", .dat, NULL),
+      message = "censoring ignored"
+    )
 
     fitFocei <- suppressMessages(suppressWarnings(
       nlmixr2(one.cmt.t, .dat, est = "focei", control = list(print = 0))
@@ -89,7 +93,24 @@ nmTest({
       })
     }
     .ui <- rxode2::rxode2(.m)
-    expect_warning(.preProcessCensDistWarn(.ui, "nlm", .dat, NULL), "censoring ignored for 'ar()'", fixed = TRUE)
+    # the correlation as a model variable
+    .ui2 <- rxode2::rxode2(function() {
+      ini({
+        t1 <- 3
+        lrho <- 0.1
+        add.sd <- 0.5
+      })
+      model({
+        cp <- t1
+        rho <- expit(lrho)
+        cp ~ add(add.sd) + ar(rho)
+      })
+    })
+    for (.u in list(.ui, .ui2)) {
+      for (.e in c("nlm", "trust")) {
+        expect_warning(.preProcessCensDistWarn(.u, .e, .dat, NULL), "censoring ignored for 'ar()'", fixed = TRUE)
+      }
+    }
     expect_no_warning(.preProcessCensDistWarn(.ui, "focei", .dat, NULL), message = "censoring ignored")
   })
 

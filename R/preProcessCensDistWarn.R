@@ -38,6 +38,26 @@ NULL
   length(.w) == 1L && isTRUE(any(is.finite(data[[.w]]), na.rm = TRUE))
 }
 
+#' Does an endpoint of this model have an `ar()` residual?
+#'
+#' The correlation can be a model variable, so the model lines decide and not
+#' `iniDf$err`.
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.uiHasArEndpoint <- function(ui) {
+  any(vapply(
+    ui$lstExpr,
+    function(.e) {
+      is.call(.e) &&
+        identical(.e[[1]], quote(`~`)) &&
+        # more often a name than a variable: a call
+        sum(all.names(.e[[3]]) == "ar") > sum(all.vars(.e[[3]], unique = FALSE) == "ar")
+    },
+    logical(1)
+  ))
+}
+
 .preProcessCensDistWarn <- function(ui, est, data, control) {
   if (identical(est, "nls")) {
     return(list(ui = ui))
@@ -47,7 +67,7 @@ NULL
   # supplies the eta gradient).  Methods built on some OTHER kernel -- SAEM,
   # the importance-sampling family (imp/impmap/qrpem), nlme, the nonparametric
   # engines -- keep t()/cauchy() in the unsafe set.
-  .nlmFamily <- c("nlm", "bobyqa", "lbfgsb3c", "n1qn1", "newuoa", "nlminb", "optim", "uobyqa")
+  .nlmFamily <- c("nlm", "bobyqa", "lbfgsb3c", "n1qn1", "newuoa", "nlminb", "optim", "uobyqa", "trust")
   # `fo`/`foi` are deliberately absent: they hard-stop on censoring rather
   # than ignoring it.
   .foceiFamily <- c(
@@ -94,7 +114,7 @@ NULL
   }
   .unsafeDist <- unique(.predDf$distribution[!(.predDf$distribution %in% .safe)])
   # src/nlm.cpp has no conditional scale of an ar() endpoint to correct with (#1001)
-  if (isTRUE(est %in% .nlmFamily) && any(ui$iniDf$err %in% "ar")) {
+  if (isTRUE(est %in% .nlmFamily) && .uiHasArEndpoint(ui)) {
     .unsafeDist <- c(.unsafeDist, "ar()")
   }
   if (length(.unsafeDist) == 0) {

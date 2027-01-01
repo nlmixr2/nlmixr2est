@@ -430,6 +430,23 @@ getValidNlmixrCtl.nlm <- function(control) .getValidCtl(control, "nlmControl", "
   })
 }
 
+#' Mark the `ar()` endpoints of an nlm-family model
+#'
+#' Their `rx_r_` is 0 (`.fixCensRNuLine()`), which an endpoint with a zero
+#' variance can have too; -1 tells `NlmCensObs` (src/nlm.cpp) that there is no
+#' scale to correct a censored row with.
+#' @param errLines list of each endpoint's lines
+#' @return `errLines` with `rx_r_ ~ -1` for the `ar()` endpoints
+#' @noRd
+.nlmMarkArR <- function(errLines) {
+  lapply(errLines, function(.lines) {
+    if (!is.list(.lines) || !.errLinesAr(.lines)) {
+      return(.lines)
+    }
+    lapply(.lines, function(.l) if (identical(.l, quote(rx_r_ ~ 0))) quote(rx_r_ ~ -1) else .l)
+  })
+}
+
 #' @export
 rxUiGet.nlmModel0 <- function(x, ...) {
   .ui <- rxode2::rxUiDecompress(x[[1]])
@@ -460,7 +477,7 @@ rxUiGet.nlmModel0 <- function(x, ...) {
     # as in rxUiGet.foceiModel0: a pruned endpoint must not leave rx_rll_ at 0
     .prefix <- c(.prefix, list(quote(rx_rll_ ~ 1)))
   }
-  .errLines <- .nlmAddTbsJacobian(rxGetDistributionFoceiLines(.ui), .predDf)
+  .errLines <- .nlmMarkArR(.nlmAddTbsJacobian(rxGetDistributionFoceiLines(.ui), .predDf))
   .nlmFamilyModel0(.ui, .errLines, .prefix, quote(rx_pred_ <- -rx_pred_))
 }
 attr(rxUiGet.nlmModel0, "rstudio") <- quote(rxModelVar({}))
