@@ -1155,7 +1155,7 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
     if ("Back-transformed" %in% names(.row)) {
       # the copy's own estimate first, so the copy's back-transform is matched
       .x <- c(.pf[.tn[1], "Estimate"], .e, .e - .qn * .se, .e + .qn * .se)
-      .y <- .updateParFixedBackTransformRow(env$ui, .th, .x, .row[["Back-transformed"]])
+      .y <- .nlmixr2WithFitEnvir(.updateParFixedBackTransformRow(env$ui, .th, .x, .row[["Back-transformed"]]), env)
       .y <- if (is.null(.y)) rep(NA_real_, 3L) else .y[-1]
       .row[["Back-transformed"]] <- .y[1]
       if (all(c("CI Lower", "CI Upper") %in% names(.row))) {

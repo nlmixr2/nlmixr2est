@@ -127,6 +127,7 @@ nmTest({
       list(x = par, convergence = 0L, message = "hook")
     }
     .fit(.m, "focei", .ctl(foceiControl, fast = TRUE, outerOpt = .hook))
+    expect_length(.st$g, 7L) # the hook ran
     expect_equal(.st$g, .st$fd, tolerance = 1e-4)
   })
 
@@ -145,6 +146,69 @@ nmTest({
     .g <- nlmixr2ObjGrad(.f)
     withr::local_envvar(NLMIXR2EST_OUTER_FAIL_ID = "2")
     expect_equal(nlmixr2ObjGrad(.f)$gradient, .g$gradient, tolerance = 2e-3)
+    # the subject is finite-differenced under this hook
+    .f2 <- .fit(.m, "focei", .ctl(foceiControl, maxOuterIterations = 0L, mceta = 0L, fast = TRUE))
+    expect_gt(.f2$env$nOuterFdInd, 0L)
+  })
+
+  test_that("a vae fit started inside a fit that holds its etas is unchanged", {
+    .mvae <- function() {
+      ini({
+        tk <- -0.3
+        tv <- 1.1
+        add.sd <- 0.5
+        eta.k ~ 0.2
+      })
+      model({
+        k <- exp(tk + eta.k)
+        v <- exp(tv)
+        d / dt(central) <- -k * central
+        cp <- central / v
+        cp ~ add(add.sd)
+      })
+    }
+    # the regressed thetas of a vae fit run by the outer optimizer
+    .vaeIn <- function(inner) {
+      .st <- new.env()
+      .hook <- function(par, fn, gr, lower = -Inf, upper = Inf, control = list(), ...) {
+        .st$vae <- rxode2::rxWithSeed(
+          42,
+          .fit(
+            .mvae,
+            "vae",
+            vaeControl(
+              nonMuTheta = "grad",
+              itersBurnIn = 10L,
+              iters = 30L,
+              klWarmup = 5L,
+              gammaIter = 5L,
+              print = 0L,
+              calcTables = FALSE,
+              returnVae = TRUE
+            )
+          )
+        )
+        stop("only the vae fit is looked at") # the outer fit cannot go on: its inner problem is gone
+      }
+      try(.fit(.m, "focei", .ctl2(inner, .hook)), silent = TRUE)
+      .st$vae
+    }
+    .ctl2 <- function(inner, hook) {
+      foceiControl(
+        print = 0L,
+        covMethod = "",
+        calcTables = FALSE,
+        fast = TRUE,
+        maxInnerIterations = inner,
+        etaMat = .etas,
+        outerOpt = hook
+      )
+    }
+    .held <- .vaeIn(0L)
+    .free <- .vaeIn(100L)
+    expect_gt(.held$nRegGrad, 0L)
+    expect_equal(.held$nRegFallback, 0L)
+    expect_equal(.held$regressTheta, .free$regressTheta, tolerance = 1e-10)
   })
 
   test_that("FO does not hold etas", {
