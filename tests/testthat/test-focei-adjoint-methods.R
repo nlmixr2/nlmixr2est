@@ -269,7 +269,9 @@ nmTest({
           for (.h in c("focei", "conditional")) {
             .info <- paste(.m, if (.nm) "nonlinear" else "linear", .h, .c[[1]])
             .a <- .infFit(.mod, .dat, TRUE, .m, .h, tol = .tol)
-            .f <- .infFit(.mod, .dat, FALSE, .m, .h, tol = .tol)
+            # (a tight liblsoda reference: a forward ros4 fit can end in the other inner mode of a subject whose infusion
+            # stops next to an observation)
+            .f <- .infFit(.mod, .dat, FALSE, "liblsoda", .h, tol = 1e-12)
             expect_gt(.a$f$env$nAdjSeeded, 0L, label = .info)
             expect_false(any(grepl("not covered", .a$msg)), info = .info)
             .g0 <- .foceiGradDirect(.f$f)
