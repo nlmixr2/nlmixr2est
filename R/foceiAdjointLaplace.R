@@ -120,6 +120,29 @@ NULL
 #' @noRd
 .foceiLapAdjDecline <- function(x, skip = character(0)) .foceiLapAdjDeclines("control", x, skip)
 
+#' Why censored observations keep the Laplace sweep Hessian off, or `NULL`
+#'
+#' Narrower than the gradient's (`.foceiLapAdjCensWhy()`): the sweep seeds the censored normal density of
+#' untransformed data only.
+#' @param ui model UI
+#' @return character(1) or `NULL`
+#' @noRd
+.foceiLapSweepCensWhy <- function(ui) {
+  .pd <- ui$predDfFocei
+  if (!all(.pd$distribution %in% c("norm", "dnorm")) || !all(.pd$transform == "untransformed")) {
+    return("censored observations (CENS / LIMIT) of a non-Gaussian or transformed endpoint are not covered")
+  }
+  NULL
+}
+
+#' Why the Laplace sweep Hessian declines this fit at set-up, or `NULL`
+#' @param x list(ui, dir, facts)
+#' @return character(1) or `NULL`
+#' @noRd
+.foceiLapSweepDecline <- function(x) {
+  .why <- .foceiLapAdjDecline(x, skip = c("trustHessian", "etaPolish"))
+  if (is.null(.why) && isTRUE(x$facts$cens)) .foceiLapSweepCensWhy(x$ui) else .why
+}
 
 #' The second-order eta model of the log-density and its adjoint expansion
 #'

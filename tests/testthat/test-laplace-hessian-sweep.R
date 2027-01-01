@@ -373,6 +373,35 @@ nmTest({
     expect_lt(.rel(.fwd$h, .on$h), 1e-6)
   })
 
+  test_that("Laplace sweep Hessian: censored observations of a transformed or t endpoint decline the sweep only", {
+    mk <- function(err) {
+      .f <- function() {
+        ini({
+          tcl <- 1
+          tv <- 3.45
+          eta.cl ~ 0.3
+          add.sd <- 0.7
+        })
+        model({
+          cl <- exp(tcl + eta.cl)
+          v <- exp(tv)
+          d/dt(center) <- -cl / v * center
+          cp <- center / v
+          ERR
+        })
+      }
+      body(.f) <- do.call(substitute, list(body(.f), list(ERR = err)))
+      rxode2::rxUiDecompress(rxode2::rxode2(.f))
+    }
+    expect_null(.foceiLapSweepCensWhy(mk(quote(cp ~ add(add.sd)))))
+    for (.err in list(quote(cp ~ lnorm(add.sd)), quote(cp ~ add(add.sd) + dt(5)))) {
+      .ui <- mk(.err)
+      expect_match(.foceiLapSweepCensWhy(.ui), "non-Gaussian or transformed endpoint are not covered")
+      # (the adjoint gradient has their censored densities)
+      expect_null(.foceiLapAdjCensWhy(.ui))
+    }
+  })
+
   test_that("Laplace sweep Hessian: a model it does not cover declines at set-up and says so", {
     skip_if_not(withr::with_options(list(nlmixr2est.outerHessianSweep = TRUE), .foceiHessianSweep()))
     one <- function() {
