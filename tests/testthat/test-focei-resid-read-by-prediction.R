@@ -100,7 +100,8 @@ nmTest({
         (2 * h)
       for (adj in c(FALSE, TRUE)) {
         g <- nlmixr2ObjGrad(.fit(ui = .m(0.7), fast = TRUE, covMethod = "", adjointGrad = adj))
-        .gradCheck(g, c(add.sd = fd), adj, paste(nm, "adjointGrad", adj))
+        # the adjoint declines a switch that moves with a parameter: the forward gradient serves it
+        .gradCheck(g, c(add.sd = fd), adj && nm != "the time of a switch", paste(nm, "adjointGrad", adj))
       }
     }
   })
