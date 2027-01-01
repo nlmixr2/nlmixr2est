@@ -1078,7 +1078,7 @@ public:
       v = -accu(fMat.col(0));
     } else {
       // normal models (nonMuTheta="regress"): residual objective from f
-      v = phi0NormalSSR(fMat.col(0));
+      v = phi0NormalSSR(fMat);
     }
     if (!std::isfinite(v)) return 1e300;
     return v + penPhi0(p);
@@ -1112,6 +1112,7 @@ public:
   // _powerD.  Properly normalized across error models and endpoints (unlike a
   // raw SSR), summed over MCMC chains.  Does NOT touch the AR accumulators /
   // M-step state (unlike arResk), so it is safe to call inside the optimizer.
+  // A censored (M3/M4) row takes its censored likelihood instead.
   // The TBS data jacobian is omitted: it is constant in phi0, so it does not
   // change the argmin.  AR correlation is left to the M-step.
 
@@ -1155,7 +1156,7 @@ public:
           for (int j = 0; j < ntotal; ++j) (*subjectLoss)(obs_subject(j)) -= fMat(k * ntotal + j, 0);
       }
     } else {
-      v = phi0NormalSSR(fMat.col(0), subjectLoss);
+      v = phi0NormalSSR(fMat, subjectLoss);
     }
     return std::isfinite(v) ? v : 1e300;
   }
@@ -1279,16 +1280,26 @@ public:
     _omegaNonCenteredN++;
   }
 
-  double phi0NormalSSR(const vec &fall, vec *subjectLoss = nullptr) {
+  // CENS and transformed LIMIT of solve row r; false for a row scored as observed.
+  // An M2 row is one of those: the residual M-step does not condition on its
+  // LIMIT, and conditioning only here lets phi0 and the residual SD run away.
+  bool phi0CensRow(const mat &fMat, uword r, int b, double &cens, double &lim) const {
+    cens = fMat(r, 1);
+    if (cens == 0.0) return false;
+    lim = fMat(r, 2);
+    lim = R_FINITE(lim) ? _powerD(lim, lambda(b), yj(b), low(b), hi(b)) : R_NegInf;
+    return true;
+  }
+
+  double phi0NormalSSR(const mat &fMat, vec *subjectLoss = nullptr) {
     const double double_xmin = 1.0e-200, xmax = 1e300;
     double v = 0.0;
     for (int k = 0; k < nmc; k++) {
-      vec fk = fall.subvec(k * ntotal, (k + 1) * ntotal - 1);
-      fk = fk(ix_sorting);
       for (int b = 0; b < nendpnt; b++) {
         int nb = (int)(y_offset(b + 1) - y_offset(b));
         for (int i = 0; i < nb; i++) {
-          double fi = fk(y_offset(b) + i);
+          const uword row = (uword)k * ntotal + ix_sorting(y_offset(b) + i);
+          double fi = fMat(row, 0);
           double ft = _powerD(fi, lambda(b), yj(b), low(b), hi(b));
           double yt = hasFixedObsTransform ? ysTrans(y_offset(b) + i)
             : _powerD(ys(y_offset(b) + i), lambda(b), yj(b), low(b), hi(b));
@@ -1298,7 +1309,12 @@ public:
           else if (g < double_xmin) g = double_xmin;
           else if (g > xmax) g = xmax;
           double e = yt - ft;
-          const double loss = 0.5 * (e / g) * (e / g) + std::log(g);
+          double loss = 0.5 * (e / g) * (e / g) + std::log(g);
+          double cens, lim;
+          // a failed solve (1e99, Inf) keeps the Gaussian loss: its censored one can be 0
+          if (std::fabs(fi) < 1e99 && phi0CensRow(fMat, row, b, cens, lim)) {
+            loss = -doCensNormal1(cens, yt, lim, -loss, ft, g * g);
+          }
           v += loss;
           if (subjectLoss) (*subjectLoss)(obs_subject(ix_sorting(y_offset(b) + i))) += loss;
         }
@@ -1601,10 +1617,24 @@ public:
     }
   }
 
+  // Replace dLdft and info by the censored row's observed score and information
+  // (floored at 0: the expected one has no closed form); no-op for an uncensored row.
+  bool phi0CensNormalRow(const mat &fMat, uword row, int b, double yt, double ft,
+                         double g, double dg, double &dLdft, double &info) const {
+    double cens, lim;
+    if (!phi0CensRow(fMat, row, b, cens, lim)) return false;
+    double cp[9] = {};
+    const double dr = 2.0 * g * dg;
+    censNormalPartials(cens, yt, lim, ft, g * g, 2, cp);
+    dLdft = cp[0] + cp[1] * dr;
+    info = std::max(0.0, cp[2] + 2.0 * cp[3] * dr + cp[4] * dr * dr + 2.0 * cp[1] * dg * dg);
+    return true;
+  }
+
   // Score `grad` (of the -loglik objective) and information `H` over the free
   // phi0 coordinates of a normal model, exactly differentiating phi0NormalSSR
   // through f; H is the expected (Gauss-Newton) information, so it is PSD.
-  void phi0NewtonNormal(const vec &f, const mat &S, vec &grad, mat &H) {
+  void phi0NewtonNormal(const mat &fMat, const mat &S, vec &grad, mat &H) {
     const double double_xmin = 1.0e-200, xmax = 1e300;
     const int nF = (int)gPhi0FreeIx.size();
     rowvec sv(nF);
@@ -1614,7 +1644,7 @@ public:
         for (int i = 0; i < nb; i++) {
           const uword oi = ix_sorting(y_offset(b) + i);
           const uword row = (uword)k * ntotal + oi;
-          double fi = f(row);
+          double fi = fMat(row, 0);
           double ft = _powerD(fi, lambda(b), yj(b), low(b), hi(b));
           double dft = _powerDD(fi, lambda(b), yj(b), low(b), hi(b));
           double yt = hasFixedObsTransform ? ysTrans(y_offset(b) + i)
@@ -1629,8 +1659,9 @@ public:
           double e = yt - ft;
           double dLdft = -e / (g * g) + (1.0 / g - e * e / (g * g * g)) * dg;
           double info = (1.0 + 2.0 * dg * dg) / (g * g);
+          phi0CensNormalRow(fMat, row, b, yt, ft, g, dg, dLdft, info);
           for (int fi2 = 0; fi2 < nF; fi2++) sv(fi2) = S(row, gPhi0FreeIx[(size_t)fi2]);
-          if (!std::isfinite(dLdft) || !std::isfinite(dft) || !sv.is_finite()) continue;
+          if (!std::isfinite(dLdft) || !std::isfinite(info) || !std::isfinite(dft) || !sv.is_finite()) continue;
           grad += (dLdft * dft) * sv.t();
           H += (info * dft * dft) * (sv.t() * sv);
         }
@@ -1734,7 +1765,8 @@ public:
     mat phiCur = phiM;
     for (int c = 0; c < nphi0; c++) phiCur.col(i0(c)).fill(par0[c]);
     _saemFreezeOde = false;
-    vec f = user_fn(phiCur, evt, optM).col(0);
+    const mat fMat = user_fn(phiCur, evt, optM);
+    const vec f = fMat.col(0);
     mat S = _saemPhi0SensG;
     _saemFreezeOde = doFreeze;
     if (S.n_rows != f.n_elem || !f.is_finite() || any(f >= 1e99)) return false;
@@ -1742,8 +1774,8 @@ public:
       phi0NewtonLik(S, grad, H);
       f0 = -accu(f);
     } else {
-      phi0NewtonNormal(f, S, grad, H);
-      f0 = phi0NormalSSR(f);
+      phi0NewtonNormal(fMat, S, grad, H);
+      f0 = phi0NormalSSR(fMat);
     }
     return true;
   }
