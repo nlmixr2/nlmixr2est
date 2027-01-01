@@ -64,14 +64,16 @@ nmTest({
       .err$n <- .n
       list(x = par, convergence = 0L, message = "probe")
     }
-    # mfoce's Hessian does not have the (d2b/dp2)' g_b term yet (#2265), ~2% of it at the estimate
+    # without the (d2b/dp2)' g_b term (#2265) mfoce is ~2% off here, mfocei and ifocei ~1.4e-3
     for (.est in c("mfoce", "mfocei", "ifocei")) {
       .start <- .muHessFit(.muHessModel, .est, outerOpt = "nlminb")$finalUi
       .err$rel <- NULL
-      .muHessFit(.start, .est, outerOpt = .hook)
+      .fit <- .muHessFit(.start, .est, outerOpt = .hook)
+      expect_gt(.fit$env$nMuProfileHess2, 0L, label = .est)
+      expect_equal(.fit$env$nMuProfileHess2Off, 0L, label = .est)
       # tka, tcl, tv and wt.cl are regressed; the outer problem keeps 2 residual + 3 omega parameters
       expect_equal(.err$n, 5L, label = .est)
-      expect_lt(.err$rel, if (.est == "mfoce") 3e-2 else 5e-3, label = .est)
+      expect_lt(.err$rel, if (.est == "mfoce") 3e-3 else 8e-4, label = .est)
     }
     # a user-fixed covariate coefficient (kept in the model: literalFix = FALSE) is held out of the regression,
     # so it adds no fixed-point condition
