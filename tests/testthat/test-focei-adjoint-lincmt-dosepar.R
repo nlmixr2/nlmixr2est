@@ -304,15 +304,7 @@ test_that("a replace or multiply record that a reset cancels leaves the gradient
   }
 })
 
-# every subject's doses classic EVID 111: SS = 3 (a bolus into central, on top of the state)
-.dpSs3 <- function(d, id = unique(d$ID), ii = 12) {
-  .w <- d$EVID == 1 & d$ID %in% id
-  d$II <- ifelse(.w, ii, 0)
-  d$EVID[.w] <- 111
-  d
-}
-
-test_that("the kind of a dose is read from the translated records: DUR = -1 / -2, split doses, classic SS = 3", {
+test_that("the kind of a dose is read from the translated records: DUR = -1 / -2, split doses", {
   skip_on_cran()
   .why <- function(f, d) {
     .ui <- rxode2::rxode2(f)
@@ -352,17 +344,18 @@ test_that("a subject FOCE's solves refuse counts as refused, not only as one its
   skip_on_cran()
   skip_if_not(isTRUE(.foceiLinCmtEntriesOk()), "rxode2lincmt without the costate entry points")
   skip_if_not(.foceiAdjointRxOk(), "rxode2 without the discrete adjoint")
-  # the sweep refuses, at run time, an iterated steady state (dose <= 0) that stopped before it was one
-  .dpSweepOnly()
-  .d <- .dpSs3(.dpData(0L, list(c(0, -100, 1, 0))), id = 1L)
-  # a clearance so small that 1000 cycles do not reach the steady state
-  .m <- .dpModel(1L, 0L, c(f = "central"), err = "add(add.sd) + prop(prop.sd)")
-  .m <- eval(str2lang(paste0(
-    "function() ",
-    sub("exp(tcl + eta.cl)", "exp(tcl + eta.cl - 9)", paste(deparse(body(.m)), collapse = "\n"), fixed = TRUE)
-  )))
+  # the sweep refuses, at run time, a steady state beside a peripheral compartment that returns nothing (k21 = 0)
+  .d <- .dpData(0L, list(c(0, 100, 1, 0)))
+  .d$SS <- as.integer(.d$EVID == 1)
+  .d$II <- 12 * .d$SS
+  .d$SINK <- as.integer(.d$ID == 1)
+  .m <- .dpLine(
+    .dpModel(2L, 0L, character(0), err = "add(add.sd) + prop(prop.sd)"),
+    "q <- q * 1e-200^SINK\nvp <- vp * 1e200^SINK"
+  )
   .a <- .lcAdjFit(.m, .d, TRUE, est = "foce")
   expect_true(.a$declined)
+  expect_true(any(grepl("declined 1 subject(s) at run time (site #33)", .a$msg, fixed = TRUE)))
   expect_equal(.a$n, 0L)
 })
 

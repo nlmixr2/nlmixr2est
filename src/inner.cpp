@@ -3656,6 +3656,10 @@ double likInner0(double *eta, int id) {
     if (op_focei.freezeOde) {
       // no integration: npag/npb restored its own cached base states in
       // ind->solve before calling in, so drop straight to the density loop.
+      if (fInd->doFD != 0 && !densityOnly) {   // those states are the prediction model's
+        neqGuard.reset(new OdeSwapScope(odeSlotPred, ind, op));
+        predSolve = true;
+      }
     } else {
     countSolve(op_focei.calcGrad ? spGradFd : _solvePurpose);
     setIndSolve(ind, -1);
@@ -20344,7 +20348,7 @@ static void vaeInnerLikCore(const arma::mat& etaMat, int cores, bool grad, bool 
         obj[id] = likInner0(&eta[0], id) - inds_focei[id].tbsLik;
       }
       if (preds) {
-        arma::mat rf = grabRFmatFromInner(id, false); // F,R for the solved component
+        arma::mat rf = grabRFmatFromInner(id, inds_focei[id].doFD != 0); // F,R for the solved component
         pf[id].assign(rf.colptr(0), rf.colptr(0) + rf.n_rows);
         // column 1 is the residual VARIANCE r (rx_r_ = sigma^2); it is already
         // computed by the call above, so carrying it costs no extra solve.  The
@@ -25223,6 +25227,19 @@ static void adjReadBackLcRow(const FoceiGradPooledSetup &G, int ko, int nobs, co
   S.lcRf[(size_t)ko] = flat ? 0.0 : l[G.lcRf[0]];
   S.lcRff[(size_t)ko] = flat ? 0.0 : l[G.lcRff[0]];
 }
+// the DV (and d DV/d lambda), CENS and LIMIT of a read-back subject
+static bool adjReadBackDv(int cSub, int nobs, const FoceiGradPooledSetup &G, const VaeOuterE &E, AdjSub &S) {
+  GradPooledBlocks B;
+  B.a.zeros(nobs, G.nd); B.y.zeros(nobs); B.hasLam = false;
+  B.hasCens = hasRxCens(rx) || hasRxLimit(rx);
+  B.cens.zeros(B.hasCens ? nobs : 0); B.lim.set_size(B.hasCens ? nobs : 0);
+  arma::vec jac;
+  const bool lamOn = G.nLam > 0 && G.hasT;
+  if (lamOn) S.dyLam.zeros(nobs, G.lamDir.size()); else S.dyLam.reset();
+  if (!gradPooledStackDv(G, B, E, cSub, 0, nobs, jac, lamOn ? &S.dyLam : nullptr)) return false;
+  S.y = B.y; S.cens = B.cens; S.lim = B.lim;
+  return true;
+}
 // A subject the engine refuses or fails keeps ok = 0.
 // The subject's read-back: E as outerSolveFill reads it, the covariate-scale columns, the raw R and the
 // DV / CENS / LIMIT in observation order.
@@ -25248,16 +25265,7 @@ static bool adjReadBack(int cSub, int nobs, const AdjCtx &X, AdjSub &S) {
   if (!outerReadE(odeSlotOuter, rx, X.op, ind, cSub, &rxVaeOuter, G, G.neta, nobs, lhs.data(), E, &grab)) return false;
   if (nSl && S.lcRows != nobs) return false;   // the read-back and the record walk disagree on the observations
   S.floored = arma::find(S.rawR < foceiRFloor);
-  if (X.mode.kind == adjPop) { (*X.pre)[(size_t)cSub] = 1; return true; }
-  GradPooledBlocks B;
-  B.a.zeros(nobs, G.nd); B.y.zeros(nobs); B.hasLam = false;
-  B.hasCens = hasRxCens(rx) || hasRxLimit(rx);
-  B.cens.zeros(B.hasCens ? nobs : 0); B.lim.set_size(B.hasCens ? nobs : 0);
-  arma::vec jac;
-  const bool lamOn = G.nLam > 0 && G.hasT;
-  if (lamOn) S.dyLam.zeros(nobs, G.lamDir.size()); else S.dyLam.reset();
-  if (!gradPooledStackDv(G, B, E, cSub, 0, nobs, jac, lamOn ? &S.dyLam : nullptr)) return false;
-  S.y = B.y; S.cens = B.cens; S.lim = B.lim;
+  if (X.mode.kind != adjPop && !adjReadBackDv(cSub, nobs, G, E, S)) return false;
   (*X.pre)[(size_t)cSub] = 1;
   return true;
 }
@@ -25330,6 +25338,20 @@ static arma::vec adjCbScore(const arma::vec &ehat, const arma::mat &Oi, const Va
   if (!foce) Gs += E.aR.t() * S.K.rR;
   return Gs;
 }
+// mu, and with it the multiplier lambda = H^-1 u = mu - 2 H^-1 G (foce+ evaluates at its own exact truncated-score root
+// and takes none)
+static bool adjCbMuLam(const arma::mat &H, const arma::vec &rhs, const arma::vec &ehat, const AdjCtx &X,
+                       const VaeOuterE &E, AdjSub &S) {
+  const AdjMode &M = X.mode;
+  arma::vec Gs;
+  bool lam = _lagMode > 0 && !M.focePlus;
+  if (lam) { Gs = adjCbScore(ehat, *X.Oi, E, M.foce, S); lam = Gs.is_finite(); }
+  S.lam.reset();
+  if (!foceiAdjMu(S.K, E.a, E.aR, H, rhs, S.floored, M.foce, M.foce && M.E0 != nullptr, M.live, lam ? &Gs : nullptr))
+    return false;
+  if (lam && Gs.is_finite()) S.lam = S.K.mu - 2.0 * Gs;
+  return true;
+}
 // adjEta read: the exact Hessian H, the mode's sensitivity mu and the swept thetas from the sets' quadratures
 static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const double *grad, const AdjCtx &X,
                          AdjSub &S, int &ok) {
@@ -25346,14 +25368,7 @@ static void adjCbReadEta(int cSub, int nSet, int neta, int nAdj, int np, const d
   if (nAdj > 0) S.dSth = Q.submat(0, 0, neta - 1, nAdj - 1); else S.dSth.reset();
   const arma::vec ehat = X.ebes->row(cSub).t();
   const arma::vec rhs = Q.row(neta).cols(nAdj, nAdj + neta - 1).t() + 2.0 * (*X.Oi) * ehat;
-  // lambda = H^-1 u = mu - 2 H^-1 G; foce+ evaluates at its own exact truncated-score root and takes no multiplier
-  arma::vec Gs;
-  bool lam = _lagMode > 0 && !M.focePlus;
-  if (lam) { Gs = adjCbScore(ehat, *X.Oi, E, M.foce, S); lam = Gs.is_finite(); }
-  if (!foceiAdjMu(S.K, E.a, E.aR, H, rhs, S.floored, M.foce, M.foce && M.E0 != nullptr, M.live, lam ? &Gs : nullptr))
-    return;
-  S.lam.reset();
-  if (lam && Gs.is_finite()) S.lam = S.K.mu - 2.0 * Gs;
+  if (!adjCbMuLam(H, rhs, ehat, X, E, S)) return;
   // the swept thetas: A's quadratures less mu_l times the H sets'
   S.out.assign((size_t)nAdj, 0.0);
   for (int r = 0; r < nAdj; ++r) S.out[(size_t)r] = Q(neta, r) - arma::dot(S.K.mu, Q.col(r).head(neta));
@@ -27131,7 +27146,7 @@ arma::mat npResidMoments(const arma::mat& postEta, const arma::ivec& obsEndpoint
     bool skipMoments = (inds_focei[i].nNonNormal > 0);
     rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(i));
     arma::mat fr;
-    if (!skipMoments) fr = grabRFmatFromInner(i, false);
+    if (!skipMoments) fr = grabRFmatFromInner(i, inds_focei[i].doFD != 0);
     int n = getIndNallTimes(ind);
     npResidMomentsSubject(ind, n, fr, skipMoments, cl, obsEndpoint, nEnd, obsIdx, mom);
   }

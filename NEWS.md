@@ -12,6 +12,9 @@
 - `foceiLikLoad(combSens = TRUE)`: the batch theta gradient was wrong for a subject whose eta sensitivity is not a
   number.
 
+- `vae`, `npag` and `npb`: a subject whose eta sensitivity is not a number had its predictions read from the wrong
+  solve, and `vae` returned a wrong residual error.
+
 - `ar()` with two or more endpoints: `focei`, `foce`, `laplace`, `agq` and `impmap` stopped when one endpoint had
   `ar()` beside another, and with `ar()` on two endpoints used an eta gradient without the correlation.  This needs
   the matching rxode2 repair, which keeps each endpoint's previous residual; with an older rxode2 a model with

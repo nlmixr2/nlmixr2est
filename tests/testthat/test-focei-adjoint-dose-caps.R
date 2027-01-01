@@ -577,6 +577,10 @@ nmTest({
       .f <- .foceiAdjointFacts(.m, .d2)
       expect_true(.f$doseCmt$central$infFixed, info = .n)
       expect_false(isTRUE(.f$doseCmt$depot$infFixed), info = .n)
+      # a compartment turned off
+      .d2$EVID[3] <- 2
+      .d2[[.n]][3] <- -1
+      expect_true(.foceiAdjointFacts(.m, .d2)$evBad, info = .n)
     }
   })
 })

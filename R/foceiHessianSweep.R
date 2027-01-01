@@ -479,6 +479,11 @@
     return(NULL)
   }
   names(.rd) <- toupper(names(.rd))
+  # etTrans() takes the compartment from one of these when there is no CMT
+  .alias <- which(names(.rd) %in% c("YTYPE", "STATE", "VAR"))
+  if (!("CMT" %in% names(.rd)) && length(.alias) == 1L) {
+    names(.rd)[.alias] <- "CMT"
+  }
   tryCatch(.nmWithEvid(.rd), error = function(e) .rd)
 }
 
