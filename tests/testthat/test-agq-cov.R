@@ -132,4 +132,46 @@ nmTest({
     expect_message(r <- foceiCovAnalytic(fit), "adaptive Gaussian quadrature")
     expect_null(r)
   })
+
+  test_that("a fix()ed part of an add() + prop() error stays in the analytic variance", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    # nlmixr2/nlmixr2est#2531: only add.sd is estimated, prop.sd is fix()ed
+    mod <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45
+        eta.cl ~ 0.3; eta.v ~ 0.1
+        add.sd <- 0.3
+        prop.sd <- fix(0.2)
+      })
+      model({
+        ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(central) <- ka * depot - cl / v * central
+        cp <- central / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    ctl <- function(control, ...) {
+      control(print = 0L, calcTables = FALSE, sigdig = 8, maxInnerIterations = 300L,
+              rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11), ...)
+    }
+    se <- function(est, control, covMethod, ...) {
+      fit <- suppressMessages(suppressWarnings(nlmixr2(mod, nlmixr2data::theo_sd, est,
+        ctl(control, covMethod = covMethod, ...))))
+      sqrt(diag(fit$cov))
+    }
+    expect_equal(se("agq", agqControl, "analytic", nAGQ = 3), se("agq", agqControl, "r", nAGQ = 3),
+                 tolerance = 0.02)
+    # the foce gradient took the same variance
+    fit <- suppressMessages(suppressWarnings(nlmixr2(mod, nlmixr2data::theo_sd, "foce",
+      ctl(foceControl, fast = TRUE, covMethod = "", maxOuterIterations = 0L))))
+    ofv <- function(value) {
+      m <- rxode2::ini(fit$finalUi, tka = value)
+      suppressMessages(suppressWarnings(nlmixr2(m, nlmixr2data::theo_sd, "foce",
+        ctl(foceControl, covMethod = "", maxOuterIterations = 0L))))$objf
+    }
+    g <- .foceiGradDirect(fit)
+    expect_equal(unname(g["tka"]), (ofv(0.45 + 1e-4) - ofv(0.45 - 1e-4)) / 2e-4, tolerance = 0.01)
+  })
 })
