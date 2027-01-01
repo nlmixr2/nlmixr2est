@@ -174,3 +174,38 @@ test_that("theta-side carry through a real est='nls' fit reaches its ODE twin", 
   expect_equal(fitC$objf, fitO$objf, tolerance = 1e-6)
   expect_equal(unname(unlist(fitC$theta)), unname(unlist(fitO$theta)), tolerance = 1e-3)
 })
+
+test_that("the nlm score carries a proportional error, which reads linCmt() twice", {
+  skip_on_cran()
+  skip_if_not(.rxFoceiLinCmtCarryCapable())
+  .m <- function() {
+    ini({
+      tcl <- log(2)
+      tv <- log(20)
+      prop.sd <- 0.2
+    })
+    model({
+      cl <- exp(tcl) * (wt / 70)^0.75
+      v <- exp(tv)
+      cp <- linCmt()
+      cp ~ prop(prop.sd)
+    })
+  }
+  .ui <- suppressMessages(nlmixr2est::nlmixr2(.m))
+  .d <- .carryFitDat(3L)
+  .d$dv <- ifelse(.d$evid == 0, 2 + sin(.d$time), 0)
+  .score <- function(carry) {
+    .ctl <- nlmixr2est::nlmControl(
+      print = 0,
+      linCmtSensCarry = carry,
+      rxControl = rxode2::rxControl(covsInterpolation = "nocb")
+    )
+    .p <- suppressMessages(nlmObjectiveSetup(.ui, .d, .ctl, gradient = TRUE))
+    on.exit(.nlmFreeEnv())
+    .g <- as.numeric(attr(.nlmixrNlmFunC(.p), "gradient"))
+    .fd <- vapply(seq_along(.p), function(i) .carryThetaNlmCentral(.p, i), numeric(1))
+    max(abs(.g - .fd) / (1 + abs(.fd)))
+  }
+  expect_lt(.score("auto"), 1e-5)
+  expect_gt(.score("none"), 1e-3)
+})

@@ -11,13 +11,14 @@
 .foceiLagHistCalls <- function(e, vars) {
   .acc <- new.env(parent = emptyenv())
   .acc$hist <- list()
+  .vars <- .foceiSEname(vars)
   .walk <- function(e) {
     if (symengine::get_type(e) == "FunctionSymbol") {
       .a <- as.list(symengine::get_args(e))
       if (
         sub("\\(.*$", "", as.character(e)) %in% .foceiHistFn &&
           length(.a) >= 1L &&
-          as.character(.a[[1]]) %in% vars
+          as.character(.a[[1]]) %in% .vars
       ) {
         .acc$hist[[as.character(e)]] <- e
         return(invisible())
@@ -76,11 +77,9 @@
   # (directly, or through an rxode2 `rx_lagv<i>_` snapshot)
   .def <- list()
   for (k in seq_along(.var)) {
-    # rxToSE() is NSE: hand it a plain variable
-    .txt <- .rhs[k]
-    .new <- .hide(symengine::S(rxode2::rxToSE(.txt)))
+    .new <- .hide(.foceiLagToSE(.rhs[k], s))
     for (v in names(.def)) {
-      .new <- symengine::subs(.new, symengine::S(v), .def[[v]])
+      .new <- symengine::subs(.new, .foceiSEsym(v), .def[[v]])
     }
     .def[[.var[k]]] <- .new
   }
@@ -91,7 +90,7 @@
     }
     .e <- .hide(.e0)
     for (v in names(.def)) {
-      .e <- symengine::subs(.e, symengine::S(v), .def[[v]])
+      .e <- symengine::subs(.e, .foceiSEsym(v), .def[[v]])
     }
     .e <- .show(.e)
     assign(d, .e, envir = s)
