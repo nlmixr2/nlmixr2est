@@ -128,10 +128,35 @@
   c("not computed", "usable", "not PD", "failed")[st + 1L]
 }
 
+#' Why an S matrix is singular whatever the data, or `""`
+#'
+#' S is a sum of one outer product per subject, so it is singular when fewer
+#' subjects add a score than it has parameters.  At the optimum the subjects'
+#' scores sum to zero, and then as many subjects as parameters are too few as
+#' well; with a prior or population penalty they do not (`attr(S, "sumZero")` is
+#' `FALSE`).  `foceiSScored()` in src/inner.cpp says which scores count (not a
+#' zero or a substituted one) and sends the number with S as `attr(S, "nScore")`;
+#' C++ applies this rule to the theta-only S.
+#' @param S an S matrix
+#' @param nsub the number of subjects, when S carries no count
+#' @return the text
+#' @noRd
+.covSFewSubjects <- function(S, nsub = NA_integer_) {
+  .n <- attr(S, "nScore")
+  if (is.null(.n)) {
+    .n <- nsub
+  }
+  .zero <- !isFALSE(attr(S, "sumZero"))
+  if (!isTRUE(.n - .zero < nrow(S))) {
+    return("")
+  }
+  sprintf("%d subjects %s %d parameters", as.integer(.n), if (.zero) "<=" else "<", nrow(S))
+}
+
 #' Why a FOCEi R or S matrix is not positive definite, naming the parameters
 #'
-#' S is a sum of one outer product per subject, so with fewer subjects than
-#' parameters it is singular whatever the data; that is said instead.
+#' An S with too few subjects for its parameters is said to be that
+#' (`.covSFewSubjects()`).
 #' @param env fit environment (`R.0`/`S0`, `thetaNames`, `skipCov`)
 #' @param x "R" or "S"
 #' @param nsub number of subjects
@@ -142,8 +167,11 @@
   if (!is.matrix(.m) || nrow(.m) != ncol(.m) || nrow(.m) == 0L) {
     return("")
   }
-  if (x == "S" && isTRUE(nsub < nrow(.m))) {
-    return(sprintf("%d subjects < %d parameters", as.integer(nsub), nrow(.m)))
+  if (x == "S") {
+    .few <- .covSFewSubjects(.m, nsub)
+    if (nzchar(.few)) {
+      return(.few)
+    }
   }
   .tn <- get0("thetaNames", envir = env, inherits = FALSE)
   .sk <- get0("skipCov", envir = env, inherits = FALSE)

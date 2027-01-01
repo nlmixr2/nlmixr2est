@@ -226,6 +226,7 @@ private:
 // Does OdeSwapCmtScope rewrite the CMT rows for `slot`'s model?
 bool odeSwapCmtRebased(int slot);
 SEXP odeSwapModelSEXP(int slot); // R_NilValue when unloaded
+SEXP odeSwapModelVarsSEXP(int slot); // its model variables; R_NilValue when unloaded
 
 // Private trailing parameters of a pooled model.
 //

@@ -154,6 +154,10 @@ nlmixr2 <- function(
   on.exit(.finalizeOverallTiming(), add = TRUE)
   nmSuppressMsg()
   rxode2::rxSuppressMsg()
+  # the solve of a system loaded by foceiLikLoad() goes too, whatever the method
+  if (!is.null(nlmixr2global$foceiLikEnv) && !foceiFitRunning_()) {
+    foceiLikUnload_()
+  }
   rxode2::rxSolveFree() # rxSolveFree unlocks evaluation environment
   # set again only by an estimation that snapshots its pool (.odeSwapDadtSnapshot())
   nlmixr2global$poolDadtN <- NULL
