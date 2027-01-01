@@ -101,6 +101,8 @@ nmTest({
       expect_equal(unname(.f$env$mixProbabilities), c(0.3, 0.7), info = .m)
       expect_equal(unname(.f$parFixedDf["p1", "Estimate"]), 0.3, info = .m)
       expect_false("p1" %in% rownames(.f$cov), info = .m)
+      # held at every iteration, not only in the reported value
+      expect_equal(unique(.f$parHistData$p1), 0.3, info = .m)
 
       .f <- .fit(.three, .m)
       .p <- unname(.f$env$mixProbabilities)

@@ -838,18 +838,21 @@
   if (length(.ui$mixProbs) > 0 && !is.null(.saem$mixProb)) {
     .estMix <- .saem$mixProb[seq_along(.ui$mixProbs)]
     .estMixClamped <- pmax(1e-6, pmin(1 - 1e-6, .estMix))
-    .sumP <- sum(.estMixClamped)
-    if (.sumP >= 1.0) {
-      .estMixClamped <- .estMixClamped / (.sumP + 1e-6)
-    }
+    # a fix()ed probability is neither clamped nor rescaled
     .mixFixed <- .ui$saemMixProbFix
     .estMixClamped[.mixFixed] <- .ui$theta[.ui$mixProbs][.mixFixed]
+    .sumP <- sum(.estMixClamped)
+    if (.sumP >= 1.0) {
+      .estMixClamped[!.mixFixed] <- .estMixClamped[!.mixFixed] *
+        (1 - sum(.estMixClamped[.mixFixed])) /
+        (sum(.estMixClamped[!.mixFixed]) + 1e-6)
+    }
     # Check collapse against the raw (pre-clamp) estimate, not the
     # clamp/raw difference: a component collapsed near 0 (e.g. 1e-8)
     # changes by only ~1e-6 in absolute terms when clamped to 1e-6, so
     # comparing the clamp delta against a tolerance misses the most
     # common collapse case. Rescaling (sum >= 1) is checked separately.
-    .collapsed <- any(.estMix < 1e-3 | .estMix > 1 - 1e-3)
+    .collapsed <- any((.estMix < 1e-3 | .estMix > 1 - 1e-3)[!.mixFixed])
     .rescaled <- .sumP >= 1.0
     if (.collapsed || .rescaled) {
       warning(

@@ -6498,7 +6498,8 @@ private:
     vec rest = mixProb.elem(mixFreeIx);
     double left = std::max(0.0, 1.0 - arma::accu(held));
     double sum = arma::accu(rest);
-    if (sum > 0) rest *= left / sum;
+    // divide first: left / sum overflows for a subnormal sum
+    if (sum > 0) rest = left * (rest / sum);
     else rest.fill(left / rest.n_elem);
     mixProb.elem(mixFreeIx) = rest;
     mixProb.elem(mixFixedIx) = held;
