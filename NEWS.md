@@ -369,6 +369,10 @@
 
 ## Bug fixes
 
+- `est = "saem"` with an estimated `boxCox()`/`yeoJohnson()` lambda on one endpoint compared the untransformed
+  observations with the transformed predictions when it updated the residual SD of every other transformed `add()`
+  or `prop()` endpoint, such as `lnorm()`, and any `ar()` correlation.  The SD could be far too large (#2410).
+
 - `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
   regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were
   too low and adding a mu-referenced covariate had no penalty (#2656).
