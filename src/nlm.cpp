@@ -681,12 +681,18 @@ void nlmSolveFid(double *retD, int nobs, arma::vec &theta, int id) {
         // general ll() endpoint keeps d(LL)/d(f)=1 (f is itself the log-density),
         // matching likInner0's non-normal branch.
         if (nlmOp.hasFR && (distC == rxDistributionNorm || distC == rxDistributionDnorm)) {
-          fO = lhs[po + 1]; rO = std::max(lhs[po + 2], 0.0); // -1: an ar() endpoint
-          // rx_r_ is on the transformed scale: take the cotangents there and
-          // chain d(LL)/d(f) back to the untransformed rx_pred_f_
-          nlmixrLikContribGaussCotan((double)censObs.cens, nlmTbs(ind, dvi), censObs.limit,
-                                     nlmTbs(ind, fO), rO, &dLLdf, &dLLdr);
-          dLLdf *= nlmTbsD(ind, fO);
+          fO = lhs[po + 1]; rO = lhs[po + 2];
+          if (rO < 0.0) {
+            // an ar() endpoint: its conditional mean and variance are not outputs
+            // of the model, so the cotangents are not known (#1001)
+            rO = dLLdf = dLLdr = R_NaN;
+          } else {
+            // rx_r_ is on the transformed scale: take the cotangents there and
+            // chain d(LL)/d(f) back to the untransformed rx_pred_f_
+            nlmixrLikContribGaussCotan((double)censObs.cens, nlmTbs(ind, dvi), censObs.limit,
+                                       nlmTbs(ind, fO), rO, &dLLdf, &dLLdr);
+            dLLdf *= nlmTbsD(ind, fO);
+          }
         }
         double _llAdd = nlmixrLikContribObs1(id, k, 0, fO, dvi, rO, dLLdf, dLLdr, NULL, NULL);
         ret(k) -= _llAdd;  // objective is -LL; a contributor LL lowers it

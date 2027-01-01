@@ -376,6 +376,7 @@
   model, and stopped for a model with both `linCmt()` and ODEs.  It now solves these models as ODEs, as a fit does.
 - The nlm family scored a censored record of an `ar()` endpoint with a zero variance, which ruined the fit.  The record
   is now scored as uncensored, with a warning (#1001).
+- `est = "trust"` no longer warns that censoring is ignored for `t()` and `cauchy()`, which it handles.
 
 - `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
   regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were

@@ -114,15 +114,15 @@ nmTest({
     on.exit(rxode2::setRxThreads(.threads))
     rxode2::setRxThreads(1)
     .m <- .mod(quote(lnorm(s)))
-    .cotan <- function(f) {
+    .cotan <- function(f, m = .m, th = c(f, 0.25), gradient = FALSE) {
       .Call("_nlmixr2est_registerTestContrib", PACKAGE = "nlmixr2est")
       on.exit({
         .Call("_nlmixr2est_removeTestContrib", PACKAGE = "nlmixr2est")
         .nlmFreeEnv()
       })
-      .setup(.m, .d)
+      .setup(m, .d, gradient)
       .Call("_nlmixr2est_registerTestContrib", PACKAGE = "nlmixr2est") # zero the sums
-      nlmSolveR(c(f, 0.25))
+      nlmSolveR(th)
       .Call("_nlmixr2est_getTestContrib", PACKAGE = "nlmixr2est")[2] # the sum of d(LL)/d(f)
     }
     # the prediction is the theta, so the cotangents sum to -d(objective)/d(theta)
@@ -130,6 +130,9 @@ nmTest({
     expect_equal(.cotan(3.3), -(.f(3.3 + 1e-4) - .f(3.3 - 1e-4)) / 2e-4, tolerance = 1e-5)
     # log() is flat below its floor
     expect_equal(.cotan(-0.1), 0)
+    # not known for an ar() endpoint
+    .ar <- .mod(quote(add(s) + ar(p)), quote(p <- 0.4))
+    expect_true(is.nan(.cotan(3.3, .ar, c(3.3, 0.25, 0.4), TRUE)))
   })
 
   test_that("a censored row with a zero variance is still scored as censored", {
