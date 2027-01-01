@@ -4,12 +4,7 @@ d <- function(e, v) symengine::D(e, S(v))
 PHI <- function(a) sprintf("0.5*(1+erf((%s)/sqrt(2)))", a)
 rho <- list(
   M3 = S(sprintf("-log(%s)", PHI("cens*(dv-f)/sqrt(r)"))),
-  M4 = S(sprintf(
-    "-(log(%s - %s) - log(1 - %s))",
-    PHI("cens*(dv-f)/sqrt(r)"),
-    PHI("cens*(lim-f)/sqrt(r)"),
-    PHI("cens*(lim-f)/sqrt(r)")
-  )),
+  # M4 is written by hand in src/censM4.h (#2338)
   # M2 = ll - log(1-Phi(z)) = ll - log Phi(-z), z=m2Sign(dv,lim)*(lim-f)/sqrt(r) (doCensNormal1
   # uses the UPPER tail pnorm5(z,lower=0)); rho=-logLik = normal + log Phi(-z).
   #   lim>dv  (coeff -1): -z=(lim-f)/sqrt(r)   ->  log Phi((lim-f)/sqrt(r))
@@ -128,13 +123,12 @@ genBlock <- function(m, specs, indent = "    ") {
   paste(out, collapse = "\n")
 }
 # compute ALL blocks first (rxOptExpr progress happens here, not into the file)
+# (the M2 and M3 blocks are for comparison only: the package takes those rows from src/censTail.h)
 B <- list(
   M2l2 = genBlock("M2l", specs2, "      "),
   M2l3 = genBlock("M2l", specs3, "        "),
   M2g2 = genBlock("M2g", specs2, "      "),
   M2g3 = genBlock("M2g", specs3, "        "),
-  M42 = genBlock("M4", specs2, "    "),
-  M43 = genBlock("M4", specs3, "      "),
   M32 = genBlock("M3", specs2, "    "),
   M33 = genBlock("M3", specs3, "      ")
 )
@@ -146,27 +140,11 @@ wl("                                      double f, double r, int order, double*
 wl("  double dv = limDv;")
 wl("  int hasFin = (R_FINITE(lim) && !ISNA(lim));")
 wl("  if (cens == 0.0 && hasFin) {            // M2")
-wl("    if (lim <= dv) {")
-wl(B$M2l2)
-wl("      if (order >= 3) {")
-wl(B$M2l3)
-wl("      }")
-wl("    } else {")
-wl(B$M2g2)
-wl("      if (order >= 3) {")
-wl(B$M2g3)
-wl("      }")
-wl("    }")
+wl("    censTailPartials(cens, dv, lim, f, r, order >= 3 ? 3 : 2, out);")
 wl("  } else if (hasFin) {                    // M4")
-wl(B$M42)
-wl("    if (order >= 3) {")
-wl(B$M43)
-wl("    }")
+wl("    censM4Partials(cens, dv, lim, f, r, order, out);")
 wl("  } else {                                // M3")
-wl(B$M32)
-wl("    if (order >= 3) {")
-wl(B$M33)
-wl("    }")
+wl("    censTailPartials(cens, dv, R_PosInf, f, r, order >= 3 ? 3 : 2, out);")
 wl("  }")
 wl("}")
 close(con)
