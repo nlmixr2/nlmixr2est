@@ -106,6 +106,11 @@ nmTest({
     for (.x0 in c(9.5, 10)) {
       expect_equal(boundedMin1DTest(.f, .x0, 0, 10, whole = FALSE), 1, tolerance = 1e-3)
     }
+    ## the vae and saem objectives return a finite penalty; the start is far from its edge
+    for (.bad in c(1e18, 1e300)) {
+      .f <- function(v) if (v >= 9.4) .bad else (v - 1)^2
+      expect_equal(boundedMin1DTest(.f, 15, 0, 20, whole = FALSE), 1, tolerance = 1e-3)
+    }
   })
 
   test_that("one-parameter bounded search: the start is evaluated as given", {
@@ -113,5 +118,7 @@ nmTest({
     expect_identical(boundedMin1DTest(function(v) 2, 0, 0, 10, resid = TRUE), 0)
     ## outside the bounds: clamped
     expect_identical(boundedMin1DTest(function(v) 2, -1, 0, 10), 0)
+    ## not finite: the search runs without it
+    expect_equal(boundedMin1DTest(function(v) (v - 1)^2, NaN, 0, 10), 1, tolerance = 1e-3)
   })
 })

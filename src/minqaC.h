@@ -304,7 +304,7 @@ static inline double min1D(const std::function<double(double)> &f, double x0,
 // an infeasible start) Brent over the whole range.  The lowest point of all is returned,
 // the start on a tie.
 // @param fn objective
-// @param x0 start, clamped to the bounds
+// @param x0 start, clamped to the bounds; the middle of the range if not finite
 // @param lo lower bound (finite)
 // @param hi upper bound (finite)
 // @param tol x tolerance
@@ -315,6 +315,7 @@ static inline double boundedMin1D(const std::function<double(double)> &fn,
                                   double x0, double lo, double hi,
                                   double tol = std::pow(DBL_EPSILON, 0.25),
                                   bool whole = true) {
+  if (!std::isfinite(x0)) x0 = 0.5 * (lo + hi);
   x0 = std::min(std::max(x0, lo), hi);
   double best = x0, fbest = 0.0, f0 = 0.0;
   bool haveStart = false;
@@ -328,8 +329,8 @@ static inline double boundedMin1D(const std::function<double(double)> &fn,
   };
   f0 = fbest = f(x0);
   haveStart = true;
-  // no valley to stay in
-  if (f0 == DBL_MAX) whole = true;
+  // no valley to stay in; callers may score an infeasible point as a penalty of 1e18 or more
+  if (f0 >= 1e18) whole = true;
   double a, b;
   bracketMin1D(f, x0, std::max(0.1 * std::fabs(x0), 0.1), a, b);
   a = std::max(a, lo);
