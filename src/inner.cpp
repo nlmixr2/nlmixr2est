@@ -10531,6 +10531,7 @@ static void loadGradPooledShape(const List &st, FoceiGradPooledSetup &G) {
   stOpt(st, "canVanish", G.canVanish);
   stOptIv(st, "thPos", G.thPos);
   stOptIv(st, "gMap", G.gMap);
+  stOptIv(st, "gTh", G.gTh);
   stOptIv(st, "gFold", G.gFold);
   stOptIv(st, "gScale", G.gScale);
   if (st.containsElementNamed("colsNode") && !Rf_isNull(st["colsNode"])) {
