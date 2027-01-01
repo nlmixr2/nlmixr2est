@@ -1163,6 +1163,39 @@ test_that("setCov() takes the exact route on a fit made without a covariance", {
   suppressWarnings(suppressMessages(setCov(f, "r,s")))
   expect_true(isTRUE(f$env$covRGrad))
   expect_identical(f$env$covRSource, .source)
+  # a copy cached with other options is not installed in place of the exact one
+  suppressWarnings(suppressMessages(setCov(f, "r,s", control = rsControl(gillKcov = 11L))))
+  expect_false(isTRUE(f$env$covRGrad))
+  .stencil <- f$cov
+  suppressWarnings(suppressMessages(setCov(f, "r,s (full)")))
+  expect_equal(f$covList[["r,s"]], .stencil)
+  suppressWarnings(suppressMessages(setCov(f, "r,s")))
+  expect_true(isTRUE(f$env$covRGrad))
+  expect_equal(f$cov, theta, tolerance = 1e-6)
+  expect_false(isTRUE(all.equal(f$cov, .stencil, tolerance = 1e-6)))
+})
+
+test_that("setCov() gives the warnings of its exact recompute", {
+  .cov <- matrix(1, 1, 1, dimnames = list("tka", "tka"))
+  local_mocked_bindings(
+    .foceiExactCovSkip = function(...) NULL,
+    .foceiExactCovRecompute = function(...) {
+      list(
+        cov = .cov,
+        covMethod = "r (full)",
+        what = "r",
+        covWarn = c("gradient problems with covariance", "\"r\" not usable (a reason)"),
+        extras = list(covRGrad = TRUE)
+      )
+    }
+  )
+  .env <- new.env(parent = emptyenv())
+  .env$est <- "focei"
+  .env$foceiControl <- foceiControl()
+  .w <- .covSite(".setCovExact", capture_warnings(.r <- .setCovExact(NULL, .env, "r (full)", "r")))
+  # (not the theta-only stage's rejection: the full covariance is the one asked for)
+  expect_identical(.w, "gradient problems with covariance")
+  expect_identical(.r$cov, .cov)
 })
 
 test_that("the data facts find a steady-state infusion at least as long as its interval", {

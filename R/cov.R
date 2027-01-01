@@ -1335,19 +1335,35 @@
   )
 }
 
+#' Is the full covariance of a recompute the one asked for?
+#' @param r `.foceiRecomputeCov()`'s list
+#' @return single logical
+#' @noRd
+.foceiExactCovAsked <- function(r) {
+  .covIsName(r$covMethod) && identical(r$covMethod, .covFullName(r$what))
+}
+
+#' The suppressed covariance warnings of a recompute that describe its result
+#' @inheritParams .foceiExactCovAsked
+#' @return character vector or `NULL`
+#' @noRd
+.foceiExactCovWarnings <- function(r) {
+  .w <- unique(r$covWarn)
+  if (.foceiExactCovAsked(r)) {
+    # the theta-only stage's rejection of the method does not describe the full covariance
+    .w <- .w[!startsWith(.w, sprintf("\"%s\" not usable", r$what))]
+  }
+  .w
+}
+
 #' Keep the record of the covariance choice of a recompute (`covTried`) and give its warnings
 #' @param env fit environment
 #' @param r `.foceiRecomputeCov()`'s list
 #' @return invisibly `NULL`
 #' @noRd
 .foceiExactCovRecord <- function(env, r) {
-  .w <- r$covWarn
-  # the full covariance installed is the one asked for: the theta-only stage's rejection of
-  # that method does not describe it
-  .asked <- .covIsName(r$covMethod) && identical(r$covMethod, .covFullName(r$what))
-  if (.asked) {
-    .w <- .w[!startsWith(.w, sprintf("\"%s\" not usable", r$what))]
-  }
+  .asked <- .foceiExactCovAsked(r)
+  .w <- .foceiExactCovWarnings(r)
   if (is.data.frame(r$covTried)) {
     env$covTried <- if (is.data.frame(env$covTried)) rbind(env$covTried, r$covTried) else r$covTried
     .sum <- .covTriedSummary(r$what, r$covTried, if (!is.null(r$cov)) r$covMethod)
@@ -2022,9 +2038,16 @@ setCov.imp <- function(fit, method, control = impCovControl(), ...) {
     .foceiExactCovSay(env, c(.r$error, .r$why, "the exact route declined")[[1L]])
     return(NULL)
   }
+  # the recompute's warnings were suppressed with the rest of its output
+  for (.w in .foceiExactCovWarnings(.r)) {
+    .covWarn(.w)
+  }
+  if (!is.null(.r$sweepDecline)) {
+    .foceiCovSweepDecline(env, .r$sweepDecline, .r$extras$covRSource)
+  }
   if (!.full) {
-    .covCacheAdd(env, method, .theta)
-    .setCovFromCache(env, method)
+    # not through the cache: it may hold this method computed with other options
+    .setCovInstall(env, method, structure(.theta, mixRotated = TRUE))
     .covRoutePut(env, .r$extras, note = FALSE)
     return(TRUE)
   }

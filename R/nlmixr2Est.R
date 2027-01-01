@@ -544,7 +544,12 @@ nlmixr2Est0 <- function(env, ...) {
   }
   # a fast = FALSE fit has no gradient model: its covariance step used the stencil, so
   # the exact route is run post-fit (covExact), and the stencil kept where it declines
-  try(.foceiInstallExactCov(ret, .estName), silent = TRUE)
+  # (the in-fit step was left out for it: an error here leaves no covariance, so it is said)
+  tryCatch(.foceiInstallExactCov(ret, .estName), error = function(e) {
+    if (isTRUE(get0("covExactDeferred", envir = if (is.environment(ret)) ret else ret$env, inherits = FALSE))) {
+      .covWarn(paste("covariance step failed:", conditionMessage(e)))
+    }
+  })
   # A foreign covariance ("sa"/"imp") requested via covMethod= on a family
   # whose kernel does not compute it (focei/saem/imp/vae/vi/np): recompute at
   # the converged estimates and install.  Native requests carry no deferred
