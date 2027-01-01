@@ -103,6 +103,7 @@
   .ctl$outerOptFun <- NULL
   .ctl$outerOptGradient <- NULL
   .ctl$outerOptBounded <- NULL
+  .ctl$outerOptHessian <- NULL
   suppressWarnings(do.call(foceiControl, .ctl))
 }
 
@@ -114,7 +115,8 @@
 #' @noRd
 .covNewtonFocei <- function(ui, fit, ctl) {
   suppressMessages(suppressWarnings(.nlmixr2PriorGateBypass(
-    nlmixr2(ui, nlme::getData(fit), "focei", control = ctl)
+    .nlmixr2Nested(ui, nlme::getData(fit), "focei", control = ctl),
+    fit
   )))
 }
 

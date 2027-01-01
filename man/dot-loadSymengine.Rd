@@ -8,7 +8,8 @@
   newmod,
   promoteLinSens = TRUE,
   fullModel = FALSE,
-  timeSwitch = promoteLinSens
+  timeSwitch = promoteLinSens,
+  linCmtLag = FALSE
 )
 }
 \arguments{
@@ -23,6 +24,11 @@ full model is being loaded}
 \item{timeSwitch}{when `TRUE` (a sensitivity load), a comparison of time
 with an expression of the parameters is declared a moving `mtime()` in
 the generated models (needs an rxode2 whose `rxS()` takes `timeSwitch`)}
+
+\item{linCmtLag}{when `TRUE`, the lag of the `linCmt()` doses is an argument
+of `linCmtB()`, so its derivatives exist (needs an rxode2 whose `rxS()`
+takes `linCmtLag`).  Not for the inner eta gradient, which adds the lag
+itself and would count it twice.}
 }
 \value{
 symengine environment from `rxode2::rxS()` with `rx_r_` coerced to
