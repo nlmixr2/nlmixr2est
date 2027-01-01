@@ -389,6 +389,7 @@ nmTest({
     )))
     # (the tape does not serve it, so it is solved as ODEs)
     expect_gt(.f$env$nAnalyticGradDirect, 0L)
+    expect_match(.foceiLinCmtTapeWhy(rxode2::rxode2(.m), foceiControl(fast = TRUE)), "theta in the residual variance")
   })
 
   test_that("a fit from the cached models says again why its third order is differenced", {
