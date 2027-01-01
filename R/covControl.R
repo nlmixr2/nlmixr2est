@@ -399,7 +399,12 @@ setCovOptions.rsControl <- function(control, fit, ...) {
 #' @noRd
 .covOptionsDefault <- function(env, name) {
   if (nzchar(.covFdType(name))) {
-    return(.covOptionsResolve(env, rsControl()))
+    .ret <- .covOptionsResolve(env, rsControl())
+    if (.foceiEtasHeld(env$control)) {
+      # conditional on the ETAs: never the marginal one setCov() computes
+      .ret$etasHeld <- TRUE
+    }
+    return(.ret)
   }
   switch(
     .covBaseName(name),

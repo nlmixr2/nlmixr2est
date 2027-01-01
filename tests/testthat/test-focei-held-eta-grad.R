@@ -447,5 +447,9 @@ nmTest({
     .quiet(setCov(.a, "r"))
     .quiet(setCov(.m, "r"))
     expect_equal(sqrt(diag(.a$cov)), sqrt(diag(.m$cov)), tolerance = 1e-3)
+    # also after the fit's own conditional "r", which is in the cache
+    .quiet(setCov(.r, "r (full)"))
+    .quiet(setCov(.m, "r (full)"))
+    expect_equal(sqrt(diag(.r$cov)), sqrt(diag(.m$cov)), tolerance = 1e-3)
   })
 })

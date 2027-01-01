@@ -8,7 +8,8 @@
 
 - `setCov(fit, "analytic")` on a fit with `maxInnerIterations = 0` gives the covariance at the held ETAs, as
   `covMethod = "analytic"` of the fit does; it gave the one for re-optimized ETAs.  It warns that the covariance is
-  conditional on the ETAs, and the warning names `setCov(fit, "r")` for the marginal one.
+  conditional on the ETAs, and the warning names `setCov(fit, "r")` for the marginal one.  `setCov()` no
+  longer takes the held fit's own finite-difference covariance for that one.
 
 - `setCov()` with `"r"`, `"s"` or `"r,s"` works after a mu-referenced fit (`mfocei`, `ifocei`, ...); it stopped with
   "could not be computed for this fit".
