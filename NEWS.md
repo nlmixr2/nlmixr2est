@@ -424,6 +424,13 @@
   `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
   the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
 
+- `est = "laplace"` with `fast = TRUE`, and other fits whose inner search is `n1qn1` with an exact or
+  finite-difference eta Hessian: where that Hessian is not positive definite at the start of a subject's
+  search, the starting matrix now keeps the size of the curvature.  It had eigenvalues near 0, so the first
+  step was very long and a subject could end at a wrong eta.  An oral and IV model with an eta on
+  `alag(central)` had an objective of 5508 instead of -88 at the same parameters.
+  Such a Hessian is also no longer kept to start the searches of the finite-difference gradient and covariance.
+
 - With `foceiControl(maxInnerIterations = 0)` the etas are held at the ones given, and every analytic outer
   gradient (and `nlmixr2ObjGrad()`) is now the derivative of the objective at those etas.  Before, it added
   `d eta-hat / d theta` as if they were the conditional modes and could be far off, for the omega entries too.
