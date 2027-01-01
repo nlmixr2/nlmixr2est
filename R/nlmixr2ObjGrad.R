@@ -9,7 +9,8 @@
 #' At the fit's own estimates the fit's empirical Bayes estimates are used as-is,
 #' so the objective equals `fit$objective`.  At any other point the etas are
 #' re-optimized (warm-started from the fit's) before the objective and gradient
-#' are evaluated.
+#' are evaluated.  A fit with `maxInnerIterations = 0` keeps its ETAs at every
+#' point, and its gradient is the derivative with those ETAs held.
 #'
 #' @param fit A fit from a FOCEi-family estimation method.
 #' @param theta Population fixed effects and residual parameters to evaluate
@@ -197,6 +198,10 @@ nlmixr2ObjGrad <- function(
       }
       .control <- .env$foceiControl
       if (!reoptimize) {
+        if (!.foceiEtasHeld(.control)) {
+          # the fit's ETAs are its modes: the gradient keeps d eta-hat / d theta
+          .control$covMaxInnerIterations <- .covInnerIterations(.control)
+        }
         .control$maxInnerIterations <- 0L # evaluate at the fit's EBEs
       }
       .control$maxOuterIterations <- 0L # no outer step: the gradient is at THIS theta
