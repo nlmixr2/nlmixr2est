@@ -112,4 +112,26 @@ nmTest({
     expect_equal(length(.w), 1L)
     expect_equal(.fit$saem$Gamma2_phi1Report[.w, .w], .fit$saem$Gamma2_phi1[.w, .w])
   })
+
+  test_that("the FIM covariance leaves out a fix()ed eta variance (#2328)", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    .fit <- suppressWarnings(suppressMessages(nlmixr2(
+      .fixMuMod,
+      nlmixr2data::theo_sd,
+      "saem",
+      saemControl(nBurn = 20, nEm = 20, print = 0, seed = 42, calcTables = FALSE, covMethod = "fim")
+    )))
+    expect_equal(.fit$covMethod, "fim")
+    expect_false("om.eta.ka" %in% rownames(.fit$cov))
+    expect_true("om.eta.cl" %in% rownames(.fit$cov))
+    # dropped before inverting, so the other parameters get the conditional
+    # information, not the marginal one
+    .cov <- .saemFimToCov(.fit$saem$Ha, .fit$env)
+    expect_false("om.eta.ka" %in% rownames(.cov))
+    local_mocked_bindings(.saemFimFixedOmegaRows = function(...) integer(0))
+    .covKeep <- .saemFimToCov(.fit$saem$Ha, .fit$env)
+    expect_true("om.eta.ka" %in% rownames(.covKeep))
+    expect_gt(abs(.covKeep["tcl", "tcl"] / .cov["tcl", "tcl"] - 1), 1e-3)
+  })
 })
