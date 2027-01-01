@@ -113,11 +113,11 @@
       .c <- NULL
       .tried <- character(0)
       for (.w in which(!.zTh & !.zEt[[.eta]])) {
+        .cw <- tryCatch(.dropInert(.zeroEta(.dTh[[.w]] / .dEt[[.eta]][[.w]])), error = function(e) NULL)
         # cleaned before the checks: a cancelled exponent (a^(t - t)) would keep a theta that is not there
-        .cw <- tryCatch(
-          .foceiMuRefExpandDeep(.dropInert(.zeroEta(.dTh[[.w]] / .dEt[[.eta]][[.w]]))),
-          error = function(e) NULL
-        )
+        if (!is.null(.cw)) {
+          .cw <- tryCatch(.foceiMuRefExpandDeep(.cw), error = function(e) .cw)
+        }
         # a scale whose symbols cannot be listed is refused, not assumed constant
         .fs <- if (is.null(.cw)) {
           NULL
@@ -168,21 +168,31 @@
 #' `expand()` leaves `exp(2 * a + 2 * b - (a + b))` as it is, so two equal terms written with different
 #' exponent sums do not cancel; the arguments are rebuilt from expanded parts first.
 #' @param x symengine expression
+#' @param maxNodes nodes visited before giving up with an error: shared subexpressions are walked once
+#'   per use, so a deeply nested model would otherwise never finish
 #' @return symengine expression
 #' @noRd
-.foceiMuRefExpandDeep <- function(x) {
-  .t <- symengine::get_type(x)
-  if (!(.t %in% c("Add", "Mul", "Pow", "Log"))) {
-    return(x)
+.foceiMuRefExpandDeep <- function(x, maxNodes = 10000L) {
+  .n <- 0L
+  .walk <- function(.x) {
+    .n <<- .n + 1L
+    if (.n > maxNodes) {
+      stop("expression too large for the deep expansion", call. = FALSE)
+    }
+    .t <- symengine::get_type(.x)
+    if (!(.t %in% c("Add", "Mul", "Pow", "Log"))) {
+      return(.x)
+    }
+    .a <- lapply(symengine::get_args(.x), .walk)
+    switch(
+      .t,
+      Add = Reduce(`+`, .a),
+      Mul = Reduce(`*`, .a),
+      Pow = .a[[1]]^symengine::expand(.a[[2]]),
+      log(symengine::expand(.a[[1]]))
+    )
   }
-  .a <- lapply(symengine::get_args(x), .foceiMuRefExpandDeep)
-  switch(
-    .t,
-    Add = Reduce(`+`, .a),
-    Mul = Reduce(`*`, .a),
-    Pow = .a[[1]]^symengine::expand(.a[[2]]),
-    log(symengine::expand(.a[[1]]))
-  )
+  .walk(x)
 }
 
 #' The model expressions a direction-reuse proof covers

@@ -215,6 +215,12 @@ nmTest({
     expect_true(.isZero(.foceiMuRefExpandDeep(symengine::S("log(2 * (a + b) - a) - log(a + 2 * b)"))))
     expect_true(.isZero(.foceiMuRefExpandDeep(symengine::S("w^(2 * (a + b) - a) - w^(a + 2 * b)"))))
     expect_false(.isZero(.foceiMuRefExpandDeep(symengine::S("exp(2 * (a + b) - a) - exp(a + b)"))))
+    # nested shared subexpressions stop at the node limit instead of never finishing
+    .x <- symengine::S("a")
+    for (.i in 1:25) {
+      .x <- .x / (symengine::S("k") + .x)
+    }
+    expect_error(.foceiMuRefExpandDeep(.x), "too large")
   })
 
   test_that("covariate exponents on both Michaelis-Menten parameters reuse their etas", {
