@@ -603,6 +603,17 @@ nmTest({
     expect_equal(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-7, .v[[4]], .v[[5]])[1, 1], -6, tolerance = 1e-5)
     .v <- .at5(function(x) as.numeric(x > 1e-6), 1e-4)
     expect_equal(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-4, 1e-3, .v[[4]], .v[[5]])[1, 1], 0)
+    # a large jump does not hide a smaller one of another row
+    .v <- .at5(function(x) 1 + c(5, 1) * (x > 1e-6), 1e-3)
+    .v <- lapply(.v, t)
+    expect_equal(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-3, .v[[4]], .v[[5]])[, 1], c(0, 0))
+    # second derivatives that cancel leave the solves' error, which is judged by the natural size
+    expect_equal(foceiDiffNaturalSize_(c(1, -2), cbind(c(1, 3), c(4, 1))), c(4.5, 2, 2, 8))
+    expect_equal(foceiDiffNaturalSize_(c(0, 0), cbind(c(1, 3), c(4, 1))), rep(0, 4))
+    .v <- lapply(c(1, -3, 2, 5, -4) * 1e-9, matrix)
+    expect_null(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-7, .v[[4]], .v[[5]]))
+    expect_equal(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-7, least = 1)[1, 1], -2.5e-6)
+    expect_error(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-7, least = c(1, 1)), "least")
     # columns with their own units: a small one is not judged by the size of the others
     .v <- .at5(function(x) c(1e-11 * (1 + x + 0.5 * (x > 1e-5)), 2), 1e-3)
     expect_null(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-7, widths = c(1L, 1L)))

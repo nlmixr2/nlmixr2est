@@ -307,7 +307,7 @@ test_that("the analytic covariance sees an observation between two moving stops"
   expect_equal(se(near)[[2]] / se(fit(0.02, c(50, 50))$fit)[[2]], 1, tolerance = 0.05)
   # too close for any step: the differences across both stops, and the subject is named
   # (differences of the objective gave 0.040 and 0.011 for the second and third)
-  close <- .covSite(".foceiAnalyticSolveSubjectFD3", fit(2e-6, c(80, 20)))
+  close <- .covSite(".foceiAnalyticShiSides", fit(2e-6, c(80, 20)))
   expect_match(close$fit$runInfo, "subject 1: observation between two moving event times", all = FALSE)
   expect_match(close$fit$covMethod, "analytic")
   expect_equal(se(close$fit)[[3]] / se(fit(0.02, c(80, 20))$fit)[[3]], 1, tolerance = 0.05)
@@ -708,7 +708,15 @@ test_that("an odd smooth effect at a mode of 0 is not read as a moving event", {
       )
     })
   )
+  # the batched route goes on subject by subject without a word when it is refused
+  real <- .foceiAnalyticSolveSubjectFD3
+  single <- 0L
+  local_mocked_bindings(.foceiAnalyticSolveSubjectFD3 = function(...) {
+    single <<- single + 1L
+    real(...)
+  })
   for (batch in c("", "1")) {
+    single <- 0L
     f <- withr::with_envvar(
       c(FOCEI_NO_FD3_BATCH = batch),
       .nlmixr(
@@ -725,6 +733,64 @@ test_that("an odd smooth effect at a mode of 0 is not read as a moving event", {
       )
     )
     expect_match(f$covMethod, "analytic")
+    expect_equal(single, if (batch == "") 0L else 4L)
     expect_false(any(grepl("between two moving", f$runInfo)))
   }
+})
+
+test_that("second derivatives that cancel are not read as moving events", {
+  skip_on_cran()
+  # the log of a bolus is linear in its etas: only the solves' error is left of the second derivatives
+  m <- function() {
+    ini({
+      tke <- 0.2
+      tv <- log(10)
+      lnorm.sd <- 0.2
+      eta.ke ~ 0.001
+      eta.v ~ 0.05
+    })
+    model({
+      ke <- tke + eta.ke
+      v <- exp(tv + eta.v)
+      d/dt(central) <- -ke * central
+      cp <- central / v
+      cp ~ lnorm(lnorm.sd)
+    })
+  }
+  t <- c(0.5, 1, 2, 4, 8)
+  d <- do.call(
+    rbind,
+    lapply(1:6, function(i) {
+      data.frame(
+        ID = i,
+        TIME = c(0, t),
+        AMT = c(100, 0 * t),
+        EVID = c(1, 0 * t),
+        DV = c(NA, 10 * exp(-(0.2 + 0.01 * sin(i)) * t) * exp(0.2 * cos(3 * i + seq_along(t))))
+      )
+    })
+  )
+  hessian <- NULL
+  probe <- function(par, fn, gr, lower, upper, control) {
+    fn(par)
+    gr(par)
+    hessian <<- tryCatch(control$hessian(par), error = conditionMessage)
+    list(x = par, convergence = 0L, message = "probe")
+  }
+  fit <- function(...) {
+    .nlmixr(m, d, "focei", control = foceiControl(print = 0, calcTables = FALSE, covMethod = "", ...))
+  }
+  withr::with_options(list(nlmixr2est.outerHessianSweep = FALSE), fit(fast = TRUE, outerOpt = probe))
+  expect_true(is.numeric(hessian), info = hessian)
+  f <- fit(fast = TRUE, outerOpt = probe, detHessian = "conditional")
+  expect_gt(f$env$nAnalyticGradDirect, 0)
+  expect_false(any(grepl("declined|between two moving", f$runInfo)))
+  f <- .nlmixr(
+    m,
+    d,
+    "focei",
+    control = foceiControl(print = 0, calcTables = FALSE, covMethod = "analytic", maxOuterIterations = 0L)
+  )
+  expect_match(f$covMethod, "analytic")
+  expect_false(any(grepl("between two moving", f$runInfo)))
 })
