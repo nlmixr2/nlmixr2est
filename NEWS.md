@@ -76,6 +76,11 @@
 
 ## New features
 
+- `fit$parEstScale` gives the estimate and standard error of each inter-occasion variance and
+  mixture probability on the scale it was estimated on (the `iovXform` or mlogit scale, or the
+  variance or probability itself), with the scale named, since the reported values are on
+  another one (#2395).
+
 - A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the
   installed second-order sensitivities would be silently wrong; such a fit also runs with `fast = FALSE` (the analytic gradient reads the same sensitivities): an estimated `alag()`, `rate()` or `dur()`
   (theta or eta); reset, replace, multiply or classic compartment-off records (nlmixr2/rxode2#2927 with
