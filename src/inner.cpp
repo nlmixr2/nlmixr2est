@@ -25178,9 +25178,9 @@ static bool gradPooledCoreLL(const FoceiGradPooledSetup &G,
 static bool foceAgqRFree(const FoceiGradPooledSetup &G, const arma::mat &aR) {
   return !G.foceAgq || G.neta <= 0 || aR.n_rows == 0 || !arma::any(arma::vectorise(aR.cols(0, G.neta - 1)) != 0.0);
 }
-static bool foceAgqRFreeAll(const FoceiGradPooledSetup &G, const arma::mat &aR,
+static bool foceAgqRFreeAll(const FoceiGradPooledSetup &G, const std::vector<VaeOuterE> &Es,
                             const std::vector< std::vector<VaeOuterE> > &Ek) {
-  if (!foceAgqRFree(G, aR)) return false;
+  for (const auto &e : Es) if (e.ok && !foceAgqRFree(G, e.aR)) return false;
   for (const auto &node : Ek) for (const auto &e : node) if (e.ok && !foceAgqRFree(G, e.aR)) return false;
   return true;
 }
@@ -26391,7 +26391,7 @@ static bool gradPooledCore(const FoceiGradPooledSetup &G,
   arma::mat qx, qw;
   if (isAgq && !gradPooledAgqNodes(G, thVals, Es, ebesUse, Oi, nobsAll, B, nn, nsub, neta,
                                    cores, op, qx, qw, Ek)) return false;
-  if (!foceAgqRFreeAll(G, B.aR, Ek)) return declineHere(32);
+  if (!foceAgqRFreeAll(G, Es, Ek)) return declineHere(32);
 
   // ---- full-determinant 3rd-order probes ----------------------------------------------
   std::vector<arma::cube> Ath, AthR;
