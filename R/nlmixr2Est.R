@@ -92,6 +92,8 @@ nlmixr2Est <- function(env, ...) {
   } else if (!inherits(get("ui", envir = env), "rxUi")) {
     stop("'ui' is not an rxode2 object", call. = FALSE)
   }
+  # here, not in nlmixr2Est0(): nlmixr2CreateOutputFromUi() and a direct call skip that
+  .modelDoseCheck(get("ui", envir = env), class(env)[1])
   if (!inherits(env, "output")) {
     # this estimation's only: a later output pass must not read it
     .iniDf00 <- nlmixr2global$nlmixr2EstEnv$iniDf0

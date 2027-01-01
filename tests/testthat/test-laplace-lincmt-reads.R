@@ -203,7 +203,7 @@ nmTest({
     expect_false(.foceiLinCmtHasInfusion(.d))
     expect_false(.foceiLinCmtHasEvents(.d))
     expect_identical(
-      .foceiClassicEvid(c(Inf, NA, 130, 1)),
+      .foceiClassicEvid(c(Inf, NA, 130, 1))[c("cls", "kind", "flag")],
       list(cls = c(FALSE, FALSE, TRUE, FALSE), kind = c(0, 0, 0, 0), flag = c(0, 0, 30, 0))
     )
   })
