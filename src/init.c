@@ -92,6 +92,7 @@ extern SEXP _nlmixr2est_adviElboGradFR_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_adviOptimize_(SEXP);
 
 SEXP _nlmixr2est_foceiInnerLp(SEXP, SEXP);
+SEXP _nlmixr2est_foceiLhsStoreN_(SEXP);
 SEXP _nlmixr2est_foceiSubjectRFR_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_foceiRAllFR_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_foceiRAllFoceFR_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -160,6 +161,7 @@ SEXP _nlmixr2est_saemFormGTest(SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_saemBurnTrendTest(SEXP, SEXP);
 SEXP _nlmixr2est_saemGainsTest(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_saemNelderTest(SEXP, SEXP);
+SEXP _nlmixr2est_boundedMin1DTest(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_saemPhi0NewtonN_(void);
 SEXP _nlmixr2est_npRegressNewtonN_(void);
 SEXP _nlmixr2est_npPosteriorFromLp_(SEXP, SEXP, SEXP);
@@ -414,6 +416,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_iwresAutocor_", (DL_FUNC) &_nlmixr2est_iwresAutocor_, 3},
   // FOCEi
   {"_nlmixr2est_foceiInnerLp", (DL_FUNC) &_nlmixr2est_foceiInnerLp, 2},
+  {"_nlmixr2est_foceiLhsStoreN_", (DL_FUNC) &_nlmixr2est_foceiLhsStoreN_, 1},
   {"_nlmixr2est_foceiSubjectRFR_", (DL_FUNC) &_nlmixr2est_foceiSubjectRFR_, 23},
   {"_nlmixr2est_foceiRAllFR_", (DL_FUNC) &_nlmixr2est_foceiRAllFR_, 25},
   {"_nlmixr2est_foceiRAllFoceFR_", (DL_FUNC) &_nlmixr2est_foceiRAllFoceFR_, 26},
@@ -476,6 +479,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_saemBurnTrendTest", (DL_FUNC) &_nlmixr2est_saemBurnTrendTest, 2},
   {"_nlmixr2est_saemGainsTest", (DL_FUNC) &_nlmixr2est_saemGainsTest, 6},
   {"_nlmixr2est_saemNelderTest", (DL_FUNC) &_nlmixr2est_saemNelderTest, 2},
+  {"_nlmixr2est_boundedMin1DTest", (DL_FUNC) &_nlmixr2est_boundedMin1DTest, 6},
   {"_nlmixr2est_saemPhi0NewtonN_", (DL_FUNC) &_nlmixr2est_saemPhi0NewtonN_, 0},
   {"_nlmixr2est_npRegressNewtonN_", (DL_FUNC) &_nlmixr2est_npRegressNewtonN_, 0},
   {"_nlmixr2est_npPosteriorFromLp_", (DL_FUNC) &_nlmixr2est_npPosteriorFromLp_, 3},

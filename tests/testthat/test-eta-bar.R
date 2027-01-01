@@ -189,3 +189,71 @@ nmTest({
     expect_identical(.msg, .runInfoNameMsg("eta mean differs from 0 (p<0.05): ", .etaBarSigEtas(.f$etaBar)))
   })
 })
+
+nmTest({
+  test_that("$etaBar and the IOV $shrink count only the occasions a subject has (#2570)", {
+    d <- nlmixr2data::theo_md
+    d$occ <- ifelse(d$TIME < 144, 1, 2)
+    d <- d[!(as.integer(as.character(d$ID)) <= 8 & d$occ == 2), ]
+    one <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        iov.cl ~ 0.1 | occ
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl + iov.cl)
+        v <- exp(tv)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    fit <- .nlmixr(one, d, "focei", foceiControl(print = 0, maxOuterIterations = 0, covMethod = ""))
+    .iov <- fit$iov$occ
+    .has <- paste(.iov$ID, .iov$occ) %in% paste(d$ID, d$occ)
+    .x <- .iov$iov.cl[.has]
+    expect_length(.x, 16L)
+    .bar <- fit$etaBar[fit$etaBar$eta == "iov.cl", ]
+    expect_equal(.bar$n, 16L)
+    expect_equal(.bar$mean, mean(.x))
+    .occ <- fit$shrink$occ
+    expect_equal(.occ["mean", "rx.iov.cl.2"], mean(.iov$iov.cl[.has & .iov$occ == 2]))
+    expect_equal(.occ["mean", "iov.cl"], mean(.x))
+    expect_equal(fit$etaNormality$n[fit$etaNormality$eta == "iov.cl"], 16L)
+    # saem's default (compressed) fit
+    fit <- .nlmixr(one, d, "saem", saemControl(print = 0, nBurn = 5, nEm = 5, calcTables = FALSE))
+    .iov <- fit$iov$occ
+    .has <- paste(.iov$ID, .iov$occ) %in% paste(d$ID, d$occ)
+    .bar <- fit$etaBar[fit$etaBar$eta == "iov.cl", ]
+    expect_equal(.bar$n, 16L)
+    expect_equal(.bar$mean, mean(.iov$iov.cl[.has]))
+  })
+})
+
+test_that("an occasion one subject has does not spoil the pooled shrinkage (#2570)", {
+  # the table's other five rows are recomputed, not averaged
+  .rows <- c("mean", "var", "sd", "skewness", "kurtosis", paste0("r", 6:10))
+  .two <- data.frame(
+    a = c(0.1, 0.04, 0.2, 0.5, -0.3, rep(0, 5)),
+    b = c(0.3, NaN, NaN, NaN, NaN, rep(0, 5)),
+    row.names = .rows
+  )
+  .p <- .iovShrinkPool(.two, c(12, 1), 0.09)[[1]]
+  expect_equal(.p[1], (12 * 0.1 + 0.3) / 13)
+  expect_equal(.p[2:5], c(0.04, 0.2, 0.5, -0.3))
+  expect_equal(.iovShrinkPool(.two, c(12, 12), 0.09)[[1]][4:5], c(0.5, -0.3))
+  # equal occasions: the plain average
+  .two$b <- .two$a + 0.1
+  expect_equal(.iovShrinkPool(.two, c(12, 12), 0.09)[[1]][c(1, 2, 4, 5)], .two$a[c(1, 2, 4, 5)] + 0.05)
+})
+
+test_that("an occasion is matched by its value, not its integer part (#2570)", {
+  .d <- data.frame(id = c(1, 1, 2), occ = c(1, 2, 1.5))
+  expect_identical(.iovPresentRows(.d, c(1, 1, 2, 2), c(1, 2, 1, 1.5), "occ"), c(TRUE, TRUE, FALSE, TRUE))
+  # labels as the model's columns spell them
+  .d$occ <- c(1e5, 2, 2)
+  expect_identical(.iovPresentRows(.d, c(1, 2), c("1e+05", "1e+05"), "occ"), c(TRUE, FALSE))
+})
