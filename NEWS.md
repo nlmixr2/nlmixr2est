@@ -86,6 +86,10 @@
 - A `rate()` or `dur()` that reads a state now runs without the analytic outer gradient and second-order
   models; with `fast = TRUE` and `est = "laplace"` the objective and the etas were wrong, without a message.
 
+- FOCEi reads each record's model outputs from rxode2's store of the solve instead of evaluating the model a
+  second time, so a `linCmt()` objective evaluation is faster.  Results are unchanged.  Needs an rxode2 whose
+  `rxLhsStoreSet()` keeps peer-model rows and transform values.
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
