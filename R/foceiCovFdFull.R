@@ -289,7 +289,7 @@
         rm(list = .slot, envir = .ret)
       }
     }
-  } else if (!(grepl("subjects <= ", .full[[.type]]$reason) && any(grepl("subjects <= ", .ret$covTried$outcome)))) {
+  } else if (!(grepl("subjects <=? ", .full[[.type]]$reason) && any(grepl("subjects <=? ", .ret$covTried$outcome)))) {
     # the theta-only step already said that there are too few subjects
     .covRejectWarn(.ret, .covFullName(.type), .full[[.type]]$reason)
   }

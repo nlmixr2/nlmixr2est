@@ -158,6 +158,36 @@ nmTest({
     }
   })
 
+  test_that("a prior on Omega alone leaves the theta scores summing to zero", {
+    .m <- function() {
+      ini({
+        a <- 5
+        b <- 2
+        add.sd <- fix(1)
+        eta ~ 2
+        prior(eta) ~ invWishart(4)
+      })
+      model({
+        cp <- a + b * Z + eta
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- data.frame(
+      ID = rep(1:2, each = 3),
+      TIME = rep(0:2, 2),
+      Z = c(-1, 0, 1, -1, 0, 2),
+      DV = c(1, 3.5, 5, 5, 8, 12)
+    )
+    .f <- suppressWarnings(suppressMessages(nlmixr2(
+      .m,
+      .d,
+      "focei",
+      foceiControl(print = 0, calcTables = FALSE, covMethod = "s", covFull = FALSE)
+    )))
+    expect_true(attr(.f$env$S0, "sumZero"))
+    expect_identical(.f$covMethod, "failed")
+  })
+
   test_that(".covSFewSubjects() counts the subjects that add a score", {
     .S <- diag(3)
     expect_identical(.covSFewSubjects(.S, 4L), "")

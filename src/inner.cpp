@@ -12168,12 +12168,11 @@ bool foceiFitRunning_() {
   return foceiNFitRunning > 0;
 }
 
-// Counts a fit from its set-up to its table step, also when it leaves by an error
+// Counts a fit from its set-up to the end of its table step, which still reads the
+// problem after its hooks; also when it leaves by an error
 struct FoceiFitRunning {
-  bool on = true;
   FoceiFitRunning() { ++foceiNFitRunning; }
-  void done() { if (on) { on = false; --foceiNFitRunning; } }
-  ~FoceiFitRunning() { done(); }
+  ~FoceiFitRunning() { --foceiNFitRunning; }
 };
 
 // thetas whose column the sensitivity model cannot give (.impmapFdTheta()); cleared like the other flags
@@ -15242,10 +15241,20 @@ static arma::mat foceiSFromScores(const arma::mat &G) {
   return 0.25 * (G.t() * G);
 }
 
-static NumericMatrix foceiSWithCount(const arma::mat &S, int nScore) {
+static bool priorSpecReferencesTheta(int th);
+
+// Whether a prior or a population penalty moves an estimated theta
+static bool foceiThetaPenalized() {
+  for (int k = 0; k < (int)op_focei.npars; ++k) {
+    if (op_focei.fixedTrans[k] < (int)op_focei.ntheta && priorSpecReferencesTheta(op_focei.fixedTrans[k])) return true;
+  }
+  return false;
+}
+
+static NumericMatrix foceiSWithCount(const arma::mat &S, int nScore, bool penalized) {
   NumericMatrix ret = wrap(S);
   ret.attr("nScore") = nScore;
-  ret.attr("sumZero") = op_focei.priorSpec == NULL && nlmixrPenNPop() == 0;
+  ret.attr("sumZero") = !penalized;
   return ret;
 }
 
@@ -15609,8 +15618,8 @@ static bool foceiSMixScore(int cpar, const std::vector<double> &mixR,
 // sInfoPer must be docked as well -- it feeds the smatPer gate that decides
 // whether the S matrix is trustworthy at all, so a substituted value has to be
 // counted rather than silently pass for a real per-subject score.
-static inline void foceiSMixNoInfo(focei_ind *fInd, int cpar, const arma::vec &gfull,
-                                   bool &hasZero, double &sInfoPer) {
+static inline void foceiSNoInfo(focei_ind *fInd, int cpar, const arma::vec &gfull,
+                                bool &hasZero, double &sInfoPer) {
   hasZero = true;
   sInfoPer -= 1.0;
   fInd->thetaGrad[cpar] = gfull[cpar];
@@ -15636,7 +15645,7 @@ static void foceiSMixForward(int cpar, double delta, bool doForward,
     if (R_FINITE(o2) && R_FINITE(op_focei.likSav[gid])) {
       fIndL->thetaGrad[cpar] = (o2 - op_focei.likSav[gid]) / delta;
     } else {
-      foceiSMixNoInfo(fIndL, cpar, gfull, hasZero, sInfoPer);
+      foceiSNoInfo(fIndL, cpar, gfull, hasZero, sInfoPer);
     }
   }
 }
@@ -15661,7 +15670,7 @@ static void foceiSMixCentral(int cpar, double delta, const arma::vec &gfull,
     } else {
       // one leg is unusable; likSav is only filled on the doForward path, so a
       // stale forward difference is not an option here
-      foceiSMixNoInfo(fIndL, cpar, gfull, hasZero, sInfoPer);
+      foceiSNoInfo(fIndL, cpar, gfull, hasZero, sInfoPer);
     }
   }
 }
@@ -15827,15 +15836,14 @@ int foceiS(double *theta, Environment e, bool &hasZero){
           if (op_focei.neta != 0) std::fill_n(&op_focei.goldEta[0], op_focei.gEtaGTransN, INNER_ETA_RESET_TO);
           theta[cpar] = cur - delta;
           updateTheta(theta);
-          if (!innerOpt1(_gid, 2)) {
-            hasZero = true;
-            sInfoPer -= 1.0;
-            fInd->thetaGrad[cpar] = gfull[cpar];
-            _sSubst[_gid] = 1;
+          // likSav holds the base values on the doForward path alone
+          if (innerOpt1(_gid, 2) && doForward) {
+            fInd->thetaGrad[cpar] = (op_focei.likSav[_gid] - fInd->lik[2]) / delta;
+          } else {
+            foceiSNoInfo(fInd, cpar, gfull, hasZero, sInfoPer);
           }
           theta[cpar] = cur + delta;
           updateTheta(theta);
-          fInd->thetaGrad[cpar] = (op_focei.likSav[_gid] - fInd->lik[2]) / delta;
         }
       }
     }
@@ -15856,18 +15864,17 @@ int foceiS(double *theta, Environment e, bool &hasZero){
         _innerParallel.store(1, std::memory_order_release);
         nmForEachSubject(rx, _nsub, _cores, _doParallel, [&](int _gid) {
           focei_ind *fIndL = &(inds_focei[_gid]);
-          if (ISNA(fIndL->thetaGrad[cpar])) {
-            if (!innerOpt1(_gid, 1)) {
-              // forward only
-              fIndL->thetaGrad[cpar] = (fIndL->lik[2] - op_focei.likSav[_gid]) / delta;
-            } else {
-              // central
-              fIndL->thetaGrad[cpar] = (fIndL->lik[2] - fIndL->lik[1]) / (2*delta);
-            }
+          if (ISNA(fIndL->thetaGrad[cpar]) && innerOpt1(_gid, 1)) {
+            fIndL->thetaGrad[cpar] = (fIndL->lik[2] - fIndL->lik[1]) / (2*delta);
           }
         });
         _innerParallel.store(0, std::memory_order_release);
         if (_doParallel) sortIds(rx, 0);
+        // a failed second leg: no base value (likSav) to take a one-sided difference from
+        for (int _gid = 0; _gid < _nsub; _gid++) {
+          fInd = &(inds_focei[_gid]);
+          if (ISNA(fInd->thetaGrad[cpar])) foceiSNoInfo(fInd, cpar, gfull, hasZero, sInfoPer);
+        }
       }
     }
     theta[cpar] = cur;
@@ -15890,7 +15897,7 @@ int foceiS(double *theta, Environment e, bool &hasZero){
   // S matrix = S/4
   // According to https://github.com/cran/nmw/blob/59478fcc91f368bb3bbc23e55d8d1d5d53726a4b/R/Objs.R
   S=S*0.25;
-  e["S0"] = foceiSWithCount(S, foceiSNScore(foceiSScored(G)));
+  e["S0"] = foceiSWithCount(S, foceiSNScore(foceiSScored(G)), foceiThetaPenalized());
   sInfoPer = sInfoPer / (npars * getRxNsub(rx));
   e["Sper"] = sInfoPer;
   // fixme hard coded
@@ -17219,7 +17226,8 @@ static bool foceiFdFullStash(Environment e, const FdFullResult &res) {
     e[".fdFullPrecursor"] = rec;
   }
   if (res.okS) {
-    NumericMatrix Sout = foceiSWithCount(res.S, foceiSNScore(_sScored));
+    NumericMatrix Sout = foceiSWithCount(res.S, foceiSNScore(_sScored),
+                                         op_focei.priorSpec != NULL || nlmixrPenNPop() > 0);
     Sout.attr("scored") = wrap(_sScored);  // for a theta block of a stored S
     Sout.attr("dimnames") = List::create(res.nm, res.nm);
     e[".fdFullS"] = Sout;                        // Sfull (feeds "s" and the sandwich)
@@ -17266,7 +17274,7 @@ static void foceiFdFullInstallTheta(Environment e, const FdFullResult &res, cons
   foceiCovChol(e, R0, "R");
   if (res.okS) {
     arma::mat S0 = res.S.submat(idx, idx);
-    e["S0"] = foceiSWithCount(S0, foceiSNScore(_sScored.cols(idx)));
+    e["S0"] = foceiSWithCount(S0, foceiSNScore(_sScored.cols(idx)), foceiThetaPenalized());
     e["Sper"] = 1.0;
     foceiCovChol(e, S0, "S");
   }
@@ -20115,7 +20123,6 @@ Environment foceiFitCpp_(Environment e){
     }
   }
   aqStartGridSave(e);
-  fitRunning.done(); // the table step's hooks are free to load again
   foceiFinalizeTables(e);
   // NumericVector scaleC(op_focei.ntheta+op_focei.omegan);
   // std::copy(&op_focei.scaleC[0], &op_focei.scaleC[0]+op_focei.ntheta+op_focei.omegan, scaleC.begin());
