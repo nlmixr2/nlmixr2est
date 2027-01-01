@@ -100,13 +100,18 @@
 #' @export
 #'
 .downgradeEtas <- function(ui, zeroEtas = character(0)) {
-  .lst <- .saemDropMuRefFromModel(ui, noCovs = TRUE, muRefDataFrame = ui$muRefDataFrame)
+  # an eta can only be dropped and added back next to its theta where the
+  # pair is mu-referenced everywhere; other etas stay where they are
+  .mu <- ui$muRefDataFrame
+  .mu <- .mu[.muRefHolds(ui$lstExpr, .mu, ui$muRefCovariateDataFrame)$mu, , drop = FALSE]
+  .drop <- data.frame(theta = rep(NA_character_, length(zeroEtas)), eta = zeroEtas)
+  .lst <- .saemDropMuRefFromModel(ui, noCovs = TRUE, muRefDataFrame = rbind(.mu[, c("theta", "eta")], .drop))
   .model <- str2lang(
     paste0(
       "model({",
       paste(
         vapply(
-          lapply(.lst, .addBackInterestingMuEtas, muRefDataFrame = ui$muRefDataFrame, zeroEtas = zeroEtas),
+          lapply(.lst, .addBackInterestingMuEtas, muRefDataFrame = .mu, zeroEtas = zeroEtas),
           function(x) {
             deparse1(x)
           },
