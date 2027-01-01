@@ -192,7 +192,7 @@ test_that("the full |r| covariance agrees with the native one and does not depen
       rxControl = rxode2::rxControl(atol = 1e-10, rtol = 1e-10)
     )
     withr::with_options(
-      list(nlmixr2est.sensPrune = prune),
+      list(nlmixr2est.dropZeroSens = prune),
       suppressMessages(suppressWarnings(nlmixr2(.m, .d, "focei", .ctl)))
     )
   }
