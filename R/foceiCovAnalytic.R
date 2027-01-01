@@ -2116,23 +2116,19 @@
     }
     if (is.numeric(e)) e
   }
-  .ret <- numeric(0)
   .walk <- function(e) {
     if (!is.call(e)) {
-      return(invisible(NULL))
+      return(NULL)
     }
     .kind <- deparse1(e[[1]])
-    if (.kind %in% kinds && length(e) == 2L) {
-      .v <- .number(e[[2]])
-      if (!is.null(.v)) .ret[[.kind]] <<- .v
-    }
-    lapply(as.list(e)[-1], .walk)
-    invisible(NULL)
+    .v <- if (.kind %in% kinds && length(e) == 2L) .number(e[[2]])
+    c(if (!is.null(.v)) stats::setNames(.v, .kind), unlist(lapply(as.list(e)[-1], .walk)))
   }
-  for (.line in ui$predDf$line) {
-    .walk(ui$lstExpr[[.line]])
+  .ret <- unlist(lapply(ui$predDf$line, function(.line) .walk(ui$lstExpr[[.line]])))
+  if (is.null(.ret)) {
+    return(numeric(0))
   }
-  .ret
+  .ret[!duplicated(names(.ret), fromLast = TRUE)]
 }
 
 #' Augmented rxode2 model with state + 1st/2nd-order sensitivities and the
