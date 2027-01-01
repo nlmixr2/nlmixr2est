@@ -76,6 +76,7 @@ test_that("every element takes the same side when the observation is almost at t
   for (sgn in c(-1, 1)) {
     at <- movingStopHessians(2 + sgn * 1e-7, steps = 1e-3)[[1]]
     by <- movingStopHessians(2 + sgn * 1e-4, steps = 1e-5)[[1]]
+    expect_true(is.numeric(at), info = at)
     expect_equal(at, by, tolerance = 1e-3, info = paste("side", sgn))
   }
 })
@@ -241,7 +242,8 @@ test_that("an ll() gradient between two moving stops takes a smaller step", {
   # -86.7 with both observations farther from the stops, -964 with the jumps in the difference
   expect_equal(g$analytic[2], -86.7, tolerance = 0.05)
   # the other two were 0.011 and 0.008, or 3 and 452, by the step search
-  expect_equal(g$analytic[c(1, 3)], c(-0.0029, -0.0059), tolerance = 0.1)
+  # (ratios: below its tolerance expect_equal() compares absolutely)
+  expect_equal(g$analytic[c(1, 3)] / c(-0.0029, -0.0059), c(1, 1), tolerance = 0.1)
   # one stop inside and one outside half the step
   data <- movingStopTwo(c(0.5, 1, 1.5, 2.0001, 3, 4, 6, 8, 11), c(0, 4e-4), 50)
   g <- movingStopGradient(movingStopLl, data = data)
@@ -302,15 +304,15 @@ test_that("the analytic covariance sees an observation between two moving stops"
   near <- fit(6e-4, c(50, 50))$fit
   expect_match(near$covMethod, "analytic")
   # (the second standard error was 0.030 with the jumps in the difference)
-  expect_equal(se(near)[2], se(fit(0.02, c(50, 50))$fit)[2], tolerance = 0.05)
+  expect_equal(se(near)[[2]] / se(fit(0.02, c(50, 50))$fit)[[2]], 1, tolerance = 0.05)
   # too close for any step: the differences across both stops, and the subject is named
   # (differences of the objective gave 0.040 and 0.011 for the second and third)
   close <- .covSite(".foceiAnalyticSolveSubjectFD3", fit(2e-6, c(80, 20)))
   expect_match(close$fit$runInfo, "subject 1: observation between two moving event times", all = FALSE)
   expect_match(close$fit$covMethod, "analytic")
-  expect_equal(se(close$fit)[3], se(fit(0.02, c(80, 20))$fit)[3], tolerance = 0.05)
+  expect_equal(se(close$fit)[[3]] / se(fit(0.02, c(80, 20))$fit)[[3]], 1, tolerance = 0.05)
   # (the second keeps a few percent from the jumps)
-  expect_equal(se(close$fit)[2], se(fit(0.02, c(80, 20))$fit)[2], tolerance = 0.1)
+  expect_equal(se(close$fit)[[2]] / se(fit(0.02, c(80, 20))$fit)[[2]], 1, tolerance = 0.1)
 })
 
 # every infusion stops 2 h after its start (eta = 0 kept); `near` is the observation next to the stop
@@ -606,4 +608,123 @@ test_that("a probe outside a parameter's domain keeps the per-subject third-orde
     )))
   )
   expect_match(f$covMethod, "analytic")
+})
+
+test_that("the per-subject differences find a stop that moves with an eta on a small scale", {
+  skip_on_cran()
+  # the wide probe of 1e-3 makes the smaller rate negative, and is coarse for the larger
+  real <- .foceiAnalyticSolveSubjectFD3
+  seen <- list()
+  local_mocked_bindings(.foceiAnalyticSolveSubjectFD3 = function(...) {
+    r <- real(...)
+    seen[[length(seen) + 1L]] <<- r$Ath
+    r
+  })
+  for (r0 in c(0.0005, 0.002)) {
+    seen <- list()
+    m <- function() {
+      ini({
+        tke <- log(0.2)
+        add.sd <- 0.5
+        eta.r ~ fix(1e-10)
+        eta.ke ~ 0.05
+      })
+      model({
+        d/dt(central) <- -exp(tke + eta.ke) * central
+        rate(central) <- RBASE + eta.r
+        cp <- central * 1000
+        cp ~ add(add.sd)
+      })
+    }
+    t <- c(0.5, 1, 1.99999, 4, 8)
+    d <- do.call(
+      rbind,
+      lapply(1:3, function(i) {
+        data.frame(
+          ID = i,
+          TIME = c(0, t),
+          AMT = c(2 * r0, 0 * t),
+          RATE = c(-1, 0 * t),
+          EVID = c(1, 0 * t),
+          RBASE = r0,
+          DV = c(NA, 1 + 0.1 * cos(seq_along(t) + i))
+        )
+      })
+    )
+    withr::with_envvar(
+      c(FOCEI_NO_FD3_BATCH = "1"),
+      .nlmixr(
+        m,
+        d,
+        "focei",
+        control = foceiControl(
+          print = 0,
+          maxOuterIterations = 0L,
+          maxInnerIterations = 0L,
+          etaMat = matrix(0, 3, 2),
+          etaPolish = "none",
+          covMethod = "analytic",
+          calcTables = FALSE
+        )
+      )
+    )
+    expect_length(seen, 3L)
+    # before the stop the prediction is linear in the rate: no second derivative in eta.r to change
+    # (4e9 with the jump in the difference)
+    for (ath in seen) {
+      expect_lt(max(abs(ath[1:3, 1, 1, 1])), 1)
+    }
+  }
+})
+
+test_that("an odd smooth effect at a mode of 0 is not read as a moving event", {
+  skip_on_cran()
+  m <- function() {
+    ini({
+      tv <- 1
+      add.sd <- 0.3
+      eta.r ~ 0.04
+    })
+    model({
+      d/dt(central) <- -0.2 * central
+      cp <- central / 10 * (tv + tanh(3 * eta.r) / 3)
+      cp ~ add(add.sd)
+    })
+  }
+  t <- c(0.5, 1, 2, 4, 8)
+  cp <- 10 * exp(-0.2 * t)
+  # orthogonal to the eta's derivative: the modes of subjects 1 and 2 are 0
+  r <- c(0.2, -0.1, -0.2, 0.1, 0.15)
+  r <- r - sum(r * cp) / sum(cp^2) * cp
+  d <- do.call(
+    rbind,
+    lapply(1:4, function(i) {
+      data.frame(
+        ID = i,
+        TIME = c(0, t),
+        AMT = c(100, 0 * t),
+        EVID = c(1, 0 * t),
+        DV = c(NA, cp * c(1, 1, 1.1, 0.9)[i] + r)
+      )
+    })
+  )
+  for (batch in c("", "1")) {
+    f <- withr::with_envvar(
+      c(FOCEI_NO_FD3_BATCH = batch),
+      .nlmixr(
+        m,
+        d,
+        "focei",
+        control = foceiControl(
+          print = 0,
+          fast = FALSE,
+          maxOuterIterations = 0L,
+          covMethod = "analytic",
+          calcTables = FALSE
+        )
+      )
+    )
+    expect_match(f$covMethod, "analytic")
+    expect_false(any(grepl("between two moving", f$runInfo)))
+  }
 })

@@ -3438,6 +3438,17 @@
   c(as.vector(E$A), if (withR) as.vector(E$AR), if (rsig) c(as.vector(E$RsigDir), as.vector(E$Rsig2)))
 }
 
+#' The columns of each slot of [.foceiAnalyticFD3Flat]'s vector, per observation
+#' @param nd,nsig directions and Route A sigma columns
+#' @param withR,rsig as for [.foceiAnalyticFD3Flat]
+#' @return named integer vector
+#' @noRd
+.foceiAnalyticFD3Widths <- function(nd, nsig, withR, rsig = FALSE) {
+  .w <- c(A = nd * nd, AR = if (withR) nd * nd, RsigDir = if (rsig) nd * nsig, Rsig2 = if (rsig) nsig * nsig)
+  storage.mode(.w) <- "integer"
+  .w
+}
+
 #' The slots of a difference of [.foceiAnalyticFD3Flat]'s vector, by name
 #' @param v the differenced vector
 #' @param nobs,nd,nsig observations, directions and Route A sigma columns
@@ -3445,12 +3456,7 @@
 #' @return list of `A`, and `AR`, `RsigDir` and `Rsig2` when present
 #' @noRd
 .foceiAnalyticFD3Unflat <- function(v, nobs, nd, nsig, withR, rsig = FALSE) {
-  .n <- c(
-    A = nobs * nd * nd,
-    AR = if (withR) nobs * nd * nd,
-    RsigDir = if (rsig) nobs * nd * nsig,
-    Rsig2 = if (rsig) nobs * nsig * nsig
-  )
+  .n <- nobs * .foceiAnalyticFD3Widths(nd, nsig, withR, rsig)
   .dim <- list(A = c(nobs, nd, nd), AR = c(nobs, nd, nd), RsigDir = c(nobs, nd, nsig), Rsig2 = c(nobs, nsig, nsig))
   .end <- cumsum(.n)
   .ret <- lapply(names(.n), function(.s) array(v[.end[[.s]] - .n[[.s]] + seq_len(.n[[.s]])], .dim[[.s]]))
@@ -3510,16 +3516,17 @@
 #' @param pair function of the step that returns `list(p, m)` in the shape of `at`, or `NULL`
 #' @param h the step
 #' @param noise the relative noise of the solves
+#' @param widths the columns of each slot, which have their own units ([.foceiAnalyticFD3Widths])
 #' @return `NULL` when a solve fails; a subject's element is `NULL` when an observation
 #'   has a jump on both sides
 #' @noRd
-.foceiAnalyticJumpDiff <- function(at, pair, h, noise) {
+.foceiAnalyticJumpDiff <- function(at, pair, h, noise, widths = NULL) {
   .one <- function(h) {
     .s1 <- pair(h)
     if (is.null(.s1)) {
       return(NULL)
     }
-    .d <- Map(foceiDiffRows_, at, .s1$p, .s1$m, h, noise)
+    .d <- Map(foceiDiffRows_, at, .s1$p, .s1$m, h, noise, MoreArgs = list(widths = widths))
     if (!any(vapply(.d, is.null, logical(1)))) {
       return(.d)
     }
@@ -3527,7 +3534,7 @@
     if (is.null(.s2)) {
       return(NULL)
     }
-    Map(foceiDiffRows_, at, .s1$p, .s1$m, h, noise, .s2$p, .s2$m)
+    Map(foceiDiffRows_, at, .s1$p, .s1$m, h, noise, .s2$p, .s2$m, MoreArgs = list(widths = widths))
   }
   .d <- .one(h)
   if (!is.null(.d) && any(vapply(.d, is.null, logical(1)))) {
@@ -3616,6 +3623,7 @@
   }
   .T3 <- .foceiAnalyticFD3Alloc(nobs, neta, nd, nsig, .hasR, .dRsig)
   .noise <- max(1e-7, 1e3 * max(tol, na.rm = TRUE))
+  .widths <- .foceiAnalyticFD3Widths(nd, nsig, .hasR, .dRsig)
   for (li in seq_len(neta)) {
     idx <- match(dirs[.etaDir[li]], names(params)) # this eta's coordinate in params
     if (is.na(idx)) {
@@ -3660,15 +3668,28 @@
     }
     .h0 <- 1e-3 * max(abs(params[idx]), 1)
     .far <- max(sc$h, .h0)
+    .jumps <- function(s, h) is.null(foceiDiffRows_(.at, s$p[[1L]], s$m[[1L]], h, .noise, widths = .widths))
     .s <- .pair(.far)
-    # a probe that leaves a parameter's domain says nothing: Shi's two points stay
-    if (!is.null(.s) && is.null(foceiDiffRows_(.at, .s$p[[1L]], .s$m[[1L]], .far, .noise))) {
-      .d <- .foceiAnalyticJumpDiff(list(.at), .pair, .h0, .noise)
+    if (is.null(.s)) {
+      # the probe left a parameter's domain: judge Shi's own two points, which solved
+      .far <- .h0 <- sc$h
+      .s <- .pair(.far)
+    }
+    if (!is.null(.s) && .jumps(.s, .far)) {
+      # .h0 can be coarse for an eta on a small scale, where the step search's own is not
+      for (.h in unique(c(.h0, min(.h0, sc$h)))) {
+        .d <- .foceiAnalyticJumpDiff(list(.at), .pair, .h, .noise, .widths)
+        if (!is.null(.d) && !is.null(.d[[1L]])) {
+          break
+        }
+      }
       if (is.null(.d)) {
         # as above: Shi's two points stay
       } else if (is.null(.d[[1L]])) {
-        # no side is free of a jump at any step: Shi's two points stay, as without the rule
-        .covWarn(paste0("covariance: subject ", label, ": observation between two moving event times"))
+        # no side is free of a jump at these steps: Shi's two points stay, as without the rule
+        if (.jumps(.pair(sc$h), sc$h)) {
+          .covWarn(paste0("covariance: subject ", label, ": observation between two moving event times"))
+        }
       } else {
         .gr <- as.vector(.d[[1L]])
       }
@@ -3836,6 +3857,7 @@
   .flat <- function(E) matrix(.foceiAnalyticFD3Flat(E, withR, .dRsig), nrow(E$a))
   .f0 <- lapply(E0, .flat)
   .noise <- max(1e-7, 1e3 * max(tol, na.rm = TRUE))
+  .widths <- .foceiAnalyticFD3Widths(nd, nsig, withR, .dRsig)
   for (li in seq_len(neta)) {
     # ETA_li coordinate == ebes column li
     h <- fdEps * max(abs(ebes[, li]), 1)
@@ -3846,7 +3868,8 @@
         if (is.null(.s)) NULL else list(p = lapply(.s$Ep, .flat), m = lapply(.s$Em, .flat))
       },
       h,
-      .noise
+      .noise,
+      .widths
     )
     if (is.null(.d)) {
       return(NULL)

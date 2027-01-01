@@ -658,8 +658,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // foceiDiffRows_
-RObject foceiDiffRows_(const arma::mat& at, const arma::mat& p, const arma::mat& m, double h, double noise, Nullable<NumericMatrix> p2, Nullable<NumericMatrix> m2);
-RcppExport SEXP _nlmixr2est_foceiDiffRows_(SEXP atSEXP, SEXP pSEXP, SEXP mSEXP, SEXP hSEXP, SEXP noiseSEXP, SEXP p2SEXP, SEXP m2SEXP) {
+RObject foceiDiffRows_(const arma::mat& at, const arma::mat& p, const arma::mat& m, double h, double noise, Nullable<NumericMatrix> p2, Nullable<NumericMatrix> m2, Nullable<IntegerVector> widths);
+RcppExport SEXP _nlmixr2est_foceiDiffRows_(SEXP atSEXP, SEXP pSEXP, SEXP mSEXP, SEXP hSEXP, SEXP noiseSEXP, SEXP p2SEXP, SEXP m2SEXP, SEXP widthsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -670,7 +670,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type noise(noiseSEXP);
     Rcpp::traits::input_parameter< Nullable<NumericMatrix> >::type p2(p2SEXP);
     Rcpp::traits::input_parameter< Nullable<NumericMatrix> >::type m2(m2SEXP);
-    rcpp_result_gen = Rcpp::wrap(foceiDiffRows_(at, p, m, h, noise, p2, m2));
+    Rcpp::traits::input_parameter< Nullable<IntegerVector> >::type widths(widthsSEXP);
+    rcpp_result_gen = Rcpp::wrap(foceiDiffRows_(at, p, m, h, noise, p2, m2, widths));
     return rcpp_result_gen;
 END_RCPP
 }

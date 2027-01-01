@@ -596,7 +596,19 @@ nmTest({
       expect_equal(.zero(function(x) sin(x) - 0.2 * (x < -.at)), c(1, 0), tolerance = 1e-5, info = .at)
     }
     expect_equal(.zero(sin), c(1, 0), tolerance = 1e-8)
-    expect_equal(.zero(function(x) 1e-6 * expm1(x)), c(1e-6, 0), tolerance = 1e-6)
+    expect_equal(.zero(function(x) 1e-6 * expm1(x)) * 1e6, c(1, 0), tolerance = 1e-6)
+    # an odd curve whose centre is only nearly 0, and a jump from 0 at a step below the noise
+    .at5 <- function(f, h) lapply(c(0, h, -h, h / 2, -h / 2), function(x) matrix(f(x), 1))
+    .v <- .at5(function(x) -2 * tanh(3 * (x + 1e-9)) / cosh(3 * (x + 1e-9))^2, 1e-3)
+    expect_equal(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-7, .v[[4]], .v[[5]])[1, 1], -6, tolerance = 1e-5)
+    .v <- .at5(function(x) as.numeric(x > 1e-6), 1e-4)
+    expect_equal(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-4, 1e-3, .v[[4]], .v[[5]])[1, 1], 0)
+    # columns with their own units: a small one is not judged by the size of the others
+    .v <- .at5(function(x) c(1e-11 * (1 + x + 0.5 * (x > 1e-5)), 2), 1e-3)
+    expect_null(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-7, widths = c(1L, 1L)))
+    .d <- foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-7, .v[[4]], .v[[5]], widths = c(1L, 1L))
+    expect_equal(.d[1, ] * c(1e11, 1), c(1, 0), tolerance = 1e-4)
+    expect_error(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-7, widths = 1L), "widths")
     # an event on each side leaves no side to use
     .two <- function(x) matrix(exp(x) + 0.2 * (x > 1e-3) - 0.1 * (x < -1e-3), 1)
     .v <- lapply(c(0, .h, -.h, .h / 2, -.h / 2), .two)

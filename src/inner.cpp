@@ -16694,26 +16694,32 @@ static bool foceiFdFullNeedS(Environment e) {
 struct DiffPoints {
   arma::mat at, p, m, p2, m2;   // values at the centre, +h, -h, +h/2 and -h/2
   arma::rowvec scale;           // the size a change of a column is judged by
-  arma::uword blocks = 1;       // equal groups of columns, each with its own largest size
-  bool blank = false;           // a block is all zero at the centre, but not at +-h
+  std::vector<arma::uword> ends;   // one past the last column of each group with its own largest size; empty: one
+  bool blank = false;           // a group is (nearly) all zero at the centre, but not at +-h
   bool twoPoint = false;        // a row without a jump takes the central rule of +-h, not Richardson's
 
   // Not below 1e-4 of the largest column, or the rounding of a column that cancels to zero would look
-  // like a jump.  A block that is all zero at the centre (an effect that is linear in the eta) takes the
-  // size of its change per unit of h, as a smooth curve would have it.
-  void setScale(double h) {
+  // like a jump.  A group that is zero at the centre (an effect that is linear in the eta), or small against
+  // its values at +-h (an odd effect at a mode near 0), takes the size of its change per unit of h, as a smooth
+  // curve would have it; not per less than the noise, which would hide a jump.
+  void setScale(double h, double noise) {
     blank = false;
     scale = arma::rowvec(at.n_cols, arma::fill::value(R_PosInf));
     if (at.is_empty()) return;
-    for (arma::uword b = 0, n = at.n_cols/blocks; b < blocks; ++b) {
-      const arma::uword first = b*n, last = first+n-1;
+    if (ends.empty()) ends.push_back(at.n_cols);
+    arma::uword first = 0;
+    for (const arma::uword end : ends) {
+      if (end == first) continue;
+      const arma::uword last = end-1;
       arma::rowvec size = arma::max(arma::abs(at.cols(first,last)),0);
-      if (size.max() == 0) {
-        size = arma::max(arma::max(arma::abs(p.cols(first,last)),arma::abs(m.cols(first,last))),0)/h;
-        blank = blank || size.max() > 0;
+      const arma::rowvec away = arma::max(arma::max(arma::abs(p.cols(first,last)),arma::abs(m.cols(first,last))),0);
+      if (size.max() < 0.5*away.max()) {
+        size = away/std::max(h,4*noise);
+        blank = true;
       }
       const double least = 1e-4*size.max();
       if (least > 0) scale.cols(first,last) = arma::clamp(size,least,R_PosInf);
+      first = end;
     }
   }
 
@@ -16723,13 +16729,17 @@ struct DiffPoints {
   // from a slope there.  `true` only costs the two points at the other step.
   bool jump(double most, double noise) const {
     if (blank) return true;
-    for (arma::uword b = 0, n = at.n_cols/blocks; b < blocks; ++b) for (arma::uword i = 0; i < at.n_rows; ++i) {
-      double bend = 0, slope = 0;
-      for (arma::uword j = b*n; j < (b+1)*n; ++j) {
-        bend = std::max(bend,std::fabs(p(i,j)-2*at(i,j)+m(i,j))/scale[j]);
-        slope = std::max(slope,std::max(std::fabs(p(i,j)-at(i,j)),std::fabs(at(i,j)-m(i,j)))/scale[j]);
+    arma::uword first = 0;
+    for (const arma::uword end : ends) {
+      for (arma::uword i = 0; i < at.n_rows; ++i) {
+        double bend = 0, slope = 0;
+        for (arma::uword j = first; j < end; ++j) {
+          bend = std::max(bend,std::fabs(p(i,j)-2*at(i,j)+m(i,j))/scale[j]);
+          slope = std::max(slope,std::max(std::fabs(p(i,j)-at(i,j)),std::fabs(at(i,j)-m(i,j)))/scale[j]);
+        }
+        if ((bend > noise && bend > 0.1*slope) || slope > std::max(noise,most)) return true;
       }
-      if ((bend > noise && bend > 0.1*slope) || slope > std::max(noise,most)) return true;
+      first = end;
     }
     return false;
   }
@@ -16806,15 +16816,22 @@ struct DiffPoints {
 //' @param h the step
 //' @param noise the relative noise of the solves
 //' @param p2,m2 values at +h/2 and -h/2, or `NULL`
+//' @param widths the number of columns of each group that has its own units, or `NULL` for one group
 //' @return the derivatives at the centre: central without `p2`, and `NULL` when a jump may lie between
 //'   the two points; with `p2` one side per observation, and `NULL` when both sides of one hold a jump
 //' @noRd
 // [[Rcpp::export]]
 RObject foceiDiffRows_(const arma::mat &at, const arma::mat &p, const arma::mat &m, double h, double noise,
-                       Nullable<NumericMatrix> p2 = R_NilValue, Nullable<NumericMatrix> m2 = R_NilValue) {
+                       Nullable<NumericMatrix> p2 = R_NilValue, Nullable<NumericMatrix> m2 = R_NilValue,
+                       Nullable<IntegerVector> widths = R_NilValue) {
   DiffPoints d;
   d.at = at; d.p = p; d.m = m;
-  d.setScale(h);
+  if (widths.isNotNull()) {
+    arma::uword end = 0;
+    for (const int w : as<IntegerVector>(widths)) d.ends.push_back(end += (arma::uword)w);
+    if (end != at.n_cols) stop("'widths' must add up to the number of columns");
+  }
+  d.setScale(h,noise);
   if (p2.isNull() || m2.isNull()) {
     if (d.jump(50*h,noise)) return R_NilValue;
     return wrap(arma::mat((p-m)/(2*h)));
@@ -17031,7 +17048,7 @@ static bool foceiFdFullGradSides(const FdFullCtx &c, const std::vector<int> &row
     if (!at(-h, pts.m)) return false;
     col = (col - g) / (2.0 * h);
     if (pts.at.is_empty() && !at(0.0, pts.at)) return false;
-    pts.setScale(h / size);
+    pts.setScale(h / size, noise);
     if (!pts.jump(50 * h / size, noise)) return true;
     if (!at(h / 2, pts.p2) || !at(-h / 2, pts.m2)) return false;
     arma::mat d;
@@ -24833,6 +24850,7 @@ static DiffPoints llHdiffPoints(const arma::mat &at, const arma::mat &p, const a
   pts.p = arma::vectorise(p).t();
   pts.m = arma::vectorise(m).t();
   pts.scale = arma::vectorise(arma::mat(d*d.t())).t();
+  pts.ends.assign(1, pts.at.n_cols);
   return pts;
 }
 
@@ -25393,13 +25411,14 @@ struct FoceiHessianDiff {
     pts[id].*to = foce ? flat(e.A) : arma::mat(arma::join_rows(flat(e.A),flat(e.AR)));
   }
   void scales(double h) {
-    for (DiffPoints &one : pts) one.setScale(h);
+    for (DiffPoints &one : pts) one.setScale(h,tight ? noise : loose);
   }
   void start() {
     pts.resize(base.size());
     for (size_t id = 0; id < base.size(); ++id) {
-      pts[id].blocks = foce ? 1 : 2;
       set(id,base[id],&DiffPoints::at);
+      const arma::uword n = pts[id].at.n_cols;
+      pts[id].ends = foce ? std::vector<arma::uword>{n} : std::vector<arma::uword>{n/2,n};
     }
   }
   // The derivatives of every subject along eta l at step h; false when a solve fails.  `both`: the first
@@ -25409,7 +25428,7 @@ struct FoceiHessianDiff {
     both = -1;
     if (!pair(l,h,&DiffPoints::p,&DiffPoints::m)) return false;
     scales(h);
-    if (points == 2 && !any([&](const DiffPoints &one) { return one.jump(50*h,loose); })) {
+    if (points == 2 && !any([&](const DiffPoints &one) { return one.jump(50*h,tight ? noise : loose); })) {
       for (size_t id = 0; id < pts.size(); ++id) d[id] = (pts[id].p-pts[id].m)/(2*h);
       return true;
     }
@@ -25417,8 +25436,8 @@ struct FoceiHessianDiff {
     const bool jumps = tight || any([&](const DiffPoints &one) { return one.ask(noise,loose); });
     if (jumps && !tight) {
       if (!point(l,0,&DiffPoints::at)) return false;
-      scales(h);
       tight = true;
+      scales(h);
     }
     // (without a jump the sides found with the looser centre mean nothing)
     for (size_t id = 0; id < pts.size() && both < 0; ++id)
