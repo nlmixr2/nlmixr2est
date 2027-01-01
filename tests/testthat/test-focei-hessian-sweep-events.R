@@ -634,6 +634,7 @@ nmTest({
       .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .d, mod = mod)
       .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), .d, mod = mod)
       expect_match(.s$why, reason, fixed = TRUE)
+      expect_true(is.matrix(.s$h) && all(is.finite(.s$h)))
       expect_equal(.s$h, .m$h, tolerance = 1e-8)
     }
     for (.h in list(quote(tad0()), quote(tlast0(depot)))) {
