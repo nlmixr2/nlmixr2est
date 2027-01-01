@@ -700,18 +700,19 @@
 #'
 #' The variable is defined by the `mtime()` line of the model's prologue, which neither the expansion nor its
 #' companion sees; its value (constants and covariates only, a moving one is declined) is read directly.  The
-#' last declaration goes first: one may read an earlier one, whose own pass then expands it.
+#' last declaration goes first: one may read an earlier one, whose own pass then expands it.  A time switch that
+#' does not move (`t < WT`) is a plain `rx_tsw_<k>_~g` line of the same prologue and is written out the same way.
 #' @param modTxt augmented-model body
 #' @param mtime the model's generated `mtime()` lines
-#' @return `modTxt` with each mtime variable replaced by its parenthesized value
+#' @return `modTxt` with each mtime and switch variable replaced by its parenthesized value
 #' @noRd
 .foceiAdjointMtimeInline <- function(modTxt, mtime) {
-  .re <- "^\\s*mtime\\(\\s*([A-Za-z._][A-Za-z0-9._]*)\\s*\\)\\s*[~=]\\s*(.*?);?\\s*$"
+  .re <- "^\\s*(?:mtime\\(\\s*([A-Za-z._][A-Za-z0-9._]*)\\s*\\)|(rx_tsw_[0-9]+_))\\s*[~=]\\s*(.*?);?\\s*$"
   for (.l in rev(grep(.re, .foceiUnbracket(mtime), value = TRUE, perl = TRUE))) {
-    .v <- gsub(".", "\\.", sub(.re, "\\1", .l, perl = TRUE), fixed = TRUE)
+    .v <- gsub(".", "\\.", sub(.re, "\\1\\2", .l, perl = TRUE), fixed = TRUE)
     modTxt <- gsub(
       paste0("(?<![A-Za-z0-9_.])", .v, "(?![A-Za-z0-9_.])"),
-      paste0("(", sub(.re, "\\2", .l, perl = TRUE), ")"),
+      paste0("(", sub(.re, "\\3", .l, perl = TRUE), ")"),
       modTxt,
       perl = TRUE
     )

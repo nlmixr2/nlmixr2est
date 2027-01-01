@@ -72,7 +72,8 @@ nmTest({
         }
       )
     })
-    list(h = .h, refused = any(grepl("outer Hessian sweep:", .msg, fixed = TRUE)), err = .err)
+    .say <- grep("outer Hessian sweep:", .msg, fixed = TRUE, value = TRUE)
+    list(h = .h, refused = length(.say) > 0L, why = paste(.say, collapse = "\n"), err = .err)
   }
   .both <- function(data, tol = 1e-11, mod = one, ...) {
     .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), data, tol, mod, ...)
@@ -527,19 +528,22 @@ nmTest({
     })
     )
     expect_lt(.both(.d, mod = .fix), 1e-6)
+    # ... also one at a covariate, constant or varying within a subject
+    .d$SW <- ifelse(.d$TIME < 6, 4, 7)
+    expect_lt(.both(.d, mod = lagF(ka = quote(ka * ifelse(t < SW, 1, 2)))), 1e-6)
+    .d$SW <- 5
+    expect_lt(.both(.d, mod = lagF(ka = quote(ka * ifelse(t < SW, 1, 2)))), 1e-6)
   })
 
   test_that("a switch that moves with a parameter, and time in an equation with nonmem = TRUE, keep main's Hessian", {
     .skip()
     skip_if_not(.foceiHessianSweepJump())
-    .why <- function(mod, ...) {
-      .msg <- character(0)
-      .h <- withCallingHandlers(
-        hess(list(nlmixr2est.outerHessianSweep = TRUE), .theo(), mod = mod, ...),
-        message = function(m) .msg <<- c(.msg, conditionMessage(m))
-      )
-      expect_true(.h$refused)
+    .why <- function(mod, reason, data = .theo(), ...) {
+      .h <- hess(list(nlmixr2est.outerHessianSweep = TRUE), data, mod = mod, ...)
+      .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), data, mod = mod, ...)
+      expect_match(.h$why, reason, fixed = TRUE)
       expect_true(is.matrix(.h$h) && all(is.finite(.h$h)))
+      expect_equal(.h$h, .m$h, tolerance = 1e-8)
     }
     .sw <- function() {
       ini({
@@ -563,8 +567,12 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .why(.sw)
-    .why(.sw |> model(km <- ifelse(t < mtime_sw, 1, 2)) |> model(mtime(mtime_sw) <- exp(tsw + eta.sw), append = NA))
+    .mv <- "switch moving with a parameter"
+    .why(.sw, .mv)
+    .why(
+      .sw |> model(km <- ifelse(t < mtime_sw, 1, 2)) |> model(mtime(mtime_sw) <- exp(tsw + eta.sw), append = NA),
+      .mv
+    )
     .time <- function() {
       ini({
         tka <- 0.45
@@ -584,10 +592,58 @@ nmTest({
       })
     }
     .nm <- function(...) foceiControl(...)
-    .why(.time, ctl = function(..., rxControl) {
+    .why(.time, "read the time with nonmem = TRUE", ctl = function(..., rxControl) {
       rxControl$nonmem <- TRUE
       .nm(..., rxControl = rxControl)
     })
+  })
+
+  test_that("an equation that reads the time since a dose: main's Hessian when the lag moves, else the sweep's", {
+    .skip()
+    skip_if_not(.foceiHessianSweepJump())
+    .tad <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tlag <- -1
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.d ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        k <- exp(tcl + eta.cl - tv) * (1 + 0.05 * HIST)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - k * center
+        DOSE
+        cp <- center / exp(tv)
+        cp ~ add(add.sd)
+      })
+    }
+    .mod <- function(hist, dose) {
+      .f <- .tad
+      body(.f) <- do.call(substitute, list(body(.f), list(HIST = hist, DOSE = dose)))
+      .f
+    }
+    .d <- .theo()
+    .d <- .rec(.d[.d$ID %in% 1:4, ], 8.2, 1, 150, 1)
+    for (.h in list(quote(tad0()), quote(tlast0(depot)))) {
+      .s <- hess(
+        list(nlmixr2est.outerHessianSweep = TRUE),
+        .d,
+        mod = .mod(.h, quote(alag(depot) <- exp(tlag + eta.d)))
+      )
+      .m <- hess(
+        list(nlmixr2est.outerHessianSweep = FALSE),
+        .d,
+        mod = .mod(.h, quote(alag(depot) <- exp(tlag + eta.d)))
+      )
+      expect_match(.s$why, "time since a dose whose lag time moves", fixed = TRUE)
+      expect_equal(.s$h, .m$h, tolerance = 1e-8)
+      expect_lt(.both(.d, mod = .mod(.h, quote(f(depot) <- exp(tlag + eta.d)))), 1e-6)
+    }
   })
 
   test_that("records the sweep does not cover keep main's Hessian with the message", {

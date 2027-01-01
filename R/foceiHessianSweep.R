@@ -92,21 +92,29 @@
 #' switches included, is not covered; a fixed one is inlined).  With `nonmem = TRUE` a PK-type statement reads
 #' the record time and a `d/dt()` line the continuous time; which of the two a companion line reads follows the
 #' companion's own statements, not the model's, so no equation may read the time (dosing modifiers may).
+#' A lag time that moves with a parameter moves `tad()`, `tlast()`, ... of the equations between the doses, which the
+#' pair rows do not carry.
 #' @param ui model UI holding the fit's control
-#' @param modTxt augmented-model body
+#' @param modTxt augmented-model body (time switches inlined)
 #' @param mtime the generated `mtime()` lines
 #' @return character(1) or `NULL`
 #' @noRd
 .foceiHessianSweepTimeWhy <- function(ui, modTxt, mtime) {
   .tv <- setdiff(ui$allCovs, rxode2::rxGetControl(ui, "foceiConstCovs", NULL))
   .why <- .foceiAdjointMtimeWhy(mtime, .tv)
-  if (is.null(.why) && .foceiHessianSweepRecordTime(ui)) {
-    .eq <- grep("^\\s*(d/dt\\(|rx_(predf|rvarf|f1|rvar1)_)", strsplit(modTxt, "\n", fixed = TRUE)[[1]], value = TRUE)
-    if (any(.foceiReads(.eq, "(t|time|rx_time_pk|tad|tafd)"))) {
-      .why <- "equations that read the time with nonmem = TRUE are not covered"
-    }
+  if (!is.null(.why)) {
+    return(.why)
   }
-  .why
+  .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
+  .eq <- grep("^\\s*(d/dt\\(|rx_(predf|rvarf|f1|rvar1)_)", .lines, value = TRUE)
+  .lag <- grep("^\\s*(alag|lag)\\(", .lines, value = TRUE)
+  if (any(.foceiReads(.lag, "(THETA|ETA)(\\[|_)[0-9]+[]_]")) && any(.foceiReads(.eq, "(tad|tafd|tlast|tfirst)0?"))) {
+    return("equations that read the time since a dose whose lag time moves with a parameter are not covered")
+  }
+  if (.foceiHessianSweepRecordTime(ui) && any(.foceiReads(.eq, "(t|time|rx_time_pk|tad|tafd)"))) {
+    return("equations that read the time with nonmem = TRUE are not covered")
+  }
+  NULL
 }
 
 #' Does rxode2 form the pair rows?

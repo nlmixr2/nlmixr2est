@@ -3288,14 +3288,15 @@
       .hsWhy <- .hs <- NULL
       if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
         .mt <- as.character(.s$..mtime)
-        .hsWhy <- .foceiHessianSweepTimeWhy(ui, .modTxt, .mt)
-        if (identical(.foceiHessianSweepCurv(.covMap, .fDirs), NA)) {
+        .hsTxt <- .foceiAdjointMtimeInline(.modTxt, .mt)
+        .hsWhy <- .foceiHessianSweepTimeWhy(ui, .hsTxt, .mt)
+        if (is.null(.hsWhy) && identical(.foceiHessianSweepCurv(.covMap, .fDirs), NA)) {
           .hsWhy <- "an extended mu-referenced scale that reads a theta and a covariate is not covered by the sweep"
         }
         if (is.null(.hsWhy)) {
           .hs <- tryCatch(
             .foceiHessianSweepBody(
-              .foceiAdjointMtimeInline(.modTxt, .mt),
+              .hsTxt,
               .st,
               .mfDirs,
               .fDirs,
