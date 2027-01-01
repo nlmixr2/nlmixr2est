@@ -16,7 +16,9 @@
 getValidNlmixrControl <- function(control, est) {
   .ret <- list(control)
   class(.ret) <- c(est, "getValidNlmixrControl")
-  getValidNlmixrCtl(.ret)
+  .ret <- getValidNlmixrCtl(.ret)
+  .llikClampCheckEst(control, .ret, est)
+  .ret
 }
 
 #' @rdname getValidNlmixrControl
