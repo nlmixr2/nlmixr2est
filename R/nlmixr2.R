@@ -154,6 +154,10 @@ nlmixr2 <- function(
   on.exit(.finalizeOverallTiming(), add = TRUE)
   nmSuppressMsg()
   rxode2::rxSuppressMsg()
+  # the solve of a system loaded by foceiLikLoad() goes too, whatever the method
+  if (!is.null(nlmixr2global$foceiLikEnv) && !foceiFitRunning_()) {
+    foceiLikUnload_()
+  }
   rxode2::rxSolveFree() # rxSolveFree unlocks evaluation environment
   # set again only by an estimation that snapshots its pool (.odeSwapDadtSnapshot())
   nlmixr2global$poolDadtN <- NULL
@@ -180,6 +184,22 @@ nlmixr2 <- function(
 #' @rdname nlmixr2
 #' @export
 nlmixr <- nlmixr2
+
+#' `nlmixr2()` for a refit or solve made inside the package
+#'
+#' `nlmixr2()` looks up user functions (`backTransform("fun")`, functions in the model)
+#' in its `envir`; a nested call has to pass on the one of the original call.
+#' Every internal `nlmixr2()` call goes through here.
+#' @param ... arguments of `nlmixr2()`, except `envir`
+#' @return what `nlmixr2()` returns
+#' @noRd
+.nlmixr2Nested <- function(...) {
+  .saved <- nlmixr2global$nlmixrEvalEnv$envir
+  on.exit(nlmixr2global$nlmixrEvalEnv$envir <- .saved, add = TRUE)
+  # not set yet when no model has been fit this session
+  .envir <- if (is.environment(.saved)) .saved else globalenv()
+  nlmixr2(..., envir = .envir)
+}
 
 .nlmixr2pipeData <- NULL
 .nlmixr2pipeControl <- NULL
