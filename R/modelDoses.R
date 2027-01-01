@@ -1,7 +1,7 @@
 # Doses the model itself gives (`bolus()`, `evid_()`, `reset()`, ...).  The
-# symengine load of the estimation models drops these calls, so they are captured
-# the way rxode2 captures them for its own rebuilt models and put back into every
-# generated model in `.nlmixr2estRxode2()`.
+# symengine load of the estimation models drops these calls; rxode2's
+# `.rxModelDoseLines()` gives them back for every generated model in
+# `.nlmixr2estRxode2()`.
 
 # rxode2's in-model dosing functions
 .modelDoseFns <- function() {
@@ -14,6 +14,11 @@
     return(FALSE)
   }
   as.character(x[[1]])[1] %in% fns || any(vapply(as.list(x)[-1], .modelDoseHas, logical(1), fns = fns))
+}
+
+# Does the model give itself doses?  (The one question an rxode2 without `.rxModelDoseLines()` is asked too.)
+.modelDoseOwn <- function(ui) {
+  any(vapply(ui$lstExpr, .modelDoseHas, logical(1)))
 }
 
 # Records the model adds that are no dose and no reset() (obs(), evid_() with evid 0 or 2) have
@@ -46,13 +51,22 @@
       call. = FALSE
     )
   }
-  if (
-    any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = .modelDoseFns())) &&
-      is.null(.nmRxFun(".rxPushedDoseResolve"))
-  ) {
+  .own <- .modelDoseOwn(ui)
+  .need <- c(".rxPushedDoseResolve", ".rxModelDoseLines")
+  .miss <- .need[vapply(.need, function(.f) is.null(.nmRxFun(.f)), logical(1))]
+  if (.own && length(.miss) > 0L) {
     stop(
       "this model gives its own doses (bolus(), evid_(), reset(), ...) and the installed rxode2 cannot ",
-      "solve a subject again after them: it is missing '.rxPushedDoseResolve', update rxode2",
+      "give them in a fit: it is missing '",
+      .miss[1L],
+      "', update rxode2",
+      call. = FALSE
+    )
+  }
+  if (.own && isTRUE(nrow(ui$predDf) > 1L) && is.null(.nmRxFun(".rxCmtByDataRow"))) {
+    stop(
+      "this model gives its own doses and has more than one endpoint, and the installed rxode2 reads the ",
+      "endpoint of a record at the wrong place after such a dose: it is missing '.rxCmtByDataRow', update rxode2",
       call. = FALSE
     )
   }
@@ -73,53 +87,6 @@
   eval(call("$", quote(ui), as.name(.n)))
 }
 
-# Give the values a dosing call reads their own variables, assigned right before
-# the call, so that symengine expands them into what the generated model knows
-.modelDoseArgs <- function(x, assigned, env) {
-  if (!is.call(x) || !.modelDoseHas(x, env$fns)) {
-    return(x)
-  }
-  if (as.character(x[[1]])[1] %in% env$fns) {
-    .fn <- as.character(x[[1]])[1]
-    # (replace(), multiply() and reset() are not exported)
-    .cmt <- tryCatch(match.call(utils::getFromNamespace(.fn, "rxode2"), x)$cmt, error = function(e) NULL)
-    .pre <- list()
-    for (.i in seq_along(x)[-1]) {
-      # a compartment name is no value; a state inside an expression (or as an amount) is
-      if (is.name(x[[.i]]) && identical(x[[.i]], .cmt) && !(as.character(.cmt) %in% assigned)) {
-        next
-      }
-      if (!any(all.vars(x[[.i]]) %in% c(assigned, env$state))) {
-        next
-      }
-      env$n <- env$n + 1L
-      .v <- as.name(paste0("rxDoseArg", env$n))
-      .pre <- c(.pre, list(call("<-", .v, x[[.i]])))
-      x[[.i]] <- .v
-    }
-    return(as.call(c(list(quote(`{`)), .pre, list(x))))
-  }
-  for (.i in seq_along(x)[-1]) {
-    x[[.i]] <- .modelDoseArgs(x[[.i]], assigned, env)
-  }
-  x
-}
-
-# Names assigned anywhere in the expression
-.modelDoseAssigned <- function(x) {
-  if (!is.call(x)) {
-    return(character(0))
-  }
-  .ret <- unlist(lapply(as.list(x)[-1], .modelDoseAssigned))
-  if (
-    (identical(x[[1]], quote(`<-`)) || identical(x[[1]], quote(`=`)) || identical(x[[1]], quote(`~`))) &&
-      is.name(x[[2]])
-  ) {
-    .ret <- c(as.character(x[[2]]), .ret)
-  }
-  .ret
-}
-
 #' Lines that give the model's own doses in a generated model
 #'
 #' @param ui rxode2 ui
@@ -127,38 +94,10 @@
 #' @return character vector of model lines, `NULL` without dosing calls
 #' @noRd
 .modelDoseLines <- function(ui, role) {
-  .fns <- .modelDoseFns()
-  if (!any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = .fns))) {
+  if (!.modelDoseOwn(ui)) {
     return(NULL)
   }
-  .m <- .modelDoseModel0(ui, role)[[-1]]
-  .env <- new.env(parent = emptyenv())
-  .env$fns <- .fns
-  .env$n <- 0L
-  .env$state <- ui$mv0$state
-  .m <- .modelDoseArgs(.m, unique(c(.modelDoseAssigned(.m), ui$iniDf$name)), .env)
-  .prune <- new.env(parent = emptyenv())
-  .prune$.if <- NULL
-  .prune$.def1 <- NULL
-  .prune$..captureN <- 0L
-  .prune$..capturedEvid <- list()
-  .txt <- rxode2::.rxPrune(.m, envir = .prune, strAssign = rxode2::rxModelVars(ui)$strAssign)
-  .s <- rxode2::rxS(rxode2::rxGetModel(.txt), TRUE, promoteLinSens = FALSE)
-  .vars <- c(
-    vapply(.prune$..capturedEvid, function(.c) .c$capVar, character(1)),
-    if (.env$n > 0L) paste0("rxDoseArg", seq_len(.env$n))
-  )
-  .defs <- vapply(
-    .vars,
-    function(.v) {
-      .e <- get(.v, envir = .s) # rxFromSE() captures its argument
-      paste0(.v, "~", rxode2::rxFromSE(.e))
-    },
-    character(1)
-  )
-  .s$..restoreLines <- utils::getFromNamespace(".restoreAdaptiveDosing", "rxode2")(.prune$..capturedEvid)
-  .lines <- utils::getFromNamespace(".rxRestoreDosingLines", "rxode2")(.s)
-  unname(c(.defs, .lines))
+  .nmRxFun(".rxModelDoseLines")(ui, .modelDoseModel0(ui, role)[[-1]])
 }
 
 # Add the model's own doses to generated model text that has none
@@ -174,64 +113,45 @@
     model <- rxode2::rxNorm(rxode2::rxModelVars(model))
   }
   .call <- paste0("(^|[^[:alnum:]_.])(", paste(.modelDoseFns(), collapse = "|"), ")\\(")
+  # (rxode2 writes the calls of some models itself, without the split)
+  .split <- if (!any(grepl("(^|\n)\\s*split(Bolus|Infusion|InfusionBolus|BolusInfusion)\\(", model))) {
+    .nmRxFun(".rxModelDoseSplit")(ui)
+  }
   if (any(grepl(.call, model))) {
-    return(model)
+    return(paste(c(.split, model), collapse = "\n"))
   }
-  paste(c(model, .lines), collapse = "\n")
+  if (grepl("^rxSaem", role)) {
+    .modelDoseSaemEta(.lines, ui)
+  }
+  paste(c(.split, model, .lines), collapse = "\n")
 }
 
-# The dosing calls in an expression
-.modelDoseCalls <- function(x, fns = .modelDoseFns()) {
-  if (!is.call(x)) {
-    return(list())
+# saem replaces a mu-referenced eta by its subject's parameter, which a dosing call cannot read
+.modelDoseSaemEta <- function(lines, ui) {
+  .eta <- ui$iniDf$name[!is.na(ui$iniDf$neta1) & ui$iniDf$neta1 == ui$iniDf$neta2]
+  .vars <- unlist(lapply(
+    grep("^rxDoseArg|^rxCaptureId", lines, value = TRUE),
+    function(.l) all.vars(str2lang(sub("^[^~]*~", "", .l)))
+  ))
+  .bad <- setdiff(intersect(.eta, .vars), ui$nonMuEtas)
+  if (length(.bad) > 0L) {
+    stop(
+      "saem cannot give a dose of the model that reads the random effect ",
+      paste0("'", .bad, "'", collapse = ", "),
+      " in the dosing call or its condition; assign the value to a model variable first, or use another method",
+      call. = FALSE
+    )
   }
-  if (as.character(x[[1]])[1] %in% fns) {
-    return(list(x))
-  }
-  unlist(lapply(as.list(x)[-1], .modelDoseCalls, fns = fns), recursive = FALSE)
+  invisible()
 }
 
-# The record(s) one dosing call gives, in the columns of event data.  A value the
-# model computes counts as a positive one, and a computed ss as both 1 and 2
-.modelDoseRecord <- function(x) {
-  .fn <- as.character(x[[1]])[1]
-  if (.fn %in% c("phantom", "obs")) {
-    return(NULL) # no dose
+# Does the model give itself an infusion?
+.modelDoseInfuses <- function(ui) {
+  if (!.modelDoseOwn(ui)) {
+    return(FALSE)
   }
-  .x <- match.call(utils::getFromNamespace(.fn, "rxode2"), x)
-  .num <- function(arg, missing = 0, computed = 1) {
-    .v <- .x[[arg]]
-    if (is.null(.v)) {
-      return(missing)
-    }
-    if (length(all.vars(.v)) == 0L) as.numeric(eval(.v, baseenv())) else computed
-  }
-  .evid <- switch(.fn, reset = 3, replace = 5, multiply = 6, evid_ = .num("evid"), 1)
-  .amt <- .num("amt")
-  .cmt <- .x$cmt
-  data.frame(
-    EVID = .evid,
-    # (a replace or multiply record counts whatever its amount)
-    AMT = if (.evid == 3) {
-      0
-    } else if (.amt == 0) {
-      1
-    } else {
-      .amt
-    },
-    CMT = if (is.null(.cmt)) {
-      "1"
-    } else if (is.name(.cmt) || is.character(.cmt)) {
-      as.character(.cmt)
-    } else {
-      as.character(.num("cmt", computed = NA))
-    },
-    RATE = .num("rate"),
-    DUR = .num("dur"),
-    II = .num("ii"),
-    ADDL = .num("addl"),
-    SS = .num("ss", computed = c(1, 2))
-  )
+  .r <- .nmRxFun(".rxModelDoseRecords")(ui)
+  any(.r$RATE != 0 | .r$DUR != 0)
 }
 
 #' The dose records of a fit: those of the data and those the model gives
@@ -243,38 +163,15 @@
 #' @return `data` itself without dosing calls in the model, else its event records followed by the model's
 #' @noRd
 .foceiDoseData <- function(ui, data) {
-  .calls <- unlist(lapply(ui$lstExpr, .modelDoseCalls), recursive = FALSE)
-  .rec <- do.call(rbind, lapply(.calls, .modelDoseRecord))
-  .d <- if (!is.null(.rec)) .foceiEventFrame(data)
-  if (is.null(.d)) {
-    return(data)
-  }
-  # compartments as the data names them: by number or by name (rxode2's default is compartment 1)
-  .states <- rxode2::rxModelVars(ui)$state
-  .num <- suppressWarnings(as.integer(.rec$CMT))
-  if (is.null(.d$CMT)) {
-    .d$CMT <- rep(1L, nrow(.d))
-  }
-  if (is.factor(.d$CMT)) {
-    .d$CMT <- as.character(.d$CMT)
-  }
-  if (is.numeric(.d$CMT)) {
-    .rec$CMT <- ifelse(is.na(.num), match(.rec$CMT, .states), .num)
-  } else {
-    # (a negative number turns the compartment off: `-<name>`)
-    .name <- .states[match(abs(.num), seq_along(.states))]
-    .off <- which(.num < 0 & !is.na(.name))
-    .name[.off] <- paste0("-", .name[.off])
-    .rec$CMT <- ifelse(is.na(.num), .rec$CMT, .name)
-  }
-  for (.n in setdiff(names(.rec), names(.d))) {
-    .d[[.n]] <- rep(0, nrow(.d))
-  }
-  .add <- .d[rep(NA_integer_, nrow(.rec)), , drop = FALSE]
-  .add[names(.rec)] <- .rec
-  .ret <- rbind(.d, .add)
-  rownames(.ret) <- NULL
-  .ret
+  .d <- if (.modelDoseOwn(ui)) .foceiEventFrame(data)
+  if (is.null(.d)) data else .nmRxFun(".rxModelDoseData")(ui, .d)
+}
+
+# The names that are states in the model.  mv0$state has no peripheral compartment of a linCmt(); without one such
+# a name may be a covariate.
+.modelDoseStates <- function(ui) {
+  .lin <- any(vapply(ui$lstExpr, function(x) "linCmt" %in% all.names(x), logical(1)))
+  union(ui$mv0$state, if (.lin) c("depot", "central", "peripheral1", "peripheral2"))
 }
 
 # Does a rate() or dur() read a state, directly or through calculated variables and conditions?  rxode2 reads it again
@@ -282,7 +179,7 @@
 # pool the objective of such a model was wrong (43.66 for 41.74)
 .modelDoseStateWindow <- function(ui) {
   .acc <- new.env(parent = emptyenv())
-  .acc$dep <- c(ui$mv0$state, "depot", "central", "linCmt")
+  .acc$dep <- c(.modelDoseStates(ui), "linCmt")
   .acc$window <- FALSE
   .walk <- function(x, cond) {
     if (!is.call(x)) {
@@ -335,9 +232,8 @@
 #     sensitivities at a pushed dose are not the derivative.
 #   depends: no analytic sensitivity (of any order) follows the doses
 .modelDoseDependence <- function(ui, role = "rxInner") {
-  .fns <- .modelDoseFns()
   .none <- list(eta = integer(0), theta = integer(0), modified = FALSE, depends = FALSE)
-  if (!any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = .fns))) {
+  if (!.modelDoseOwn(ui)) {
     return(.none)
   }
   .ret <- .none
@@ -346,7 +242,7 @@
   .args <- grep("^rxDoseArg", .modelDoseLines(ui, role), value = TRUE)
   .args <- sub("^[^~]*~", "", .args)
   .vars <- unlist(lapply(.args, function(.a) all.vars(str2lang(.a))))
-  if (any(.vars %in% c(ui$mv0$state, "depot", "central")) || any(grepl("linCmt", .args))) {
+  if (any(.vars %in% .modelDoseStates(ui)) || any(grepl("linCmt", .args))) {
     .ret$eta <- seq_len(max(0, ui$iniDf$neta1, na.rm = TRUE))
     .ret$theta <- seq_len(max(0, ui$iniDf$ntheta, na.rm = TRUE))
     .ret$depends <- TRUE

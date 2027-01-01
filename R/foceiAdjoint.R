@@ -34,6 +34,43 @@
   !is.null(.f) && isTRUE(unname(.f()["tanJumpSs"]))
 }
 
+#' The steady-state and dosing-modifier fixes of the installed rxode2
+#'
+#' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`,
+#'   `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
+#'   `etaFRateDurTied`
+#' @noRd
+.foceiAdjointDoseCaps <- function() {
+  .k <- c(
+    "ss2",
+    "lagSs",
+    "lagAddl",
+    "rateDurSs",
+    "etaRateDur",
+    "etaDoseSs",
+    "etaLagInf",
+    "etaRateDurSs",
+    "etaRateDurSs2",
+    "ssInfusionThreads",
+    "etaFixedRateF",
+    "etaFRateDur",
+    "etaLagInfRetrans",
+    "etaFRateDurTied"
+  )
+  .r <- stats::setNames(rep(FALSE, length(.k)), .k)
+  .f <- .nmRxFun(".rxAdjointDoseFixes")
+  .v <- if (is.null(.f)) NULL else tryCatch(.f(), error = function(e) NULL)
+  for (.n in intersect(names(.v), .k)) {
+    .r[[.n]] <- any(vapply(which(names(.v) == .n), function(.i) isTRUE(unname(.v[.i])), logical(1)))
+  }
+  # an explicit option value wins over rxode2's, so FALSE can force the forward gradient
+  .o <- getOption("nlmixr2est.adjointDoseCaps")
+  for (.n in intersect(names(.o), .k)) {
+    .r[[.n]] <- isTRUE(unname(.o[[.n]]))
+  }
+  .r
+}
+
 #' What the data say the adjoint route needs to know
 #'
 #' The sweep Hessian's facts (`ss`: steady-state doses; `evBad`: records the sweep does not transpose, the
@@ -249,7 +286,8 @@
       if (!.foceiAdjointTanJump() && isTRUE(x$facts$anySs) && any(grepl("^\\s*(rate|dur)\\(", x$dose))) {
         return("a modeled rate or duration with steady-state doses is not covered")
       }
-      if (.moves(x$dose)) {
+      .rhs <- trimws(sub("^[^=]*=", "", x$dose))
+      if (any(vapply(.rhs, function(.l) .foceiVaries(str2lang(sub(";$", "", .l)), x$facts$tv), logical(1)))) {
         "a dosing modifier reading time or a time-varying covariate is not covered"
       }
     }
@@ -303,9 +341,7 @@
   }
   .neta <- sum(grepl("^ETA_[0-9]+_$", dir$dirs))
   .nth <- length(dir$thStruct)
-  .const <- rxode2::rxGetControl(ui, "foceiConstCovs", NULL)
-  .cm <- .foceiAnalyticCovDirMap(ui, dir$dirs)
-  .cm <- .cm[vapply(.cm, function(.m) all(all.vars(str2lang(.m$scale)) %in% .const), logical(1))]
+  .cm <- .foceiAnalyticCovDirMapConst(ui, dir$dirs)
   .nm <- dir$dirs[dir$dirTh]
   .type <- ifelse(dir$dirTh <= .neta, 0L, 1L)
   .src <- ifelse(.type == 0L, dir$dirTh, 0L)
@@ -351,6 +387,32 @@
     focei = isTRUE(as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 1L),
     engine = .foceiAdjointEngine(.foceiAdjointSolver(ui))
   )
+}
+
+#' The dose kinds of the data
+#'
+#' `bolus`: bolus records; `infDur`: infusions of a data duration (`DUR`); `infRate`: infusions of a
+#' fixed (`RATE > 0`) or modeled (`RATE = -1`) rate or of a modeled duration (`RATE = -2`: the
+#' translated start and stop of a split record do not pair again when the pooled solve translates them once more).
+#' @param data the fit's data
+#' @param plain its records, `.rxFoceiCarryPlainEvid()`
+#' @return list(bolus, infDur, infRate, infFixed, infModel, infModelRate, infModelDur)
+#' @noRd
+.foceiAdjointDoseKinds <- function(data, plain = .rxFoceiCarryPlainEvid(data)) {
+  .is <- function(kind) {
+    if (is.null(plain)) {
+      return(TRUE)
+    }
+    # (a steady-state constant infusion, SS = 1 or 3, has AMT = 0 and a fixed or modeled rate)
+    .const <- plain$SS %in% c(1, 3) & plain$KIND %in% c("infFixed", "infModelRate")
+    # (replace and multiply records, EVID 5 and 6, count as well: `evBad` declines them first)
+    any(plain$EVID %in% c(1, 4:6) & (plain$AMT != 0 | .const) & plain$KIND %in% kind)
+  }
+  .kinds <- c("bolus", "infDur", "infFixed", "infModelRate", "infModelDur")
+  .ret <- lapply(stats::setNames(.kinds, .kinds), .is)
+  .ret$infModel <- .ret$infModelRate || .ret$infModelDur
+  .ret$infRate <- .ret$infFixed || .ret$infModel
+  .ret[c("bolus", "infDur", "infRate", "infFixed", "infModel", "infModelRate", "infModelDur")]
 }
 
 #' Write each fixed `mtime()` variable as its value in the text the adjoint expands
@@ -683,10 +745,18 @@
   if (!isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
     return(invisible(NULL))
   }
-  rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, data))
-  .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) NULL)
-  if (is.null(.foceiAdjointSplit(ui, .dir))) {
-    .foceiAdjointSay(.foceiAdjointWhy$split, ui)
+  .facts <- .foceiAdjointFacts(ui, data)
+  rxode2::rxAssignControlValue(ui, "adjointDataFacts", .facts)
+  # (a censored fit the Laplace route does not cover has already lost `fast` for this reason: say it)
+  .why <- if (isTRUE(.facts$cens)) .foceiLapAdjCensWhy(ui)
+  if (is.null(.why)) {
+    .dir <- tryCatch(if (.foceiLapAdjScope(ui)) .foceiOuterDirsLL(ui) else .foceiOuterDirs(ui), error = function(e) {
+      NULL
+    })
+    if (is.null(.foceiAdjointSplit(ui, .dir))) .why <- .foceiAdjointWhy$split
+  }
+  if (!is.null(.why)) {
+    .foceiAdjointSay(.why, ui)
     .foceiAdjointUndo(ui)
   }
   invisible(NULL)

@@ -81,6 +81,11 @@ namespace {
   // which would make the infeasible region look attractive.
   const double NP_RESID_PENALTY_ABS = 1e10;
 
+  double npResidPenalty() {
+    if (!std::isfinite(gNpResidRef)) return NP_RESID_PENALTY_ABS;
+    return gNpResidRef + NP_RESID_PENALTY_MULT * (1.0 + std::fabs(gNpResidRef));
+  }
+
   double npResidObjVal(const double *p) {
     // a candidate the optimizer may reject: its solve retries stay per subject
     LikInner0TrialScope trial;
@@ -98,8 +103,7 @@ namespace {
     // a large FINITE value instead, scaled to the objective so it dominates without
     // wrecking conditioning.  It is a flat plateau: it stops the infeasible region from
     // attracting the optimizer, but carries no gradient back toward feasibility.
-    if (!std::isfinite(gNpResidRef)) return NP_RESID_PENALTY_ABS;
-    return gNpResidRef + NP_RESID_PENALTY_MULT * (1.0 + std::fabs(gNpResidRef));
+    return npResidPenalty();
   }
 }
 
@@ -162,15 +166,20 @@ static double npRegressTrial(const arma::mat& support, const arma::vec& w, int c
                              const std::vector<double>& lo, const std::vector<double>& hi,
                              arma::cube& resp, double& rel) {
   rel = 0.0;
+  bool zero = false;
   for (size_t j = 0; j < regIdx.size(); ++j) {
     double v = th0[j] + h * step[j];
     if (j < lo.size() && std::isfinite(lo[j])) v = std::max(v, lo[j]);
     if (j < hi.size() && std::isfinite(hi[j])) v = std::min(v, hi[j]);
     rel = std::max(rel, std::fabs(v - th0[j]) / std::max(1.0, std::fabs(th0[j])));
+    zero = zero || v == 0.0;
     impSetThetaAll(regIdx[j], v);
   }
   LikInner0TrialScope trial;
-  return npPosteriorCube(support, w, cores, &resp);
+  impZeroVarReset();
+  double ll = npPosteriorCube(support, w, cores, &resp);
+  // an SD clamped to 0: the likelihood took a variance of 0 as 1
+  return zero && impZeroVarSeen() ? R_NegInf : ll;
 }
 
 // Newton iterations on the thetas regIdx (regressors and scored residual thetas,
@@ -358,11 +367,30 @@ double npOptimizeResid(const arma::mat& support, const arma::vec& weights,
   // regressor (reDerive) DOES move f, so it must keep re-solving.
   bool doFreeze = freeze && !reDerive;
   if (doFreeze) npResidFreezeBuild(gNpPostEta);   // also sets op_focei.freezeOde
+  // An SD of 0 can leave a variance of 0, which the likelihood takes as 1: where
+  // the predictions move too, that can look like the optimum.
+  auto objVal = [&](const double *p) {
+    bool zero = false;
+    for (int j = 0; !doFreeze && j < n; ++j) zero = zero || (kind[j] == 1 && p[j] == 0.0);
+    if (!zero) return npResidObjVal(p);
+    impZeroVarReset();
+    double v = npResidObjVal(p);
+    return impZeroVarSeen() ? npResidPenalty() : v;
+  };
   // bobyqa (>=2 params) / bounded Brent (1 param), honoring the ini-block bounds
   // so the optimizer stays in the valid region.
   minqaCRes ret = boundedResidOptC(n, par0.data(), lo.data(), hi.data(),
-                                   [](const double *p) { return npResidObjVal(p); },
+                                   objVal,
                                    rhoend, 200 * n * n);
+  // a lone parameter that moves the predictions can have several minima, and Brent
+  // starts from the whole box: also search from the current value
+  if (!freeze && !reDerive && n == 1) {
+    auto inBox = [&](double v) { return v >= lo[0] && v <= hi[0]; };
+    double x = min1D([&](double v) { return inBox(v) ? objVal(&v) : npResidPenalty(); },
+                     par0[0], std::pow(DBL_EPSILON, 0.25));
+    double fx = inBox(x) ? objVal(&x) : R_PosInf;
+    if (fx < ret.value) { ret.x.assign(1, x); ret.value = fx; }
+  }
   if (doFreeze) npResidFreezeClear();   // unfreezes op_focei.freezeOde
   double f = ret.value;
   bool didReDerive = gNpReDerive;
@@ -604,14 +632,9 @@ static npagResult npagRunCycle(const arma::vec& lower, const arma::vec& upper,
     // reflects the new proportions -- block-coordinate ascent with the resid step.
     if (ctl.mixOptimize && impNmix() > 1) {
       npMixEMUpdate(theta, lam, ctl.cores);
-      if (ctl.gammaOptimize) {
-        double off = 0.0, b = 0.0;
-        npBuildPsiCoreScaled(theta, ctl.cores, 1.0, psi, &off);
-        lam = npBurke(psi, &b); objf = b + off;
-      } else {
-        npBuildPsiCore(theta, ctl.cores, psi);
-        lam = npBurke(psi, &objf);
-      }
+      double off = 0.0, b = 0.0;
+      npBuildPsiCoreScaled(theta, ctl.cores, 1.0, psi, &off);
+      lam = npBurke(psi, &b); objf = b + off;
     }
     // per-cycle parameter-history row (shared scale.h printer).  Pushing Omega to
     // op_focei is safe here -- npag sums llikObs, which does not use omegaInv --

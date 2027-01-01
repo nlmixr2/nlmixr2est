@@ -47,6 +47,7 @@ focei-zero-theta
 preProcessUnusedParams
 focei-freeze-flat-theta
 focei-cens-t
+focei-ll-cens-partials
 focei-fast-ar
 focei-mix-grad
 focei-outer-hessian-api

@@ -55,22 +55,36 @@
 
 #' Thetas whose column of the theta-sensitivity model is differenced instead
 #'
-#' The symbolic sensitivities miss the term of a delay() duration (#1300) and of a dose the model gives, so those
-#' columns are central differences of the pred model (`impThetaSensCollect()`).  With a lag, rate or duration next to
-#' the model's doses it is every structural theta.
+#' The symbolic sensitivities miss the term of a delay() duration (#1300), of a dose the model gives, and of a
+#' residual-error theta that reaches the predictions, so those columns are central differences of the pred model
+#' (`impThetaSensCollect()`).  With a lag, rate or duration next to the model's doses it is every structural theta too.
 #' @param ui rxode2 ui
-#' @return 0-based theta indices
+#' @return 0-based theta indices; `NULL` when nothing of the model is differenced, so that the inner model can hold the
+#'   columns (combSens)
 #' @noRd
 .impmapFdTheta <- function(ui) {
-  if (!any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = c(.modelDoseFns(), "delay")))) {
-    return(integer(0))
+  .est <- .impmapEstTheta(ui)
+  .moved <- intersect(.est$sigma, .residThetaInModel(ui))
+  .fd <- list(any = FALSE, modified = FALSE, theta = integer(0))
+  if (any(vapply(ui$lstExpr, .modelDoseHas, logical(1), fns = c(.modelDoseFns(), "delay")))) {
+    .fd <- .foceiFdParams(rxUiGet.loadPruneSens(list(ui)), ui)
   }
-  .fd <- .foceiFdParams(rxUiGet.loadPruneSens(list(ui)), ui)
-  if (!.fd$any) {
-    return(integer(0))
+  if (!.fd$any && length(.moved) == 0L) {
+    return(NULL)
   }
-  .struct <- .impmapEstTheta(ui)$struct
-  as.integer(if (.fd$modified) .struct else intersect(.struct, .fd$theta)) - 1L
+  as.integer(union(c(.moved, if (.fd$modified) .est$struct), intersect(.est$all, .fd$theta))) - 1L
+}
+
+#' Residual-error thetas read outside the endpoint lines (so that they move the predictions) or by two endpoints
+#' @param ui rxode2 ui
+#' @return their numbers (ntheta)
+#' @noRd
+.residThetaInModel <- function(ui) {
+  .th <- ui$iniDf[!is.na(ui$iniDf$ntheta) & !is.na(ui$iniDf$err), ]
+  .vars <- lapply(ui$lstExpr, function(x) unique(all.vars(x)))
+  .end <- seq_along(.vars) %in% ui$predDf$line
+  .shared <- unlist(.vars[.end])
+  .th$ntheta[.th$name %in% c(unlist(.vars[!.end]), .shared[duplicated(.shared)])]
 }
 
 #' Does the theta-sensitivity model need the log-density form of rx_pred_?
@@ -145,9 +159,9 @@ rxUiGet.impmapThetaSens <- function(x, ...) {
   # log-density, as the fused (combSens) inner model emits it; the plain build
   # gives f there, so those thetas never moved (#1713).
   .s <- if (.impmapThetaSensLlik(.ui)) {
-    .foceiWithLlik(rxUiGet.loadPruneSens(x, ...))
+    .foceiWithLlik(.foceiLoadPruneSens(x, linCmtLag = TRUE))
   } else {
-    rxUiGet.loadPruneSens(x, ...)
+    .foceiLoadPruneSens(x, linCmtLag = TRUE)
   }
   if (!exists("..maxTheta", .s)) {
     return(NULL)
