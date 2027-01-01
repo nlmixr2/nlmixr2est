@@ -1882,7 +1882,12 @@
   # (R = sd^2 constant), so the variance never vanishes even though the transformed prediction
   # crosses zero (e.g. logit(cp) = 0 at the bound midpoint) -- the canVanish guard, meant for
   # pure proportional/power error whose R -> 0 with f, must not fire for them.
-  canVanish <- !any(er$err %in% c("add", "lnorm", "logitNorm", "probitNorm"))
+  # the residual terms of the model itself: a fix()ed (literalFixRes) or computed one has no
+  # estimated row in `er`, but the variance has it all the same
+  .terms <- unlist(strsplit(as.character(ui$predDf$errType), "[^A-Za-z0-9]+"))
+  .kinds <- union(er$err, .terms[nzchar(.terms)])
+  canVanish <- !any(.kinds %in% c("add", "lnorm", "logitNorm", "probitNorm"))
+  .lit <- .foceiAnalyticLiteralRes(ui, setdiff(.kinds, er$err))
   # model-declared addProp wins; the control applies only when the model says "default"
   addPr <- as.character(ui$predDf$addProp)
   if (length(addPr) != 1L || is.na(addPr) || addPr == "default") {
@@ -1899,11 +1904,13 @@
   .isAddProp <- !.multiEndpoint &&
     !.residRead &&
     all(.trans == "untransformed") &&
-    all(er$err %in% c("add", "prop")) &&
+    all(.kinds %in% c("add", "prop")) &&
+    # a part without an estimated row has to be a number in the model
+    all(.kinds %in% c(er$err, names(.lit))) &&
     !identical(addPr, "combined1")
   # R0 (FOCE nonmem frozen variance) needs the eta=0 population solve only when R depends
   # on the prediction (any non-additive error term); pure additive R is constant.
-  .dependsF0 <- !all(er$err == "add")
+  .dependsF0 <- !all(.kinds == "add")
   if (!.isAddProp) {
     return(list(
       sgVar = character(0),
@@ -1923,18 +1930,22 @@
   }
   addN <- er$name[er$err == "add"]
   propN <- er$name[er$err == "prop"]
-  hasA <- length(addN) == 1L
-  hasP <- length(propN) == 1L
+  estA <- length(addN) == 1L
+  estP <- length(propN) == 1L
+  hasA <- estA || "add" %in% names(.lit)
+  hasP <- estP || "prop" %in% names(.lit)
   if (!hasA && !hasP) {
     return(.foceiAnalyticFallback("no additive or proportional residual error"))
   }
-  Rstr <- if (hasA && hasP) {
-    "sa^2+sp^2*f^2"
-  } else if (hasP) {
-    "sp^2*f^2"
-  } else {
-    "sa^2"
-  }
+  # an estimated standard deviation is a symbol, a fix()ed one its number
+  .sd <- function(est, kind, var) if (est) var else sprintf("%.17g", .lit[[kind]])
+  Rstr <- paste(
+    c(
+      if (hasA) paste0(.sd(estA, "add", "sa"), "^2"),
+      if (hasP) paste0(.sd(estP, "prop", "sp"), "^2*f^2")
+    ),
+    collapse = "+"
+  )
   Rq <- parse(text = Rstr)[[1]]
   rhoE <- bquote(0.5 * ((y - f)^2 / .(Rq) + log(.(Rq))))
   pE <- bquote(1 / .(Rq) + 0.5 * (.(stats::D(Rq, "f")) / .(Rq))^2)
@@ -1953,9 +1964,9 @@
     }
     e
   }
-  sgVar <- c(if (hasA) "sa", if (hasP) "sp")
-  sgName <- c(if (hasA) addN, if (hasP) propN)
-  val <- setNames(c(if (hasA) er$est[er$name == addN], if (hasP) er$est[er$name == propN]), sgVar)
+  sgVar <- c(if (estA) "sa", if (estP) "sp")
+  sgName <- c(if (estA) addN, if (estP) propN)
+  val <- setNames(c(if (estA) er$est[er$name == addN], if (estP) er$est[er$name == propN]), sgVar)
   # r0 is rho itself: unused by the FOCEI R, but pi_k is a softmax over Phi(eta_k) and the
   # cov-path solve carries f/a/A with no $R to rebuild it from.
   sc <- list(
@@ -2080,6 +2091,48 @@
     rvar = Rq,
     ev = function(e, f, y, f0 = f) eval(e, c(list(f = f, y = y, f0 = f0), as.list(val)))
   )
+}
+
+#' The residual standard deviations that are numbers: `add(0.2)`, or a
+#' parameter the model assigns one number and nothing else, as `literalFixRes`
+#' does for a fix()ed one
+#' @return named numeric vector for those of `kinds` found
+#' @noRd
+.foceiAnalyticLiteralRes <- function(ui, kinds) {
+  .assigned <- function(e) {
+    if (!is.call(e)) {
+      return(list())
+    }
+    .own <- if ((identical(e[[1]], quote(`<-`)) || identical(e[[1]], quote(`=`))) && is.name(e[[2]])) {
+      stats::setNames(list(e[[3]]), as.character(e[[2]]))
+    }
+    c(.own, unlist(lapply(as.list(e)[-1], .assigned), recursive = FALSE))
+  }
+  .all <- unlist(lapply(ui$lstExpr, .assigned), recursive = FALSE)
+  .number <- function(e) {
+    if (is.name(e)) {
+      .set <- .all[names(.all) == as.character(e)]
+      if (length(.set) == 1L) e <- .set[[1]]
+    }
+    if (is.numeric(e)) e
+  }
+  .ret <- numeric(0)
+  .walk <- function(e) {
+    if (!is.call(e)) {
+      return(invisible(NULL))
+    }
+    .kind <- deparse1(e[[1]])
+    if (.kind %in% kinds && length(e) == 2L) {
+      .v <- .number(e[[2]])
+      if (!is.null(.v)) .ret[[.kind]] <<- .v
+    }
+    lapply(as.list(e)[-1], .walk)
+    invisible(NULL)
+  }
+  for (.line in ui$predDf$line) {
+    .walk(ui$lstExpr[[.line]])
+  }
+  .ret
 }
 
 #' Augmented rxode2 model with state + 1st/2nd-order sensitivities and the

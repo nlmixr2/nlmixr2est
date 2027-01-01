@@ -26,6 +26,10 @@
   default): correcting the parameter count read `logLik`, which ran the quadrature over every per-occasion eta (with 7
   occasions 19683 nodes, several minutes).  It is computed when first asked for, with the same value.
 
+- A `fix()`ed or computed component of an additive plus proportional residual error is no longer left out of the
+  analytic residual variance: `foce` with `fast = TRUE` used a wrong gradient, and `agq` reported wrong standard
+  errors with `covMethod = "analytic"` (#2531).
+
 - An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
   model returned a wrong objective).  The subject takes finite differences and the fit says so.
 
@@ -81,6 +85,8 @@
 - Calling `foceiLikLoad()` or `foceiLikUnload()` while a fit is running (for example from an `outerOpt`
   function) is an error; it crashed R.  A fit replaces a system loaded before it, so `foceiLikRun()` after a fit
   now stops and asks for a reload; it crashed R or evaluated the fit's problem.
+- `foceiLikRun()` also stops and asks for a reload after `rxode2::rxSolveFree()` (which crashed R) or another
+  `rxSolve()` took the place of the loaded solve.
 
 ## New features
 
