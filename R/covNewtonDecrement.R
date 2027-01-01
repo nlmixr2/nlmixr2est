@@ -102,6 +102,7 @@
   .ctl$outerOptFun <- NULL
   .ctl$outerOptGradient <- NULL
   .ctl$outerOptBounded <- NULL
+  .ctl$outerOptHessian <- NULL
   suppressWarnings(do.call(foceiControl, .ctl))
 }
 

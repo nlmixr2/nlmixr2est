@@ -80,6 +80,10 @@ struct OdeModelReg {
   bool ndiffSet = false;  // false if $flags carries no "ndiff" element (older rxode2)
   // rxModelVars(obj)$flags["ncmt"]: > 0 when the model uses linCmt()
   int ncmt = 0;
+  // rxModelVars(obj)$flags["doseHist"]: reads tad(), tlast(), podo(), ...
+  int doseHist = 0;
+  // rxModelVars(obj)$flags["linCmtCarry"]: states of a linCmt() sensitivity carry
+  int linCarry = 0;
   // The event ("jump") sensitivity SHAPE dims, read back with
   // rxode2EventSensGetDims() after the slot's FIRST install through R, so every
   // later swap can install them from C++ (rxode2EventSensLoadFull on the model's
@@ -300,6 +304,8 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
   m.ndiff = 0;
   m.ndiffSet = false;
   m.ncmt = 0;
+  m.doseHist = 0;
+  m.linCarry = 0;
   if (mv.containsElementNamed("flags")) {
     IntegerVector _flags = as<IntegerVector>(mv["flags"]);
     CharacterVector _fn = _flags.names();
@@ -313,6 +319,10 @@ bool odeSwapDeclare(int slot, const char *name, SEXP obj) {
           m.scN = _flags[i];
         } else if (_f == "ncmt") {
           m.ncmt = _flags[i];
+        } else if (_f == "doseHist") {
+          m.doseHist = _flags[i];
+        } else if (_f == "linCmtCarry") {
+          m.linCarry = _flags[i];
         }
       }
     }
@@ -931,6 +941,12 @@ void OdeSwapCmtScope::unshift() {
 static thread_local const rx_solving_options_ind *_cmtScopeInd = NULL;
 static thread_local int _cmtScopeSlot = -1;
 
+bool odeSwapCmtRebased(int slot) {
+  const OdePoolPlan &p = odeSwapPlan();
+  if (p.poolSlot < 0 || p.poolSlot == slot || !odeSwapLoaded(p.poolSlot) || !odeSwapLoaded(slot)) return false;
+  return _odeReg[p.poolSlot].nSens != _odeReg[slot].nSens || _odeReg[p.poolSlot].neq != _odeReg[slot].neq;
+}
+
 OdeSwapCmtScope::OdeSwapCmtScope(int slot, rx_solving_options *op,
                                  rx_solving_options_ind *ind) {
   if (op == NULL || ind == NULL || !odeSwapLoaded(slot)) return;   // no cmtCov -> accessors no-op
@@ -966,6 +982,8 @@ OdeSwapCmtScope::~OdeSwapCmtScope() {
 
 int  odeSwapNeq(int slot)    { return odeSwapLoaded(slot) ? _odeReg[slot].neq  : 0; }
 int  odeSwapNlhs(int slot)   { return odeSwapLoaded(slot) ? _odeReg[slot].nlhs : 0; }
+bool odeSwapLinCarry(int slot) { return odeSwapLoaded(slot) && _odeReg[slot].linCarry != 0; }
+bool odeSwapDoseHist(int slot) { return !odeSwapLoaded(slot) || _odeReg[slot].doseHist != 0; }
 
 // `THETA[k]`/`ETA[k]` and `THETA_k_`/`ETA_k_` name the SAME par_ptr position.  The
 // inner/pred/hess2 models carry rxode2's bracketed spelling; the augmented models are
