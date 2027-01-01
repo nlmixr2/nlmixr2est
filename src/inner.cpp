@@ -16816,14 +16816,16 @@ struct DiffPoints {
 };
 
 // The natural size of the second derivatives d2f/(di dj), at i + j*nd: |df/di df/dj| / |f|.  Where they cancel
-// (the log of an exponential), what is left is the solves' error, which is not judged by its own size.
+// (the log of an exponential), what is left is the solves' error, which is not judged by its own size.  An f near 0
+// is no small size where it is a log, so |f| counts as at least 1, or as the larger derivative below that.
 static arma::rowvec diffNaturalSize(const arma::vec &f, const arma::mat &a) {
   const arma::uword nd = a.n_cols;
   arma::rowvec size(nd*nd, arma::fill::zeros);
   const double most = f.is_empty() ? 0 : arma::abs(f).max();
   if (!(most > 0) || !a.is_finite()) return size;
+  const arma::rowvec top = arma::max(arma::abs(a),0);
   for (arma::uword j = 0; j < nd; ++j) for (arma::uword i = 0; i < nd; ++i)
-    size[i+j*nd] = arma::abs(a.col(i)%a.col(j)).max()/most;
+    size[i+j*nd] = arma::abs(a.col(i)%a.col(j)).max()/std::max(most,std::min(1.0,std::max(top[i],top[j])));
   return size;
 }
 

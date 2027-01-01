@@ -610,6 +610,11 @@ nmTest({
     # second derivatives that cancel leave the solves' error, which is judged by the natural size
     expect_equal(foceiDiffNaturalSize_(c(1, -2), cbind(c(1, 3), c(4, 1))), c(4.5, 2, 2, 8))
     expect_equal(foceiDiffNaturalSize_(c(0, 0), cbind(c(1, 3), c(4, 1))), rep(0, 4))
+    # an f near 0 (a log) does not make it large enough to hide a jump
+    .n <- foceiDiffNaturalSize_(3e-4, matrix(1))
+    expect_equal(.n, 1)
+    expect_null(foceiDiffRows_(matrix(1), matrix(2), matrix(1), 1e-3, 5e-4, least = .n))
+    expect_equal(foceiDiffNaturalSize_(1e-5, matrix(2e-5)), 2e-5)
     .v <- lapply(c(1, -3, 2, 5, -4) * 1e-9, matrix)
     expect_null(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-7, .v[[4]], .v[[5]]))
     expect_equal(foceiDiffRows_(.v[[1]], .v[[2]], .v[[3]], 1e-3, 1e-7, least = 1)[1, 1], -2.5e-6)
