@@ -197,7 +197,7 @@
   mixed with Gaussian endpoints, and models that mix these with other `ll()`
   endpoints (`pois()`, ...), whose censored rows stay uncensored as in the
   objective (#1911).
-- AGQ fits with a finite `agqLow`/`agqHi` now get the analytic outer gradient
+- AGQ fits with a finite `llikLow`/`llikHi` now get the analytic outer gradient
   (`fast = TRUE`): a node whose log-weight is clamped counts as a constant.  They
   used to fall back to finite differences (#1835).
 - Fitting now warns when a `logitNorm()`/`probitNorm()` endpoint (alone or with
@@ -207,7 +207,7 @@
 
 - The exact outer Hessian of `outerOpt = "trust"` (main's and the one-sweep one,
   `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
-  `agqLow`/`agqHi`, and with the option the covariance takes its R from the sweep
+  `llikLow`/`llikHi`, and with the option the covariance takes its R from the sweep
   too.  These fits used to have no exact Hessian (#1835).
 - `options(nlmixr2est.outerHessianSweep = TRUE)` now also serves a fit on any error-controlled ODE solver
   (`dop853`, `lsoda`, `ros4`, `cvode`, a composite such as `dop853+ros4`, ...), not only `liblsoda`: the sweep
@@ -216,6 +216,11 @@
 - A `logitNorm()`/`probitNorm()` + `boxCox()` endpoint (lambda not fixed at 1)
   also warns on uncensored DV at or below the midpoint of its bounds, where the
   logit/probit value Box-Cox is applied to is not positive (#2038).
+
+- The log-likelihood clamp of the quadrature methods is now `llikLow`/`llikHi`,
+  names that do not depend on the method, instead of `agqLow`/`agqHi`.  The old
+  names still work and warn.  A finite bound is now an error for a method that
+  does not apply it (FOCE, FOCEI, imp, ...); it used to be ignored (#1835).
 
 ## Performance
 
@@ -368,6 +373,14 @@
   from before at the inner solver's tolerance.  Quadrature (`nAGQ > 1`) is unchanged.
 
 ## Bug fixes
+
+- The `llikLow`/`llikHi` documentation now says that a node clamp that binds near the
+  estimates replaces the likelihood by a clamped objective, which can drive a residual
+  error to its boundary even from the unclamped fit's estimates, and recommends the
+  default bounds (#2089).
+- `fast = TRUE` Laplace (`nAGQ = 1`) with a clamp (`llikLow`/`llikHi`) that binds
+  used the gradient of the unclamped objective, and `covMethod = "analytic"` its
+  covariance; both now use finite differences (#1835).
 
 - `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
   regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were

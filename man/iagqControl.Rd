@@ -9,8 +9,8 @@ iagqControl(
   nAGQ = 2,
   ...,
   interaction = TRUE,
-  agqLow = -Inf,
-  agqHi = Inf,
+  llikLow = -Inf,
+  llikHi = Inf,
   muModel = c("irls", "lin", "none")
 )
 }
@@ -40,13 +40,21 @@ case the default is `TRUE`; For adaptive quadrature, with normal
 distribution the Hessian is calculated with the foce(i)
 approximation}
 
-\item{agqLow}{The lower bound for adaptive quadrature
-log-likelihood. By default this is -Inf; in the original nlmixr's
-gnlmm it was -700.}
-
-\item{agqHi}{The upper bound for adaptive quadrature
-log-likelihood.  By default this is Inf; in the original nlmixr's
-gnlmm was 400.}
+\item{llikLow, llikHi}{Lower and upper bound of a log-likelihood
+contribution (default `-Inf` and `Inf`, no bound).  The quadrature
+methods (`"agq"`, `"laplace"` and their mu-referenced variants) bound
+each node's log value (the subject's log joint density of data and etas
+at the node plus the node's log weight and Gauss-Hermite untilt
+`sum(x^2)`), before the determinant terms are added; the original
+nlmixr's gnlmm used -700 and 400.  The nodes are summed in log space, so
+no bound is needed against underflow.  A bound that binds near the
+estimates makes the objective no longer the likelihood: a clamped node
+stops penalizing misfit, which can drive a residual error (or another
+parameter) to its boundary, even from the unclamped fit's estimates.
+Keep the default unless a bound is needed.  A finite bound is an error
+for a method that does not apply it, such as FOCEI (`nAGQ = 0`).  A
+clamped Laplace fit (`nAGQ = 1`) uses finite differences.  These replace
+`agqLow` and `agqHi`, which still work with a warning.}
 
 \item{muModel}{Selects the regression variant; for `iagqControl()`
 this is always `"irls"` and cannot be changed -- use `magqControl()`
