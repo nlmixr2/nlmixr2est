@@ -146,11 +146,17 @@ nmTest({
     expect_gt(.r$fit$env$nOuterFdInd, 0L)
     expect_equal(.r$fit$objf, .r0$fit$objf, tolerance = 1e-4)
     # most subjects refused: not the route for this model, the fit goes forward
-    # (FOCE: its Newton iteration meets the refusal first)
+    # (FOCE: its Newton iteration meets the refusal first.  Only the adjoint solve is made to fail there, at every
+    # tolerance: a subject whose eta = 0 solve fails too is differenced on either route and is no refusal)
+    on.exit(Sys.unsetenv("NLMIXR2EST_ADJ_CHECK_FORCE"), add = TRUE)
     for (.int in c(TRUE, FALSE)) {
-      Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "0,1,2,3,4,5")
+      if (.int) {
+        Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "0,1,2,3,4,5")
+      } else {
+        Sys.setenv(NLMIXR2EST_ADJ_CHECK_FORCE = paste0(0:5, ":99", collapse = ","))
+      }
       .rm <- .fitMsg(.adjMod, .ctl(TRUE, iter = 3L, interaction = .int))
-      Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID")
+      Sys.unsetenv(c("NLMIXR2EST_OUTER_FAIL_ID", "NLMIXR2EST_ADJ_CHECK_FORCE"))
       expect_equal(
         sum(grepl("adjointGrad: rxode2 declined 6 subject\\(s\\) at run time.*the fit starts again", .rm$msg)),
         1L
