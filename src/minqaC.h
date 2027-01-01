@@ -315,7 +315,10 @@ static inline double boundedMin1D(const std::function<double(double)> &fn,
                                   double x0, double lo, double hi,
                                   double tol = std::pow(DBL_EPSILON, 0.25),
                                   bool whole = true) {
-  if (!std::isfinite(x0)) x0 = 0.5 * (lo + hi);
+  if (!std::isfinite(x0)) {
+    x0 = 0.5 * (lo + hi);
+    whole = true;
+  }
   x0 = std::min(std::max(x0, lo), hi);
   double best = x0, fbest = 0.0, f0 = 0.0;
   bool haveStart = false;

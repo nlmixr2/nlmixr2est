@@ -119,6 +119,7 @@ nmTest({
     ## outside the bounds: clamped
     expect_identical(boundedMin1DTest(function(v) 2, -1, 0, 10), 0)
     ## not finite: the search runs without it
-    expect_equal(boundedMin1DTest(function(v) (v - 1)^2, NaN, 0, 10), 1, tolerance = 1e-3)
+    .f <- function(v) if (v >= 3) 10 else (v - 1)^2
+    expect_equal(boundedMin1DTest(.f, NaN, 0, 10, whole = FALSE), 1, tolerance = 1e-3)
   })
 })
