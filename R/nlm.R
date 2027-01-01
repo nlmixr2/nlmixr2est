@@ -789,7 +789,7 @@ rxUiGet.nlmRxModel <- function(x, ...) {
   .lagDefs <- .foceiLagDefs(.s)
   # rx_pred_f_/rx_r_/rx_nu_ outputs for censoring support
   .fr <- if (.spec$censFR) .nlmGetFRLines(.s) else list()
-  .tbs <- .nlsTbsLines(.s)
+  .tbs <- c(.nlsTbsLines(.s), if (type == "nls") .nlsLogrLine(.s))
   .ret <- paste(
     c(
       .lhs,
@@ -1034,7 +1034,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
   }
   # rx_pred_f_/rx_r_/rx_nu_ outputs for censoring support
   .fr <- if (.spec$censFR) .nlmGetFRLines(.s) else list()
-  .tbs <- .nlsTbsLines(.s)
+  .tbs <- c(.nlsTbsLines(.s), if (type == "nls") .nlsLogrLine(.s))
   .tbsGrad <- .nlsTbsLines(.s, deriv = TRUE)
   .grad <- paste(
     c(
