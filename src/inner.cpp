@@ -774,7 +774,7 @@ struct focei_options {
   int nLapInfoSweep = 0;       // outer Hessians the Laplace sweep solved for (outerHessianSweep on an ll() fit)
   int nHessSweep = 0;          // outer Hessians the FOCE/FOCEi sweep solved for (outerHessianSweep)
   // the most subjects the objective penalized (constants, no part in the matrix) at one of them
-  int nLapInfoPenal = 0;    
+  int nLapInfoPenal = 0;
   int nLapHRecalc = 0;         // subjects whose inner Hessian the Laplace adjoint gradient had to compute itself
   int lapKink = 0;             // the Laplace adjoint met an observation at a zero prediction under a
                                // prediction-dependent variance
@@ -15887,8 +15887,8 @@ static bool covEarlySweepMerge(Environment e) {
   return foceiFdFullMerge(e, true);
 }
 // the centre value of the step search and the R stencil (kept in lastOfv); false: the objective is not evaluable there
-static bool covCentreF0(bool earlyMerged, double *theta, double &f0) {
-  if (earlyMerged) return true;
+static bool covCentreF0(double *theta) {
+  double f0;
   {
     CovStageScope _st(covStCenter);
     f0 = covEtaStartF0(theta);
@@ -16064,12 +16064,16 @@ NumericMatrix foceiCalcCov(Environment e){
         // The centre value of the step search and the R stencil: the objective at the
         // estimates by the legs' own inner procedure and start (CovEtaStart), not the final
         // objective, whose ETAs were optimized by a different procedure.
-        double f0 = NA_REAL;
         // options(nlmixr2est.outerHessianSweep = TRUE): the sweep (exact R and S at the estimates' own modes) needs
         // no centre value of a step search, so it runs ahead of the centre's two solves; the step goes on from
-        // the centre when the sweep does not serve
+        // the centre when the sweep does not serve, or when a fallback differences the objective after it
         const bool earlyMerged = covEarlySweepMerge(e);
-        if (!covCentreF0(earlyMerged, theta.memptr(), f0)) {
+        bool centred = false;
+        auto centre = [&]() {
+          if (!centred) centred = covCentreF0(theta.memptr());
+          return centred;
+        };
+        if (!earlyMerged && !centre()) {
           warning(_("covariance failed: objective not evaluable at its tolerances"));
           e["covMethod"] = CharacterVector::create("failed");
           NumericMatrix ret;
@@ -16177,7 +16181,7 @@ NumericMatrix foceiCalcCov(Environment e){
         if (req == 1 || req == 2) {
           // R matrix based covariance
           if (!e.exists("cholR") && !analyticR){
-            {
+            if (centre()) {
               CovStageScope _st(covStR);
               foceiCalcR(e, false);
             }
@@ -16232,10 +16236,12 @@ NumericMatrix foceiCalcCov(Environment e){
         const bool needS = req == 3 || (req == 1 && rState == 1) || (rState != 1 && sListed);
         if (needS) {
           if (!e.exists("cholS")){
-            runGill();
-            CovStageScope _st(covStS);
-            foceiS(&theta[0], e, sHasZero);
-            e["SHasZero"] = sHasZero;
+            if (centre()) {
+              runGill();
+              CovStageScope _st(covStS);
+              foceiS(&theta[0], e, sHasZero);
+              e["SHasZero"] = sHasZero;
+            }
           } else {
             op_focei.cur += op_focei.npars;
             op_focei.curTick = par_progress(op_focei.cur, op_focei.totTick, op_focei.curTick, 1, op_focei.t0, 0);
@@ -34762,7 +34768,6 @@ static int lsCb(int cSub, int pass, int nPrev, const double *, const double *pai
     return lsCb0(cSub, pass, nPrev, pair, nobs, outSeed, pairSet, X);
   });
 }
-// One subject's part of the information (np x np in the kernel's layout: thetas, omegas), from its pair rows T
 // The sweep's eta-eta block of sum d2L/deta2 must be the objective's (the reversal follows the solve)
 static bool lapInfoHnMatches(int id, int ne, const arma::mat &T2, const arma::mat &Afwd) {
   double a0 = NA_REAL, r0 = NA_REAL;
@@ -34805,6 +34810,7 @@ static void lapInfoOmegaTerms(int nth, int nom, const arma::vec &eta, const arma
     }
   }
 }
+// One subject's part of the information (np x np in the kernel's layout: thetas, omegas), from its pair rows T
 static bool lapInfoSubject(const FoceiGradPooledSetup &g, int id, const arma::cube &T, const AdjSub &Si,
                            const VaeOuterE &E, const arma::vec &cs, const arma::vec &eta, const arma::mat &Oi,
                            const arma::cube &doi, const arma::cube &d2oi, const arma::mat &d2ld,

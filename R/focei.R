@@ -5592,7 +5592,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 27: the models of a fit with a shared outer model write the constant pi as M_PI (no pi parameter).
   ## Version 28: a linCmt() ll() outer model leaves out the third-order block (dH/dX is differenced).
   ## Version 29: a Laplace fit's Gaussian endpoints keep the zero-variance guard under propZero = "legacy".
-  .cacheFormat <- 29L
+  ## Version 46: the bundle gained the sweep Hessian's own model and the compiled companions, and its decline.
+  .cacheFormat <- 46L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -7815,21 +7816,15 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         (!.foceiLLGradInScope(.ui) ||
           (.nlmixrDataHasCens(env$data) && !.foceiLapCensOk(.ui)))
     ) {
+      # the sweep lives in the analytic kernel, which this ll() fit does not keep: said by .foceiFamilyReturn(),
+      # after the fit's declines start (read here, before the downgrade changes the optimizer)
+      env$sweepWhy <- .foceiLLSweepWhy(.ui, .control)
       .minfo("log-likelihood endpoint: the analytic 'fast' gradient does not apply -- using fast = FALSE")
       # an old rxode2 / rxode2lincmt is one way out of scope; say so here, the linCmt() branch below is not reached
       if (.foceiLinCmtNoSecondOrder(.ui)) {
         .foceiLinCmtWarnOldLincmt(.ui)
       }
       .control <- .foceiDowngradeFast(.control)
-      if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))) {
-        # (the sweep lives in the analytic kernel, which this ll() fit does not keep; said by
-        # .foceiFamilyReturn(), after the fit's declines start)
-        env$sweepWhy <- if (.nlmixrDataHasCens(env$data)) {
-          "censored observations (CENS / LIMIT) of this endpoint are not covered"
-        } else {
-          attr(.foceiLLGradInScope(.ui), "why")
-        }
-      }
     }
   }
   # Mixture models are out of the fast path until the outer gradient has a proper

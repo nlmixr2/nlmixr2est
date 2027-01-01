@@ -128,6 +128,28 @@
   list(ask = .ask, why = .why)
 }
 
+#' Why an ll() / est = "laplace" fit whose `fast` gradient does not apply has no sweep Hessian
+#' @param ui model UI
+#' @param control the fit's control, before `fast` is turned off
+#' @return character(1), or `NULL` when the fit did not ask for the sweep
+#' @noRd
+.foceiLLSweepWhy <- function(ui, control) {
+  .opt <- control$outerOptTxt
+  if (
+    !isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) ||
+      !isTRUE(.opt %in% c("trust", "custom")) ||
+      !.foceiControlWantsHessian(.opt, control$outerTrustHessian, control$fast)
+  ) {
+    return(NULL)
+  }
+  .scope <- .foceiLLGradInScope(ui)
+  if (.scope) {
+    return("censored observations (CENS / LIMIT) of this endpoint are not covered")
+  }
+  .why <- attr(.scope, "why")
+  if (is.null(.why)) "the analytic gradient of a log-likelihood endpoint does not apply to this fit" else .why
+}
+
 #' Say once per fit that the sweep Hessian was asked for and main's route runs
 #' @param ui model UI
 #' @param why the reason

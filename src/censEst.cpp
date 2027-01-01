@@ -32,6 +32,11 @@ SEXP censEstGetFactor() {
 //' @noRd
 //[[Rcpp::export]]
 Rcpp::List censRowPartials_(double cens, double dv, double lim, double f, double r, double nu) {
+  // the flag describes the estimation, not this call
+  struct FlagKeep {
+    int flag = globalCensFlag;
+    ~FlagKeep() { globalCensFlag = flag; }
+  } keep;
   if (nu > 0.0) {
     return Rcpp::List::create(
       Rcpp::_["ll"] = doCensT1(cens, dv, lim, 0.0, f, r, nu),
