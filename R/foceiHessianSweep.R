@@ -470,7 +470,7 @@
 #'
 #' The sweep's Hessian is wrong when a reset cuts a running infusion with a modeled `rate()` or `dur()` (`RATE`
 #' -1 or -2); where such an infusion ends depends on the parameters, so the data cannot tell that a later reset
-#' falls after it.
+#' falls after it.  A reset may also restart the clock, so a reset recorded after the dose counts at any time.
 #' @param rd event data frame with upper-case names
 #' @param evid its `EVID` column
 #' @param whI the rate digit of the classic EVIDs (8: modeled duration, 9: modeled rate)
@@ -486,13 +486,14 @@
   if (!any(.mod) || !any(.reset)) {
     return(FALSE)
   }
-  .id <- if ("ID" %in% names(rd)) as.character(rd[["ID"]]) else character(length(evid))
+  .id <- if ("ID" %in% names(rd)) as.character(rd[["ID"]]) else rep("1", length(evid))
   .time <- if ("TIME" %in% names(rd)) suppressWarnings(as.numeric(rd[["TIME"]])) else numeric(0)
   if (length(.time) != length(evid) || anyNA(.time[.mod | .reset])) {
     return(TRUE) # clock times: the order is not known here
   }
   .start <- tapply(.time[.mod], .id[.mod], min)
-  any(.time[.reset] > .start[.id[.reset]], na.rm = TRUE)
+  .row <- tapply(which(.mod), .id[.mod], min)
+  any(.time[.reset] > .start[.id[.reset]] | which(.reset) > .row[.id[.reset]], na.rm = TRUE)
 }
 
 #' The states the multiply records hit

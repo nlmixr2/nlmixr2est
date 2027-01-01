@@ -565,6 +565,14 @@ nmTest({
     .o <- .rec(.d, 1.05, 3, 0, 2)
     .o$RATE[.o$ID == 1] <- 0
     expect_false(.after(.o[.o$ID == 1 | .o$EVID != 3, ]))
+    # a reset that restarts the clock comes after the dose, and data without an ID are one subject
+    .one <- data.frame(TIME = c(0, 0.5, 2, 0, 1), EVID = c(1, 0, 0, 4, 0), RATE = c(-1, 0, 0, 0, 0))
+    expect_true(.foceiResetAfterModeledInf(cbind(ID = 1, .one), .one$EVID, integer(0)))
+    .one$TIME <- c(0, 0.5, 2, 3, 4)
+    expect_true(.foceiResetAfterModeledInf(.one, .one$EVID, integer(0)))
+    # a reset recorded before the dose at the same time cuts nothing
+    .one <- data.frame(ID = 1, TIME = c(0, 0, 2), EVID = c(3, 1, 0), RATE = c(0, -1, 0))
+    expect_false(.foceiResetAfterModeledInf(.one, .one$EVID, integer(0)))
   })
 
   test_that("adjointGrad with a custom optimizer: an eta in f() of a modeled-rate infusion has the Hessian", {

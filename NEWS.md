@@ -264,7 +264,8 @@
   error of an endpoint is drawn from the normal distribution truncated at the bound.  Before,
   `CENS = 1` with `LIMIT = 0` still simulated concentrations below 0.  Simulations of data without
   `LIMIT` (M3) are unchanged (#2613).
-
+- The outer Hessian sweep is refused also when a reset (`EVID = 3` or `4`) that restarts the clock, or a reset in data
+  without an `ID` column, may cut a modeled `rate()` or `dur()` infusion.  Before, the Hessian could be wrong there.
 
 - `adjointGrad = TRUE`: the eta tangents of a state whose `x(0)` is an expression are set
   again at a steady-state dose, as the state is.  With `ssReset = FALSE` they kept the value
