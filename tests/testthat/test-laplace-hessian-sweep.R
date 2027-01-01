@@ -778,8 +778,8 @@ nmTest({
     }
   })
 
-  # a lag time with an eta; `ode` and `pred` multiply the rate of absorption and the prediction
-  .lagModel <- function(ode = "1", pred = "1") {
+  # a lag time with an eta; `ode` and `pred` multiply the rate of elimination and the prediction
+  .lagModel <- function(ode = "1", pred = "1", dose = "alag(depot) <- exp(tlag + eta.lag)") {
     eval(str2lang(sprintf(
       "function() {
         ini({
@@ -796,19 +796,20 @@ nmTest({
           cl <- exp(tcl + eta.cl)
           v <- exp(tv + eta.v)
           cwt <- exp(twt * (WT - 70) / 70)
-          alag(depot) <- exp(tlag + eta.lag)
+          %s
           d/dt(depot) <- -1.5 * depot
           d/dt(center) <- 1.5 * depot - cl / v * %s * center
           cp <- center / v * %s
           cp ~ add(add.sd)
         })
       }",
+      dose,
       ode,
       pred
     )))
   }
 
-  test_that("Laplace sweep Hessian: a moving lag time declines beside tad() in the prediction or a covariate in an equation", {
+  test_that("Laplace sweep Hessian: a lag time declines beside tad() in the prediction or a covariate in an equation", {
     .skip()
     .d <- nlmixr2data::theo_sd
     .d <- .d[.d$ID %in% 1:4, ]
@@ -821,7 +822,13 @@ nmTest({
     .r <- .lapSweepProbe(.lagModel(ode = "cwt"), .d, ref = "none")
     expect_true(is.character(.r$h))
     expect_null(.r$n)
-    expect_match(.r$why, "an equation that reads a covariate beside a lag time that moves")
+    expect_match(.r$why, "an equation that reads a covariate beside a lag time")
+    # (a fixed lag time as well)
+    .fix <- .lagModel(ode = "cwt", dose = "alag(depot) <- 0.5; f(depot) <- exp(tlag + eta.lag)")
+    .r <- .lapSweepProbe(.fix, .d, adj = TRUE, ref = "none")
+    expect_true(is.character(.r$h))
+    expect_null(.r$n)
+    expect_match(.r$why, "an equation that reads a covariate beside a lag time")
   })
 
   test_that("Laplace sweep Hessian: a covariate in the prediction beside a moving lag time is served", {
