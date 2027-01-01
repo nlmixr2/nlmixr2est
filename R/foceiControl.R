@@ -54,6 +54,7 @@
   "outerOptTxt",
   "outerOptGradient",
   "outerOptBounded",
+  "outerOptHessian",
   "skipCov",
   "foceiMuRef",
   "foceiMuCovEta",
@@ -104,6 +105,9 @@
   # a default Laplace fit's own use of detHessian = "conditional"
   # (.laplaceGaussInScope(), R/focei.R)
   "detHessFd",
+  # an ll() endpoint's exact inner Hessian under fast = FALSE
+  # (.foceiHess2Prepare(), R/focei.R)
+  "llHess2",
   # trust-region inner tolerance (trustFterm and trustMterm) of the
   # covariance step's inner problems; NULL derives each from the
   # fit's (the probe-tolerance rule, src/inner.cpp CovInnerTolGuard)
@@ -428,7 +432,8 @@
 #'   sensitivity models leave out structurally zero sensitivity states (zero
 #'   initial value, no direct parameter term and depending only on other zero
 #'   states), for example the depot's sensitivity to clearance.  The default is
-#'   \code{getOption("nlmixr2est.sensPrune", fast)}, so the fast gradient prunes.  It needs an rxode2 whose
+#'   \code{getOption("nlmixr2est.sensPrune", fast)}, so the fast gradient prunes; with \code{fast=FALSE} an
+#'   \code{ll()} endpoint's exact inner Hessian prunes too when the option is unset.  It needs an rxode2 whose
 #'   \code{.rxSens()} has \code{prune=}; otherwise it has no effect.
 #'   \code{matExp()}/\code{indLin()}, \code{linCmt()} and lag-variable models,
 #'   data with replace/multiply events or a compartment turned off, and fits with a
@@ -1527,8 +1532,9 @@
 #'   sweep give the log-determinant derivative and the gradient of every
 #'   structural parameter.  The per-subject reversal check, the tolerance ladder
 #'   and the per-subject finite difference above are the same there.  Censored
-#'   observations of a Gaussian endpoint are covered.  Censored `t` / `cauchy`
-#'   or transformed endpoints, an eta in a modeled bioavailability, lag, rate
+#'   observations of a Gaussian, `t` or `cauchy` endpoint (transformed or not) are
+#'   covered, and those of other `ll()` endpoints keep their own density, as in the
+#'   objective.  Censored `t` endpoints with an estimated `nu`, an eta in a modeled bioavailability, lag, rate
 #'   or duration, steady-state doses the engine does not cross and `linCmt()`
 #'   keep the forward gradient there.
 #'   The objective is evaluated with the first-order mode correction (the
@@ -2308,15 +2314,17 @@ foceiControl <- function(
   # NA: an unregistered optimizer function, never replaced or downgraded
   outerOptGradient <- .xtra$outerOptGradient
   outerOptBounded <- .xtra$outerOptBounded
-  if (is.null(outerOptGradient) || is.null(outerOptBounded)) {
+  outerOptHessian <- .xtra$outerOptHessian
+  if (is.null(outerOptGradient) || is.null(outerOptBounded) || is.null(outerOptHessian)) {
     # a control built before the flags existed: take them from the registry
-    .e <- if (is.character(.xtra$outerOptTxt)) {
-      get0(.xtra$outerOptTxt, envir = .foceiOuterOptRegistry(), inherits = FALSE)
-    }
+    .e <- .foceiOuterOptLookup(.xtra$outerOptTxt)
     if (is.null(outerOptGradient)) {
       outerOptGradient <- if (is.null(.e)) NA else .e$gradient
     }
-    if (is.null(outerOptBounded)) outerOptBounded <- if (is.null(.e)) NA else .e$bounded
+    if (is.null(outerOptBounded)) {
+      outerOptBounded <- if (is.null(.e)) NA else .e$bounded
+    }
+    if (is.null(outerOptHessian)) outerOptHessian <- if (is.null(.e)) NA else .e$hessian
   }
   if (is.null(.xtra$outerOptFun) && checkmate::testIntegerish(outerOpt, lower = 0, upper = 1, len = 1)) {
     # the C++ optimizers' index, as a built control stores it
@@ -2352,6 +2360,7 @@ foceiControl <- function(
     outerOptFun <- .ent$fun
     outerOptGradient <- .ent$gradient
     outerOptBounded <- .ent$bounded
+    outerOptHessian <- .ent$hessian
     outerOpt <- .ent$cpp
   } else if (is(outerOpt, "function")) {
     outerOptFun <- outerOpt
@@ -2359,6 +2368,7 @@ foceiControl <- function(
     .outerOptTxt <- "custom"
     outerOptGradient <- NA
     outerOptBounded <- NA
+    outerOptHessian <- NA
   }
   # A derivative-free outer optimizer never consumes the analytic 'fast' gradient,
   # so computing it is wasted work: downgrade to fast=FALSE with a warning.
@@ -2863,6 +2873,7 @@ foceiControl <- function(
     outerOptTxt = .outerOptTxt,
     outerOptGradient = outerOptGradient,
     outerOptBounded = outerOptBounded,
+    outerOptHessian = outerOptHessian,
     outerOptFallback = outerOptFallback,
     outerOptDefault = .outerOptDefault,
     relTolDefault = .relTolDefault,

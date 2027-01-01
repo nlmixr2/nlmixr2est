@@ -128,8 +128,8 @@
 }
 
 #' Model-level event modifiers on the linCmt() compartments: the single
-#' modeled f() and/or alag() (the #920 preconditions -- more than one of a
-#' kind is unsupported), each as list(cmt, sym, drivers)
+#' modeled f() and/or alag(), each as list(cmt, sym, drivers); more than one
+#' of a kind is unsupported, list(many = drivers)
 #' @noRd
 .rxFoceiCarryEventMods <- function(ui, s, etaVars) {
   .lin <- rxode2::.rxLinCmt(ui)
@@ -139,8 +139,11 @@
   }
   .one <- function(kind) {
     .rows <- .rxFoceiLinCmtEventRows(s, .lin, kind, etaVars)
-    if (length(.rows) != 1L) {
+    if (length(.rows) == 0L) {
       return(NULL)
+    }
+    if (length(.rows) > 1L) {
+      return(list(many = unlist(lapply(.rows, `[[`, "drivers"))))
     }
     list(cmt = names(.rows), sym = .rows[[1]]$sym, drivers = .rows[[1]]$drivers)
   }
@@ -156,6 +159,9 @@
   .fD <- NULL
   .fCov <- FALSE
   .lagD <- NULL
+  if (eta %in% c(mods$f$many, mods$lag$many)) {
+    return(list(ok = FALSE))
+  }
   if (!is.null(mods$f) && eta %in% mods$f$drivers) {
     .d <- symengine::D(mods$f$sym, symengine::S(eta))
     if (!.rxFoceiCarryIsZero(.d)) {
@@ -164,7 +170,7 @@
       # every input is proportional to F, so d(pred)/d(eta) = pred * dlnF
       # is exact -- across a covariate change too -- unless dlnF itself
       # changes with the covariate (the non-multiplicative shapes)
-      .fCov <- length(intersect(.rxFoceiCarryFreeSyms(.dln), allCovs)) > 0L
+      .fCov <- length(.foceiNamesIn(.rxFoceiCarryFreeSyms(.dln), allCovs)) > 0L
     }
   }
   if (!is.null(mods$lag) && eta %in% mods$lag$drivers) {
@@ -173,7 +179,7 @@
       # a covariate-driven lag gives every dose its own d(lag)/d(eta); the
       # boundary terms need the entering dose's value, which a later row
       # cannot recover
-      if (length(intersect(.rxFoceiCarryFreeSyms(mods$lag$sym), allCovs)) > 0L) {
+      if (length(.foceiNamesIn(.rxFoceiCarryFreeSyms(mods$lag$sym), allCovs)) > 0L) {
         return(list(ok = FALSE))
       }
       .lagD <- paste(.d)
@@ -187,5 +193,5 @@
 #' no covariate of its own)?
 #' @noRd
 .rxFoceiCarryKernelHasCov <- function(slotFree, allCovs) {
-  any(vapply(slotFree, function(f) length(intersect(f, allCovs)) > 0L, logical(1)))
+  any(vapply(slotFree, function(f) length(.foceiNamesIn(f, allCovs)) > 0L, logical(1)))
 }
