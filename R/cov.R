@@ -700,6 +700,10 @@
   .mat <- obj$etaMat # as.matrix(nlme::random.effects(obj)[, -1])
   .control$skipCov <- obj$skipCov
   .control$etaMat <- .mat
+  # the covariance is that of the penalized objective
+  if (.control$covMethod != 0L && .likPenaltyActivateRefit(obj, .ui)) {
+    on.exit(.likPenaltyDeactivate(), add = TRUE)
+  }
   .ret <- .nlmixr2AsFitted(
     nlmixr2CreateOutputFromUi(
       .ui,

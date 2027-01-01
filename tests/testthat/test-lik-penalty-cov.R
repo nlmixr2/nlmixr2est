@@ -96,3 +96,42 @@ nmTest({
     expect_equal(.likPenaltyInfo()[["n"]], 0L)
   })
 })
+
+nmTest({
+  test_that("a recomputed covariance keeps the likelihood penalty (#2665)", {
+    skip_on_cran()
+    .mod <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .pen <- nlmixr2LikPenaltySpec("thetaL2", thetas = "tv", par = 500, inObjf = TRUE)
+    .fit <- function(mod, ...) {
+      suppressMessages(suppressWarnings(nlmixr2(
+        mod,
+        nlmixr2data::theo_sd,
+        "focei",
+        foceiControl(print = 0L, covMethod = "r", calcTables = FALSE),
+        ...
+      )))
+    }
+    for (.f in list(.fit(.mod, likPenalty = list(.pen)), .fit(nlmixr2LikPenaltyAdd(.mod, .pen)))) {
+      # the refit getVarCov() runs; its result, as a rejected one leaves the fit untouched
+      .r <- suppressMessages(.setCovRefit(.f, force = TRUE, covMethod = "r"))
+      # the unpenalized standard errors are off by a factor of up to 4
+      expect_equal(.r$parFixedDf$SE, .f$parFixedDf$SE, tolerance = 0.01)
+      expect_equal(.likPenaltyInfo()[["n"]], 0L)
+      expect_null(nlmixr2global$likPenaltyActive)
+    }
+  })
+})

@@ -496,7 +496,23 @@ nlmixr2LikPenaltyUdf <- function(spec) {
 #' @return list of specs, or `NULL`
 #' @noRd
 .likPenaltyRefitSpecs <- function(fit) {
+  if (!is.environment(fit$env)) {
+    return(NULL)
+  }
   get0("likPenaltySpecs", envir = fit$env, inherits = FALSE)
+}
+
+#' Activate a fit's penalties for a refit that does not run through `nlmixr2()`
+#' @param fit nlmixr2 fit
+#' @param ui ui the refit evaluates
+#' @return TRUE when this call activated penalties (and must deactivate)
+#' @noRd
+.likPenaltyActivateRefit <- function(fit, ui) {
+  .env <- new.env(parent = emptyenv())
+  .env$ui <- ui
+  .env$.nlmixr2Dots <- list(likPenalty = .likPenaltyRefitSpecs(fit))
+  class(.env) <- c("output", "nlmixr2Est")
+  .likPenaltyActivate(.env)
 }
 
 #' Record the penalties on a fit and remove optimization-only ones from its
