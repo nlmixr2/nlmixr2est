@@ -161,7 +161,8 @@ nmTest({
         d/dt(depot) <- -ka * depot
         d/dt(central) <- ka * depot - cl / v * central
         c0 <- central / v
-        cp <- 0.5 * c0 + 0.5 * lag(c0)
+        # (read without c0 itself, whose definition would show that v is a scale)
+        cp <- lag(c0)
         cp ~ add(add.sd)
       })
     }
@@ -237,6 +238,32 @@ nmTest({
       )
     }
     expect_identical(.left(.s()), .without(.left(.s())))
+  })
+
+  test_that("the warnings of a fit do not count the test evaluations", {
+    # one subject's Hessian is indefinite 10% away from the estimates, not at them
+    .cauchy <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        e.cl ~ 0.1
+        e.v ~ 0.1
+        add.sd <- 0.3
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + e.cl)
+        v <- exp(tv + e.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd) + dcauchy()
+      })
+    }
+    f <- .fit(.cauchy, nlmixr2data::theo_sd, est = "laplace", maxOuterIterations = 0L, covMethod = "r")
+    expect_true(is.matrix(f$cov))
+    expect_false(any(grepl("individual Hessian at solution", f$runInfo)))
   })
 
   test_that("a test evaluation that fails says nothing, an interrupt stays one", {

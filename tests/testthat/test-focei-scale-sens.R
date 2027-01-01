@@ -237,6 +237,45 @@ nmTest({
     expect_match(rxode2::rxGetControl(ui, "declines", list())$sensScale, "mtime")
   })
 
+  test_that("eventSens = \"fd\": nothing is computed from a sensitivity that misses its dose jump", {
+    d <- nlmixr2data::theo_sd
+    d$CMT <- 1
+    fit <- function(m, on, es) {
+      suppressMessages(.nlmixr(
+        m,
+        d,
+        "focei",
+        foceiControl(
+          print = 0L,
+          sensPrune = TRUE,
+          sensScale = on,
+          eventSens = es,
+          covMethod = "",
+          calcTables = FALSE,
+          maxOuterIterations = 0L
+        )
+      ))
+    }
+    nState <- function(f) length(rxode2::rxModelVars(f$foceiModel$inner)$state)
+    m <- mk(oneIni, "cl<-exp(tcl+e.cl);v<-exp(tv+e.v);d/dt(cp)<- -cl/v*cp;f(cp)<-1/v;cp~add(add.sd)")
+    a <- fit(m, FALSE, "fd")
+    b <- fit(m, TRUE, "fd")
+    expect_equal(nState(b), nState(a))
+    expect_equal(b$objective, a$objective, tolerance = 1e-8)
+    # no dose parameter: the relation is used
+    m <- mk(oneIni, "cl<-exp(tcl+e.cl);v<-exp(tv+e.v);d/dt(cen)<- -cl/v*cen;cp<-cen/v;cp~add(add.sd)")
+    expect_equal(nState(fit(m, TRUE, "fd")), nState(fit(m, FALSE, "fd")) - 1L)
+    # with the jumps, and the only eta computed from the amount: no sensitivity is left that needs them
+    m <- mk(
+      "tk<- -2;tf<- -3.4;e.f~0.1;add.sd<-0.7",
+      "d/dt(cen)<- -exp(tk)*cen;f(cen)<-exp(tf+e.f);cp<-cen;cp~add(add.sd)"
+    )
+    b <- fit(m, TRUE, "jump")
+    expect_equal(nState(b), 1L)
+    expect_equal(b$objective, fit(m, FALSE, "jump")$objective, tolerance = 1e-8)
+    expect_false(any(grepl("event sensitivities not loaded", b$runInfo)))
+  })
+
   test_that("the dosed compartments are those of the translated records", {
     dosed <- function(model, ...) {
       ui <- rxode2::rxUiDecompress(rxode2::rxode2(mk(iniPd, paste0(odePd, model))))

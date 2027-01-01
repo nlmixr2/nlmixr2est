@@ -7790,7 +7790,11 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       error = function(e) FALSE
     )
     # a pure linCmt() model has no jump shape: linCmtB() gives its dose sensitivities
-    if (!isTRUE(.ret$model$stateLag) && (!.foceiUsesLinCmt(.ret$ui) || .uiIsMixedLinCmtOde(.ret$ui))) {
+    if (
+      !isTRUE(.ret$model$stateLag) &&
+        (!.foceiUsesLinCmt(.ret$ui) || .uiIsMixedLinCmtOde(.ret$ui)) &&
+        !.scaleSensNoneLeft(.esInner, .ret$control)
+    ) {
       # (an inner model built under "fd" loads only the record resets, not the jumps)
       .foceiEventSensWarn(isTRUE(.esLoaded) && !identical(.esInner$eventSens, "fd"), .ret$model, .eventSens)
     }

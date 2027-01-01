@@ -460,6 +460,32 @@
   }
 }
 
+#' Does the fit difference parameters whose sensitivity states miss the dose jumps (`eventSens = "fd"`)?
+#'
+#' Those states are integrated but not read, so no other direction may be computed from them.
+#' @param s symengine environment of `rxUiGet.loadPruneSens()`
+#' @param ui rxode2 ui
+#' @return logical
+#' @noRd
+.scaleSensDifferenced <- function(s, ui) {
+  if (identical(rxode2::rxGetControl(ui, "eventSens", "jump"), "jump")) {
+    return(FALSE)
+  }
+  .read <- unlist(lapply(.foceiAnalyticDoseVars(s), function(.v) {
+    as.character(symengine::free_symbols(symengine::S(get(.v, envir = s))))
+  }))
+  any(grepl("^(THETA|ETA)_[0-9]+_$", .read))
+}
+
+#' Did `sensScale` leave an inner model no sensitivity to integrate (so it needs no dose jumps)?
+#' @param model the inner model
+#' @param control fit control
+#' @return logical
+#' @noRd
+.scaleSensNoneLeft <- function(model, control) {
+  isTRUE(control$sensScale) && !any(startsWith(rxode2::rxModelVars(model)$state, "rx__sens_"))
+}
+
 #' What a fit's sensitivity builds need to find its scale relations, `NULL` when `sensScale` is off
 #'
 #' Rides on the pruning decision: what cannot be pruned (events, matExp(), linCmt(), lagged variables) keeps every
@@ -482,9 +508,12 @@
       length(s$..mtimeOrd) ||
       length(s$..mtimeVars) ||
       any(grepl("^(THETA|ETA)_", unlist(lapply(s$..tswVal, function(.e) as.character(symengine::free_symbols(.e)))))) ||
-      grepl("\\bevid_\\(", ui$mv0$model["normModel"])
+      .modelDoseOwn(ui)
   ) {
     return(.no("a model with delay(), mtime(), evid_() or a condition at an estimated time is not covered"))
+  }
+  if (.scaleSensDifferenced(s, ui)) {
+    return(.no("parameters of f(), alag(), rate() or dur() are finite-differenced in this fit"))
   }
   .st <- rxode2::rxStateOde(s)
   if (length(.st) == 0L) {

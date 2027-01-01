@@ -2730,6 +2730,8 @@ static inline bool indHasBadSolve(rx_solving_options *op,
 
 // Set while etaRidgeSearch() evaluates its trial etas: a failure there, or their Hessian, is not the subject's.
 static thread_local bool _etaRidgeTrial = false;
+// Set while the covariance step tests whether a theta moves the objective (CovProbeCounts); written between solves only
+static bool _covProbe = false;
 
 // An eta whose finite differences solved on neither side took slope 0.
 static inline void etaFdNoSlopeNote() {
@@ -4620,8 +4622,11 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
   // the second-order solve): the finite difference, for this evaluation only, so the
   // objective at a point does not depend on the points evaluated before it.
   // (Default Laplace asks for this Hessian as a conditional one.)
-  if (!fInd->hess2FailSeen) op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
-  fInd->hess2Fail = fInd->hess2FailSeen = 1;
+  if (!fInd->hess2FailSeen && !_covProbe) {
+    op_focei.nEtaHessFallback.fetch_add(1, std::memory_order_relaxed);
+    fInd->hess2FailSeen = 1;
+  }
+  fInd->hess2Fail = 1;
   H.zeros();
   return 0;
 }
@@ -8034,7 +8039,7 @@ void innerOpt() {
         indF->doChol = 0; // Use generalized cholesky decomposition
         if (innerEval(id)) {
           // Not thread safe
-          warning(_("non-positive definite individual Hessian at solution(ID=%d); FOCEi objective functions may not be comparable"),id);
+          if (!_covProbe) warning(_("non-positive definite individual Hessian at solution(ID=%d); FOCEi objective functions may not be comparable"),id);
         } else {
           // failed solve: lik[0] was not written, so take the bad-solve penalty
           indF->lik[0] = NA_REAL;
@@ -15955,7 +15960,6 @@ static int foceiCovSelect(Environment e, int req, int rState, int sState,
   return as<int>(r["slot"]);
 }
 
-// Does the covariance step end at its centre f0?  NULL to go on, otherwise the covMethod that says why
 // Thetas that move nothing are held out of this covariance as fixed ones are; theta becomes that of the rest
 static void foceiCovHoldOut(Environment e, const std::set<int> &flat, LogicalVector skipCov, NumericVector fullT2,
                             arma::vec &theta) {
@@ -15970,6 +15974,7 @@ static void foceiCovHoldOut(Environment e, const std::set<int> &flat, LogicalVec
   std::copy(&theta[0], &theta[0] + op_focei.npars, &op_focei.theta[0]);
 }
 
+// Does the covariance step end at its centre f0?  NULL to go on, otherwise the covMethod that says why
 // flat takes the thetas (numbers in fullTheta) to hold out of this covariance
 static const char *foceiCovStop(Environment e, double f0, const arma::vec &theta, std::set<int> &flat);
 
@@ -16636,8 +16641,21 @@ struct FdFullStateGuard {
 // (e$.covScaleFind, .scaleUnidentified()); one is flat when the objective at the ETAs of the estimates does not change
 // along it.  This comes before the step search (gill83), which doubles the step of a flat parameter without end.
 
+// The counts behind the fit's end-of-run warnings: a test evaluation is none of its solves
+struct CovProbeCounts {
+  std::atomic<int> *const at[3] = {&op_focei.nNearPdDiag, &op_focei.nEtaFdNoSlope, &op_focei.nEtaSensNA};
+  int saved[3];
+  ScopedRestore<bool> probe{_covProbe};
+  CovProbeCounts() {
+    for (int i = 0; i < 3; ++i) saved[i] = at[i]->load();
+    _covProbe = true;
+  }
+  ~CovProbeCounts() { for (int i = 0; i < 3; ++i) at[i]->store(saved[i]); }
+};
+
 // Everything the test evaluations move, put back on every exit, also by an exception or an interrupt
 struct CovProbeGuard {
+  CovProbeCounts counts;
   FdFullStateGuard theta{false}; // thetas, per-subject parameters, mixture proportions
   FdPhaseStateGuard etaStats;
   ScopedRestore<std::vector<double> > lik0At{_foceiLik0Theta}, ofvAt{_ofvLastX};
