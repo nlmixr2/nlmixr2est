@@ -62,4 +62,32 @@ nmTest({
       }
     }
   })
+
+  test_that("the fused theta gradient does not read the prediction model's solve of such a subject", {
+    skip_on_cran()
+    .naFun()
+    withr::defer({
+      foceiLikUnload()
+      rxode2::rxRmFun("rxNaSensId")
+      rxode2::rxRmFun("rxNaSensD")
+    })
+    .theta <- function(eta) {
+      .m <- eval(str2lang(paste0(
+        "function() {\n ini({ tcl <- -0.1; tv <- 2.3; eta.s ~ 0.1; add.sd <- 0.4 })\n",
+        " model({ cl <- exp(tcl); v <- exp(tv)\n d/dt(central) <- -cl / v * central\n cp <- central / v * exp(",
+        eta,
+        ")\n cp ~ add(add.sd) })\n}"
+      )))
+      suppressMessages(suppressWarnings(foceiLikLoad(.m, .data, "focei", scale = "natural", combSens = TRUE)))
+      .r <- foceiLikCondBatchThetaGrad_(matrix(c(0.1, -0.1, 0.2), 3, 1), 1L)
+      foceiLikUnload()
+      .r
+    }
+    .ref <- .theta("eta.s")
+    .na <- .theta("rxNaSensId(eta.s)")
+    expect_equal(.na$nBad, 0L)
+    expect_equal(.na$value, .ref$value, tolerance = 1e-5)
+    expect_equal(.na$gradEta, .ref$gradEta, tolerance = 1e-3)
+    expect_equal(.na$dTheta, .ref$dTheta, tolerance = 1e-4)
+  })
 })

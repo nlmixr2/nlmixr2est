@@ -225,7 +225,9 @@
   if (is.null(.rd)) {
     return(NULL)
   }
+  # (etTrans() also takes the compartment from YTYPE, STATE or VAR)
   .cols <- c("ID", "TIME", "EVID", "AMT", "II", "SS", "ADDL", "RATE", "DUR", "CMT", "DVID", "DV", "MDV")
+  .cols <- c(.cols, "YTYPE", "STATE", "VAR")
   tryCatch(
     {
       .norm <- if (.foceiDataUsesMvL(ui)) ui$mvL$model["normModel"] else ui$mv0$model["normModel"]

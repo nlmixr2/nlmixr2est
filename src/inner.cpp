@@ -10272,9 +10272,9 @@ static bool lcUsedOk(const FoceiGradPooledSetup &G) {
 }
 // The linCmt() costate sweep's layout: no companion, every swept theta mu-referenced (cs = etas)
 static void loadGradPooledSetupLc(List st, FoceiGradPooledSetup &G) {
-  if (!st.containsElementNamed("adjLc") || nmLinCmtAdjSet == NULL || G.lcRf.empty() ||
-      G.lcUsed.empty()) return;
-  if (!lcSizesOk(G) || !lcUsedOk(G)) { G.lcBad = true; return; }
+  if (!st.containsElementNamed("adjLc")) return;
+  // (without the sweep the model's first-order columns, written as 0, would be read as the derivatives)
+  if (nmLinCmtAdjSet == NULL || !lcSizesOk(G) || !lcUsedOk(G)) { G.lcBad = true; return; }
   G.adjType = _ivFrom(st["adjType"]); G.adjSrc = _ivFrom(st["adjSrc"]); G.adjScale = _ivFrom(st["adjScale"]);
   G.adjNbase = 0; G.adjNout = as<int>(st["adjNout"]); G.adjNp = as<int>(st["adjNp"]);
   G.lcOn = G.adjOn = true;
@@ -22421,6 +22421,8 @@ static void outerSolveFillOne(int slot, rxSolveF *fns, const std::vector<double>
     // unchanged from when it was straight-line code, and the FIRST call below sits exactly
     // where that code did.
     auto fillFromSolve = [&]() -> bool {
+    // (a re-solve's callback read it back: a second read would put the linCmt() sweep's 0 columns over its derivatives)
+    if (pre != nullptr && (*pre)[(size_t)id]) return true;
     return outerReadE(slot, rx, op, ind, _rxId, fns, C, neta, nobs, lhs, E, NULL, &neqGuard);
     };
     bool fin = prefilled || fillFromSolve();
@@ -25536,6 +25538,8 @@ static void adjLinGrad(AdjLin &L, const double *g, double *wA) {
 static int adjLinSeed(void *ctx, const double *g, double *wH, double *wA) {
   AdjLin &L = *(AdjLin *)ctx;
   adjLinFirst(L, g);
+  // (outerEFinite() saw the model's 0 columns only)
+  if (!L.E.a.is_finite() || !L.E.aR.is_finite() || !L.E.RsigDir.is_finite()) return 0;
   L.seeded = true;
   if (L.X.mode.kind == adjPop || !adjCbLd(L.cSub, L.nobs, L.X, L.S, false)) return 0;
   adjLinRows(L, g, wH);
@@ -30287,6 +30291,10 @@ static int foceiCondBatchOne(int id, const double *etaIn, int neta,
     fIndF->doFD = 0;
     if (usedFD != NULL) *usedFD = 1;
   }
+  if (fIndF->doFD != 0) {   // likInner0Checked() took the differences: ind->solve holds the prediction model's solve
+    fIndF->doFD = 0;
+    if (usedFD != NULL) *usedFD = 1;
+  }
   value[id] = v;
   if (!std::isfinite(v)) {
     // the documented contract is -Inf (a sampler REJECTION); writing the
@@ -30391,8 +30399,8 @@ static int foceiCondThetaGradOne(int id, const double *etaIn, int neta,
     fIndF->setup = 0;
     fIndF->doFD = 1;
     v = likInner0(&eta[0], id);
-    fIndF->doFD = 0;
   }
+  inds_focei[id].doFD = 0;   // also when likInner0Checked() set it
   if (ISNA(v) || !std::isfinite(v)) return 1;
   arma::mat S(1, neta);
   for (int k = 0; k < neta; ++k) S(0, k) = etaIn[(size_t)id * neta + k];

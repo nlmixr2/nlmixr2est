@@ -201,4 +201,39 @@ nmTest({
     expect_true(any(vapply(.caps, function(.c) grepl("rx_dpred_1_", .c$txt, fixed = TRUE), logical(1))))
     .checkModels(.caps, "saem newton")
   })
+
+  test_that("the costate sweep's outer model of a linCmt() model declares its parameters", {
+    skip_on_cran()
+    skip_if_not(isTRUE(.foceiLinCmtAdjOk()), "rxode2 or rxode2lincmt without the costate sweep")
+    withr::local_options(list(rxode2.optExprExpensive = TRUE))
+    .m <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        cp <- linCmt()
+        cp ~ add(add.sd)
+      })
+    }
+    .ctl <- foceiControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      adjointGrad = TRUE,
+      maxOuterIterations = 0L
+    )
+    .caps <- .captureModels(.m, .ctl)
+    expect_true(any(vapply(.caps, function(.c) grepl("rx_lcSl1_", .c$txt, fixed = TRUE), logical(1))))
+    .checkModels(.caps, "linCmt adjoint")
+  })
 })

@@ -553,4 +553,30 @@ nmTest({
     .why <- "with a fixed rate or duration in the data"
     expect_false(grepl(.why, .foceiAdjointDoseKind(.facts(.dx, ss = TRUE), "rate(center) <- exp(a + ETA[3])")))
   })
+
+  test_that("the dose kinds follow a compartment column named YTYPE, STATE or VAR", {
+    .m <- rxode2::rxode2(function() {
+      ini({
+        tcl <- 1
+        tf <- -0.3
+        eta.f ~ 0.05
+        add.sd <- 0.7
+      })
+      model({
+        d/dt(depot) <- -depot
+        d/dt(central) <- depot - exp(tcl) / 30 * central
+        f(central) <- exp(tf + eta.f)
+        cp <- central / 30
+        cp ~ add(add.sd)
+      })
+    })
+    .d <- data.frame(ID = 1, TIME = 0:3, EVID = c(1, 0, 0, 0), AMT = c(100, 0, 0, 0), RATE = c(50, 0, 0, 0), DV = 1)
+    for (.n in c("CMT", "YTYPE", "STATE", "VAR")) {
+      .d2 <- .d
+      .d2[[.n]] <- 2
+      .f <- .foceiAdjointFacts(.m, .d2)
+      expect_true(.f$doseCmt$central$infFixed, info = .n)
+      expect_false(isTRUE(.f$doseCmt$depot$infFixed), info = .n)
+    }
+  })
 })

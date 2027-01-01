@@ -5,6 +5,13 @@
 - An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
   model returned a wrong objective).  The subject takes finite differences and the fit says so.
 
+- With an rxode2lincmt that gives `linCmt()` second derivatives beside a lag, `fast = TRUE` took them as 0 in an
+  estimated `alag()`, `rate()` or `dur()`: a wrong outer gradient (FOCEI, FOCE, Laplace) and a wrong Laplace objective.
+  Such a model now uses the finite-difference Hessian and, without `adjointGrad = TRUE`, the finite-difference gradient.
+
+- `foceiLikLoad(combSens = TRUE)`: the batch theta gradient was wrong for a subject whose eta sensitivity is not a
+  number.
+
 - `ar()` with two or more endpoints: `focei`, `foce`, `laplace`, `agq` and `impmap` stopped when one endpoint had
   `ar()` beside another, and with `ar()` on two endpoints used an eta gradient without the correlation.  This needs
   the matching rxode2 repair, which keeps each endpoint's previous residual; with an older rxode2 a model with
@@ -39,9 +46,6 @@
 - `adjointGrad = TRUE` on a `linCmt()` model now serves an estimated `f()` and `alag()`, also beside steady-state
   doses.  An eta in `rate()` or `dur()`, or in the `f()` of an infusion given by its rate, needs an inner problem with
   the right sensitivity to it; until then such a model is solved as ODEs or declined with a message.
-- With an rxode2lincmt that gives `linCmt()` second derivatives beside a lag, `fast = TRUE` took them as 0 in an
-  estimated `alag()`, `rate()` or `dur()`: a wrong outer gradient (FOCEI, FOCE, Laplace) and a wrong Laplace objective.
-  Such a model now uses the finite-difference Hessian and, without `adjointGrad = TRUE`, the finite-difference gradient.
 
 - A fit that takes its models from the cache says again why the outer Hessian sweep is not used, and records it in
   `fit$env$declines`.
