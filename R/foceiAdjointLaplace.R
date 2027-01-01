@@ -54,15 +54,7 @@ NULL
     ss2 = function(x) {
       if (isTRUE(x$facts$anySs2) && !.foceiAdjointDoseCaps()[["ss2"]]) "steady-state doses with SS = 2 are not covered"
     },
-    censoring = function(x) {
-      # censored observations of a Gaussian endpoint are scored by the censored normal density of (f, r)
-      if (isTRUE(x$facts$cens)) {
-        .pd <- x$ui$predDfFocei
-        if (!all(.pd$distribution %in% c("norm", "dnorm")) || !all(.pd$transform == "untransformed")) {
-          "censored observations (CENS / LIMIT) of a non-Gaussian or transformed endpoint are not covered"
-        }
-      }
-    }
+    censoring = function(x) if (isTRUE(x$facts$cens)) .foceiLapAdjCensWhy(x$ui)
   ),
   text = list(
     delay = function(x) if (length(x$pastLines)) "delay() is not covered",
@@ -79,6 +71,22 @@ NULL
     }
   )
 )
+
+#' Why censored observations keep the Laplace adjoint off, or `NULL`
+#'
+#' A censored row of a Gaussian, t or cauchy endpoint (any transform) is scored by the censored normal or t density
+#' on the transformed scale; the objective scores censored rows of the other ll() endpoints by their own density.
+#' The censored t density is seeded for a constant nu only (`dt(5)` fixes it; `nu <- 5` estimates it).
+#' @param ui model UI
+#' @return character(1) or `NULL`
+#' @noRd
+.foceiLapAdjCensWhy <- function(ui) {
+  .ini <- ui$iniDf
+  if (any(ui$predDfFocei$distribution == "t") && any(.ini$err %in% "t" & !.ini$fix)) {
+    return("censored observations (CENS / LIMIT) of a t endpoint with an estimated nu are not covered")
+  }
+  NULL
+}
 
 #' First reason of one stage of the Laplace decline table
 #' @param stage `"control"` or `"text"`
@@ -136,6 +144,9 @@ NULL
       return(.hit)
     }
   }
+  if (.modelDoseDependence(ui)$depends) {
+    return(.foceiAnalyticNote("a dose the model gives whose amount or time depends on a parameter"))
+  }
   .foceiAnalyticNote(NULL)
   .res <- tryCatch(.foceiLapAugBuild(ui, dir, split, .key), error = function(e) {
     .foceiAnalyticNote(conditionMessage(e))
@@ -153,6 +164,28 @@ NULL
   unlist(lapply(seq_len(q), function(.l) paste0("rx_lw_", seq_len(.l), "_", .l, "_")))
 }
 
+#' The prediction of a censored row on the transformed scale (`NULL` without one)
+#'
+#' `rx_pred_f_` is the untransformed prediction; the endpoint's transform (rxTBS(), as `rx_pred_` writes it) puts
+#' it on the scale of the transformed DV and LIMIT the censored density reads.
+#' @param s symengine environment of the model
+#' @return symengine expression or `NULL`
+#' @noRd
+.foceiLapCensPred <- function(s) {
+  .pf <- get0("rx_pred_f_", envir = s, inherits = FALSE)
+  if (is.null(.pf)) {
+    return(NULL)
+  }
+  .pf <- symengine::S(.pf)
+  .yj <- get0("rx_yj_", envir = s, inherits = FALSE)
+  if (is.null(.yj) || isTRUE(tryCatch(as.numeric(.yj) %% 10 == 2, error = function(e) FALSE))) {
+    # untransformed
+    return(.pf)
+  }
+  .arg <- lapply(c("rx_lambda_", "rx_yj_", "rx_low_", "rx_hi_"), function(.v) symengine::S(get(.v, envir = s)))
+  do.call(symengine::Function("rxTBS"), c(list(.pf), .arg))
+}
+
 # one build of the model; see .foceiLapAugModel
 .foceiLapAugBuild <- function(ui, dir, split, .key) {
   # (rxUiGet.loadPruneSens() directly, not `ui$loadPruneSens`: the closed-form llik() build must not be left in the
@@ -163,7 +196,7 @@ NULL
     nlmixr2global$rxCensNuFix <- TRUE
   }
   on.exit(nlmixr2global$rxCensNuFix <- .oCens, add = TRUE)
-  .s <- .foceiWithLlik(rxUiGet.loadPruneSens(list(ui)))
+  .s <- .foceiWithLlik(.foceiLoadPruneSens(list(ui), linCmtLag = TRUE))
   .st <- rxode2::rxStateOde(.s)
   .eta <- split$dirs
   .q <- length(.eta)
@@ -322,15 +355,28 @@ NULL
     rx_lkap_ = .toRx(.conG(.pred))
   )
   if (isTRUE(split$facts$cens)) {
-    # censored observations: the prediction, the variance, their eta derivatives and their W-contractions (the
-    # censored density's arguments) are outputs too
-    .pf <- get0("rx_pred_f_", envir = .s, inherits = FALSE)
+    # censored observations: the transformed prediction, the variance, their eta derivatives and their
+    # W-contractions (the censored density's arguments) are outputs too, then the row's transform, which the
+    # censored density applies to DV and LIMIT, and the t degrees of freedom.  A row with no positive variance (an
+    # endpoint without one, as ll()) is scored by its own density, as the objective scores it.
+    .pf <- .foceiLapCensPred(.s)
     .rr <- get0("rx_r_", envir = .s, inherits = FALSE)
     if (is.null(.pf) || is.null(.rr)) {
-      return(.foceiAnalyticNote("censored observations of this endpoint are not covered"))
+      .pf <- .rr <- symengine::S(0)
     }
-    .pf <- symengine::S(.pf)
     .rr <- symengine::S(.rr)
+    .nu <- get0("rx_nu_", envir = .s, inherits = FALSE)
+    if (!is.null(.nu) && any(.rxFoceiCarryFreeSyms(symengine::S(.nu)) %in% c(.eta, split$adjTheta))) {
+      return(.foceiAnalyticNote("censored observations of a t endpoint with an estimated nu are not covered"))
+    }
+    .tbs <- vapply(
+      c("rx_yj_", "rx_lambda_", "rx_low_", "rx_hi_", "rx_nu_"),
+      function(.v) {
+        .e <- get0(.v, envir = .s, inherits = FALSE)
+        if (is.null(.e)) "0" else .toRx(symengine::S(.e))
+      },
+      ""
+    )
     .outs <- c(
       .outs,
       rx_cf_ = .toRx(.pf),
@@ -338,7 +384,8 @@ NULL
       setNames(vapply(.eta, function(.p) .toRx(.g1(.pf, .p)), ""), paste0("rx_cf1_", .eta)),
       setNames(vapply(.eta, function(.p) .toRx(.g1(.rr, .p)), ""), paste0("rx_cr1_", .eta)),
       rx_ckf_ = .toRx(.conG(.pf)),
-      rx_ckr_ = .toRx(.conG(.rr))
+      rx_ckr_ = .toRx(.conG(.rr)),
+      setNames(.tbs, c("rx_cyj_", "rx_clam_", "rx_clo_", "rx_chi_", "rx_cnu_"))
     )
   }
   .adj <- .foceiAdjointBody(

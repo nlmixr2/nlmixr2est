@@ -1179,6 +1179,7 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   # the mu-referenced regression uses baseline covariates, so time-varying
   # ones stay with the M-step's Newton update
   .nlmixrSetMuRefTimeVarying(ui, .muRefTimeVarying(env$data, ui))
+  .foceiNoteConstCovs(ui, env$data)
   on.exit(.nlmixrRmMuRefTimeVarying(ui), add = TRUE)
   # With est="impmap", foceiFitCpp_ runs impOuter() (src/imp.cpp) in place of
   # foceiOuter().  The FOCEI outer optimizer is turned off (maxOuterIterations=0)
@@ -1378,6 +1379,8 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
     },
     add = TRUE
   )
+  # the fit's own solve (covsInterpolation, addlKeepsCov, ...) and error form
+  .fc <- .condDistLikControl(fit)
   .ctl <- try(
     foceiControl(
       print = 0L,
@@ -1386,6 +1389,10 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
       calcTables = FALSE,
       compress = FALSE,
       interaction = .inter,
+      addProp = .fc$addProp,
+      propZero = .fc$propZero,
+      rxControl = .fc$rxControl,
+      priorMethod = .covFitPriorMethod(fit),
       sigdig = if (is.null(.sigdig)) 4 else .sigdig
     ),
     silent = TRUE
@@ -1396,7 +1403,8 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
   .f2 <- try(
     suppressMessages(suppressWarnings(
       .nlmixr2PriorGateBypass(
-        nlmixr2(.ui, data = nlme::getData(fit), est = "focei", control = .ctl)
+        .nlmixr2Nested(.ui, data = nlme::getData(fit), est = "focei", control = .ctl),
+        fit
       )
     )),
     silent = TRUE
