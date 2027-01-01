@@ -203,6 +203,7 @@ SEXP _nlmixr2est_nlmLbfgsThrowTest(SEXP);
 SEXP _nlmixr2est_nTrustOuterGet(void);
 SEXP _nlmixr2est_nlmerSolveGrad(SEXP, SEXP);
 SEXP _nlmixr2est_nlmSolveR(SEXP);
+SEXP _nlmixr2est_nlsZeroVar_(SEXP);
 SEXP _nlmixr2est_nlmSolveSwitch(SEXP);
 SEXP _nlmixr2est_optimFunC(SEXP, SEXP);
 SEXP _nlmixr2est_nlminbFunC(SEXP, SEXP);
@@ -400,6 +401,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_optimFunC", (DL_FUNC) &_nlmixr2est_optimFunC, 2},
   {"_nlmixr2est_nlmSolveSwitch", (DL_FUNC) &_nlmixr2est_nlmSolveSwitch, 1},
   {"_nlmixr2est_nlmSolveR", (DL_FUNC) &_nlmixr2est_nlmSolveR, 1},
+  {"_nlmixr2est_nlsZeroVar_", (DL_FUNC) &_nlmixr2est_nlsZeroVar_, 1},
   {"_nlmixr2est_nlmSetup", (DL_FUNC) &_nlmixr2est_nlmSetup, 1},
   {"_nlmixr2est_nlmerSolveGrad", (DL_FUNC) &_nlmixr2est_nlmerSolveGrad, 2},
   {"_nlmixr2est_nlmTrustFit", (DL_FUNC) &_nlmixr2est_nlmTrustFit, 2},

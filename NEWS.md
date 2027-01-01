@@ -369,6 +369,9 @@
 
 ## Bug fixes
 
+- `est = "nls"` counted observations whose zero residual variance was replaced by 1 (for example a
+  zero prediction with a `prop()` error) in its residual SD, covariance, logLik, AIC, BIC and
+  `nobs`.  They are now left out, as if the rows were not in the data (#1793).
 - `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
   regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were
   too low and adding a mu-referenced covariate had no penalty (#2656).

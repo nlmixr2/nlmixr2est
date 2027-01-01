@@ -504,6 +504,10 @@ nlmPenaltySetup_ <- function(map, theta) {
     .Call(`_nlmixr2est_nlmPenaltySetup_`, map, theta)
 }
 
+nlsZeroVar_ <- function(theta) {
+    .Call(`_nlmixr2est_nlsZeroVar_`, theta)
+}
+
 nlmSolveR <- function(theta) {
     .Call(`_nlmixr2est_nlmSolveR`, theta)
 }
