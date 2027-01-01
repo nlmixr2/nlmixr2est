@@ -629,21 +629,27 @@ nmTest({
     }
     .d <- .theo()
     .d <- .rec(.d[.d$ID %in% 1:4, ], 8.2, 1, 150, 1)
-    for (.h in list(quote(tad0()), quote(tlast0(depot)))) {
-      .s <- hess(
-        list(nlmixr2est.outerHessianSweep = TRUE),
-        .d,
-        mod = .mod(.h, quote(alag(depot) <- exp(tlag + eta.d)))
-      )
-      .m <- hess(
-        list(nlmixr2est.outerHessianSweep = FALSE),
-        .d,
-        mod = .mod(.h, quote(alag(depot) <- exp(tlag + eta.d)))
-      )
-      expect_match(.s$why, "time since a dose whose lag time moves", fixed = TRUE)
+    .lag <- quote(alag(depot) <- exp(tlag + eta.d))
+    .main <- function(mod, reason) {
+      .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .d, mod = mod)
+      .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), .d, mod = mod)
+      expect_match(.s$why, reason, fixed = TRUE)
       expect_equal(.s$h, .m$h, tolerance = 1e-8)
+    }
+    for (.h in list(quote(tad0()), quote(tlast0(depot)))) {
+      .main(.mod(.h, .lag), "time since a dose whose lag time moves")
       expect_lt(.both(.d, mod = .mod(.h, quote(f(depot) <- exp(tlag + eta.d)))), 1e-6)
     }
+    # the dose history in a modifier: a lag, and tlast() in f() under a moving lag
+    .main(
+      .mod(0, quote(alag(depot) <- exp(tlag + eta.d) * (1 + 0.02 * tad0()))),
+      "an alag(), rate() or dur() that reads the time since a dose"
+    )
+    .f <- quote({
+      alag(depot) <- exp(tlag + eta.d)
+      f(depot) <- 1 + 0.05 * tlast0()
+    })
+    .main(.mod(0, .f), "an f() that reads tlast() or tfirst()")
   })
 
   test_that("records the sweep does not cover keep main's Hessian with the message", {

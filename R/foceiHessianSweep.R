@@ -93,7 +93,8 @@
 #' the record time and a `d/dt()` line the continuous time; which of the two a companion line reads follows the
 #' companion's own statements, not the model's, so no equation may read the time (dosing modifiers may).
 #' A lag time that moves with a parameter moves `tad()`, `tlast()`, ... of the equations between the doses, which the
-#' pair rows do not carry.
+#' pair rows do not carry; nor do they carry a `tlast()` or `tfirst()` that moves in `f()`, or any dose history in
+#' `alag()`, `rate()` or `dur()` (`tad()` and `tafd()` in `f()` are served).
 #' @param ui model UI holding the fit's control
 #' @param modTxt augmented-model body (time switches inlined)
 #' @param mtime the generated `mtime()` lines
@@ -107,11 +108,20 @@
   }
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
   .eq <- grep("^\\s*(d/dt\\(|rx_(predf|rvarf|f1|rvar1)_)", .lines, value = TRUE)
-  .lag <- grep("^\\s*(alag|lag)\\(", .lines, value = TRUE)
-  if (any(.foceiReads(.lag, "(THETA|ETA)(\\[|_)[0-9]+[]_]")) && any(.foceiReads(.eq, "(tad|tafd|tlast|tfirst)0?"))) {
-    return("equations that read the time since a dose whose lag time moves with a parameter are not covered")
+  .dose <- function(.kind) grep(paste0("^\\s*(", .kind, ")\\("), .lines, value = TRUE)
+  .hist <- "(tad|tafd|tlast|tfirst)0?"
+  if (any(.foceiReads(.dose("alag|lag|rate|dur"), .hist))) {
+    return("an alag(), rate() or dur() that reads the time since a dose is not covered")
   }
-  if (.foceiHessianSweepRecordTime(ui) && any(.foceiReads(.eq, "(t|time|rx_time_pk|tad|tafd)"))) {
+  if (any(.foceiReads(.dose("alag|lag"), "(THETA|ETA)(\\[|_)[0-9]+[]_]"))) {
+    if (any(.foceiReads(.eq, .hist))) {
+      return("equations that read the time since a dose whose lag time moves with a parameter are not covered")
+    }
+    if (any(.foceiReads(.dose("f"), "(tlast|tfirst)0?"))) {
+      return("an f() that reads tlast() or tfirst() of a lag time that moves with a parameter is not covered")
+    }
+  }
+  if (.foceiHessianSweepRecordTime(ui) && any(.foceiReads(.eq, "(t|time|rx_time_pk|(tad|tafd)0?)"))) {
     return("equations that read the time with nonmem = TRUE are not covered")
   }
   NULL
