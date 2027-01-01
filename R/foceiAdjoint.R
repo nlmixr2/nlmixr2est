@@ -272,7 +272,7 @@
     # transpose of a modeled rate or duration that moves with the clock or a covariate
     dose = function(x) {
       .re <- paste(
-        c("t", "time", "tad0?", "tafd0?", "tlast0?", "tfirst0?", "dose", "dosenum", "podo0?", x$facts$tv),
+        c("t", "time", "tad0?", "tafd0?", "tlast0?", "tfirst0?", "dose0?", "dosenum", "podo0?", x$facts$tv),
         collapse = "|"
       )
       .moves <- function(.d) any(.foceiReads(sub("^[^=]*=", "", .d), paste0("(", .re, ")")))
