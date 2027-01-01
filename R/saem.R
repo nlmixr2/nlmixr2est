@@ -844,8 +844,11 @@
     .sumP <- sum(.estMixClamped)
     if (.sumP >= 1.0) {
       if (any(.mixFixed)) {
-        # the floor overshot what the fixed ones leave; the kernel values fit
-        .estMixClamped[!.mixFixed] <- .estMix[!.mixFixed]
+        # the floor overshot what the fixed ones leave: take the kernel values,
+        # kept just under that so rounding cannot make the remainder negative
+        .raw <- .estMix[!.mixFixed]
+        .max <- (1 - sum(.estMixClamped[.mixFixed])) * (1 - 1e-12)
+        .estMixClamped[!.mixFixed] <- .raw * min(1, .max / sum(.raw), na.rm = TRUE)
       } else {
         .estMixClamped <- .estMixClamped / (.sumP + 1e-6)
       }
