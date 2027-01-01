@@ -4539,6 +4539,13 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   if (!is.null(.s$..laggedVars) && length(.s$..laggedVars) > 0L && !is.null(.s$..lhs)) {
     .lagDefs <- .s$..lhs[.foceiIsLagDef(.s$..lhs, .s$..laggedVars)]
   }
+  .lagSens <- .s$..lagSens
+  # an ODE reading lag(v) needs v, and its sensitivity, defined before it (#2309)
+  .lagPre <- character(0)
+  if (isTRUE(.s$..lagOde)) {
+    .lagPre <- c(.lagDefs, .lagSens)
+    .lagDefs <- .lagSens <- character(0)
+  }
   # AR(1) exact eta-gradient: structural-prediction eta-sensitivities lag()-
   # referenced by the corrected HdEta lines; emit them (real lhs) ahead of
   # rx_pred_ so the FOCEi column block stays contiguous.
@@ -4619,6 +4626,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   .s$..inner <- paste(
     c(
       .preLhs,
+      .lagPre,
       .ddt,
       .sens,
       ## DDE non-constant delay() pre-history: base past(state,tau)<-expr + the
@@ -4631,7 +4639,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       .low,
       .s$..linCmtDoseW,
       .lagDefs,
-      .s$..lagSens,
+      .lagSens,
       .arEtaSens,
       attr(.s$..linCmtCarryPairs, "carryCovInterval")$copies,
       .prd,
@@ -4658,6 +4666,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     .s$..innerHess2 <- paste(
       c(
         .preLhs,
+        .lagPre,
         .ddt,
         .sens,
         .s$..sens2,
@@ -4668,7 +4677,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         .low,
         .s$..linCmtDoseW,
         .lagDefs,
-        .s$..lagSens,
+        .lagSens,
         .arEtaSens,
         attr(.s$..linCmtCarryPairs, "carryCovInterval")$copies,
         .prd,
@@ -4687,6 +4696,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   }
   .s$..innerOeta <- paste(c(
     .preLhs,
+    .lagPre,
     .ddt,
     .sens,
     ## DDE non-constant delay() pre-history: base past(state,tau)<-expr + the
@@ -4699,7 +4709,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     .low,
     .s$..linCmtDoseW,
     .lagDefs,
-    .s$..lagSens,
+    .lagSens,
     .arEtaSens,
     attr(.s$..linCmtCarryPairs, "carryCovInterval")$copies,
     .prd,
@@ -8501,6 +8511,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     )
     .foceiLinCmtWarnOldLincmt(.ui)
     .control <- .foceiDowngradeFast(.control)
+  }
+  # rxode2's lsoda solvers do not stop at the record where lag(v) jumps (rxode2#2792)
+  if (isTRUE(unname(.control$rxControl$method) %in% 1:2) && .foceiLagOdeUi(.ui)) {
+    warning("lag() in an ODE is inexact under lsoda; use method = \"dop853\"", call. = FALSE)
   }
   # the analytic gradient reads the same second-order linCmt() sensitivities as the exact inner Hessian
   if (isTRUE(.control$fast)) {

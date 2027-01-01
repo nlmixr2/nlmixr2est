@@ -76,6 +76,12 @@
 
 ## New features
 
+- FOCEi (and Laplace) now fits a model whose ODE reads `lag()` (or another history
+  function) of a calculated variable, such as `d/dt(eff) <- ke * (lag(cp) - eff)`, instead
+  of refusing it.  The eta sensitivity ODEs carry `lag()` of the variable's sensitivity
+  (#2309).  rxode2's lsoda solvers do not solve such an ODE exactly (nlmixr2/rxode2#2792),
+  so the fit warns unless `rxControl(method = "dop853")`.
+
 - A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the
   installed second-order sensitivities would be silently wrong; such a fit also runs with `fast = FALSE` (the analytic gradient reads the same sensitivities): an estimated `alag()`, `rate()` or `dur()`
   (theta or eta); reset, replace, multiply or classic compartment-off records (nlmixr2/rxode2#2927 with
