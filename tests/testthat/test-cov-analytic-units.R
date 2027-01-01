@@ -35,6 +35,59 @@ nmTest({
     expect_null(.foceiAnalyticDataDecline(.mk("fixed"), .lim, TRUE))
   })
 
+  # (the second fit takes its models from the cache: no build clears what was noted before it)
+  test_that("a fit does not name what an earlier one noted", {
+    .m <- function() {
+      ini({
+        tcl <- log(3)
+        tv <- log(25)
+        add.sd <- 0.3
+        eta.cl ~ 0.1
+        eta.v ~ 0.08
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(central) <- -cl / v * central
+        cp <- central / v
+        cp ~ add(add.sd)
+      })
+    }
+    .d <- do.call(
+      rbind,
+      lapply(1:4, function(i) {
+        .r <- data.frame(ID = i, TIME = c(0, 1, 4, 8, 12), AMT = c(100, 0, 0, 0, 0), EVID = c(1, 0, 0, 0, 0), CMT = 1)
+        .r$DV <- c(0, 3.5, 2.4, 1.5, 1) * (1 + i / 20)
+        .r
+      })
+    )
+    # the analytic gradient does not serve a generalized Cholesky factor of the quadrature grid
+    .ctl <- agqControl(
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      fast = TRUE,
+      nAGQ = 3,
+      cholSEOpt = TRUE,
+      maxOuterIterations = 1L
+    )
+    .fit <- function() capture_messages(suppressWarnings(nlmixr(.m, .d, "agq", .ctl)))
+    .fit()
+    .foceiAnalyticNote("left over from an earlier fit")
+    .msg <- paste(.fit(), collapse = "")
+    expect_match(.msg, "declined (site 101", fixed = TRUE)
+    expect_false(grepl("left over", .msg, fixed = TRUE))
+  })
+
+  test_that("a gradient declined at site 101 names why the outer model did not build", {
+    withr::defer(.foceiAnalyticWhyReset())
+    .foceiAnalyticWhyReset()
+    expect_identical(.foceiDeclineReason(101L), "")
+    .foceiAnalyticNote("no derivative of order 3 for 'myUdf'")
+    expect_identical(.foceiDeclineReason(101L), ": no derivative of order 3 for 'myUdf'")
+    expect_identical(.foceiDeclineReason(102L), "")
+  })
+
   test_that(".foceiAnalyticNote() keeps a detail on one line, and NULL clears it", {
     .foceiAnalyticWhyReset()
     expect_null(.foceiAnalyticNote("first line\n  second\tline  "))

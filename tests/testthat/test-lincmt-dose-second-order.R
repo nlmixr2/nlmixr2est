@@ -50,6 +50,21 @@ test_that("an estimated dose parameter of linCmt() has no symbolic second order"
   }
 })
 
+test_that("every spelling of time in a lag counts as a change within a subject", {
+  skip_if_not_installed("rxode2lincmt")
+  # as an rxode2 that differentiates the lag, where the spelling decides
+  local_mocked_bindings(.foceiLinCmtHasLagChain = function() TRUE)
+  .why <- function(dose) .foceiLinCmtLag(rxode2::rxode2(.dose2Model(dose)))$why
+  expect_null(.why("alag(depot) <- exp(tlag + eta.d)"))
+  for (.t in c("t", "time", "Time", "TIME", "tIME")) {
+    expect_match(
+      .why(paste0("alag(depot) <- exp(tlag + eta.d) * (1 + ", .t, " / 100)")),
+      "may change within a subject",
+      info = .t
+    )
+  }
+})
+
 test_that("Laplace with fast = TRUE and an estimated lag has the objective of the ODE model", {
   skip_on_cran()
   skip_if_not_installed("rxode2lincmt")

@@ -259,6 +259,7 @@ foceiLikLoad <- function(
     stop("a general likelihood system is already loaded; call foceiLikUnload() first", call. = FALSE)
   }
   .ui <- rxode2::rxUiDecompress(rxode2::assertRxUi(object))
+  .modelDoseCheck(.ui, est)
   iovXform <- match.arg(iovXform)
   if (identical(scale, "natural")) {
     # identity scale/unscale: scaleType="mult" with scaleTo=0 returns the
@@ -302,6 +303,9 @@ foceiLikLoad <- function(
   .neta <- length(.env$etaNames)
   .nid <- length(.env$idLvl)
   .env$etaMat <- matrix(0, .nid, .neta)
+  # a model with differenced columns takes the separate sensitivity model, also when combSens is asked for
+  .combBuilt <- isTRUE(combSens) && isTRUE(rxode2::rxGetControl(.env$ui, "combSens", FALSE))
+  .env$control$combSens <- .combBuilt
   .nlmixr2estLoadModels(.env$model)
   .initPar <- as.numeric(foceiLikLoad_(.env))
   # report what was actually wired, not what was asked for: the sensitivity
@@ -310,9 +314,10 @@ foceiLikLoad <- function(
   # handle$thetaSens reports whether theta sensitivities are WIRED, however
   # they are carried: the separate theta-sensitivity model, or (#958) the
   # combined build whose inner model holds the columns
-  .thetaSensBuilt <- (isTRUE(thetaSens) && !is.null(.env$model$thetaSens)) ||
-    (isTRUE(combSens) && length(.thetaSensIdx) > 0L)
-  if (isTRUE(thetaSens) && !.thetaSensBuilt && length(.thetaSensIdx) > 0L) {
+  .asked <- isTRUE(thetaSens) || isTRUE(combSens)
+  .thetaSensBuilt <- (.asked && !is.null(.env$model$thetaSens)) ||
+    (.combBuilt && length(.thetaSensIdx) > 0L)
+  if (.asked && !.thetaSensBuilt && length(.thetaSensIdx) > 0L) {
     warning("the theta-sensitivity model could not be built; handle$thetaSens is FALSE", call. = FALSE)
   }
   .iniDf <- .ui$iniDf
@@ -328,7 +333,7 @@ foceiLikLoad <- function(
     likelihood = likelihood,
     scale = scale,
     thetaSens = .thetaSensBuilt,
-    combSens = isTRUE(combSens),
+    combSens = .combBuilt,
     thetaSensIdx = .thetaSensIdx
   )
   nlmixr2global$foceiLikEnv <- .handle
