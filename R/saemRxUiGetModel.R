@@ -711,6 +711,19 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
   paste(c(rxUiGet.saemParams(x, ...), .cmt, .ret, .foceiToCmtLinesAndDvid(x[[1]])), collapse = "\n")
 }
 
+#' Does a model read a calculated variable of an earlier record?
+#'
+#' @param rx compiled rxode2 model, or `NULL`
+#' @return `TRUE` when it uses `lag()`, `diff()`, ... of a calculated variable
+#' @noRd
+.saemReadsLhsHist <- function(rx) {
+  if (is.null(rx)) {
+    return(FALSE)
+  }
+  .mv <- rxode2::rxModelVars(rx)
+  .foceiLagRefs(rxode2::rxNorm(.mv), c(.mv$lhs, .mv$slhs), hist = TRUE)
+}
+
 #' Censoring outputs of a general-likelihood saem model
 #'
 #' Emitted only when `.saemFitModel()` staged censored data on the ui
