@@ -52,6 +52,16 @@ foceiRAllFR_ <- function(a, A, Ath, aR, AR, AthR, dvSens, dvSens2, censv, limv, 
     .Call(`_nlmixr2est_foceiRAllFR_`, a, A, Ath, aR, AR, AthR, dvSens, dvSens2, censv, limv, fv, yv, Rv, ehat, obsOffset, Oi, dOi, d2Oi, d2LD, neta, ndir, ndirP, nom, dirP, ncores)
 }
 
+#' The partials of -logLik of an M2 or M3 row up to order 4 (for testing)
+#'
+#' @param cens,dv,lim the row's CENS, DV and LIMIT (NA for M3)
+#' @param f,r prediction and variance
+#' @return f, r, ff, fr, rr, fff, ffr, frr, rrr, ffff, fffr, ffrr, frrr, rrrr
+#' @noRd
+censTailPartials_ <- function(cens, dv, lim, f, r) {
+    .Call(`_nlmixr2est_censTailPartials_`, cens, dv, lim, f, r)
+}
+
 foceiRAllFoceFR_ <- function(a, A, Ath, aRe, aRc, ARe, ARc, dvSens, dvSens2, censv, limv, fv, yv, R0v, ehat, obsOffset, Oi, dOi, d2Oi, d2LD, neta, ndir, ndirP, nom, dirP, ncores) {
     .Call(`_nlmixr2est_foceiRAllFoceFR_`, a, A, Ath, aRe, aRc, ARe, ARc, dvSens, dvSens2, censv, limv, fv, yv, R0v, ehat, obsOffset, Oi, dOi, d2Oi, d2LD, neta, ndir, ndirP, nom, dirP, ncores)
 }
@@ -74,6 +84,10 @@ foceiCheckIndCounts_ <- function(counts) {
 
 foceiIndEventCounts_ <- function() {
     .Call(`_nlmixr2est_foceiIndEventCounts_`)
+}
+
+foceiLhsStoreN_ <- function(reset) {
+    .Call(`_nlmixr2est_foceiLhsStoreN_`, reset)
 }
 
 foceiInnerLp <- function(eta, id = 1L) {
@@ -143,6 +157,10 @@ covProbeSolveTolSet_ <- function() {
 
 covProbeSolveTolRestore_ <- function(tol) {
     .Call(`_nlmixr2est_covProbeSolveTolRestore_`, tol)
+}
+
+foceiFitRunning_ <- function() {
+    .Call(`_nlmixr2est_foceiFitRunning_`)
 }
 
 .foceiOuterRecord <- function(record) {
@@ -253,6 +271,10 @@ vaeInnerLik <- function(etaMat, cores, grad = FALSE, preds = FALSE) {
 
 vaeOuterSolve_ <- function(thVals, ebes, cols, cores, tol = NA_real_) {
     .Call(`_nlmixr2est_vaeOuterSolve_`, thVals, ebes, cols, cores, tol)
+}
+
+foceiGradShareSweep <- function(on) {
+    invisible(.Call(`_nlmixr2est_foceiGradShareSweep`, on))
 }
 
 #' Analytic outer gradient at a caller-supplied theta / eta / omega
@@ -846,6 +868,10 @@ saemFormGTest <- function(inA, inB, inFt, inC, inAddProp) {
 
 saemNelderTest <- function(inTol, inAbs) {
     .Call(`_nlmixr2est_saemNelderTest`, inTol, inAbs)
+}
+
+boundedMin1DTest <- function(fn, x0, lo, hi, whole = TRUE, resid = FALSE) {
+    .Call(`_nlmixr2est_boundedMin1DTest`, fn, x0, lo, hi, whole, resid)
 }
 
 saemGainsTest <- function(inKiter, inNBurn, inNiter, inBurnShift, inMixExp, inEmExp) {

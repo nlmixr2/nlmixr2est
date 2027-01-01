@@ -101,6 +101,76 @@
   .acc$found
 }
 
+#' Parse a model expression text for symengine, with dots in names
+#'
+#' `symengine::S()` stops at a dot (a state `cen.tral`); rxode2's
+#' `.rxSEparse()` takes it.  An rxode2 without it parses as before.
+#' @param x expression text, or a symengine object
+#' @return symengine object
+#' @noRd
+.foceiSEparse <- function(x) {
+  .parse <- get0(".rxSEparse", envir = asNamespace("rxode2"))
+  if (is.character(x) && !is.null(.parse)) {
+    return(.parse(x))
+  }
+  symengine::S(x)
+}
+
+#' Parse the right side of a lagged definition for symengine
+#'
+#' A model variable called `tad`, `podo`, ... stays that variable and is
+#' not read as the dose history: rxToSE() is told which of those names the model
+#' binds.  It then writes a history call's variable as `symengine::Symbol("x")`.
+#' @param x rxode2 expression text
+#' @param s symengine environment
+#' @return symengine object
+#' @noRd
+.foceiLagToSE <- function(x, s) {
+  .own <- intersect(sub("=.*$", "", s$..lhs), sub("\\(\\)$", "", .foceiVaryNames()))
+  if (length(.own) == 0L) {
+    return(.foceiSEparse(rxode2::rxToSE(x))) # rxToSE() is NSE: a plain variable
+  }
+  .env <- new.env(parent = emptyenv())
+  for (.v in .own) {
+    assign(.v, 1, envir = .env)
+  }
+  .foceiSEparse(gsub("symengine::Symbol\\(\"([^\"]*)\"\\)", "\\1", rxode2::rxToSE(x, envir = .env)))
+}
+
+#' The symengine name of a model name
+#'
+#' A state, parameter or variable called `e`, `E`, `I`, ... stands in the
+#' symengine expressions under another name (rxode2's reserved names, as
+#' `rx_SymPy_Res_E`).  Every symbol, lookup or comparison made from a user's name
+#' goes through here.  Other names, and names already translated, do not change.
+#' @param x character vector of names
+#' @return character vector of symengine names
+#' @noRd
+.foceiSEname <- function(x) {
+  unname(get(".rxSEres", envir = asNamespace("rxode2"))(x))
+}
+
+#' The symengine symbol of a model name
+#'
+#' `symengine::Symbol()`, not `symengine::S()`: `S()` parses its text and stops
+#' at a dot (a state `cen.tral`).
+#' @param x one name
+#' @return symengine symbol
+#' @noRd
+.foceiSEsym <- function(x) {
+  symengine::Symbol(.foceiSEname(x))
+}
+
+#' The model names among an expression's symbols
+#'
+#' @param syms symbol names of a symengine expression
+#' @param x model names, such as the covariates
+#' @return the elements of `x` (as the model writes them) that `syms` holds
+#' @noRd
+.foceiNamesIn <- function(syms, x) {
+  x[.foceiSEname(x) %in% syms]
+}
+
 #' Sensitivities through the lagged variables
 #'
 #' Each lagged variable `v` gets the lhs `rx_lsens_<i>_<p>` = d(v)/d(p) for
@@ -121,9 +191,11 @@
   .defVar <- sub("=.*$", "", .defs)
   .defRhs <- sub("^[^=]*=", "", .defs)
   .vars <- unique(.defVar)
-  .sym <- function(x) symengine::S(x)
+  .varsSE <- .foceiSEname(.vars)
+  .sym <- .foceiSEparse
+  .nm <- .foceiSEsym
   .exprs <- lapply(exprs[vapply(exprs, exists, logical(1), envir = s)], get, envir = s)
-  .rhsSE <- lapply(.defRhs, function(x) .sym(rxode2::rxToSE(x)))
+  .rhsSE <- lapply(.defRhs, .foceiLagToSE, s = s)
   # history calls of a lagged variable, taken from the symengine trees: a
   # text round trip does not keep them identical (`lag(c0, 1)` vs `1.0`)
   .acc <- new.env(parent = emptyenv())
@@ -132,7 +204,7 @@
     if (symengine::get_type(e) == "FunctionSymbol") {
       .a <- as.list(symengine::get_args(e))
       if (
-        sub("\\(.*$", "", as.character(e)) %in% .foceiHistFn && length(.a) >= 1L && as.character(.a[[1]]) %in% .vars
+        sub("\\(.*$", "", as.character(e)) %in% .foceiHistFn && length(.a) >= 1L && as.character(.a[[1]]) %in% .varsSE
       ) {
         .acc$histSE[[as.character(e)]] <- e
         return(invisible())
@@ -165,23 +237,23 @@
   )
   .subsHist <- function(e) {
     for (j in seq_along(.histSE)) {
-      e <- symengine::subs(e, .histSE[[j]], .sym(paste0("rx_hist_", j, "_")))
+      e <- symengine::subs(e, .histSE[[j]], .nm(paste0("rx_hist_", j, "_")))
     }
     e
   }
   .chain <- function(e, p, lagOnly = FALSE) {
     .ret <- symengine::S(0)
     if (!lagOnly) {
-      .ret <- symengine::D(e, .sym(p))
+      .ret <- symengine::D(e, .nm(p))
       for (.st in if (p %in% statePars) stateVars) {
-        .ret <- .ret + symengine::D(e, .sym(.st)) * .sym(paste0("rx__sens_", .st, "_BY_", p, "__"))
+        .ret <- .ret + symengine::D(e, .nm(.st)) * .nm(paste0("rx__sens_", .st, "_BY_", p, "__"))
       }
     }
     for (i in seq_along(.vars)) {
-      .ret <- .ret + symengine::D(e, .sym(.vars[i])) * .sym(.lsens(i, p))
+      .ret <- .ret + symengine::D(e, .nm(.vars[i])) * .nm(.lsens(i, p))
     }
     for (j in seq_along(.histSE)) {
-      .ret <- .ret + symengine::D(e, .sym(paste0("rx_hist_", j, "_"))) * .sym(paste0("rx_hsens_", j, "_"))
+      .ret <- .ret + symengine::D(e, .nm(paste0("rx_hist_", j, "_"))) * .nm(paste0("rx_hsens_", j, "_"))
     }
     .ret
   }
