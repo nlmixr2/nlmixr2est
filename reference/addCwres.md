@@ -105,10 +105,10 @@ print(f)
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup   optimize covariance preprocess configure      saem
-#> elapsed 0.06099871 3.5764e-05  0.3740409       0.13     0.394 0.3789799
-#>         postprocess table compress    other
-#> elapsed       0.483 0.058    0.042 1.394945
+#>             setup   optimize covariance preprocess configure      saem
+#> elapsed 0.1147091 3.5286e-05   1.071197      0.227     0.618 0.8028184
+#>         postprocess table compress   other
+#> elapsed        0.75 0.073    0.058 2.22724
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
@@ -173,10 +173,10 @@ if (!inherits(f, "try-error")) {
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup   optimize covariance preprocess configure      saem
-#> elapsed 0.06099871 3.5764e-05  0.3740409       0.13     0.394 0.3789799
-#>         postprocess table compress    other foceiLik
-#> elapsed       0.483 0.252    0.042 1.394945     0.17
+#>             setup   optimize covariance preprocess configure      saem
+#> elapsed 0.1147091 3.5286e-05   1.071197      0.227     0.618 0.8028184
+#>         postprocess table compress   other foceiLik
+#> elapsed        0.75 0.404    0.058 2.22724    0.281
 #> 
 #> ── Population Parameters ($parFixed or $parFixedDf): ──
 #> 
