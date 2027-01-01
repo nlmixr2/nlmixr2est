@@ -451,5 +451,16 @@ nmTest({
     .quiet(setCov(.r, "r (full)"))
     .quiet(setCov(.m, "r (full)"))
     expect_equal(sqrt(diag(.r$cov)), sqrt(diag(.m$cov)), tolerance = 1e-3)
+    # fo with posthoc = FALSE holds the ETAs in its covariance pass
+    .fo <- .quiet(nlmixr2(
+      .one,
+      .d,
+      "fo",
+      foControl(print = 0L, calcTables = FALSE, covMethod = "r", covFull = FALSE, posthoc = FALSE)
+    ))
+    expect_true(any(grepl("conditional on the ETAs", .fo$runInfo)))
+    .se <- sqrt(diag(.fo$cov))
+    .quiet(setCov(.fo, "r"))
+    expect_gt(.fo$cov["tcl", "tcl"], 2 * .se[["tcl"]]^2)
   })
 })

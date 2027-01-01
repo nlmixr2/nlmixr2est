@@ -400,7 +400,8 @@ setCovOptions.rsControl <- function(control, fit, ...) {
 .covOptionsDefault <- function(env, name) {
   if (nzchar(.covFdType(name))) {
     .ret <- .covOptionsResolve(env, rsControl())
-    if (.foceiEtasHeld(env$control)) {
+    # (fo/foi with posthoc = FALSE hold the ETAs in the pass that computes it)
+    if (.foceiEtasHeld(env$control) || isFALSE(env$control$posthoc)) {
       # conditional on the ETAs: never the marginal one setCov() computes
       .ret$etasHeld <- TRUE
     }
