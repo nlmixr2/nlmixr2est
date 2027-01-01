@@ -86,13 +86,14 @@
   .fit2 <- try(
     suppressMessages(suppressWarnings(
       .nlmixr2PriorGateBypass(
-        nlmixr2(
+        .nlmixr2Nested(
           .a$ui,
           data = .a$data,
           est = est,
           control = control,
           likPenalty = .likPenaltyRefitSpecs(fit)
-        )
+        ),
+        fit
       )
     )),
     silent = TRUE
