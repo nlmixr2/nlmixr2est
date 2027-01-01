@@ -97,6 +97,8 @@ saemControl(
   phi1ThetaMaxEval = 50L,
   phi1ThetaEvery = 1L,
   phi1Hessian = FALSE,
+  llikLow = -Inf,
+  llikHi = 700,
   residWarmStart = TRUE,
   censOption = c("gauss", "laplace"),
   ebe = c("mode", "saem"),
@@ -774,6 +776,15 @@ the data, unlike a normal's), so it defaults off. Set `TRUE` only to
 experiment with the Hessian-corrected form; when it builds, the exact
 analytic eta-Hessian is used, else a finite-difference one (e.g. for
 `linCmt()`).}
+
+\item{llikLow, llikHi}{Lower and upper bound of each observation's
+log-likelihood for an `ll()` (or other non-normal) endpoint.  The default
+(`-Inf`, `700`) only keeps the sampler from chasing an unbounded
+log-density.  Other bounds also apply to the likelihood steps that
+estimate the thetas, and change what is estimated.  They are an error
+for a model without such an endpoint.  A failed solve is penalized
+whatever the bounds.  The quadrature methods take the same arguments,
+see [foceiControl()].}
 
 \item{residWarmStart}{Boolean (default `TRUE`); warm-start the residual-error
 parameters from the observed per-endpoint moments at the initial predictions
