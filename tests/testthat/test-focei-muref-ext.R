@@ -257,7 +257,7 @@ nmTest({
     }
     .d <- nlmixr2data::theo_sd
     .d$WT <- 70 + 10 * sin(.d$ID)
-    suppressMessages(suppressWarnings(nlmixr2(
+    .fit <- suppressMessages(suppressWarnings(nlmixr2(
       .mmMod(),
       .d,
       "focei",
@@ -272,6 +272,8 @@ nmTest({
         rxControl = rxode2::rxControl(cores = 1L, atol = 1e-10, rtol = 1e-10)
       )
     )))
+    # a declined analytic gradient would compare one finite difference with another
+    expect_gt(.fit$env$nAnalyticGradDirect, 0)
     expect_equal(as.numeric(.res$g), .res$fd, tolerance = 1e-4)
   })
 
