@@ -17,3 +17,5 @@
 ^src/(inner\.(cpp|h)|censEst\.(cpp|h))$ ^cens-tbs-jacobian$
 # the censored rows of saem's quadrature objective (#2577)
 ^(R/(saem_fit_aux|saemResidWeight)\.R|src/censEst\.(cpp|h))$ ^saem-cens-loglik$
+# the rows of rxode2's lhs store that likInner0() reads
+^src/(inner\.(cpp|h)|odeSwap\.(cpp|h)|rxode2Optional\.h)$ ^(focei-lhs-store|lhs-walk-newind)$

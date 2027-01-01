@@ -2,6 +2,22 @@
 
 ## Bug fixes
 
+- `$etaBar`, the eta normality tests and the inter-occasion shrinkage counted an occasion that a subject does
+  not have as a deviation of 0.  Only the occasions present in the data count now; `$iov` itself is unchanged
+  (#2570).
+
+- The covariance from the exact gradient (`covGrad`, on by default with `fast = TRUE`) now serves models with a
+  fixed `omega` and models with inter-occasion variability; both used the finite-difference covariance before.
+  There the sweep Hessian and the predicted modes are used as well, and a
+  residual error parameter below 0.1 is differenced with a step relative to
+  itself (a small one had standard errors that were too small).
+  A theta that `freezeFlatTheta = TRUE` fixed no longer costs the fit its exact covariance (the sweep Hessian
+  reported the thetas only).
+
+- A `saem` fit with inter-occasion variability no longer computes the `-2LL` while it is built (`logLik = FALSE`, the
+  default): correcting the parameter count read `logLik`, which ran the quadrature over every per-occasion eta (with 7
+  occasions 19683 nodes, several minutes).  It is computed when first asked for, with the same value.
+
 - An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
   model returned a wrong objective).  The subject takes finite differences and the fit says so.
 
@@ -85,6 +101,10 @@
 
 - A `rate()` or `dur()` that reads a state now runs without the analytic outer gradient and second-order
   models; with `fast = TRUE` and `est = "laplace"` the objective and the etas were wrong, without a message.
+
+- FOCEi reads each record's model outputs from rxode2's store of the solve instead of evaluating the model a
+  second time, so a `linCmt()` objective evaluation is faster.  Results are unchanged.  Needs an rxode2 whose
+  `rxLhsStoreSet()` keeps peer-model rows and transform values.
 
 - With `adjointGrad = TRUE`, a gradient setup that fails with an error, is out of scope, or has no adjoint
   companion now says so once ("adjointGrad: ...; the gradient runs without the adjoint"). Before, the fit
@@ -417,6 +437,13 @@
   `alag()` of a lagged `SS = 3` infusion written that way gave a silently wrong adjoint
   gradient.  The adjoint also counts an `SS = 3` constant infusion (`AMT = 0`) as a dose.
 
+- A bounded optimizer step with exactly one parameter searched its whole range without looking at the start, and
+  could end far away at a worse value.  `est = "vae"` with one theta without an eta and the default
+  `nonMuTheta = "regress"` could give a wrong estimate of that theta.  The search now also starts from the current value and
+  keeps the lowest of the current value, the local search and the whole-range search.  In `vae` the whole-range search
+  runs in the first regression step and every tenth one, and always when the current value is infeasible.  `saem`'s coordinate search
+  (`nonMuThetaOpt = "optimize"`) uses the same search.
+
 - `nlm`, `nlminb`, `bobyqa`, `nls` and the other optimizers of that family, and `nlme`, dropped the records with a
   missing `DV` (or `EVID = 2`) together with their covariates.  The estimates were wrong, without a message, for ODE and
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
@@ -458,6 +485,20 @@
 - FOCE fits whose gradient is taken at the FOCE mode rather than the inner EBEs (`adjointGrad = TRUE`,
   `etaPolish = "none"`, or `foce+`) now start the covariance step's (`covGrad`) predicted modes from that
   mode.
+
+- The bounds of a `mix()` proportion (`p1 <- c(0, 0.5, 1)`) were applied to `mlogit(p1)`, which held `p1`
+  inside [0.5, 0.731] without saying so; the fit ended "Boundary issue" with no covariance. With two
+  components the bounds are now on the probability. `saem` no longer errors on a bounded proportion. `saem`,
+  `imp`, `impmap`, `its`, `qrpem`, `npag`, `npb` and `vae` set the proportion themselves, and unbounded
+  optimizers (`outerOpt = "newuoa"`) use no bounds: both now warn that narrower bounds are not used. When the
+  estimate ends outside bounds that were not used, the fit shows the bounds [0, 1] instead. With more than two
+  components the warning comes once, and only where something is estimated.
+- `est = "saem"` took the first output of its model for the prediction.  In a model that reads `lag()`, `lag0()`
+  or `diff()` of a calculated variable that output is the calculated variable, so the estimates were wrong
+  without a message.  The prediction is now found by name, and such a variable is also evaluated at the dose and
+  `EVID = 2` records, as `rxSolve()` does.  A `tte()` endpoint with a covariate on the hazard had the same fault.
+  Fits of other models are unchanged.
+- `est = "nlme"` now defines such a variable in its model instead of stopping with "required for solving".
 
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
