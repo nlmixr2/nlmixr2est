@@ -358,7 +358,9 @@ nmTest({
   test_that("an all-zero R is not corrected into a covariance", {
     # the objective does not move with tz at all (its covariate is 0), so R = 0;
     # cholSE0 adds cholSEtol to a zero 1x1 with nothing to scale it by, which
-    # passed as a small "r+" correction and installed 1/cholSEtol
+    # passed as a small "r+" correction and installed 1/cholSEtol.  The window at
+    # tz + 0.1 is where the test for a theta that moves nothing looks (it would
+    # leave the covariance out before R); R's own steps never land in it
     d <- data.frame(ID = rep(1:2, each = 3), TIME = rep(1:3, 2), DV = 5, Z = 0)
     flat <- function() {
       ini({
@@ -367,7 +369,7 @@ nmTest({
         add.sd <- fix(1)
       })
       model({
-        cp <- ta + tz * Z
+        cp <- ta + tz * Z + (abs(tz - 0.6) < 1e-6)
         cp ~ add(add.sd)
       })
     }
@@ -389,7 +391,7 @@ nmTest({
         add.sd <- fix(1)
       })
       model({
-        cp <- ta + tz * Z + tw * W
+        cp <- ta + tz * Z + tw * W + (abs(tz - 0.6) < 1e-6) + (abs(tw - 0.4) < 1e-6)
         cp ~ add(add.sd)
       })
     }

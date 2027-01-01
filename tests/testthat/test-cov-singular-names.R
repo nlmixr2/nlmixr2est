@@ -2,8 +2,8 @@
 nmTest({
   skip_on_cran()
 
-  test_that("a theta the data cannot inform is named when the covariance step fails", {
-    # tz never enters the prediction, so S (built from gradients) has an exact zero row
+  test_that("a theta the data cannot inform is named and held out of the covariance", {
+    # tz never enters the prediction
     .one <- function() {
       ini({
         tcl <- log(2)
@@ -27,8 +27,9 @@ nmTest({
       "focei",
       control = foceiControl(print = 0, covMethod = "s", covFull = FALSE, calcTables = FALSE)
     )))
-    expect_identical(.fit$covMethod, "failed")
-    expect_true("covariance step failed: tz uninformed" %in% .fit$runInfo)
+    expect_identical(rownames(.fit$cov), c("tcl", "tv", "add.sd"))
+    expect_true(is.na(.fit$parFixedDf["tz", "SE"]))
+    expect_true("no standard error: tz does not change the objective" %in% .fit$runInfo)
   })
 
   test_that("too few subjects for the S matrix is said, and a healthy fit is unchanged", {

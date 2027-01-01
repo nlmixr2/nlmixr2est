@@ -1608,6 +1608,9 @@
       }
       fullNm <- c(thStruct, .sgNm, .foceiOmegaCovNames(pairs, onm), iovVars)
       dimnames(Rfull) <- list(fullNm, fullNm)
+      # a theta that moves nothing has a zero row and column: held out
+      fullNm <- fullNm[!fullNm %in% get0(".covFlat", envir = e)]
+      Rfull <- Rfull[fullNm, fullNm, drop = FALSE]
 
       # full natural-scale cov -> fit$cov; theta SEs flow through the native path
       .covNat <- .foceiAnalyticSolve(Rfull)
@@ -2493,6 +2496,10 @@
       } else {
         .foceiLoadPruneSens(list(ui), linCmtLag = TRUE)
       }
+      # the adjoint expansion and the sweep read every tangent state
+      if (!is.null(adj) || (minimal && .foceiHessianSweepPlan(ui)$ask)) {
+        .s$..scaleSens <- NULL
+      }
       .st <- rxode2::rxStateOde(.s)
       .dl <- .foceiFdParams(.s, ui)
       if (.dl$dose) {
@@ -3211,7 +3218,7 @@
         if (.cmt %in% .s$..sensZero && !identical(.txt, "0")) {
           stop("pruned sensitivity with a nonzero initial value", call. = FALSE)
         }
-        if (identical(.txt, "0") || .cmt %in% .icDone) {
+        if (identical(.txt, "0") || .cmt %in% c(.icDone, .s$..scaleDef)) {
           character(0)
         } else {
           paste0(.cmt, "(0)=", .txt)

@@ -22,7 +22,8 @@
   ini <- ui$iniDf
   isFix <- if (is.null(ini$fix)) rep(FALSE, nrow(ini)) else ini$fix
   isFix[is.na(isFix)] <- FALSE
-  thRows <- which(!is.na(ini$ntheta) & !isFix) # structural + residual thetas
+  # structural + residual thetas, without those the covariance step found to move nothing
+  thRows <- which(!is.na(ini$ntheta) & !isFix & !(ini$name %in% get0(".covFlat", envir = e)))
   if (length(thRows) == 0L) {
     return(NULL)
   }

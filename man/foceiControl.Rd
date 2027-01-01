@@ -49,6 +49,7 @@ foceiControl(
   fast = FALSE,
   sensPrune = getOption("nlmixr2est.sensPrune", fast),
   outerShare = TRUE,
+  sensScale = getOption("nlmixr2est.sensScale", FALSE),
   priorMethod = c("auto", "general", "nwpri", "tnpri", "none"),
   fdOutlierZ = 3.5,
   fdOutlierScale = TRUE,
@@ -537,7 +538,22 @@ registered estimation interceptor, stay unpruned.}
 \code{fast=TRUE} gradient writes each repeated sub-expression once, which
 shortens the set-up of large models; the gradient is the same to round-off.
 It needs an rxode2 whose \code{.rxSens()} has \code{share=}, and has no
-effect with \code{adjointGrad=TRUE}.}
+effect with \code{adjointGrad=TRUE} or for a \code{linCmt()} model.}
+
+\item{sensScale}{When \code{TRUE}, a sensitivity direction that follows from
+the others by a scale symmetry of the model is computed from them instead
+of being integrated.  Example: with random effects on both clearance and
+volume of a one-compartment model only their ratio enters the equations, so
+the amounts' sensitivity to the volume is minus that to the clearance.  The
+relations are found from the model's equations, separately for the etas of
+the inner model and for the directions of the outer gradient; a model
+without one is not changed.  Each relation is tested on the model's
+equations before it is used.  A theta that multiplies (\code{cl <- tcl *
+exp(eta)}) can be left out only when its lower bound is above 0.  It needs
+\code{sensPrune} (which is off for the
+models and data listed there); the adjoint gradient and the outer Hessian
+sweep keep every direction.  The default is
+\code{getOption("nlmixr2est.sensScale", FALSE)}.}
 
 \item{priorMethod}{Which of the shared prior kernel's three omega
     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}

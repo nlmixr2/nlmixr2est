@@ -2,6 +2,17 @@
 
 ## Bug fixes
 
+- The FOCEi family no longer reports standard errors for thetas that cannot be told apart, for example clearance,
+  volume and bioavailability estimated together, where round-off made the singular information matrix invertible.
+  Directions are read from the model (when it is written as ODEs) and then tested on the objective at the ETAs of the
+  estimates: when it does not change, no covariance is computed and a warning names the thetas (#2663, #2664).
+  Priors, penalties, `ar()`, other endpoints and events are part of that objective.  `covMethod = "sa"` / `"imp"` are
+  not checked.
+  Each theta is tested by itself too: one that moves nothing (an `mtime()` that nothing reads, the effect of a
+  covariate that is 0) is held out of the covariance, as a fixed theta is, and a warning names it; its standard
+  error is `NA` and the others are those of the model with it fixed.  This also comes before the step search of the
+  covariance, which doubled the step of such a parameter until a solve failed (8 minutes for 2 subjects).
+
 - An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
   model returned a wrong objective).  The subject takes finite differences and the fit says so.
 
@@ -53,6 +64,11 @@
   covariate must not change between a lagged dose's data time and the time it is given.
 
 ## New features
+
+- `foceiControl(sensScale = TRUE)` (off by default) computes a sensitivity direction from the others when the model has
+  a scale symmetry, instead of integrating it: with etas on clearance and volume of a one-compartment model the
+  sensitivity of the amounts to the volume is minus that to the clearance.  The inner and outer sensitivity
+  models get smaller; objective and gradient change at the level of the solver tolerance.
 
 - A `laplace` / `ll()` fit of a `linCmt()` model keeps the finite-difference inner Hessian, and says why, where the
   installed second-order sensitivities would be silently wrong; such a fit also runs with `fast = FALSE` (the analytic gradient reads the same sensitivities): an estimated `alag()`, `rate()` or `dur()`
