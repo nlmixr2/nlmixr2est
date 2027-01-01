@@ -56,7 +56,7 @@ nmTest({
       control = foceiControl(print = 0, covMethod = "s", covFull = FALSE, calcTables = FALSE)
     )))
     expect_identical(.fit$covMethod, "failed")
-    expect_true("covariance step failed: 2 subjects < 4 parameters" %in% .fit$runInfo)
+    expect_true("covariance step failed: 2 subjects <= 4 parameters" %in% .fit$runInfo)
     .fit <- suppressMessages(suppressWarnings(nlmixr2(
       .two,
       .d,
