@@ -465,6 +465,20 @@
   period (nlmixr2/rxode2#2224), so with a constant `alag()` the Hessian was wrong by up to 28%.
   The fit keeps the other exact Hessian.
 
+- The bounds of a `mix()` proportion (`p1 <- c(0, 0.5, 1)`) were applied to `mlogit(p1)`, which held `p1`
+  inside [0.5, 0.731] without saying so; the fit ended "Boundary issue" with no covariance. With two
+  components the bounds are now on the probability. `saem` no longer errors on a bounded proportion. `saem`,
+  `imp`, `impmap`, `its`, `qrpem`, `npag`, `npb` and `vae` set the proportion themselves, and unbounded
+  optimizers (`outerOpt = "newuoa"`) use no bounds: both now warn that narrower bounds are not used. When the
+  estimate ends outside bounds that were not used, the fit shows the bounds [0, 1] instead. With more than two
+  components the warning comes once, and only where something is estimated.
+- `est = "saem"` took the first output of its model for the prediction.  In a model that reads `lag()`, `lag0()`
+  or `diff()` of a calculated variable that output is the calculated variable, so the estimates were wrong
+  without a message.  The prediction is now found by name, and such a variable is also evaluated at the dose and
+  `EVID = 2` records, as `rxSolve()` does.  A `tte()` endpoint with a covariate on the hazard had the same fault.
+  Fits of other models are unchanged.
+- `est = "nlme"` now defines such a variable in its model instead of stopping with "required for solving".
+
 - `est = "laplace"` with a `linCmt()` model and `fast = TRUE` gave a wrong exact outer gradient, so the fit
   ended on the derivative-free fallback.  The `linCmt()` outer model no longer carries a third-order block (its
   derivative was silently 0); its dH/dX is differenced through the second-order model.  The matching wrong
