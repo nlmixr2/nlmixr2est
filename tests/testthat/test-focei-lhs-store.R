@@ -144,8 +144,6 @@ nmTest({
     }
     .d <- nlmixr2data::theo_sd
     .d$TV <- .d$TIME / 24
-    .d <- nlmixr2data::theo_sd
-    .d$TV <- .d$TIME / 24
     .r <- .lhsStoreFocei(.tv, .d, FALSE)
     expect_lte(.r$n, 0) # -1: rxode2 without the rows
     expect_equal(.r$objf, 4.1721083331, tolerance = .lhsStoreOdeTol)
