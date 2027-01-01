@@ -205,7 +205,10 @@
 #' @return list(cov, covMethod, extras) or NULL
 #' @noRd
 .covRecomputeImp <- function(fit, control = NULL) {
-  .covRecomputeNative(fit, "imp", .covEngineControl("imp", control), useEtaMat = TRUE)
+  .ctl <- .covEngineControl("imp", control)
+  # the refit's prior is the one the fit was estimated under
+  .ctl$priorMethod <- .covFitPriorMethod(fit)
+  .covRecomputeNative(fit, "imp", .ctl, useEtaMat = TRUE)
 }
 
 #' Engine control for a decoupled covariance recompute

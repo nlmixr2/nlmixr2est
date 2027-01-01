@@ -3,8 +3,9 @@
 ## Bug fixes
 
 - The importance-sampling covariance (`covMethod = "imp"`) of a model with `ini({})` priors now includes the prior's
-  curvature, as the FOCEi R-matrix does; it used the data likelihood alone.  With priors, `est = "its"` moves an implicit
-  `covMethod` to `"r"`, as FOCEi does (see **Changed defaults**) (#1989).
+  curvature, as the FOCEi R-matrix does; it used the data likelihood alone.  Recomputed on another fit, e.g. by
+  `setCov()`, it follows that fit's `priorMethod`.  With priors, `est = "its"` moves an implicit `covMethod` to `"r"`,
+  as FOCEi does (see **Changed defaults**) (#1989).
 
 - An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
   model returned a wrong objective).  The subject takes finite differences and the fit says so.

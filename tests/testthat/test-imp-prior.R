@@ -270,4 +270,44 @@ nmTest({
     expect_gt(max(diag(.om)), 1)
     expect_true(all(eigen(.om, symmetric = TRUE, only.values = TRUE)$values > -1e-6))
   })
+
+  test_that("a recomputed imp covariance counts the fit's prior once (#1989)", {
+    skip_on_cran()
+    m <- function() {
+      ini({
+        tka <- 0.45; tcl <- 1; tv <- 3.45
+        eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+        add.sd <- 0.7
+        prior(tka) ~ dnorm(0.45, 0.1)
+      })
+      model({
+        ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .nlmixr <- function(est, control) {
+      suppressWarnings(suppressMessages(nlmixr2(m, nlmixr2data::theo_sd, est = est, control = control)))
+    }
+    .info <- function(fit) {
+      expect_equal(fit$covMethod, "imp")
+      solve(fit$cov)["tka", "tka"]
+    }
+    # same estimates with and without the prior, so only its 1/0.1^2 differs
+    .focei <- function(priorMethod) {
+      .f <- .nlmixr(
+        "focei",
+        foceiControl(print = 0L, maxOuterIterations = 0L, covMethod = "", priorMethod = priorMethod)
+      )
+      suppressWarnings(suppressMessages(setCov(.f, "imp", control = impCovControl(nIter = 3L, isample = 200L))))
+      .info(.f)
+    }
+    expect_equal(.focei("auto") - .focei("none"), 100, tolerance = 1e-3)
+    # saem folds the prior into its own covariances after the fit, not into "imp"
+    .f <- .nlmixr("saem", saemControl(print = 0L, nBurn = 5L, nEm = 5L, covMethod = "imp"))
+    .with <- .info(.f)
+    .ctl <- .covEngineControl("imp", .covRecomputeControlOf(.f, "imp"))
+    .ctl$priorMethod <- "none"
+    .noPrior <- suppressWarnings(suppressMessages(.covRecomputeNative(.f, "imp", .ctl)))
+    expect_equal(.with - solve(.noPrior$cov)["tka", "tka"], 100, tolerance = 1e-3)
+  })
 })
