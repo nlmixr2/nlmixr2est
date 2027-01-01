@@ -57,7 +57,8 @@ determines the objective being differentiated.
 At the fit's own estimates the fit's empirical Bayes estimates are used as-is,
 so the objective equals `fit$objective`.  At any other point the etas are
 re-optimized (warm-started from the fit's) before the objective and gradient
-are evaluated.
+are evaluated.  A fit with `maxInnerIterations = 0` keeps its ETAs at every
+point, and its gradient is the derivative with those ETAs held.
 }
 \examples{
 \donttest{
