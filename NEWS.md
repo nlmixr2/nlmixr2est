@@ -424,6 +424,9 @@
   `dur()` used an eta gradient without the part that comes from the doses, so the fit did not converge to
   the right estimates.  The inner model's event sensitivities are now installed for these solves, as in focei.
 
+- With `foceiControl(maxInnerIterations = 0)` the etas are held at the ones given, and every analytic outer
+  gradient (and `nlmixr2ObjGrad()`) is now the derivative of the objective at those etas.  Before, it added
+  `d eta-hat / d theta` as if they were the conditional modes and could be far off, for the omega entries too.
 - A covariance computed after the fit (`setCov()`, the recompute of a mu-referenced fit) and an
   objective added later (`setOfv()`, `addCwres()`) took the final omega estimates as the scale of an
   `invWishart()` prior instead of the values in `ini()`, giving wrong standard errors and objectives.
