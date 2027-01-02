@@ -179,10 +179,11 @@
 #' @return symengine expression
 #' @noRd
 .foceiMuRefExpandDeep <- function(x, maxNodes = 10000L) {
-  .n <- 0L
+  .cnt <- new.env(parent = emptyenv())
+  .cnt$n <- 0L
   .walk <- function(.x) {
-    .n <<- .n + 1L
-    if (.n > maxNodes) {
+    .cnt$n <- .cnt$n + 1L
+    if (.cnt$n > maxNodes) {
       stop("expression too large for the deep expansion", call. = FALSE)
     }
     .t <- symengine::get_type(.x)
