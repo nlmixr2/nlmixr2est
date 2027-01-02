@@ -50,7 +50,9 @@ its residual error is drawn from the normal distribution truncated at that
 bound.  With \code{CENS = 1} and \code{LIMIT = 0}, for example, no simulated
 concentration is below 0.  Without \code{LIMIT} (the M3 method) the simulations
 are not bounded.  When every observation has \code{CENS = 0} and a \code{LIMIT} (the M2
-method), the simulations stay on the observed side of it.
+method), the simulations stay on the observed side of it.  With an \code{ar()}
+residual error the truncated distribution is conditional on the previous
+residual, as in the estimation.
 }
 \examples{
 

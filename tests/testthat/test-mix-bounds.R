@@ -131,8 +131,9 @@ nmTest({
     .fit <- function(model) suppressMessages(suppressWarnings(nlmixr2(model, nlmixr2data::theo_sd, "focei", .ctl)))
     .f <- .fit(.mixTheo(c(0, 0.3, 0.5), "tcl <- fix(1)", "tcl2 <- fix(1.3)"))
     for (.n in 1:2) {
-      # the optimizer's margin puts the estimate just over the bound
+      # the optimizer's margin keeps the estimate just inside the bound
       expect_equal(.f$theta[["p1"]], 0.5, tolerance = 1e-5)
+      expect_lte(.f$theta[["p1"]], 0.5)
       .row <- .f$ui$iniDf[which(.f$ui$iniDf$name == "p1"), ]
       expect_equal(c(.row$lower, .row$upper), c(0, 0.5))
       expect_true(any(grepl("estimate at its bound", .f$runInfo)))
