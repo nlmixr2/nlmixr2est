@@ -16843,12 +16843,6 @@ static bool foceiFdLikById(arma::vec &out) {
   return true;
 }
 
-// full natural-scale cross-product (OPG) S = 0.25 * sum_i g_i g_i^T, with per-subject
-// central-difference gradients g_i over the SAME parameters and accepted steps `h` as
-// the full Hessian.  Matches the native foceiS convention (S = 0.25*sum, paired with
-// R = 0.5*Hessian), so Rinv * S * Rinv reproduces the native sandwich scale over the full
-// theta+sigma+Omega parameter set.  Returns false on any non-finite probe or if the
-// per-subject contributions are unavailable (foceiFdLikById), keeping the native cov.
 // The per-subject -2LL at x, from `axis` when the stencil already evaluated it there.
 static bool foceiFdLikAt(const FdFullCtx &c, std::vector<double> &x, int j,
                          const std::map<std::pair<int, double>, arma::vec> *axis,
@@ -16863,20 +16857,37 @@ static bool foceiFdLikAt(const FdFullCtx &c, std::vector<double> &x, int j,
   return R_FINITE(foceiFdObjAt(c, x.data())) && foceiFdLikById(out);
 }
 
+// Per-subject central-difference score column for parameter j.
+static bool foceiFdStencilCol(const FdFullCtx &c, const std::vector<double> &x0, int j,
+                              double hj, const std::map<std::pair<int, double>, arma::vec> *axis,
+                              arma::vec &col) {
+  std::vector<double> xp = x0, xm = x0;
+  xp[j] += hj; xm[j] -= hj;
+  arma::vec lp, lm;
+  if (!foceiFdLikAt(c, xp, j, axis, lp)) return false;
+  if (!foceiFdLikAt(c, xm, j, axis, lm)) return false;
+  if (lp.n_elem != lm.n_elem) return false;
+  col = (lp - lm) / (2.0 * hj);
+  return true;
+}
+
+// full natural-scale cross-product (OPG) S = 0.25 * sum_i g_i g_i^T, with per-subject
+// central-difference gradients g_i over the SAME parameters and accepted steps `h` as
+// the full Hessian.  Matches the native foceiS convention (S = 0.25*sum, paired with
+// R = 0.5*Hessian), so Rinv * S * Rinv reproduces the native sandwich scale over the full
+// theta+sigma+Omega parameter set.  Returns false on any non-finite probe or if the
+// per-subject contributions are unavailable (foceiFdLikById), keeping the native cov.
 static bool foceiFdSFull(const FdFullCtx &c, const std::vector<double> &x0,
                          const std::vector<double> &h, arma::mat &S,
                          const std::map<std::pair<int, double>, arma::vec> *axis = nullptr) {
   int np = c.nth + c.nom;
-  arma::vec lp, lm;
   arma::mat G;
   for (int j = 0; j < np; ++j) {
-    std::vector<double> xp = x0, xm = x0;
-    xp[j] += h[j]; xm[j] -= h[j];
-    if (!foceiFdLikAt(c, xp, j, axis, lp)) return false;
-    if (!foceiFdLikAt(c, xm, j, axis, lm)) return false;
-    if (G.n_rows == 0) G.zeros(lp.n_elem, np);
-    if (lp.n_elem != G.n_rows || lm.n_elem != G.n_rows) return false;
-    G.col(j) = (lp - lm) / (2.0 * h[j]);
+    arma::vec col;
+    if (!foceiFdStencilCol(c, x0, j, h[j], axis, col)) return false;
+    if (G.n_rows == 0) G.zeros(col.n_elem, np);
+    if (col.n_elem != G.n_rows) return false;
+    G.col(j) = col;
   }
   if (G.n_rows == 0) return false;
   S = foceiSFromScores(G);
