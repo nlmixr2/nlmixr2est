@@ -509,28 +509,28 @@ fit <- nlmixr(mod, dsn, est="trust")
 print(fit)
 #> ── nlmixr² log-likelihood trust ──
 #> 
-#>           OBJF      AIC      BIC Log-likelihood Condition#(Cov) Condition#(Cor)
-#> lPop -704.8082 1139.069 1153.792      -566.5344        169.9213        48.32851
+#>           OBJF     AIC      BIC Log-likelihood Condition#(Cov) Condition#(Cor)
+#> lPop -717.0271 1126.85 1141.573       -560.425        242.5336        51.72757
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.09569401 0.1563677  1.883e-05      0.069       0.017 0.024        0
-#>             other
-#> elapsed 0.1009195
+#>              setup   optimize covariance preprocess postprocess table compress
+#> elapsed 0.07277275 0.09369536 2.0801e-05      0.054       0.012 0.017    0.001
+#>              other
+#> elapsed 0.06651109
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 
 #>       Est.    SE  %RSE Back-transformed(95%CI)
-#> E0  -0.729 0.138  18.9 -0.729 (-0.999, -0.459)
-#> Em    4.57 0.720  15.8       4.57 (3.16, 5.98)
-#> E50   2.13 0.410  19.2       2.13 (1.33, 2.94)
+#> E0  -0.776 0.128  16.5  -0.776 (-1.03, -0.524)
+#> Em    5.16 0.907  17.6       5.16 (3.38, 6.94)
+#> E50   2.44 0.475  19.5       2.44 (1.51, 3.37)
 #> g     2.00 FIXED FIXED                    2.00
 #>  
 #>   Covariance Type ($covMethod): r
 #>   Some strong fixed parameter correlations exist ($cor) :
 #>      cor:Em,E0 cor:E50,E0 cor:E50,Em 
-#>     0.292       0.669      0.852  
+#>     0.323      0.642      0.884  
 #>  
 #> 
 #>   Censoring ($censInformation): No censoring
@@ -541,9 +541,9 @@ print(fit)
 #> # A tibble: 1,000 × 5
 #>   ID      TIME    DV  IPRED      v
 #>   <fct>  <dbl> <dbl>  <dbl>  <dbl>
-#> 1 1     0.0383     0 -0.394 -0.727
-#> 2 1     0.0509     0 -0.395 -0.726
-#> 3 1     0.0543     1 -1.12  -0.726
+#> 1 1     0.0490     0 -0.379 -0.774
+#> 2 1     0.0520     0 -0.379 -0.773
+#> 3 1     0.0525     0 -0.379 -0.773
 #> # ℹ 997 more rows
 
 # you can also get the raw trust output with fit$trust
@@ -551,16 +551,16 @@ print(fit)
 fit$trust
 #> $par
 #>         E0         Em        E50 
-#> -0.7286463  4.5683138  2.1334224 
+#> -0.7757899  5.1577418  2.4404625 
 #> 
 #> $fval
-#> [1] 566.5344
+#> [1] 560.425
 #> 
 #> $convergence
 #> [1] 0
 #> 
 #> $iterations
-#> [1] 18
+#> [1] 22
 #> 
 #> $message
 #> [1] "converged"
@@ -573,25 +573,25 @@ fit$trust
 #> 
 #> $par.scaled
 #>        E0        Em       E50 
-#> -1.614323  1.034157  1.266845 
+#> -1.637895  1.328871  1.880925 
 #> 
 #> $hessian
-#>            E0        Em        E50
-#> E0   778.5843 150.89419 -100.10830
-#> Em   150.8942  57.39217  -29.92184
-#> E50 -100.1083 -29.92184   18.28810
+#>            E0        Em       E50
+#> E0  770.76554 121.99086 -84.97191
+#> Em  121.99086  41.57940 -22.85937
+#> E50 -84.97191 -22.85937  14.45330
 #> 
 #> $cov.scaled
 #>              E0          Em        E50
-#> E0  0.004742045 0.007249538 0.03781899
-#> Em  0.007249538 0.129623317 0.25176517
-#> E50 0.037818993 0.251765170 0.67362226
+#> E0  0.004117548 0.009412253 0.03909378
+#> Em  0.009412253 0.205847961 0.38090482
+#> E50 0.039093776 0.380904823 0.90146311
 #> 
 #> $r
-#>            E0        Em        E50
-#> E0   778.5843 150.89419 -100.10830
-#> Em   150.8942  57.39217  -29.92184
-#> E50 -100.1083 -29.92184   18.28810
+#>            E0        Em       E50
+#> E0  770.76554 121.99086 -84.97191
+#> Em  121.99086  41.57940 -22.85937
+#> E50 -84.97191 -22.85937  14.45330
 #> 
 # }
 ```

@@ -397,49 +397,47 @@ fit2 <- nlmixr(mod, dsn, est="uobyqa")
 print(fit2)
 #> ── nlmixr² log-likelihood uobyqa ──
 #> 
-#>           OBJF      AIC    BIC Log-likelihood Condition#(Cov) Condition#(Cor)
-#> lPop -696.7002 1147.177 1161.9      -570.5885         1166.09        98.69173
+#>           OBJF     AIC      BIC Log-likelihood Condition#(Cov) Condition#(Cor)
+#> lPop -680.6072 1163.27 1177.993      -578.6349        604.7911        78.58223
 #> 
 #> ── Time (sec $time): ──
 #> 
-#>              setup  optimize covariance preprocess postprocess table compress
-#> elapsed 0.09377121 0.1044131 2.1034e-05       0.07       0.017 0.023    0.001
-#>             other
-#> elapsed 0.1067947
+#>              setup   optimize covariance preprocess postprocess table compress
+#> elapsed 0.06068759 0.07966975 2.1493e-05      0.054       0.012 0.016    0.001
+#>              other
+#> elapsed 0.07662116
 #> 
 #> ── ($parFixed or $parFixedDf): ──
 #> 
 #>       Est.    SE  %RSE Back-transformed(95%CI)
-#> E0  -0.602 0.111  18.4 -0.602 (-0.820, -0.385)
-#> Em    6.96  2.15  31.0       6.96 (2.74, 11.2)
-#> E50   3.50 0.894  25.5       3.50 (1.75, 5.25)
+#> E0  -0.519 0.118  22.7 -0.519 (-0.750, -0.288)
+#> Em    5.61  1.48  26.3       5.61 (2.71, 8.51)
+#> E50   3.02 0.737  24.4       3.02 (1.57, 4.46)
 #> g     2.00 FIXED FIXED                    2.00
 #>  
 #>   Covariance Type ($covMethod): r
 #>   Some strong fixed parameter correlations exist ($cor) :
 #>      cor:Em,E0 cor:E50,E0 cor:E50,Em 
-#>     0.382      0.563      0.955  
+#>     0.385      0.608      0.936  
 #>  
 #> 
-#>   Information about run found ($runInfo):
-#>    • highly correlated estimates: Em/E50 (0.95) 
 #>   Censoring ($censInformation): No censoring
 #> 
 #> ── Fit Data (object is a modified tibble): ──
 #> # A tibble: 1,000 × 5
 #>   ID      TIME    DV  IPRED      v
 #>   <fct>  <dbl> <dbl>  <dbl>  <dbl>
-#> 1 1     0.0425     0 -0.437 -0.601
-#> 2 1     0.0704     1 -1.04  -0.600
-#> 3 1     0.0774     0 -0.438 -0.599
+#> 1 1     0.0292     0 -0.467 -0.519
+#> 2 1     0.0431     0 -0.467 -0.518
+#> 3 1     0.0541     0 -0.468 -0.517
 #> # ℹ 997 more rows
 
 # you can also get the nlm output with fit2$nlm
 
 fit2$uobyqa
-#> parameter estimates: -0.602405401683724, 6.95979367970438, 3.50201650709927 
-#> objective: 570.588455756263 
-#> number of function evaluations: 69 
+#> parameter estimates: -0.519153137650157, 5.60987734042398, 3.01827513968892 
+#> objective: 578.634919920848 
+#> number of function evaluations: 65 
 
 # The nlm control has been modified slightly to include
 # extra components and name the parameters

@@ -112,7 +112,9 @@ its residual error is drawn from the normal distribution truncated at that
 bound.  With <code>CENS = 1</code> and <code>LIMIT = 0</code>, for example, no simulated
 concentration is below 0.  Without <code>LIMIT</code> (the M3 method) the simulations
 are not bounded.  When every observation has <code>CENS = 0</code> and a <code>LIMIT</code> (the M2
-method), the simulations stay on the observed side of it.</p>
+method), the simulations stay on the observed side of it.  With an <code><a href="https://rdrr.io/r/stats/ar.html" class="external-link">ar()</a></code>
+residual error the truncated distribution is conditional on the previous
+residual, as in the estimation.</p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>

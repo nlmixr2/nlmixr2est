@@ -345,7 +345,7 @@ foceControl()
 #>     .ret$value <- .ret$fval
 #>     .ret
 #> }
-#> <bytecode: 0x556c83641f30>
+#> <bytecode: 0x55b2e25100d8>
 #> <environment: namespace:nlmixr2est>
 #> 
 #> $rhobeg

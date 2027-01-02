@@ -70,7 +70,9 @@ truncated at that bound. With `CENS = 1` and `LIMIT = 0`, for example,
 no simulated concentration is below 0. Without `LIMIT` (the M3 method)
 the simulations are not bounded. When every observation has `CENS = 0`
 and a `LIMIT` (the M2 method), the simulations stay on the observed side
-of it.
+of it. With an [`ar()`](https://rdrr.io/r/stats/ar.html) residual error
+the truncated distribution is conditional on the previous residual, as
+in the estimation.
 
 ## Author
 

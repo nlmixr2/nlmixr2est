@@ -344,6 +344,9 @@
 - [`print(`*`<saemFit>`*`)`](https://nlmixr2.github.io/nlmixr2est/reference/print.saemFit.md)
   : Print an SAEM model fit summary
 
+- [`priorsFromFit()`](https://nlmixr2.github.io/nlmixr2est/reference/priorsFromFit.md)
+  : Build normal priors for a model from a previous fit
+
 - [`qrpemControl()`](https://nlmixr2.github.io/nlmixr2est/reference/qrpemControl.md)
   : Control for the qrpem (quasi-random parametric EM) estimation method
 
