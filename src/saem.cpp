@@ -3486,6 +3486,14 @@ public:
     if (nMix > 1) {
       mixProb = as<vec>(x["mixProb"]);
       mixProbInit = mixProb;
+      // mixProbFix covers the explicit probabilities; the last one is derived
+      uvec mixIsFixed(nMix, arma::fill::zeros);
+      if (x.containsElementNamed("mixProbFix")) {
+        uvec fx = as<uvec>(x["mixProbFix"]);
+        for (unsigned int j = 0; j < fx.n_elem && j < (unsigned int)nMix - 1; j++) mixIsFixed(j) = fx(j);
+      }
+      mixFixedIx = arma::find(mixIsFixed == 1);
+      mixFreeIx = arma::find(mixIsFixed == 0);
       mixWeights.zeros(N, nMix);
       priorWeights.zeros(N, nMix);
       mixProbMethod = x.containsElementNamed("mixProbMethod") ? as<int>(x["mixProbMethod"]) : 0;
@@ -4434,6 +4442,7 @@ public:
         if (a >= 1 && a <= (unsigned int)nMix) mixWeights(i, a - 1) = 1.0;
       }
       mixProb = mean(mixWeights, 0).t();
+      mixProbHoldFixed();
       // Supply the fixed assignment as a per-subject mixest regressor so the
       // S-step can solve each subject once under its OWN component (mixest=0 in
       // user_function -> per-subject indMixest), instead of nMix per-component
@@ -6506,6 +6515,7 @@ public:
           mixProb = mixProb + gainMix * (mean_aji - mixProb);
         }
       }
+      if (nMix > 1) mixProbHoldFixed();
       vec pl = Plambda.elem(parHistThetaKeep);
       vec g2 = Gamma2_phi1.diag();
       g2 = g2.elem(parHistOmegaKeep);
@@ -6583,7 +6593,10 @@ public:
     // annealed step size and the Dirichlet-style regularization above stabilize the
     // TRAJECTORY; leaving their shrinkage in the reported value makes the proportion
     // disagree with the fit's own per-subject probabilities (#1058).
-    if (nMix > 1 && arma::accu(mixWeights) > 0.0) mixProb = mean(mixWeights, 0).t();
+    if (nMix > 1 && arma::accu(mixWeights) > 0.0) {
+      mixProb = mean(mixWeights, 0).t();
+      mixProbHoldFixed();
+    }
     nmRngGuard([&]{ computeEtaMode(); return 0; });
   }
 
@@ -6597,6 +6610,21 @@ public:
 
 
 private:
+  // fix()ed mixing probabilities keep their value; the others share the rest in
+  // proportion, which is the constrained M-step
+  void mixProbHoldFixed() {
+    if (mixFixedIx.n_elem == 0) return;
+    vec held = mixProbInit.elem(mixFixedIx);
+    vec rest = mixProb.elem(mixFreeIx);
+    double left = std::max(0.0, 1.0 - arma::accu(held));
+    double sum = arma::accu(rest);
+    // divide first: left / sum overflows for a subnormal sum
+    if (sum > 0) rest = left * (rest / sum);
+    else rest.fill(left / rest.n_elem);
+    mixProb.elem(mixFreeIx) = rest;
+    mixProb.elem(mixFixedIx) = held;
+  }
+
   user_funct user_fn;
 
   uvec nu;
@@ -6876,6 +6904,7 @@ private:
   int nMix;
   vec mixProb;
   vec mixProbInit;
+  uvec mixFixedIx, mixFreeIx; // components with and without a fix()ed probability
   int mixProbMethod; // 0 = annealed step-size, 1 = Dirichlet-style regularization
   double mixProbPriorN;
   int mixSampleMethod; // 0 = parallel per-component chains (NONMEM-style), 1 = MSAEM (Lavielle & Mbogning 2014)

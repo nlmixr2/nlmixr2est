@@ -2,6 +2,9 @@
 
 ## Bug fixes
 
+- `est = "saem"` estimated a mixing probability that was `fix()`ed (e.g. `p1 <- fix(0.3)`).  It now stays at its
+  value, and the other probabilities share the rest (#2698).
+
 - The analytic covariance of a model with inter-occasion variability and censored data treated the censored
   observations as measured ones.  It now has the censored terms (#2701).
 

@@ -204,8 +204,8 @@ nmTest({
     .ui <- rxode2::rxUiDecompress(rxode2::assertRxUi(.m))
     .n <- 100L
     .k <- round(.n * 0.35)
-    .r <- cbind(rep(0.40, .n), c(rep(1, .k), rep(0, .n - .k)))
-    .r <- cbind(.r, 1 - rowSums(.r))
+    .c <- rep(1:3, c(40L, .k, .n - 40L - .k))
+    .r <- cbind(.c == 1L, .c == 2L, .c == 3L) + 0
     .e <- new.env(parent = emptyenv())
     .e$ui <- .ui
     .e$mixProbabilities <- c(0.40, .k / .n, 1 - 0.40 - .k / .n)
@@ -217,7 +217,8 @@ nmTest({
     ## exactly one appended row, for the ESTIMATED proportion
     expect_equal(rownames(.e$cov), c("tcl", "add.sd", "p2"))
     expect_false("p1" %in% rownames(.e$cov))
-    expect_equal(unname(sqrt(diag(.e$cov))[3]), sqrt(0.35 * 0.65 / .n), tolerance = 1e-6)
+    # p2 and p3 split what the fixed p1 leaves (0.6 of the subjects)
+    expect_equal(unname(sqrt(diag(.e$cov))[3]), sqrt(0.35 * 0.25 / 60), tolerance = 1e-6)
   })
 
   test_that("a mixture proportion's CI stays inside (0, 1)", {
