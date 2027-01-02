@@ -69,7 +69,7 @@
             .fm <- ui$foceiModel
           }
           if (inherits(.fm$outer, "rxode2") && !is.null(.fm$outerMeta)) {
-            .foceiAugControl(c(list(augMod = .fm$outer), .fm$outerMeta), ui)
+            .foceiAugControl(c(list(augMod = .fm$outer, comp = .fm$outerComp), .fm$outerMeta), ui)
           } else {
             NULL
           }
@@ -184,9 +184,11 @@
           .a
         }
       }
-      # the sweep Hessian: the model's own, or an adjointGrad fit's forward model of the minimal grid
+      # the sweep Hessian: the model's own (an ll() fit, or an adjointGrad fit's forward model of the minimal grid)
       .sw <- tryCatch(
-        if (!is.null(am[["adj"]])) {
+        if (.isLL) {
+          .foceiLapSweepSetup(.fm)
+        } else if (!is.null(am[["adj"]])) {
           .foceiAdjointSweepSetup(.fm, ui, .sgK)
         } else {
           .foceiHessianSweepSetup(am)
@@ -1102,7 +1104,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
     (!.foceiOuterWantsHessian(.ui) || .sweepOk)
   .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = .min)
   # trust on a model the sweep does not cover: the full grid and main's exact Hessian, said once
-  if (.min && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
+  if (.min && is.null(.dirLL) && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
     .plan$why <- if (!is.null(.am$hsWhy)) {
       .am$hsWhy
     } else {
@@ -1114,7 +1116,7 @@ rxUiGet.foceiOuter <- function(x, ...) {
     }
     .am <- .foceiAnalyticAugModelDirs(.ui, .dir$dirs, third = .third, minimal = FALSE)
   }
-  if (.plan$ask && !is.null(.plan$why)) {
+  if (.plan$ask && !is.null(.plan$why) && is.null(.dirLL)) {
     .foceiHessianSweepSay(.ui, .plan$why)
   }
   if (!is.null(.am) && !is.null(.why)) {

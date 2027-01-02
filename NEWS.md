@@ -9,6 +9,9 @@
   (`t >= 5*add.sd`) also read (e.g. `cp <- central/v + 0.2*add.sd`, or a bias correction `exp(add.sd^2/2)`) had a
   wrong analytic gradient and analytic covariance with `fast = TRUE` / `covType = "analytic"` (#2699).  It now has the
   derivative of a structural parameter.
+- FOCEi family: an estimate that ended at an upper bound below 1, or at a lower bound below -1, was reported just
+  outside that bound (by about 1e-7 for a bound near 1, more for a large negative lower bound).  With the current
+  lotri such a fit could not be fitted again ("lotri syntax errors above").  The estimate now stays inside its bounds.
 
 - `$etaBar`, the eta normality tests and the inter-occasion shrinkage counted an occasion that a subject does
   not have as a deviation of 0.  Only the occasions present in the data count now; `$iov` itself is unchanged
@@ -128,6 +131,17 @@
 - FOCEi reads each record's model outputs from rxode2's store of the solve instead of evaluating the model a
   second time, so a `linCmt()` objective evaluation is faster.  Results are unchanged.  Needs an rxode2 whose
   `rxLhsStoreSet()` keeps peer-model rows and transform values.
+
+- `est = "laplace"` (and `ll()` models) with `options(nlmixr2est.outerHessianSweep = TRUE)` now get the exact outer
+  Hessian (the observed information of the full Laplace objective, omega block included) from one seeded reverse
+  sweep over the solves, as `est = "focei"` already did: `outerOpt = "trust"` with `outerTrustHessian = "analytic"`
+  uses it, and so does the covariance step (R and S).  A model the sweep does not cover says why at set-up and keeps
+  the finite-difference Hessian.  The objective and the gradient are unchanged.  Censored Gaussian observations
+  (M2 / M3 / M4) are covered with the forward gradient as well as with `adjointGrad = TRUE`, and so are censored
+  observations of transformed Gaussian (`lnorm`, `boxCox`, ... with a fixed lambda), `t()` and `cauchy()`
+  endpoints (#1871).  With an rxode2 that has `rxTBSd3()`, this Hessian and the exact gradient of
+  `ll()` / Laplace fits (`fast = TRUE`) keep their precision for `logitNorm()` / `probitNorm()` predictions close to
+  a bound; an older rxode2 differences the transform there, with an error that grows as 1 / distance (#2337).
 
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
   Hessian sweeps, `covMethod = "analytic"`, `dropZeroSens`, `etaPolish`) now says why once per fit, and the
@@ -382,6 +396,17 @@
   from before at the inner solver's tolerance.  Quadrature (`nAGQ > 1`) is unchanged.
 
 ## Bug fixes
+
+- The records that the VAE and VI data preparation, `augPred()`, `predict()` and the adjoint checks count as observations
+  or doses, in data not yet through `etTrans()`, come from rxode2's new `etTransEvid()` instead of a copy of its rules,
+  so a `NaN` `DV` or `AMT` is read as the solve reads it.  rxode2 5.1.8, which has no such function, keeps its reading.
+
+- `est = "vae"` no longer returns estimates far from the truth when a structural parameter without a random effect is
+  correlated with one that has it, like Km with Vmax (#2651).  The regression of such a parameter used the encoder's
+  approximate etas, whose error moved it a little at every iteration, with `nonMuTheta = "regress"` and, more slowly,
+  `"grad"`.  It now uses the conditional modes of the etas.  The residual error, which was too high in these fits, and
+  the reported etas and objective use them too.  Fits without such a parameter or a regressed covariate coefficient, and
+  fits with `mStepObjective = "elbo"`, are unchanged.
 
 - `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
   regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were
