@@ -987,15 +987,6 @@ is.latex <- function() {
   .ret
 }
 
-#' Does `outerTrustHessian = "auto"` read the exact outer Hessian?
-#'
-#' Only when `options(nlmixr2est.outerHessianSweep = TRUE)` makes the exact Hessian cheap (one reverse sweep).
-#' @return logical(1)
-#' @noRd
-.foceiOuterAutoExact <- function() {
-  isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE))
-}
-
 #' Which curvature source `outerOpt="trust"` starts from
 #'
 #' `"auto"` is the damped-BFGS update; the exact Hessian is `"analytic"`.
@@ -1019,8 +1010,13 @@ is.latex <- function() {
     if (.method %in% c("analytic", "hybrid", "auto")) .method <- "bfgs"
   } else if (.method == "auto") {
     # BFGS reached the exact-Hessian optimum in less time than the hybrid; the one-sweep exact Hessian
-    # (an opt-in option) is cheap, so it serves every iteration
-    .method <- if (.foceiOuterAutoExact()) "analytic" else "bfgs"
+    # is cheap, so with the option set it serves every iteration
+    # (a fit records whether it does; a fit the sweep declines keeps BFGS)
+    .exact <- control$outerAutoExact
+    if (is.null(.exact)) {
+      .exact <- .foceiSweepExplicit()
+    }
+    .method <- if (isTRUE(.exact)) "analytic" else "bfgs"
   }
   .method
 }
@@ -6121,7 +6117,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     {
       .plan <- .foceiHessianSweepPlan(.ui)
       # the dose kinds decide whether the companion accepts a parameter-dependent dosing modifier
-      c(.plan$ask, .plan$why, if (.plan$ask) .foceiHessianSweepDoses(.ui))
+      # ("auto" trust keeps the minimal model when the companion does not build, an exact Hessian the full grid)
+      c(.plan$ask, .plan$why, if (.plan$ask) c(.foceiHessianSweepDoses(.ui), .foceiOuterAutoTrust(.ui)))
     },
     # the adjoint route builds another outer model, from the data facts
     if (isTRUE(rxode2::rxGetControl(.ui, "adjointGrad", FALSE))) {
@@ -8091,6 +8088,47 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
 }
 
+#' Warn about subjects whose solve failed at the final estimates
+#'
+#' `penalSubj` have no likelihood after the retries, and the objective has the
+#' `badSolveObjfAdj` constant in their place.  The inner search of `etaFailSubj`
+#' failed, so they are evaluated at eta = 0.  The warnings go to `$runInfo`.
+#'
+#' @param .ret focei environment; both hold 1-based subject numbers
+#' @param .idLvl subject ids of the fit's data
+#' @return nothing
+#' @noRd
+.foceiSayFailedSubj <- function(.ret, .idLvl) {
+  .say <- function(var, before, after) {
+    if (!exists(var, envir = .ret, inherits = FALSE)) {
+      return(invisible())
+    }
+    .bad <- get(var, envir = .ret)
+    if (length(.bad) == 0L) {
+      return(invisible())
+    }
+    .id <- if (length(.idLvl) >= max(.bad)) .idLvl[.bad] else .bad
+    if (length(.id) > 10L) {
+      .id <- c(.id[1:10], "...")
+    }
+    warning(
+      before,
+      length(.bad),
+      " subject(s) at the final estimates (ID ",
+      paste(.id, collapse = ", "),
+      "); ",
+      after,
+      call. = FALSE
+    )
+  }
+  .say(
+    "penalSubj",
+    "could not solve ",
+    "the objective has a constant penalty for them instead of their likelihood"
+  )
+  .say("etaFailSubj", "the inner problem failed for ", "their etas are 0 and the objective is evaluated there")
+}
+
 #' Is this error the freezeFlatTheta restart signal?
 #'
 #' @param e condition
@@ -9219,6 +9257,7 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .nlmixr2FitUpdateParams(.ret)
     .ret$IDlabel <- rxode2::.getLastIdLvl()
     .idLvl <- if (exists("idLvl", envir = .ret)) .ret$idLvl else character(0)
+    .foceiSayFailedSubj(.ret, .idLvl)
     if (exists("tolFactor", envir = .ret)) {
       .tf <- .ret$tolFactor
       if (length(.tf) == length(.idLvl)) {

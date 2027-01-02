@@ -18,6 +18,8 @@ test_that("a failed 3rd-order probe loosens the tolerance before falling back", 
   # way to reach the state deterministically: no model-level knob makes a probe fail
   # at 1e-12 and solve a rung looser.
   .run <- function(fail) {
+    # the probe tolerance ladder belongs to the finite-difference route; the sweep (default) has none
+    withr::local_options(list(nlmixr2est.outerHessianSweep = FALSE))
     Sys.setenv(NLMIXR2EST_HESS_PROBE_FAIL = fail)
     on.exit(Sys.unsetenv("NLMIXR2EST_HESS_PROBE_FAIL"), add = TRUE)
     .hessian <- NULL

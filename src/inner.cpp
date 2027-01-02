@@ -1810,6 +1810,7 @@ struct focei_ind {
   int parWarnBadHess=0;  // deferred "non-positive definite Hessian" warning
   int parErrorNoEta=0;   // deferred "could not find best eta" error
   int parWarnBadSolve=0; // deferred "bad solve during optimization" warning
+  int innerFail=0; // the last inner search failed: eta was put to 0 without optimizing
   double curF;
   double curT;
   double *curS;
@@ -7747,6 +7748,7 @@ static inline int didInnerResetFail(focei_ind *indF, int& id) {
 
 static inline void resetToZeroWithoutOpt(focei_ind *indF, int& id) {
   // Just use ETA=0
+  indF->innerFail = 1;
   std::fill(&indF->eta[0], &indF->eta[0] + op_focei.neta, 0.0);
   if (!innerEval(id)) {
     indF->lik[0] = NA_REAL;
@@ -7763,6 +7765,8 @@ static inline void innerOptId(int id) {
   indF->parWarnBadHess = 0;
   indF->parErrorNoEta = 0;
   indF->parWarnBadSolve = 0;
+  // a scoring pass (maxInnerIterations = 0) searches nothing and keeps the verdict
+  if (op_focei.maxInnerIterations > 0) indF->innerFail = 0;
   if (!innerOpt1(id, 0)) {
     // First try resetting ETA
     if (didInnerResetFail(indF, id)) {
@@ -14278,6 +14282,28 @@ static double foceiEbeRestart(double *x, double fmin, const std::vector<double> 
   return ret;
 }
 
+// Says in e["penalSubj"] which subjects (1-based) have the badSolveObjfAdj constant in the
+// last objective (no component with a finite likelihood), and in e["etaFailSubj"] which of
+// the others are evaluated at eta = 0 because their inner search failed
+static void foceiSetFailedSubj(Environment &e) {
+  const int nsub = (int)getRxNsub(rx), nMix = (int)op_focei.mixIdxN + 1;
+  std::vector<int> pen, eta0;
+  for (int i = 0; i < nsub; ++i) {
+    bool finite = false, failed = false;
+    for (int m = 0; m < nMix; ++m) {
+      focei_ind *fInd = &(inds_focei[i + m*nsub]);
+      finite = finite || R_FINITE(fInd->lik[0]);
+      failed = failed || (fInd->innerFail == 1 &&
+                          std::all_of(fInd->eta, fInd->eta + op_focei.neta,
+                                      [](double v) { return v == 0.0; }));
+    }
+    if (!finite) pen.push_back(i + 1);
+    else if (failed) eta0.push_back(i + 1);
+  }
+  e["penalSubj"] = wrap(pen);
+  e["etaFailSubj"] = wrap(eta0);
+}
+
 void foceiOuterFinal(double *x, Environment e){
   // reset the optimal step size to have reproducible likelihoods with
   // generalized log-likelihood focei
@@ -14306,6 +14332,7 @@ void foceiOuterFinal(double *x, Environment e){
   fmin = foceiFinalBestEta(x, fmin);
   _finalObfCalc = false;
   fmin = foceiEbeCheck(e, x, fmin);
+  foceiSetFailedSubj(e);
   // Natural-scale final objective for the worse-than-initial guard; the same
   // un-scaling nlmixr2EnvSetup() applies before reporting.
   op_focei.finalOfv = op_focei.scaleObjective ?
@@ -14697,6 +14724,7 @@ void foceiLbfgsb(Environment e){
   foceiStopMessage(e);
 }
 
+static bool foceiOuterAutoExactOk();
 void foceiCustomFun(Environment e, RObject optFun = R_NilValue){
   NumericVector x(op_focei.npars);
   NumericVector lower(op_focei.npars);
@@ -14711,6 +14739,8 @@ void foceiCustomFun(Environment e, RObject optFun = R_NilValue){
   List ctl = clone(as<List>(e["control"]));
   Function hessFun = as<Function>(nlmixr2[".foceiOuterHessianFun"]);
   ctl["hessian"] = hessFun(ctl, nlmixr2["foceiOuterH"]);
+  // trust's "auto" reads the exact Hessian only when the loaded outer model carries the sweep
+  if (ctl.containsElementNamed("outerAutoExact") && !foceiOuterAutoExactOk()) ctl["outerAutoExact"] = false;
   ctl["outerRecord"] = nlmixr2[".foceiOuterRecord"];
   ctl["outerHold"] = nlmixr2[".foceiOuterHold"];
   Function opt = as<Function>(optFun.isNULL() ? RObject(ctl["outerOptFun"]) : optFun);
@@ -15866,9 +15896,11 @@ struct EsShapeKeep {
     if (buf.empty() || !rxode2EventSensShapeRestore(buf.data(), (int)buf.size())) rxode2EventSensDeactivate();
   }
 };
-// options(nlmixr2est.outerHessianSweep = TRUE) and a fit with the sweep model: the full stage takes R from
+// the sweep Hessian is on (the default) and a fit with the sweep model: the full stage takes R from
 // the one sweep (finite-difference "r,s" sandwich shape), so the augmented solves are not run
 static bool covSweepTakesR(Environment e, std::string &rung) {
+  // "analytic" (observed information) is another estimator: only the option set explicitly replaces it
+  if (Rf_GetOption1(Rf_install("nlmixr2est.outerHessianSweep")) == R_NilValue) return false;
   if (!op_focei.covFull || !foceiCovSweepAsked() || !foceiHessianSweepOn(foceiHessianView())) return false;
   int slot = covAnalyticFallbackSlot(e, rung);
   if (slot == 0) return false;
@@ -17647,9 +17679,11 @@ static bool foceiFdFullGradDiff(const FdFullCtx &c, const std::vector<int> &row,
 }
 static bool foceiFdFullSweepR(const FdFullCtx &c, const std::vector<int> &row, const std::vector<double> &x0,
                               bool needS, arma::mat &R, arma::mat &S, std::string &why);
-// options(nlmixr2est.outerHessianSweep = TRUE): the covariance's R from the sweep when the fit has its model
+// the covariance's R from the sweep when the fit has its model: on unless options(nlmixr2est.outerHessianSweep = FALSE)
+// or covGrad = FALSE, which asks for the stencil (an explicit TRUE goes past it)
 static bool foceiCovSweepAsked() {
   SEXP o = Rf_GetOption1(Rf_install("nlmixr2est.outerHessianSweep"));
+  if (o == R_NilValue) return op_focei.covGrad != 0;
   return TYPEOF(o) == LGLSXP && Rf_length(o) == 1 && LOGICAL(o)[0] == 1;
 }
 // Can the modes be predicted from the center?  FOCEI and FOCE with a finite d eta/d x of the kernel's shape;
@@ -17851,6 +17885,9 @@ static bool foceiFdFullStoreS(List st, int np, arma::mat &S) {
   _sScored = as<arma::umat>(Ss.attr("scored"));
   return true;
 }
+static inline void foceiFdFullStoreSweep(Environment &e, const List &st) {
+  if (st.containsElementNamed("sweep") && as<bool>(st["sweep"])) e["covRSweep"] = true;
+}
 
 // Read a stored full stage (e$.fdFullStore, from setCov()'s lookup) taken about this point;
 // S alone is computed, at the stored steps, when it is needed and was not stored.
@@ -17874,6 +17911,7 @@ static bool foceiFdFullFromStore(Environment e, bool needS, FdFullResult &res) {
   // whether the exact gradient gave the stored R (covGrad), carried to this fit
   const bool grad = st.containsElementNamed("grad") && as<bool>(st["grad"]);
   if (grad) e["covRGrad"] = true;
+  foceiFdFullStoreSweep(e, st);
   res.okS = foceiFdFullStoreS(st, np, res.S);
   if (needS && !res.okS) {
     FdFullStateGuard _restore;
@@ -35734,9 +35772,16 @@ static bool foceiHessianSweepOn(const FoceiGradPooledSetup &g) {
     (g.nAGQ <= 1 || g.interaction != 0) && g.hsNz > 0 &&
     (int)g.hsDirSrc.size() == g.nd && odeSwapNeq(hsSlotOf(g)) == g.hsNeq;
 }
+static void hsDirScaleCurv(const arma::cube &C, arma::uword nobs, int s, int m, double &num, double &den) {
+  if (C.n_rows != nobs || (int)C.n_cols <= s || (int)C.n_slices <= m) return;
+  den += arma::dot(C.slice(m).col(m), C.slice(m).col(m));
+  num += arma::dot(C.slice(m).col(s), C.slice(m).col(m));
+}
 // direction s of the layout = scale x sweep direction: a covariate direction is its eta's times the covariate
-// (from df/d and dR/d together: an eta only in the variance has df/deta = 0)
-static arma::vec hsDirScale(const FoceiGradPooledSetup &g, const arma::mat &a, const arma::mat &aR, int ndir) {
+// (from df/d and dR/d together: an eta only in the variance has df/deta = 0; where both vanish, from the
+// second derivatives along the source's own direction, which scale by the same multiplier)
+static arma::vec hsDirScale(const FoceiGradPooledSetup &g, const arma::mat &a, const arma::mat &aR,
+                            const arma::cube &A, const arma::cube &AR, int ndir) {
   arma::vec sc(ndir, arma::fill::ones);
   const bool useR = aR.n_rows == a.n_rows && aR.n_cols == a.n_cols;
   const bool own = (int)g.hsDirOwn.size() == g.nd;
@@ -35752,6 +35797,7 @@ static arma::vec hsDirScale(const FoceiGradPooledSetup &g, const arma::mat &a, c
     if (m == s) continue;
     double den = arma::dot(a.col(m), a.col(m)), num = arma::dot(a.col(s), a.col(m));
     if (useR) { den += arma::dot(aR.col(m), aR.col(m)); num += arma::dot(aR.col(s), aR.col(m)); }
+    if (!(den > 0.0)) { hsDirScaleCurv(A, a.n_rows, s, m, num, den); hsDirScaleCurv(AR, a.n_rows, s, m, num, den); }
     sc[s] = den > 0.0 ? num / den : 0.0;
   }
   return sc;
@@ -35840,7 +35886,8 @@ static bool hsCorrectionPop(const FoceiGradPooledSetup &g, int id, const std::ve
     return false;
   }
   const arma::vec cw = hsCurvWeight(g, p0, nullptr, &del, nullptr, nullptr, (int)src.size());
-  hsCorrection(corr0, hsDirScale(g, p0.a, p0.aR, (int)src.size()), Q0, src, p0.nobs, nullptr, nullptr, &del, &p0.AR,
+  hsCorrection(corr0, hsDirScale(g, p0.a, p0.aR, p0.A, p0.AR, (int)src.size()), Q0, src, p0.nobs,
+               nullptr, nullptr, &del, &p0.AR,
                &curv, &cw);
   return true;
 }
@@ -35916,8 +35963,8 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
     }
     const arma::vec *dl = pop != nullptr ? nullptr : &del[(size_t)id];
     const arma::vec cw = hsCurvWeight(g, e, &gam[(size_t)id], dl, &alv[(size_t)id], &bev[(size_t)id], ndir);
-    hsCorrection(corr[(size_t)id], hsDirScale(g, e.a, e.aR, ndir), Q[(size_t)id], src, e.nobs, &gam[(size_t)id], &e.A,
-                 dl, &e.AR, &curv, &cw);
+    hsCorrection(corr[(size_t)id], hsDirScale(g, e.a, e.aR, e.A, e.AR, ndir), Q[(size_t)id], src, e.nobs,
+                 &gam[(size_t)id], &e.A, dl, &e.AR, &curv, &cw);
     if (pop != nullptr && !hsCorrectionPop(g, id, ok2, pre2, (*pop)[(size_t)id], Q0[(size_t)id], src, del[(size_t)id],
                                            curv, corr0[(size_t)id])) return false;
   }
@@ -35955,8 +36002,8 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
   }
   const arma::mat curv = hsCurvMat(g, theta, ndir);
   const arma::vec cw = hsCurvWeight(g, e, &gam[(size_t)id], &del[(size_t)id], &alv[(size_t)id], &bev[(size_t)id], ndir);
-  hsCorrection(T, hsDirScale(g, e.a, e.aR, ndir), Q[(size_t)id], hsSrc(g, nmf, ndir), e.nobs, &gam[(size_t)id], &e.A,
-               &del[(size_t)id], &e.AR, &curv, &cw);
+  hsCorrection(T, hsDirScale(g, e.a, e.aR, e.A, e.AR, ndir), Q[(size_t)id], hsSrc(g, nmf, ndir), e.nobs,
+               &gam[(size_t)id], &e.A, &del[(size_t)id], &e.AR, &curv, &cw);
   Eout = e;
   return true;
 }
@@ -36617,6 +36664,12 @@ static bool foceiHessianObservationSupport() {
   if (g.nAGQ > 1 && g.interaction == 0) return false;
   for (int k : g.gMap) if (k < 0 || k >= g.nth+g.nsg+g.nom) return false;
   return true;
+}
+
+// trust's "auto": the loaded outer model carries the sweep and the Hessian entry would not refuse the fit
+static bool foceiOuterAutoExactOk() {
+  return foceiHessianSweepOn(foceiHessianView()) && foceiHessianSensitivitySupport((int)op_focei.npars) &&
+    foceiHessianObjectiveSupport() && foceiHessianObservationSupport();
 }
 
 static bool foceiHessianInputValid(const double *theta, int n, double relStep, double *out) {

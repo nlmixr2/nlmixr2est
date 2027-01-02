@@ -71,7 +71,8 @@ nmTest({
     skip_if_not_installed("nlmixr2data")
     skip_if_not(.covSweepOk())
     .sw <- .covSweepFit(TRUE, covMethod = "r,s", rxControl = .tight)
-    .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, rxControl = .tight)
+    # the same optimum: the forward exact Hessian ends where the sweep does (BFGS stops about 3e-5 away, which moves R)
+    .gr <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE, rxControl = .tight, outerTrustHessian = "analytic")
     expect_true(isTRUE(.sw$env$covRSweep))
     expect_identical(.sw$env$covRSource, "sweep")
     expect_identical(.gr$env$covRSource, NULL)
@@ -91,20 +92,17 @@ nmTest({
     expect_equal(.a$env$.fdFullR, .b$env$.fdFullR, tolerance = 1e-10)
   })
 
-  test_that("option off leaves the covariance as it was", {
+  test_that("option off takes no R from the sweep", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     .a <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = TRUE)
-    .b <- withr::with_options(list(nlmixr2est.outerHessianSweep = NULL), {
-      suppressWarnings(nlmixr(
-        .covSweepModel,
-        nlmixr2data::theo_sd,
-        "focei",
-        foceiControl(print = 0, fast = TRUE, outerOpt = "trust", covMethod = "r,s", covGrad = TRUE)
-      ))
-    })
-    expect_identical(.a$cov, .b$cov)
+    # an independent baseline: the finite-difference stencil on the objective
+    .b <- .covSweepFit(FALSE, covMethod = "r,s", covGrad = FALSE)
     expect_false(isTRUE(.a$env$covRSweep))
+    expect_false(isTRUE(.b$env$covRSweep))
+    expect_true(isTRUE(.a$env$covRGrad))
+    expect_false(isTRUE(.b$env$covRGrad))
+    expect_equal(sqrt(diag(.a$cov)), sqrt(diag(.b$cov)), tolerance = 0.05)
   })
 
   test_that("FOCE (both variants) takes R from the same sweep as its trust Hessian", {
@@ -119,6 +117,7 @@ nmTest({
         covGrad = TRUE,
         interaction = FALSE,
         foce = .foce,
+        outerTrustHessian = "analytic",
         rxControl = .tight
       )
       expect_true(isTRUE(.sw$env$covRSweep), info = .foce)
@@ -193,7 +192,7 @@ nmTest({
       })
     }
     .sw <- .agq(TRUE)
-    .gr <- .agq(FALSE, covGrad = TRUE)
+    .gr <- .agq(FALSE, covGrad = TRUE, outerTrustHessian = "analytic")
     expect_true(isTRUE(.sw$env$covRSweep))
     expect_identical(.sw$env$covRSource, "sweep")
     # at one point; covGrad re-converges the modes at its differencing step 1e-3, which costs about 2e-6 here
@@ -245,5 +244,93 @@ nmTest({
     expect_true(isTRUE(.sw$env$covRSweep))
     expect_lt(max(abs(.sw$env$.fdFullR - .gr$env$.fdFullR)) / max(abs(.gr$env$.fdFullR)), 1e-4)
     expect_equal(sqrt(diag(.sw$cov)), sqrt(diag(.gr$cov)), tolerance = 1e-3)
+  })
+
+  test_that("the covariance store keeps the default sweep and a requested one apart, with the source", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.covSweepOk())
+    withr::local_options(nlmixr2est.outerHessianSweep = NULL)
+    .fit <- suppressWarnings(nlmixr(
+      .covSweepModel,
+      nlmixr2data::theo_sd,
+      "focei",
+      foceiControl(print = 0, fast = TRUE, covGrad = FALSE, covMethod = "r")
+    ))
+    expect_false(isTRUE(.fit$env$covRSweep))
+    withr::local_options(nlmixr2est.outerHessianSweep = TRUE)
+    .ref <- suppressWarnings(suppressMessages(.setCovRefit(.fit, covMethod = "r,s")))
+    expect_true(isTRUE(.ref$env$covRSweep))
+  })
+
+  test_that("no covariance source is named when no R was computed", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.covSweepOk())
+    withr::local_options(nlmixr2est.outerHessianSweep = NULL)
+    .fit <- suppressWarnings(nlmixr(
+      .covSweepModel,
+      nlmixr2data::theo_sd,
+      "focei",
+      foceiControl(print = 0, fast = TRUE, covMethod = "", maxOuterIterations = 0L)
+    ))
+    expect_null(.fit$env$covRSource)
+    expect_null(.fit$env$declines$covSweep)
+  })
+
+  test_that("the message replacing covMethod = \"analytic\" names the estimator installed", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    skip_if_not(.covSweepOk())
+    expect_message(
+      suppressWarnings(.covSweepFit(TRUE, covMethod = "analytic", covFallback = list(analytic = "r"))),
+      "exact sweep Hessian instead (\"r\" shape)",
+      fixed = TRUE
+    )
+  })
+
+  test_that("a covariate multiplier is kept where its eta's first derivatives vanish", {
+    skip_on_cran()
+    skip_if_not(.covSweepOk())
+    # v = 1 at eta.v = 0 for the subjects with WT = 2: df/deta.v = 0 there, the second derivative is not
+    set.seed(3)
+    .wt <- c(1, 2, 3, 2, 1, 2)
+    .d <- do.call(
+      rbind,
+      lapply(1:6, function(i) {
+        .t <- c(0.5, 1, 2, 4)
+        .e <- if (.wt[i] == 2) c(-0.3, -0.1, -0.2, -0.15) else rnorm(4, 0, 0.3)
+        data.frame(ID = i, TIME = .t, WT = .wt[i], DV = 5 * exp(-0.1 * .t) + (exp(-1 + 0.5 * .wt[i]) - 1)^2 + .e)
+      })
+    )
+    .m <- function() {
+      ini({
+        tv <- -1
+        b <- 0.5
+        A <- 5
+        add.sd <- 0.5
+        eta.a ~ 0.2
+        eta.v ~ 0.1
+      })
+      model({
+        v <- exp(tv + b * WT + eta.v)
+        center(0) <- A + eta.a
+        d / dt(center) <- -0.1 * center
+        cp <- center + (v - 1)^2
+        cp ~ add(add.sd)
+      })
+    }
+    .se <- function(sweep) {
+      withr::local_options(nlmixr2est.outerHessianSweep = sweep)
+      .f <- suppressWarnings(suppressMessages(nlmixr(
+        .m,
+        .d,
+        "focei",
+        foceiControl(print = 0, fast = TRUE, covMethod = "r", maxOuterIterations = 0L, sigdig = 6)
+      )))
+      expect_identical(isTRUE(.f$env$covRSweep), sweep)
+      sqrt(diag(.f$cov))
+    }
+    expect_equal(.se(TRUE), .se(FALSE), tolerance = 1e-3)
   })
 })
