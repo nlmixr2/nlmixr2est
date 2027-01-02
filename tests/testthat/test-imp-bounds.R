@@ -128,4 +128,31 @@ nmTest({
     expect_gt(abs(.m[[1]]), 0.1)
     expect_lt(abs(sum(.oi[2, ] * .m)) / sqrt(.oi[2, 2]), 0.05)
   })
+
+  test_that("a bound that only the joint maximum of the mu intercepts reaches is kept (#2715)", {
+    skip_on_cran()
+    skip_if_not(
+      exists("rxPriorBuildSpec", envir = asNamespace("rxode2"), inherits = FALSE),
+      "rxode2 without the shared prior kernel (nlmixr2/rxode2#1270)"
+    )
+    # the prior holds tv away from the mean of its etas, which moves the best tcl:
+    # the mean of eta.cl alone leaves tcl near 1.02
+    .pri <- function() {
+      ini({
+        tka <- 0.4
+        tcl <- c(0.95, 1, 3)
+        tv <- 3.45
+        prior(tv) ~ dnorm(3.2, 0.02)
+        eta.cl + eta.v ~ c(0.1, 0.05, 0.05)
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .expectAtBound(.fit(.pri, "impmap"), "tcl", 0.95, "impmap")
+  })
 })

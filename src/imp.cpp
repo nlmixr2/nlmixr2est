@@ -2360,8 +2360,8 @@ static void impMStepThetaStep(const arma::vec& g, const arma::mat& H) {
   impStructStepBox(lo, hi);
   auto solveFree = [&](const arma::mat& Hf, const arma::vec& gf, const arma::uvec& idx, arma::vec& d) {
     auto rel = [&](const arma::vec& cand) {
-      arma::vec full(g.n_elem, arma::fill::zeros);
-      full.elem(idx) = cand;
+      arma::vec full = step; // the part taken so far counts too
+      full.elem(idx) += cand;
       return impStructStepRel(full);
     };
     double rc = Hf.is_finite() ? arma::rcond(Hf) : 0.0;
