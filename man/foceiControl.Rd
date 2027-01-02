@@ -1736,9 +1736,10 @@ structural parameter.  The per-subject reversal check, the tolerance ladder
 and the per-subject finite difference above are the same there.  Censored
 observations of a Gaussian, `t` or `cauchy` endpoint (transformed or not) are
 covered, and those of other `ll()` endpoints keep their own density, as in the
-objective.  Censored `t` endpoints with an estimated `nu`, an eta in a modeled bioavailability, lag, rate
-or duration, steady-state doses the engine does not cross and `linCmt()`
-keep the forward gradient there.
+objective.  Censored `t` endpoints with an estimated `nu`, an eta in a modeled
+bioavailability, lag or rate, steady-state doses the engine does not cross
+and `linCmt()` keep the forward gradient there.  An eta in a modeled duration
+is covered without steady-state doses.
 The objective is evaluated with the first-order mode correction (the
 Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 first-order error in the inner mode is cancelled with the multiplier of the
