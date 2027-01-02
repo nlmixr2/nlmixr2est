@@ -260,10 +260,12 @@
   }
   .mr <- .mr[!duplicated(.mr$theta) & !duplicated(.mr$theta, fromLast = TRUE), , drop = FALSE]
   .mr <- .mr[.foceiNameOccurrence(ui, .mr$theta) > 1L, , drop = FALSE]
+  .ini <- ui$iniDf
+  # a residual parameter that the predictions read takes a direction of its own: the sweep Hessian has no fold
+  .mr <- .mr[!(.mr$theta %in% .ini$name[.ini$ntheta %in% .foceiResidReadThetas(ui)]), , drop = FALSE]
   if (nrow(.mr) == 0L) {
     return(character(0))
   }
-  .ini <- ui$iniDf
   .th <- paste0("THETA_", .ini$ntheta[match(.mr$theta, .ini$name)], "_")
   .et <- paste0("ETA_", .ini$neta1[match(.mr$eta, .ini$name)], "_")
   if (is.null(.s)) {

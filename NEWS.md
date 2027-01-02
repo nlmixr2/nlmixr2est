@@ -2,6 +2,13 @@
 
 ## Bug fixes
 
+- The analytic covariance of a model with inter-occasion variability and censored data treated the censored
+  observations as measured ones.  It now has the censored terms (#2701).
+
+- A residual-error parameter that the predictions, an ODE, `f()`, `alag()`, an initial value or the time of a switch
+  (`t >= 5*add.sd`) also read (e.g. `cp <- central/v + 0.2*add.sd`, or a bias correction `exp(add.sd^2/2)`) had a
+  wrong analytic gradient and analytic covariance with `fast = TRUE` / `covType = "analytic"` (#2699).  It now has the
+  derivative of a structural parameter.
 - FOCEi family: an estimate that ended at an upper bound below 1, or at a lower bound below -1, was reported just
   outside that bound (by about 1e-7 for a bound near 1, more for a large negative lower bound).  With the current
   lotri such a fit could not be fitted again ("lotri syntax errors above").  The estimate now stays inside its bounds.
@@ -21,6 +28,10 @@
 - A `saem` fit with inter-occasion variability no longer computes the `-2LL` while it is built (`logLik = FALSE`, the
   default): correcting the parameter count read `logLik`, which ran the quadrature over every per-occasion eta (with 7
   occasions 19683 nodes, several minutes).  It is computed when first asked for, with the same value.
+
+- A `fix()`ed or computed component of an additive plus proportional residual error is no longer left out of the
+  analytic residual variance: `foce` with `fast = TRUE` used a wrong gradient, and `agq` reported wrong standard
+  errors with `covMethod = "analytic"` (#2531).
 
 - An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
   model returned a wrong objective).  The subject takes finite differences and the fit says so.
@@ -77,6 +88,8 @@
 - Calling `foceiLikLoad()` or `foceiLikUnload()` while a fit is running (for example from an `outerOpt`
   function) is an error; it crashed R.  A fit replaces a system loaded before it, so `foceiLikRun()` after a fit
   now stops and asks for a reload; it crashed R or evaluated the fit's problem.
+- `foceiLikRun()` also stops and asks for a reload after `rxode2::rxSolveFree()` (which crashed R) or another
+  `rxSolve()` took the place of the loaded solve.
 
 ## New features
 
