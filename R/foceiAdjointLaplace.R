@@ -622,6 +622,9 @@ NULL
   .pad <- max(0L, nlmixr2global$foceiPoolNlhs - length(outs) - length(.csL))
   .csL <- c(.csL, sprintf("rx_pad_%d_=0", seq_len(.pad)))
   .body <- .foceiUnbracket(paste(c(eLines, .t1, .t2, .t3, icL, paste0(names(outs), "=", outs), .csL), collapse = "\n"))
+  # `pi` is the constant here too (as in the adjoint model below): rxode2 reads a bare `pi` as a parameter, which the
+  # models the solve pool is ordered by do not have when their shared text already writes M_PI (a censored cauchy fit)
+  .body <- .nlmixr2estModelPi(.body)
   .hs <- tryCatch(
     .foceiHessianSweepBody(
       .body,
