@@ -5497,13 +5497,20 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   # AGQ (nAGQ>1) only: the 1st-order model the nodes solve on, built here so it rides in the
   # disk cache next to `outer` rather than re-paying the symengine+gcc pass each session.
   .nodeAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuterNode(list(ui)), error = function(e) NULL)
-  # adjointGrad fit that asks for the sweep Hessian: the sweep runs on the forward minimal model of its own
-  # (a model that already carries the sweep, the adjoint not derived, serves it)
+  # the sweep Hessian's model: the forward minimal model of its own for an adjointGrad fit (NULL when a model that
+  # already carries the sweep, the adjoint not derived, serves it), the contracted one for an ll() / laplace fit
+  # (it sizes the solve pool when it has the most states: then its outputs must be as many as the widest model's)
+  nlmixr2global$foceiPoolNlhs <- max(vapply(
+    list(inner, innerHess2, .outerAm$augMod),
+    function(.m) if (is.null(.m)) 0L else length(rxode2::rxModelVars(.m)$lhs),
+    integer(1)
+  ))
   .sweepAm <- if (.skipOuter || isTRUE(.outerAm$adjSweepServes)) {
     NULL
   } else {
-    tryCatch(.foceiAdjointSweepModel(ui), error = function(e) NULL)
+    tryCatch(rxUiGet.foceiOuterSweep(list(ui)), error = function(e) NULL)
   }
+  nlmixr2global$foceiPoolNlhs <- NULL
   nlmixr2global$foceiPoolParams <- NULL
   # a fit that reads the exact Hessian (a custom optimizer) and asked for the sweep, whose own model declined: the
   # adjoint model has no full second-order grid, so the fit starts again as the forward fit (main's exact Hessian)
@@ -5591,8 +5598,6 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     # top level so the rxLoad reloads it, metadata separately.
     outerNode = if (is.null(.nodeAm)) NULL else .nodeAm$augMod,
     outerNodeMeta = if (is.null(.nodeAm)) NULL else .nodeAm[setdiff(names(.nodeAm), "augMod")],
-    outerSweep = if (is.null(.sweepAm)) NULL else .sweepAm$augMod,
-    outerSweepMeta = if (is.null(.sweepAm)) NULL else .sweepAm[setdiff(names(.sweepAm), "augMod")],
     predNoLhs = .predNoLhs,
     theta = NULL,
     ## warn=.zeroSens,
@@ -5613,6 +5618,16 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
     ## ,
     ## cache.file=cache.file
   )
+  # after the outer models, not last: the models are loaded in this order, and the last one loaded owns rxode2's
+  # event-sensitivity shape.  The compiled companions of the outer and the sweep model ride in the bundle too, so
+  # the on-disk cache holds them (their derivation is the expensive part of a sweep or adjoint model's set-up)
+  .xtra <- list(
+    outerComp = .foceiHessianSweepCompanionOf(.outerAm),
+    outerSweep = .sweepAm$augMod,
+    outerSweepMeta = if (!is.null(.sweepAm)) .sweepAm[setdiff(names(.sweepAm), "augMod")],
+    outerSweepComp = .foceiHessianSweepCompanionOf(.sweepAm)
+  )
+  .ret <- append(.ret, .xtra[!vapply(.xtra, is.null, NA)], after = match("outerNodeMeta", names(.ret)))
   class(.ret) <- "foceiModelList"
   .ret
 }
@@ -6074,6 +6089,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     if (isTRUE(rxode2::rxGetControl(.ui, "llHess2", FALSE))) "llHess2",
     "llikClosedForm3",
     if (.foceiSensPrune(.ui)) "dropZeroSens",
+    # (how rxode2 writes the companions the bundle carries)
+    if (!isTRUE(getOption("rxode2.adjointShare", TRUE))) "adjointNoShare",
     # the forward outer model text is written shared, and every model's pi as M_PI (different compiled models)
     if (.foceiOuterShare(.ui)) "outerShare",
     # a fit that reads the analytic outer Hessian needs the full second-order grid, a
@@ -8495,8 +8512,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # variance of a censored row (.foceiLapCensOk: Gaussian or t/Cauchy endpoints,
     # #1902/#1911), and adjointGrad seeds the censored density itself.
     # `.foceiLLGradInScope()` only sees the model, so the data is checked here.
-    # (adjointGrad keeps `fast` where the Laplace adjoint seeds the censored density itself; the core takes the
-    # finite-difference inner Hessian for such data either way)
+    # (adjointGrad keeps `fast` where the Laplace adjoint seeds the censored density
+    # itself; the core takes the finite-difference inner Hessian for such data either way)
     .censAdj <- isTRUE(.control$adjointGrad) && is.null(.foceiLapAdjCensWhy(.ui))
     if (
       isTRUE(.control$fast) &&
@@ -8509,6 +8526,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
         .foceiLinCmtWarnOldLincmt(.ui)
       }
       .control <- .foceiDowngradeFast(.control)
+      if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) && .nlmixrDataHasCens(env$data)) {
+        # (the sweep lives in the analytic kernel, which this censored ll() fit does not keep)
+        .minfo(paste0(
+          "outer Hessian sweep: censored observations (CENS / LIMIT) of this endpoint are not covered; ",
+          "keeping the quasi-Newton approximation"
+        ))
+      }
     }
   }
   # Mixture models are out of the fast path until the outer gradient has a proper

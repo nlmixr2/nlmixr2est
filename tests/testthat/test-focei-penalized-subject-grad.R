@@ -36,7 +36,8 @@ nmTest({
     d
   }
 
-  .pgCtl <- function(fast = TRUE, propZero = "legacy", ...) {
+  # protect = FALSE: log(1 - bad) of a zero-likelihood record is -Inf, not floored
+  .pgCtl <- function(fast = TRUE, protect = FALSE, ...) {
     laplaceControl(
       print = 0L,
       covMethod = "",
@@ -48,8 +49,8 @@ nmTest({
         cores = 1L,
         atol = 1e-12,
         rtol = 1e-12,
-        safeZero = propZero != "legacy",
-        safeLog = propZero != "legacy"
+        safeZero = protect,
+        safeLog = protect
       ),
       ...
     )
@@ -250,7 +251,7 @@ nmTest({
           .mod,
           nlmixr2data::theo_sd,
           "laplace",
-          .pgCtl(fast = FALSE, propZero = .pz, maxOuterIterations = 0L)
+          .pgCtl(fast = FALSE, protect = TRUE, propZero = .pz, maxOuterIterations = 0L)
         )
       ))
       expect_false(anyNA(fit$etaObf$OBJI))

@@ -585,6 +585,8 @@ nmTest({
     .b <- fit(FALSE, TRUE, "trust", "r")
     # the covariance step's R came from the sweep
     expect_true(isTRUE(.a$f$env$covRSweep))
+    expect_gt(.a$f$env$nAdjSeeded, 0L)
+    expect_gt(.a$f$env$covCalls[["sweep"]], 0L)
     expect_equal(.a$f$objf, .b$f$objf, tolerance = 1e-6)
     expect_equal(.a$f$parFixedDf$SE, .b$f$parFixedDf$SE, tolerance = 1e-5)
   })

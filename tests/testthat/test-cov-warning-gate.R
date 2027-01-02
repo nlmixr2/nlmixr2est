@@ -31,9 +31,11 @@
 # Warning calls the pattern catches although they are not about a covariance
 # method, by function and a text or symbol of the call: the collapse probe's
 # "kept", the SAEM M-step note (no text of its own, so .saemFitModel()'s words
-# stand for it) and the bound/gradient notes (quoted names start with `"`).
+# stand for it), rxSolve()'s note on a fit without a covariance and the bound/gradient
+# notes (quoted names start with `"`).
 .covGateNotCov <- list(
   .foceiCollapseProbe = "omega collapse probe kept the original fit: ",
+  .rxSolveGetControlForNlmixr = "fit has no covariance matrix, so thetas are fixed across studies",
   .saemFitModel = ".mstepNote",
   .thetaBoundWarn = "estimate at its bound: ",
   .thetaZeroGradWarn = "zero final gradient: "
