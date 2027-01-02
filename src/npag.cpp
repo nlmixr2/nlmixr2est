@@ -377,20 +377,11 @@ double npOptimizeResid(const arma::mat& support, const arma::vec& weights,
     double v = npResidObjVal(p);
     return impZeroVarSeen() ? npResidPenalty() : v;
   };
-  // bobyqa (>=2 params) / bounded Brent (1 param), honoring the ini-block bounds
+  // bobyqa (>=2 params) / boundedMin1D() (1 param), honoring the ini-block bounds
   // so the optimizer stays in the valid region.
   minqaCRes ret = boundedResidOptC(n, par0.data(), lo.data(), hi.data(),
                                    objVal,
                                    rhoend, 200 * n * n);
-  // a lone parameter that moves the predictions can have several minima, and Brent
-  // starts from the whole box: also search from the current value
-  if (!freeze && !reDerive && n == 1) {
-    auto inBox = [&](double v) { return v >= lo[0] && v <= hi[0]; };
-    double x = min1D([&](double v) { return inBox(v) ? objVal(&v) : npResidPenalty(); },
-                     par0[0], std::pow(DBL_EPSILON, 0.25));
-    double fx = inBox(x) ? objVal(&x) : R_PosInf;
-    if (fx < ret.value) { ret.x.assign(1, x); ret.value = fx; }
-  }
   if (doFreeze) npResidFreezeClear();   // unfreezes op_focei.freezeOde
   double f = ret.value;
   bool didReDerive = gNpReDerive;

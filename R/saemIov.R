@@ -1104,6 +1104,7 @@ preProcessHooksAdd(".uiApplyIovTwoLevel", .uiApplyIovTwoLevel)
   .iov <- get0("iov", envir = env, inherits = FALSE)[[info$occVar]]
   .psi <- parts$psi[names(parts$psi) %in% names(.iov)]
   if (is.data.frame(.iov) && length(.psi) > 0L) {
+    .iov <- .iov[.iovPresentRows(env$origData, .iov[[1]], .iov[[info$occVar]], info$occVar), , drop = FALSE]
     .pm <- diag(unname(.psi), length(.psi))
     dimnames(.pm) <- list(names(.psi), names(.psi))
     .ret[[info$occVar]] <- .saemIovShrinkCols(.pm, .iov[, c(names(.iov)[1], names(.psi)), drop = FALSE], .rows)

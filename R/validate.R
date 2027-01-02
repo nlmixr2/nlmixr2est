@@ -20,6 +20,10 @@ nlmixr2Validate <- function(type = NULL, skipOnCran = TRUE) {
     }
     gc()
     rxode2::rxUnloadAll()
+    # a seed left by rxSetSeed() overrides rxWithSeed() and set.seed() in every later test file of the session
+    .rxSeed <- rxode2::rxGetSeed()
+    on.exit(rxode2::rxSetSeed(.rxSeed))
+    rxode2::rxSetSeed(-1)
     return(withr::with_options(list(rxode2.verbose.pipe = FALSE), force(type)))
   }
 
