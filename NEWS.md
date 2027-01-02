@@ -380,6 +380,10 @@
 
 ## Bug fixes
 
+- The records that the VAE and VI data preparation, `augPred()`, `predict()` and the adjoint checks count as observations
+  or doses, in data not yet through `etTrans()`, come from rxode2's new `etTransEvid()` instead of a copy of its rules,
+  so a `NaN` `DV` or `AMT` is read as the solve reads it.  rxode2 5.1.8, which has no such function, keeps its reading.
+
 - `est = "vae"` no longer returns estimates far from the truth when a structural parameter without a random effect is
   correlated with one that has it, like Km with Vmax (#2651).  The regression of such a parameter used the encoder's
   approximate etas, whose error moved it a little at every iteration, with `nonMuTheta = "regress"` and, more slowly,
