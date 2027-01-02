@@ -2670,7 +2670,9 @@
       if (isTRUE(llik) && isTRUE(rxode2::rxGetControl(ui, "outerShare", FALSE))) "|shl",
       if (minimal) "|min",
       if (!sym) "|nosym",
-      if (minimal && .foceiHessianSweepPlan(ui)$ask) paste0("|hs", .foceiHessianSweepDoses(ui)),
+      if (minimal && .foceiHessianSweepPlan(ui)$ask) {
+        paste0("|hs", .foceiHessianSweepDoses(ui), .foceiHessianSweepRecordTime(ui))
+      },
       if (!is.null(adj)) {
         # the facts with their names: the per-compartment dose kinds differ only in which compartment holds them
         .fa <- unlist(adj$facts)
@@ -3535,15 +3537,28 @@
       )
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
-      .hsWhy <- NULL
-      .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
-        if (identical(.foceiHessianSweepCurv(.covMap, .fDirs), NA)) {
+      .hsWhy <- .hs <- NULL
+      if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
+        .mt <- as.character(.s$..mtime)
+        .hsTxt <- .foceiAdjointMtimeInline(.modTxt, .mt)
+        .hsWhy <- .foceiHessianSweepTimeWhy(ui, .hsTxt, .mt)
+        if (is.null(.hsWhy) && identical(.foceiHessianSweepCurv(.covMap, .fDirs), NA)) {
           .hsWhy <- "an extended mu-referenced scale that reads a theta and a covariate is not covered by the sweep"
         }
-        tryCatch(
-          .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
-          error = function(e) NULL
-        )
+        if (is.null(.hsWhy)) {
+          .hs <- tryCatch(
+            .foceiHessianSweepBody(
+              .hsTxt,
+              .st,
+              .mfDirs,
+              .fDirs,
+              .covMap,
+              .sigTh,
+              .foceiHessianSweepDoses(ui)
+            ),
+            error = function(e) NULL
+          )
+        }
       }
       # adjointGrad: the first-order model becomes its adjoint expansion
       .adj <- NULL

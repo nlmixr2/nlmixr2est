@@ -72,7 +72,8 @@ nmTest({
         }
       )
     })
-    list(h = .h, refused = any(grepl("outer Hessian sweep:", .msg, fixed = TRUE)), err = .err)
+    .say <- grep("outer Hessian sweep:", .msg, fixed = TRUE, value = TRUE)
+    list(h = .h, refused = length(.say) > 0L, why = paste(.say, collapse = "\n"), err = .err)
   }
   .both <- function(data, tol = 1e-11, mod = one, ...) {
     .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), data, tol, mod, ...)
@@ -269,6 +270,75 @@ nmTest({
     expect_lt(.r, 1e-7)
   })
 
+  test_that("steady-state infusions whose bioavailability or duration reads an eta: the sweep Hessian equals main's", {
+    .skip()
+    skip_if_not(.foceiHessianSweepJump())
+    ssM <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tf <- -0.2
+        add.sd <- 0.7
+        prop.sd <- 0.1
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.f ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(tf + eta.f)
+        dur(depot) <- exp(0.3 + 0.5 * eta.f)
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .d <- .theo()
+    .d <- .d[.d$ID %in% 1:4, ]
+    .dose <- .d$EVID == 1
+    .d$II <- ifelse(.dose, 12, 0)
+    for (.ss in 1:2) {
+      .d$SS <- ifelse(.dose, .ss, 0)
+      # a fixed rate (the infusion's stop moves in every period), a modeled duration
+      .d$RATE <- ifelse(.dose, 100, 0)
+      expect_lt(.both(.d, mod = ssM), 1e-7)
+      .d$RATE <- ifelse(.dose, -2, 0)
+      expect_lt(.both(.d, mod = ssM), 1e-7)
+    }
+    # a lag time that reads an eta: the start moves too
+    lagM <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tlag <- -0.5
+        add.sd <- 0.7
+        prop.sd <- 0.1
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.f ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        f(depot) <- exp(0.4 * eta.f)
+        alag(depot) <- exp(tlag + 0.5 * eta.f)
+        cp <- center / v
+        cp ~ add(add.sd) + prop(prop.sd)
+      })
+    }
+    .d$SS <- as.integer(.dose)
+    .d$RATE <- ifelse(.dose, 100, 0)
+    expect_lt(.both(.d, mod = lagM), 1e-7)
+  })
+
   test_that("FOCE and AGQ on steady-state data equal main's; a modeled lag time, rate, duration or bioavailability (with infusions) under AGQ equals main's too", {
     .skip()
     .d <- .theo()
@@ -435,6 +505,10 @@ nmTest({
       .f
     }
     .refused <- function(mod, cmt) {
+      # an rxode2 that forms the rows (sweepJumpRule) serves them
+      if (.foceiHessianSweepJump()) {
+        return(expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, cmt), mod = mod), 1e-7))
+      }
       .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .rec(.theo(), 5.3, 6, 0.7, cmt), 1e-11, mod)
       .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), .rec(.theo(), 5.3, 6, 0.7, cmt), 1e-11, mod)
       # refused when the model is built, so the fit keeps main's Hessian (the engine is never asked)
@@ -484,6 +558,200 @@ nmTest({
     # the depot's F reads a theta only
     expect_lt(.both(.rec(.theo(), 5.3, 6, 0.7, 1), mod = .th), 1e-7)
   })
+  test_that("with rxode2's jump rule the sweep Hessian serves every dosing record and modifier", {
+    .skip()
+    skip_if_not(.foceiHessianSweepJump())
+    lagF <- function(f = quote(f(depot) <- exp(0.2 * eta.cl)), ka = quote(ka)) {
+      .f <- function() {
+        ini({
+          tka <- 0.45
+          tcl <- 1
+          tv <- 3.45
+          # (the lag stays before the first observation: a constant infusion jumps where its lagged record lands)
+          tlag <- -3
+          add.sd <- 0.7
+          eta.ka ~ 0.6
+          eta.cl ~ 0.3
+          eta.d ~ 0.1
+        })
+        model({
+          ka <- exp(tka + eta.ka)
+          cl <- exp(tcl + eta.cl)
+          v <- exp(tv)
+          d/dt(depot) <- -KA * depot
+          d/dt(center) <- KA * depot - cl / v * center
+          DOSE
+          alag(depot) <- exp(tlag + eta.d)
+          cp <- center / v
+          cp ~ add(add.sd)
+        })
+      }
+      body(.f) <- do.call(substitute, list(body(.f), list(DOSE = f, KA = ka)))
+      .f
+    }
+    .d <- .theo()
+    .d <- .d[.d$ID %in% 1:4, ]
+    .dose <- .d$EVID == 1
+    # ss = 2 into a lagged compartment; a constant infusion at steady state
+    .s <- .d
+    .s$SS <- ifelse(.dose, 2, 0)
+    .s$II <- ifelse(.dose, 24, 0)
+    expect_lt(.both(.s, mod = lagF()), 1e-6)
+    .s$SS <- as.integer(.dose)
+    .s$II <- 0
+    .s$RATE <- ifelse(.dose, 20, 0)
+    .s$AMT <- 0
+    expect_lt(.both(.s, mod = lagF()), 1e-6)
+    # multiply and compartment-off records on a compartment whose f() and lag read an eta
+    expect_lt(.both(.rec(.d, 5.3, 6, 0.7, 1), mod = lagF()), 1e-6)
+    expect_lt(.both(.rec(.d, 8.2, 2, 0, -1), mod = lagF()), 1e-6)
+    # a dosing modifier that reads the time
+    expect_lt(.both(.d, mod = lagF(quote(f(depot) <- exp(0.2 * eta.cl) * (1 + 0.01 * t)))), 1e-6)
+    # ... or the dose history (a second dose, so that tad() is not zero); equations that read the time
+    .two <- .rec(.d, 8.2, 1, 150, 1)
+    expect_lt(.both(.two, mod = lagF(quote(f(depot) <- exp(0.2 * eta.cl) * (1 + 0.01 * tad())))), 1e-6)
+    expect_lt(.both(.two, mod = lagF(quote(f(depot) <- exp(0.2 * eta.cl) * (1 + 0.01 * tlast())))), 1e-6)
+    expect_lt(.both(.d, mod = lagF(ka = quote((ka * (1 + 0.2 * cos(t / 4)))))), 1e-6)
+    # additional doses and a replace record on the compartment whose f() and lag read an eta
+    .addl <- .d
+    .addl$II <- ifelse(.dose, 6, 0)
+    .addl$ADDL <- ifelse(.dose, 2, 0)
+    expect_lt(.both(.rec(.addl, 8.2, 5, 60, 1), mod = lagF()), 1e-6)
+    # a fixed switch in time and a fixed mtime() are only stops
+    expect_lt(.both(.d, mod = lagF(ka = quote(ka * ifelse(t < 5, 1, 2)))), 1e-6)
+    .fix <- lagF(
+      ka = quote(ka * ifelse(t < ts5, 1, 2)),
+      f = quote({
+      mtime(ts5) <- 5
+      f(depot) <- exp(0.2 * eta.cl)
+    })
+    )
+    expect_lt(.both(.d, mod = .fix), 1e-6)
+    # ... also one at a covariate, constant or varying within a subject
+    .d$SW <- ifelse(.d$TIME < 6, 4, 7)
+    expect_lt(.both(.d, mod = lagF(ka = quote(ka * ifelse(t < SW, 1, 2)))), 1e-6)
+    .d$SW <- 5
+    expect_lt(.both(.d, mod = lagF(ka = quote(ka * ifelse(t < SW, 1, 2)))), 1e-6)
+  })
+
+  test_that("a switch that moves with a parameter, and time in an equation with nonmem = TRUE, keep main's Hessian", {
+    .skip()
+    skip_if_not(.foceiHessianSweepJump())
+    .why <- function(mod, reason, data = .theo(), ...) {
+      .h <- hess(list(nlmixr2est.outerHessianSweep = TRUE), data, mod = mod, ...)
+      .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), data, mod = mod, ...)
+      expect_match(.h$why, reason, fixed = TRUE)
+      expect_true(is.matrix(.h$h) && all(is.finite(.h$h)))
+      expect_equal(.h$h, .m$h, tolerance = 1e-8)
+    }
+    .sw <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tsw <- 1.6
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.sw ~ 0.02
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        km <- ifelse(t < exp(tsw + eta.sw), 1, 2)
+        d/dt(depot) <- -ka * km * depot
+        d/dt(center) <- ka * km * depot - cl / v * center
+        cp <- center / v
+        cp ~ add(add.sd)
+      })
+    }
+    .mv <- "switch moving with a parameter"
+    .why(.sw, .mv)
+    .why(
+      .sw |> model(km <- ifelse(t < mtime_sw, 1, 2)) |> model(mtime(mtime_sw) <- exp(tsw + eta.sw), append = NA),
+      .mv
+    )
+    .time <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        k <- exp(tcl + eta.cl - tv) * (1 + 0.05 * time)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - k * center
+        cp <- center / exp(tv)
+        cp ~ add(add.sd)
+      })
+    }
+    .nm <- function(...) foceiControl(...)
+    .why(.time, "read the time with nonmem = TRUE", ctl = function(..., rxControl) {
+      rxControl$nonmem <- TRUE
+      .nm(..., rxControl = rxControl)
+    })
+  })
+
+  test_that("an equation that reads the time since a dose: main's Hessian when the lag moves, else the sweep's", {
+    .skip()
+    skip_if_not(.foceiHessianSweepJump())
+    .tad <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        tlag <- -1
+        add.sd <- 0.7
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+        eta.d ~ 0.1
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        k <- exp(tcl + eta.cl - tv) * (1 + 0.05 * HIST)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - k * center
+        DOSE
+        cp <- center / exp(tv)
+        cp ~ add(add.sd)
+      })
+    }
+    .mod <- function(hist, dose) {
+      .f <- .tad
+      body(.f) <- do.call(substitute, list(body(.f), list(HIST = hist, DOSE = dose)))
+      .f
+    }
+    .d <- .theo()
+    .d <- .rec(.d[.d$ID %in% 1:4, ], 8.2, 1, 150, 1)
+    .lag <- quote(alag(depot) <- exp(tlag + eta.d))
+    .main <- function(mod, reason) {
+      .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .d, mod = mod)
+      .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), .d, mod = mod)
+      expect_match(.s$why, reason, fixed = TRUE)
+      expect_true(is.matrix(.s$h) && all(is.finite(.s$h)))
+      expect_equal(.s$h, .m$h, tolerance = 1e-8)
+    }
+    for (.h in list(quote(tad0()), quote(tlast0(depot)))) {
+      .main(.mod(.h, .lag), "time since a dose whose lag time moves")
+      expect_lt(.both(.d, mod = .mod(.h, quote(f(depot) <- exp(tlag + eta.d)))), 1e-6)
+    }
+    # the dose history in a modifier: a lag, and tlast0() in f() under a moving lag
+    .main(
+      .mod(0, quote(alag(depot) <- exp(tlag + eta.d) * (1 + 0.02 * tad0()))),
+      "an alag(), rate() or dur() that reads the time since a dose"
+    )
+    .f <- quote({
+      alag(depot) <- exp(tlag + eta.d)
+      f(depot) <- 1 + 0.05 * tlast0()
+    })
+    .main(.mod(0, .f), "an f() that reads tlast0() or tfirst0()")
+  })
+
   test_that("records the sweep does not cover keep main's Hessian with the message", {
     .skip()
     # ss = 2 is a fact of its own: not with a dosing modifier that reads a direction
@@ -503,7 +771,7 @@ nmTest({
     expect_false(.foceiHessianSweepFacts(NULL, .rec(.theo(), 5, 6, 0.5, 2))$evBad)
   })
 
-  test_that("a reset that may cut a modeled infusion: the sweep is not used and the Hessian is main's", {
+  test_that("a reset that may cut a modeled infusion: the Hessian is main's", {
     .skip()
     .rateM <- function() {
       ini({
@@ -535,8 +803,9 @@ nmTest({
     .r$RATE[.r$TIME == 1.05] <- 0
     .s <- hess(list(nlmixr2est.outerHessianSweep = TRUE), .r, mod = .rateM)
     .m <- hess(list(nlmixr2est.outerHessianSweep = FALSE), .r, mod = .rateM)
-    expect_true(.s$refused)
-    expect_equal(.s$h, .m$h)
+    # (served where rxode2 forms the rows of every dosing record)
+    expect_identical(isTRUE(.s$refused), !.foceiHessianSweepJump())
+    expect_equal(.s$h, .m$h, tolerance = 1e-6)
   })
 
   test_that("data facts: a reset after the start of a modeled infusion of the same subject", {
