@@ -238,6 +238,8 @@ void impClearInnerNeqOverride();
 // and propagate to the full parameter vector.
 void impUpdateStructThetas(const arma::vec& step);
 double impStructStepRel(const arma::vec& step);
+// The box a Newton step on those thetas may take inside the ini() bounds.
+void impStructStepBox(arma::vec& lo, arma::vec& hi);
 
 // ---- implemented in imp.cpp ----
 

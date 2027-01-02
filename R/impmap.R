@@ -10,7 +10,14 @@
 # .impmapFamilyFit.  They are neither impmapControl() nor foceiControl()
 # arguments, so both the down-conversion and impmapControl()'s own `...` have to
 # know about them.
-.impmapIdxMapNames <- c("impMuThetaIdx", "impMuEtaIdx", "impThetaSensIdx", "impOmegaFixedEta")
+.impmapIdxMapNames <- c(
+  "impMuThetaIdx",
+  "impMuEtaIdx",
+  "impThetaSensIdx",
+  "impOmegaFixedEta",
+  "impThetaLower",
+  "impThetaUpper"
+)
 
 #' Validate a control's `covCrossLegs`: 2 or 4
 #' @param x value to check
@@ -739,13 +746,13 @@ impmapControl <- function(
   # control never worked.
   .autoNonNormal <- .dots$autoNonNormal
   .dots$autoNonNormal <- NULL
-  # The four M-step index maps are stamped on the RUNTIME control by
+  # The M-step index maps and theta bounds are stamped on the RUNTIME control by
   # .impmapFamilyFit and are not arguments here either.  Without pulling them
   # out, do.call(impmapControl, <a fit's own control>) died with "unused
   # argument: 'impMuThetaIdx', ..." -- which is the path
   # getValidNlmixrCtl.impmap takes, so re-fitting ANY completed imp-family fit
   # from the fit object (nlmixr2(fit, est="impmap")) failed outright.  They are
-  # per-model and .impmapFamilyFit recomputes all four before every fit, so
+  # per-model and .impmapFamilyFit recomputes them before every fit, so
   # carrying them is only about keeping the round-trip idempotent.
   .impIdxMaps <- .dots[.impmapIdxMapNames]
   names(.impIdxMaps) <- .impmapIdxMapNames
@@ -1271,6 +1278,9 @@ nmObjGetFoceiControl.impmap <- function(x, ...) {
     !(.mr$theta %in% .muRefSharedMu(ui))
   .control$impMuThetaIdx <- .muThetaIdx[.keep]
   .control$impMuEtaIdx <- .muEtaIdx[.keep]
+  # ini() bounds of every theta, kept by the M-step
+  .control$impThetaLower <- as.double(.th$lower[order(.th$ntheta)])
+  .control$impThetaUpper <- as.double(.th$upper[order(.th$ntheta)])
   .impmapWarnDelayHeld(ui)
   # 0-based eta indices whose Omega diagonal is FIXED; the EM Omega update
   # restores their rows/columns to the starting value so fix()ed variances hold.

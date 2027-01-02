@@ -5,6 +5,9 @@
 #define NLMIXR2EST_NEWTON_STEP_H
 
 #include <RcppArmadillo.h>
+#include <algorithm>
+#include <cmath>
+#include <vector>
 
 // Ridge schedule shared by the damped solves and factorizations below: try k adds
 // lam_k = b_k * scale to the diagonal, where b_0 = first, b_{k+1} = second when b_k == 0 (an
@@ -58,6 +61,66 @@ inline bool newtonRidgeChol(const arma::mat &H, arma::mat &L, const NewtonRidge 
     if (factored) *factored = Hd;
     return true;
   });
+}
+
+// Maximize g's - s'Hs/2 over the box lo <= s <= hi (lo <= 0 <= hi) by a primal active set that
+// starts at s = 0.  solveFree(Hf, gf, idx, d) solves for the direction d of the free coordinates
+// idx and returns whether it could.  With no bound in reach this is one solve and s = d.
+// Returns false when the first solve fails; a later failure keeps the feasible step so far.
+template <class SolveFree>
+inline bool newtonBoxStep(const arma::mat &H, const arma::vec &g, const arma::vec &lo,
+                          const arma::vec &hi, arma::vec &s, SolveFree solveFree) {
+  const arma::uword n = g.n_elem;
+  s.zeros(n);
+  std::vector<int> at(n, 0); // -1 held at lo, 1 held at hi, 0 free
+  for (arma::uword pass = 0; pass < 10 * (n + 1); ++pass) {
+    const arma::vec r = (pass == 0) ? g : arma::vec(g - H * s);
+    std::vector<arma::uword> freeIdx;
+    for (arma::uword j = 0; j < n; ++j) {
+      if (at[j] == 0) freeIdx.push_back(j);
+    }
+    if (!freeIdx.empty()) {
+      const arma::uvec idx(freeIdx);
+      arma::vec d;
+      if (!solveFree(arma::mat(H.submat(idx, idx)), arma::vec(r.elem(idx)), idx, d)) return pass > 0;
+      // go to the first bound in the way
+      double alpha = 1.0;
+      arma::uword block = n;
+      int side = 0;
+      for (arma::uword k = 0; k < idx.n_elem; ++k) {
+        const arma::uword j = idx[k];
+        const double to = d[k] < 0.0 ? lo[j] : hi[j];
+        if (d[k] == 0.0 || !std::isfinite(to)) continue;
+        const double a = (to - s[j]) / d[k];
+        if (a < alpha) {
+          alpha = std::max(a, 0.0);
+          block = j;
+          side = d[k] < 0.0 ? -1 : 1;
+        }
+      }
+      for (arma::uword k = 0; k < idx.n_elem; ++k) s[idx[k]] += alpha * d[k];
+      if (block < n) {
+        at[block] = side;
+        s[block] = side > 0 ? hi[block] : lo[block];
+        continue;
+      }
+    }
+    // release the bound that holds its coordinate back the most
+    const arma::vec rEnd = g - H * s;
+    arma::uword rel = n;
+    double worst = 0.0;
+    for (arma::uword j = 0; j < n; ++j) {
+      if (at[j] == 0) continue;
+      const double in = -at[j] * rEnd[j];
+      if (in > worst && lo[j] < hi[j]) {
+        worst = in;
+        rel = j;
+      }
+    }
+    if (rel == n) break;
+    at[rel] = 0;
+  }
+  return true;
 }
 
 // Backtracking: tryAt(t) for t = t0, t0 / div, t0 / div^2, ... (at most maxTry), stopping at
