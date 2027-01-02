@@ -16,7 +16,8 @@
 \item{rxControl}{is the rxode2 control that is used to translate to the modeling dataset}
 }
 \value{
-Nothing, called for side effects
+Called for side effects; invisibly the time-varying covariate columns, or `NULL` when subjects without
+  observations were dropped
 }
 \description{
 The $origData is the data that is fed into the focei before modification
