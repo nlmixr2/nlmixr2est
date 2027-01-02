@@ -640,10 +640,26 @@
   .control$maxOuterIterations <- 0L
   .control$boundTol <- 0 # turn off boundary
   .control$calcTables <- FALSE
+  .dat <- getData(obj)
+  .ui <- obj$ui
+  .skipCov <- obj$skipCov
+  .iniDf0 <- obj$iniDf0
+  if (.uiHasIov(.ui)) {
+    # the refit does not run nlmixr2()'s pre-process hooks; its covariance step
+    # and .uiFinalizeIov() read their state
+    .state <- .preProcessHookState()
+    on.exit(.preProcessHookStateRestore(.state), add = TRUE)
+    .ui <- .iovRefitUi(.ui, .dat, .control)
+    .iniDf0 <- data.frame(.ui$iniDf)
+    # saem's own IOV handling has no magnitude thetas to skip
+    if (length(.skipCov) != length(.ui$foceiSkipCov)) {
+      .skipCov <- NULL
+    }
+  }
   .env2 <- new.env(parent = emptyenv())
   # obj$ui already holds the estimates; keep the fit's own original model
-  if (is.data.frame(obj$iniDf0)) {
-    .env2$iniDf0 <- obj$iniDf0
+  if (is.data.frame(.iniDf0)) {
+    .env2$iniDf0 <- .iniDf0
   }
   # what the refit's covariance step starts from (.covStoreFitStart() unpacks it): the
   # fit's covariance starting parameters, to the last bit (installed by the C++ covariance
@@ -669,7 +685,7 @@
       .control$covType <- if (.analytic) "analytic" else "fd"
     } else if (inherits(.lst$covMethod, "matrix")) {
       .env2$cov <- as.matrix(.lst$covMethod)
-      .env2$ui <- obj$ui
+      .env2$ui <- .ui
       # A caller-supplied covariance -- setCov() with a matrix, and the cached
       # covList entry setCov() re-installs -- is ALREADY on the reported scale.
       # Without this the mixture block is rotated by the mexpit Jacobian a
@@ -695,10 +711,8 @@
   }
   .inputs$.fdFullHint <- .covPrecursorHint(.env, .control, .key)
   .env2$.covRefitInputs <- .inputs
-  .dat <- getData(obj)
-  .ui <- obj$ui
   .mat <- obj$etaMat # as.matrix(nlme::random.effects(obj)[, -1])
-  .control$skipCov <- obj$skipCov
+  .control$skipCov <- .skipCov
   .control$etaMat <- .mat
   .ret <- .nlmixr2AsFitted(
     nlmixr2CreateOutputFromUi(

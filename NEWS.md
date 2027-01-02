@@ -2,6 +2,11 @@
 
 ## Bug fixes
 
+- `getVarCov(fit, force = TRUE)` and the covariances that `setCov()` recomputes by finite differences now work on fits
+  with inter-occasion variability.  They stopped with "can only have random effects on ID for the estimation routine
+  'output'" (#2676).  The printed parameter table of an IOV fit now rounds the occasion CV to `sigdigTable`, like
+  its other rows, instead of `sigdig`.
+
 - The analytic covariance of a model with inter-occasion variability and censored data treated the censored
   observations as measured ones.  It now has the censored terms (#2701).
 

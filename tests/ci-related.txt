@@ -25,3 +25,5 @@
 ^src/(inner\.(cpp|h)|odeSwap\.(cpp|h)|rxode2Optional\.h)$ ^(focei-lhs-store|lhs-walk-newind)$
 # the outer optimizer's bounds
 ^src/inner\.cpp$ ^(focei-bound-margin|mix-bounds)$
+# the covariance refit of an IOV fit (#2676)
+^R/cov\.R$ ^iov-(setcov|mifocei-1083)$
