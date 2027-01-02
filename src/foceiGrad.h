@@ -83,6 +83,7 @@ void foceiHessianSweepSeedsFoce(const arma::mat& a, const arma::cube& A,
 // The ETAs are held (maxInnerIterations = 0): they are not modes, so d eta-hat / d p = 0 in the outer gradient
 extern bool foceiEtasHeld;
 inline void foceiHoldEtaP(arma::mat& etaP) { if (foceiEtasHeld) etaP.zeros(); }
+inline void foceiHoldEtaP(arma::vec& lam) { if (foceiEtasHeld) lam.zeros(); }   // a mode multiplier
 // The only way to set the flag: for one fit, and restored after it
 struct FoceiHeldEtas {
   const bool saved;

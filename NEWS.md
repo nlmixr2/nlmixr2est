@@ -82,6 +82,22 @@
   With an rxode2lincmt that reports `"doseDirs"`, a covariate or an occasion on `alag()`, or an additive term in a
   dose parameter, may differ between the doses.  The derivative is taken on the row where the dose acts, so such a
   covariate must not change between a lagged dose's data time and the time it is given.
+## Held ETAs: covariance after the fit
+
+- With `maxInnerIterations = 0` the mu-referenced methods (`mfocei`, `ifocei`, ...) have an exact outer Hessian.
+- The mu-referenced methods report the covariance at the held ETAs and say so, as `focei` does; it was the one
+  for re-optimized ETAs.
+
+- `setCov(fit, "analytic")` on a fit with `maxInnerIterations = 0` gives the covariance at the held ETAs, as
+  `covMethod = "analytic"` of the fit does; it gave the one for re-optimized ETAs.  It warns that the covariance is
+  conditional on the ETAs, and the warning names `setCov(fit, "r")` for the marginal one.  `setCov()` no
+  longer takes the held fit's own finite-difference covariance for that one.
+
+- `setCov()` with `"r"`, `"s"` or `"r,s"` works after a mu-referenced fit (`mfocei`, `ifocei`, ...); it stopped with
+  "could not be computed for this fit".
+
+- `nlmixr2ObjGrad()` at another point of a fit that only reports its modes (`maxInnerIterations = 0` with
+  `covMaxInnerIterations`) re-optimizes the ETAs; its gradient was not the derivative of its objective.
 
 ## `foceiLikLoad()` and fits
 
@@ -636,6 +652,9 @@
 - The published FOCEi objective of `est = "imp"`, `"impmap"`, `"qrpem"` and `"its"` fits, and `setOfv(fit, "imp")`, are
   evaluated with the fit's own `rxControl()`, `addProp` and `propZero`.  They used the defaults, so a fit with
   `rxControl(covsInterpolation = "nocb")` reported the objective of a `locf` solve.  Estimates are unchanged.
+- The exact outer Hessian of a fit with held etas, and `covMethod = "analytic"` (also with `nAGQ > 1` or
+  inter-occasion variability), are now those of the objective at those etas too; before, they were those of the
+  mode-based objective.  Such a covariance is reported as conditional on the etas (#2510).
 
 - The bounds of a `mix()` proportion (`p1 <- c(0, 0.5, 1)`) were applied to `mlogit(p1)`, which held `p1`
   inside [0.5, 0.731] without saying so; the fit ended "Boundary issue" with no covariance. With two

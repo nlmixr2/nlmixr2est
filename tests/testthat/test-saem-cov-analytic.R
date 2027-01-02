@@ -101,6 +101,8 @@ nmTest({
           print = 0,
           maxOuterIterations = 0L,
           maxInnerIterations = 0L,
+          # these refits only report SAEM's ETAs: the marginal covariance, not one conditional on them
+          covMaxInnerIterations = 1000L,
           etaMat = fit$etaMat,
           covMethod = "analytic",
           interaction = interaction

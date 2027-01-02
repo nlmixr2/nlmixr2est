@@ -572,6 +572,8 @@ nmTest({
     expect_equal(as.matrix(fitF$eta[, -1, drop = FALSE]), as.matrix(fitI$eta[, -1, drop = FALSE]))
     # not positive definite on this model+point, so the PD gate warns and leaves fit$cov
     # alone; the R matrix (what this compares) is returned either way
+    # maxInnerIterations = 0 only pins the EBEs here: compare the kernels for re-optimized ETAs
+    local_mocked_bindings(.foceiEtasHeld = function(control) FALSE)
     rP <- suppressWarnings(foceiCovAnalytic(fitP))
     rI <- suppressWarnings(foceiCovAnalytic(fitI))
     rF <- suppressWarnings(foceiCovAnalytic(fitF))
@@ -666,6 +668,8 @@ nmTest({
       )
     )))
     expect_equal(as.matrix(fitP$eta[, -1, drop = FALSE]), as.matrix(fitI$eta[, -1, drop = FALSE]))
+    # maxInnerIterations = 0 only pins the EBEs here: compare the kernels for re-optimized ETAs
+    local_mocked_bindings(.foceiEtasHeld = function(control) FALSE)
     rP <- suppressWarnings(foceiCovAnalytic(fitP))
     rI <- suppressWarnings(foceiCovAnalytic(fitI))
     expect_identical(rP$method, "analytic")

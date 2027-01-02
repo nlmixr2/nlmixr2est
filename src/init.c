@@ -59,6 +59,7 @@ extern SEXP _nlmixr2est_foceiDiffNaturalSize_(SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiLikLoad_(SEXP);
 extern SEXP _nlmixr2est_censTailPartials_(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP _nlmixr2est_foceiLikUnload_(void);
+extern SEXP _nlmixr2est_foceiSetEtasHeld_(SEXP);
 extern SEXP _nlmixr2est_foceiFitRunning_(void);
 extern SEXP _nlmixr2est_foceiLikSetTheta_(SEXP);
 extern SEXP _nlmixr2est_foceiLikEval_(SEXP, SEXP, SEXP);
@@ -337,6 +338,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_censTailPartials_", (DL_FUNC) &_nlmixr2est_censTailPartials_, 5},
   {"_nlmixr2est_foceiLikLoad_", (DL_FUNC) &_nlmixr2est_foceiLikLoad_, 1},
   {"_nlmixr2est_foceiLikUnload_", (DL_FUNC) &_nlmixr2est_foceiLikUnload_, 0},
+  {"_nlmixr2est_foceiSetEtasHeld_", (DL_FUNC) &_nlmixr2est_foceiSetEtasHeld_, 1},
   {"_nlmixr2est_foceiFitRunning_", (DL_FUNC) &_nlmixr2est_foceiFitRunning_, 0},
   {"_nlmixr2est_foceiLikSetTheta_", (DL_FUNC) &_nlmixr2est_foceiLikSetTheta_, 1},
   {"_nlmixr2est_foceiLikEval_", (DL_FUNC) &_nlmixr2est_foceiLikEval_, 3},
