@@ -440,7 +440,135 @@ nmTest({
     )
   })
 
-  test_that("a protected lag()ged variable defined twice gives no guards", {
+  test_that("a protected lag()ged variable defined twice is guarded per definition (#2277)", {
+    skip_on_cran()
+    # rxode2 chains the definitions through a snapshot; v is log(0) + 1 once the exposure is off
+    .re <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        v <- log(mu)
+        v <- v + 1
+        ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.re), c(0, 0, 0, 1, 1, 1))
+    # the middle definition reads a snapshot: its own sensitivity and value, not v's last
+    .re3 <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        v <- log(mu)
+        v <- v + 1
+        v <- v * 2
+        ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.re3), c(0, 0, 0, 1, 1, 1))
+    .innerLines <- function(model) {
+      .ui <- rxode2::.copyUi(rxode2::rxode2(model))
+      assign("control", laplaceControl(fast = TRUE), envir = .ui)
+      strsplit(suppressMessages(rxUiGet.foceEnv(list(.ui)))$..inner, "\n")[[1]]
+    }
+    .step <- grep("^rx_llstepv_1_ETA_1__=", .innerLines(.re3), value = TRUE)
+    expect_length(.step, 3L)
+    expect_equal(grepl("rx_lsens_1_ETA_1_", .step, fixed = TRUE), c(FALSE, FALSE, TRUE))
+    # each branch of an if/else is a definition
+    .ie <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        if (ON == 1) {
+          v <- log(mu)
+        } else {
+          v <- 2 * log(mu)
+        }
+        ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.ie), c(0, 0, 0, 1, 1, 1))
+    # a later definition that moves again: v steps by its own sensitivity once the exposure is back
+    .mv <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        v <- log(mu)
+        v <- v + 0.1 * eta.l
+        ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.mv), c(0, 0, 0, 0, 0, 0))
+    # v reads w through its snapshot, so it steps by w's first definition, not its last
+    .vw <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        w <- log(mu)
+        v <- w + 1
+        w <- 2 * w
+        ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.vw), c(0, 0, 0, 1, 1, 1))
+    # a later definition reading the variable's own history: its hit reads only that history
+    .vh <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        v <- log(mu)
+        v <- v + 0.5 * lag0(v, 1)
+        ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.vh), c(0, 0, 0, 0, 0, 0))
+    .hit <- grep("^rx_llhitv_1_=", .innerLines(.vh), value = TRUE)
+    expect_length(.hit, 2L)
+    expect_false(grepl("(?<![(_A-Za-z0-9])rx_llhitv_1_(?![A-Za-z0-9_])", sub("^[^=]*=", "", .hit[2]), perl = TRUE))
+  })
+
+  test_that("an ll() row reading a reassigned protected lag()ged value is a constant (#2277)", {
+    skip_on_cran()
+    # lag0(v) is log(0) + 1 from the 2nd row off, while its generated eta sensitivity is 1
+    .m <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        v <- log(mu)
+        v <- v + 1
+        ll(err) ~ DV * log(mu) - mu - lgamma(DV + 1) + 0.1 * DV * lag0(v, 1)
+      })
+    }
+    .d <- .countData(20L, 7)
+    .d2 <- .d[.d$TIME <= 5, ]
+    .c <- .capFit(.m, .d)
+    expect_equal(.guarded(.c$lhs, "rx_llflat_ETA_1__"), "inner")
+    .f2 <- suppressMessages(suppressWarnings(nlmixr2(.m, .d2, "laplace", .ctl())))
+    expect_equal(.c$fit$eta$eta.l, .f2$eta$eta.l, tolerance = 1e-6)
+    expect_equal(.objPair(.m, .d, .d2, 0.4), .objPair(.m, .d, .d2, 0.6), tolerance = 1e-6)
+  })
+
+  test_that("a protected lag()ged definition reading its own variable gives no guards", {
     .lag <- list(
       vars = "v",
       nHist = 0L,
