@@ -380,6 +380,13 @@
 
 ## Bug fixes
 
+- `est = "vae"` no longer returns estimates far from the truth when a structural parameter without a random effect is
+  correlated with one that has it, like Km with Vmax (#2651).  The regression of such a parameter used the encoder's
+  approximate etas, whose error moved it a little at every iteration, with `nonMuTheta = "regress"` and, more slowly,
+  `"grad"`.  It now uses the conditional modes of the etas.  The residual error, which was too high in these fits, and
+  the reported etas and objective use them too.  Fits without such a parameter or a regressed covariate coefficient, and
+  fits with `mStepObjective = "elbo"`, are unchanged.
+
 - `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
   regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were
   too low and adding a mu-referenced covariate had no penalty (#2656).
