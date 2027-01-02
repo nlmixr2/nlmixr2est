@@ -557,7 +557,7 @@ nmTest({
     expect_equal(unname(g[names(base)]), unname(fd), tolerance = 0.01)
   })
 
-  test_that("a domain-clamped lnorm prediction falls back to per-subject FD (#867)", {
+  test_that("a domain-clamped lnorm prediction keeps the analytic gradient (#867, #2055)", {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
     # theo_sd ships an EVID==0, TIME==0 observation for every subject; a depot model
@@ -566,7 +566,9 @@ nmTest({
     # transformed prediction at a constant there, so the OBJECTIVE is locally
     # constant, but the augmented outer model keeps differentiating the unclamped
     # expression -- the analytic gradient stopped being the gradient of the
-    # objective actually minimized (nlmixr2/nlmixr2est#867).
+    # objective actually minimized (nlmixr2/nlmixr2est#867).  A floored row's f
+    # derivatives are now zero (R does not read f here), so the subject keeps the
+    # analytic column (#2055).
     mLnorm <- function() {
       ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; prop.sd <- 0.7
             eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1 })
@@ -590,11 +592,9 @@ nmTest({
     ))
     g <- .foceiGradDirect(ph)
     expect_false(is.null(g))
-    # every one of the 12 subjects carries a TIME==0 row here, so every subject's
-    # analytic column is declined in favor of the per-subject finite difference --
-    # a fit that silently kept the (wrong) analytic column would also "look done",
-    # so assert the fallback was actually taken.
-    expect_gt(as.integer(ph$env$nOuterFdInd), 0L)
+    # every one of the 12 subjects carries a TIME==0 row here, and none takes the
+    # per-subject finite difference
+    expect_equal(as.integer(ph$env$nOuterFdInd), 0L)
     base <- fixef(ph)
     ofvAt <- function(nm, val) {
       ui2 <- do.call(rxode2::ini, c(list(ph$finalUi), setNames(list(val), nm)))
@@ -608,14 +608,13 @@ nmTest({
     h <- 1e-3
     ## cached: the reference is a property of the model/data/theta, not of the
     ## gradient implementation -- see helper-gradref.R.  This objective has a real
-    ## kink at the domain boundary (all 12 subjects clamp at TIME==0), so agreement
-    ## here is looser than the smooth-objective tests above -- before the fix tv's
-    ## analytic/FD ratio was sign-flipped (-6.07), not merely noisy.  Regenerated for #2055:
+    ## kink at the domain boundary (all 12 subjects clamp at TIME==0) -- before the fix
+    ## tv's analytic/FD ratio was sign-flipped (-6.07), not merely noisy.  Regenerated for #2055:
     ## the old reference differenced an objective whose etas never left 0 (0/0 sensitivity).
     fd <- .gradRef("lnorm-domain-clamp-867", function() {
       vapply(names(base), function(nm) (ofvAt(nm, base[nm] + h) - ofvAt(nm, base[nm] - h)) / (2 * h), numeric(1))
     })
-    expect_equal(unname(g[names(base)]), unname(fd), tolerance = 0.2)
+    expect_equal(unname(g[names(base)]), unname(fd), tolerance = 1e-3)
   })
 
   test_that("fast=TRUE fit matches the finite-difference fit", {
