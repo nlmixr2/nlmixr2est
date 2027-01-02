@@ -33,7 +33,9 @@
 #' bound.  With `CENS = 1` and `LIMIT = 0`, for example, no simulated
 #' concentration is below 0.  Without `LIMIT` (the M3 method) the simulations
 #' are not bounded.  When every observation has `CENS = 0` and a `LIMIT` (the M2
-#' method), the simulations stay on the observed side of it.
+#' method), the simulations stay on the observed side of it.  With an `ar()`
+#' residual error the truncated distribution is conditional on the previous
+#' residual, as in the estimation.
 #'
 #' @return data frame of the VPC simulation
 #' @author Matthew L. Fidler
@@ -116,6 +118,7 @@ vpcSim <- function(
   .env$data <- object$origData
   suppressMessages(.preProcessHooksRun(.env, "rxSolve"))
   .simModel <- .getSimModel(.env$ui, hideIpred = FALSE)
+  .simModelAssertAr(.simModel)
   .bounds <- .vpcSimBounds(object$dataSav, rxode2::rxUiDecompress(.env$ui)$predDf)
   .predObject <- .si$object <- eval(.simModel)
   if (!is.null(.bounds)) {

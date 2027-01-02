@@ -296,3 +296,25 @@ test_that("a fit of a method without the FOCEi problem replaces a loaded system 
   expect_error(suppressMessages(nlmixr2(.foceiLikMod, d, "notAMethod")))
   expect_error(foceiLikRun(h$initPar, matrix(0, h$nid, h$neta)), "a fit replaces one")
 })
+
+test_that("foceiLikRun() stops when rxode2 no longer holds the loaded solve", {
+  skip_on_cran()
+  d <- .foceiLikData()
+  h <- foceiLikLoad(.foceiLikMod, d, "focei")
+  on.exit(foceiLikUnload(), add = TRUE)
+  eta <- matrix(0, h$nid, h$neta)
+  ll <- foceiLikRun(h$initPar, eta)
+  # a freed solve: this read released memory and crashed R
+  rxode2::rxSolveFree()
+  expect_error(foceiLikRun(h$initPar, eta), "rxSolveFree")
+  expect_true(foceiLikUnload())
+  h <- foceiLikLoad(.foceiLikMod, d, "focei")
+  expect_equal(foceiLikRun(h$initPar, eta), ll)
+  # another solve takes the place of the loaded one
+  m <- rxode2::rxode2("d/dt(a) = -a")
+  invisible(rxode2::rxSolve(m, rxode2::et(amt = 1) |> rxode2::et(1:3)))
+  expect_error(foceiLikRun(h$initPar, eta), "rxSolve\\(\\)")
+  expect_true(foceiLikUnload())
+  h <- foceiLikLoad(.foceiLikMod, d, "focei")
+  expect_equal(foceiLikRun(h$initPar, eta), ll)
+})
