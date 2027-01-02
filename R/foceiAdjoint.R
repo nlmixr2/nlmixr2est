@@ -922,6 +922,7 @@
     expr <- gsub(.tok, paste0("(", sub(.re, "\\2", .l), ")"), expr, perl = TRUE)
   }
   expr
+}
 
 #' Why a sweep cannot take these `mtime()` lines
 #'
@@ -944,7 +945,6 @@
     ")($|[^A-Za-z0-9_.])"
   )
   if (any(grepl(.re, .rhs))) "an mtime() reading time or a time-varying covariate is not covered"
-
 }
 
 #' Replace the augmented model by its adjoint expansion

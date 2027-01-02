@@ -320,21 +320,19 @@
   .ze <- c(rep("", length(st)), rep(.eta, each = length(st)), rep("", length(extra)))[.zn %in% .ode]
   .zn <- .zn[.zn %in% .ode]
   .rev <- c(.lines[.ode %in% .zn], .lines[.isDose], .lines[.ic %in% .zn])
-  # (dosing modifiers and equations that read `t`: rxode2's pair rows form their time derivatives)
-  if (identical(doses, "jump")) {
-    .rev <- .foceiRecordTimeAsT(.rev)
-  }
   .outRhs <- function(.nm) {
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines, value = TRUE)
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
   .outs <- if (is.null(outs)) c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", .eta), paste0("rx_rvar1_", .eta)) else outs
   .outE <- .foceiShareInline(.lines, vapply(.outs, .outRhs, character(1)))
-  if (identical(doses, "jump")) {
-    .outE[] <- .foceiRecordTimeAsT(.outE)
-  }
   # the shared sub-expressions of the sensitivity text that these lines read come first
   .rev <- c(.lines[.foceiShareDefs(.lines, .rev)], .rev)
+  # (dosing modifiers and equations that read `t`: rxode2's pair rows form their time derivatives)
+  if (identical(doses, "jump")) {
+    .rev <- .foceiRecordTimeAsT(.rev)
+    .outE[] <- .foceiRecordTimeAsT(.outE)
+  }
   .fix <- function(.t) {
     for (.o in names(.ren)[.ren != names(.ren)]) {
       .t <- gsub(.o, .ren[[.o]], .t, fixed = TRUE)
