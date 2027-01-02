@@ -44,7 +44,7 @@
 #'
 #' @param x quoted model
 #' @return character vector of the variables referenced inside `lag()`,
-#'   `lead()`, `first()`, `last()` or `diff()`
+#'   `lag0()`, `lead()`, `lead0()`, `first()`, `last()` or `diff()`
 #' @author Matthew L. Fidler
 #' @noRd
 .simModelLaggedVars <- function(x) {
@@ -54,13 +54,32 @@
   .ret <- unlist(lapply(as.list(x)[-1], .simModelLaggedVars))
   if (
     is.name(x[[1]]) &&
-      as.character(x[[1]]) %in% c("lag", "lead", "first", "last", "diff") &&
+      as.character(x[[1]]) %in% c("lag", "lag0", "lead", "lead0", "first", "last", "diff") &&
       length(x) >= 2L &&
       is.name(x[[2]])
   ) {
     .ret <- c(as.character(x[[2]]), .ret)
   }
   unique(as.character(.ret))
+}
+#' Stop when rxode2 simulates `ar()` residuals with the wrong variance
+#'
+#' The state of the residual has to advance on observations only
+#' (`rx__isObs__`); before nlmixr2/rxode2#3087 it also advanced on doses, which
+#' made the residual variability after a dose too large.
+#'
+#' @param model quoted simulation model from `.getSimModel()`
+#' @return nothing, called for the error
+#' @noRd
+.simModelAssertAr <- function(model) {
+  .names <- all.names(model)
+  if (any(startsWith(.names, "rx.arRes.")) && !("rx__isObs__" %in% .names)) {
+    stop(
+      "simulating an 'ar()' residual error needs a newer 'rxode2' (see nlmixr2/rxode2#3087)",
+      call. = FALSE
+    )
+  }
+  invisible()
 }
 #' Get the simulation model for VPC and NPDE
 #'

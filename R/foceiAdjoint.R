@@ -401,6 +401,7 @@
     fast = function(x) {
       if (!isTRUE(rxode2::rxGetControl(x$ui, "fast", FALSE))) "the adjoint gradient needs fast = TRUE"
     },
+    # the analytic outer Hessian is built from forward second-order sensitivities, which an adjoint fit never solves
     trustHessian = function(x) {
       # main's analytic Hessian needs the full forward grid, unless the sweep Hessian serves the fit
       .trust <- identical(rxode2::rxGetControl(x$ui, "outerTrustHessian", "auto")[1L], "analytic")
@@ -418,15 +419,18 @@
         }
       }
     },
+    # the sweep reverses the recorded steps of rxode2's liblsodaadj engine; another solver has no such record
     solver = function(x) {
       .n <- .foceiAdjointSolver(x$ui)
       if (!identical(.n, "liblsoda")) paste0("the '", .n, "' solver is not covered (liblsoda only)")
     },
+    # the polish takes its exact eta Hessian from the forward outer model, which the adjoint companion replaces
     etaPolish = function(x) {
       if (!identical(as.character(rxode2::rxGetControl(x$ui, "etaPolish", "none")), "none")) {
         "etaPolish is not covered (etaPolish = \"none\")"
       }
     },
+    # quadrature nodes and the Laplace log-determinant need second-order eta terms the first-order sweep lacks
     agq = function(x) {
       if (as.integer(rxode2::rxGetControl(x$ui, "nAGQ", 0L)) > 0L) "AGQ or Laplace (nAGQ > 0) is not covered"
     },
@@ -435,11 +439,13 @@
         "an ll() endpoint (the exact Laplace) is not covered"
       }
     },
+    # the conditional log-determinant's gradient needs third-order eta terms the first-order sweep lacks
     det = function(x) {
       if (identical(rxode2::rxGetControl(x$ui, "detHessian", "focei"), "conditional")) {
         "detHessian = \"conditional\" is not covered"
       }
     },
+    # a closed-form solution has no solver steps to reverse, and its forward sensitivities add no ODE states
     linCmt = function(x) if (.foceiUsesLinCmt(x$ui)) "a linCmt() model is not covered",
     lambda = function(x) .foceiAdjointLambdaWhy(x),
     ss2 = function(x) {
@@ -530,14 +536,46 @@
         "an eta in a modeled rate or duration of an infusion is not covered"
       }
     },
-    timeDose = function(x) {
-      .rhs <- trimws(sub("^[^=]*=", "", x$dose))
-      if (any(vapply(.rhs, function(.l) .foceiVaries(str2lang(sub(";$", "", .l)), x$facts$tv), logical(1)))) {
-        "a dosing modifier reading time or a time-varying covariate is not covered"
-      }
-    }
+    timeDose = function(x) .foceiAdjointTimeDose(x$dose, x$facts)
   )
 )
+
+#' Which dosing modifiers reading time or a time-varying covariate the adjoint serves
+#'
+#' A bioavailability of bolus doses read at the dose time is exact (checked against the forward gradient); a lag
+#' reading them makes rxode2 refuse the subject, and a modeled rate, duration or the bioavailability of an infusion
+#' reading them gives a wrong gradient, so those keep the forward gradient.  Time since a dose and the dose amount
+#' are not covered.
+#' @param dose dosing-modifier lines
+#' @param facts `.foceiAdjointFacts()`
+#' @return the reason, or `NULL`
+#' @noRd
+.foceiAdjointTimeDose <- function(dose, facts) {
+  .rd <- function(.v) {
+    paste0("(^|[^A-Za-z0-9_.])(", paste(.v, collapse = "|"), ")($|[^A-Za-z0-9_.])")
+  }
+  .rhs <- trimws(sub("^[^=]*=", "", dose))
+  if (any(grepl(.rd(c("tad", "tafd", "tlast", "tfirst", "dose", "podo")), .rhs))) {
+    return("a dosing modifier reading time since a dose or a dose amount is not covered")
+  }
+  .rt <- vapply(.rhs, function(.l) .foceiVaries(str2lang(sub(";$", "", .l)), facts$tv), logical(1), USE.NAMES = FALSE)
+  if (!any(.rt)) {
+    return(NULL)
+  }
+  .is <- function(.fn) grepl(paste0("^\\s*(", .fn, ")\\("), dose)
+  if (any(.rt & .is("alag|lag"))) {
+    return("a lag reading time or a time-varying covariate is not covered")
+  }
+  if (any(.rt & .is("rate|dur"))) {
+    return("a rate or duration reading time or a time-varying covariate is not covered")
+  }
+  # (anyInf also sees a zero-amount steady-state infusion, which the dose kinds skip)
+  .inf <- isTRUE(facts$anyInf) || !isFALSE(facts$dose$infDur) || !isFALSE(facts$dose$infRate)
+  if (any(.is("alag|lag")) || .inf) {
+    return("a bioavailability reading time or a time-varying covariate with a lag or infusion is not covered")
+  }
+  NULL
+}
 
 #' First reason of one stage of the decline table
 #' @param stage `"control"` or `"text"`
@@ -648,9 +686,11 @@
 #' @param mfDirs eta directions with integrated state sensitivities
 #' @param tan function(state, eta direction) giving the tangent state, `NA` when there is none
 #' @param facts `.foceiAdjointFacts()`
+#' @param lap the Laplace route's contracted states and weights, `list(sg = function(state), weight = function(k, l))`:
+#'   they get the second-order dose jump too
 #' @return list(lines), or the reason this model is not covered
 #' @noRd
-.foceiAdjointDoseJumps <- function(base, dose, mfDirs, tan, facts) {
+.foceiAdjointDoseJumps <- function(base, dose, mfDirs, tan, facts, lap = NULL) {
   .d <- dose[grepl("^\\s*(f|alag|lag|rate|dur)\\(", dose)]
   if (!any(grepl("(^|[^A-Za-z0-9_.])ETA(\\[|_)[0-9]+", .d))) {
     return(list(lines = character(0)))
@@ -667,14 +707,19 @@
   if (is.null(.f)) {
     return("the installed rxode2 does not jump the tangents at a dose")
   }
-  .r <- tryCatch(.f(paste(base, collapse = "\n"), mfDirs[startsWith(mfDirs, "ETA_")], tan, .kind), error = function(e) {
-    NULL
-  })
+  .args <- list(paste(base, collapse = "\n"), mfDirs[startsWith(mfDirs, "ETA_")], tan, .kind)
+  if (!is.null(lap)) {
+    if (!"contracted" %in% names(formals(.f))) {
+      return("the installed rxode2 does not form the second-order dose jump")
+    }
+    .args <- c(.args, list(contracted = lap$sg, weight = lap$weight, covs = as.character(facts$tv)))
+  }
+  .r <- tryCatch(do.call(.f, .args), error = function(e) NULL)
   if (is.null(.r)) {
     return("the dose jump of the tangents could not be built")
   }
   if (!is.null(.r$why)) {
-    return(paste0(.r$why, " (an eta in a bioavailability or lag)"))
+    return(paste0(.r$why, " (an eta in a dosing modifier)"))
   }
   .r <- .foceiAdjointTangentConst(.r, dose, .kind, facts$dose)
   if (is.character(.r)) {
@@ -858,9 +903,20 @@
 #' @param split `.foceiAdjointSplit()`
 #' @param mtime the model's generated `mtime()` lines
 #' @param outs names of the seeded outputs (`NULL`: the kernel's f, R and their eta derivatives)
+#' @param lap the Laplace route's contracted states (`rx_sg_<x>`) and weight names, see `.foceiAdjointDoseJumps()`
 #' @return list(text, ...) the expansion's metadata, or the reason it declines (character)
 #' @noRd
-.foceiAdjointBody <- function(modTxt, st, mfDirs, dose, pastLines, split, mtime = character(0), outs = NULL) {
+.foceiAdjointBody <- function(
+  modTxt,
+  st,
+  mfDirs,
+  dose,
+  pastLines,
+  split,
+  mtime = character(0),
+  outs = NULL,
+  lap = NULL
+) {
   modTxt <- .foceiUnbracket(modTxt)
   dose <- .foceiUnbracket(dose)
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
@@ -902,7 +958,16 @@
     .n <- .ren[.sens(.j, .k)]
     if (is.na(.n) || !.n %in% .base) NA_character_ else unname(.n)
   }
-  .jump <- .foceiAdjointDoseJumps(c(.lines[.isOde][.base %in% st], dose), dose, mfDirs, .tan, split$facts)
+  .lapJ <- if (!is.null(lap)) {
+    list(
+      sg = function(.j) {
+        .n <- paste0("rx_sg_", .j)
+        if (.n %in% .base) .n else NA_character_
+      },
+      weight = lap$weight
+    )
+  }
+  .jump <- .foceiAdjointDoseJumps(c(.lines[.isOde][.base %in% st], dose), dose, mfDirs, .tan, split$facts, .lapJ)
   if (is.character(.jump)) {
     return(.jump)
   }
@@ -970,7 +1035,7 @@
       states = .x$st,
       line = .jump$lines[1L],
       # which dosing modifiers each tangent state declares (the values are irrelevant to the translation)
-      props = sub("=.*$", "=1", grep("^\\s*(f|alag|rate|dur)\\(rx_as_", .jump$lines, value = TRUE))
+      props = sub("=.*$", "=1", grep("^\\s*(f|alag|rate|dur)\\(rx_(as|sg)_", .jump$lines, value = TRUE))
     )
   }
   # the tangent states of the split come before the endpoints in the translation: dvid() would not follow

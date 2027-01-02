@@ -102,4 +102,45 @@ nmTest({
     )
     expect_equal(unname(g[names(base)]), unname(fd), tolerance = 0.005)
   })
+
+  # a subject skipped before the Newton's first solve has no solve; handing that set of solves on as the gradient's
+  # own declined the whole analytic gradient
+  test_that("a skipped FOCE subject leaves the analytic gradient to the others", {
+    skip_on_cran()
+    skip_if_not_installed("nlmixr2data")
+    m <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.cl ~ 0.3
+        eta.v ~ 0.1
+        prop.sd <- 0.2
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv + eta.v)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+        cp ~ prop(prop.sd)
+      })
+    }
+    # a loose Newton tolerance: every subject stops at its first solve, so that solve is the gradient's
+    ctl <- foceControl(
+      foce = "nonmem",
+      fast = TRUE,
+      foceEbeTol = 1e8,
+      print = 0L,
+      covMethod = "",
+      calcTables = FALSE,
+      maxOuterIterations = 0L
+    )
+    fit <- suppressMessages(suppressWarnings(nlmixr2(m, nlmixr2data::theo_sd, "foce", ctl)))
+    on.exit(Sys.unsetenv("NLMIXR2EST_OUTER_FAIL_ID"), add = TRUE)
+    Sys.setenv(NLMIXR2EST_OUTER_FAIL_ID = "1")
+    r <- .foceiObjGradRefit(fit, .uiPinTheta(fit$ui, fit))
+    expect_gt(r$nAnalyticGradDirect, 0L)
+  })
 })
