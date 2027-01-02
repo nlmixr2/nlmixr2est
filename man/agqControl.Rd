@@ -9,8 +9,8 @@ agqControl(
   nAGQ = 2,
   ...,
   interaction = TRUE,
-  agqLow = -Inf,
-  agqHi = Inf,
+  llikLow = -Inf,
+  llikHi = Inf,
   agqRule = c("hermite", "legendre", "stieltjes"),
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
@@ -47,13 +47,14 @@ case the default is `TRUE`; For adaptive quadrature, with normal
 distribution the Hessian is calculated with the foce(i)
 approximation}
 
-\item{agqLow}{The lower bound for adaptive quadrature
-log-likelihood. By default this is -Inf; in the original nlmixr's
-gnlmm it was -700.}
-
-\item{agqHi}{The upper bound for adaptive quadrature
-log-likelihood.  By default this is Inf; in the original nlmixr's
-gnlmm was 400.}
+\item{llikLow, llikHi}{Lower and upper bound of a log-likelihood
+contribution (default `-Inf` and `Inf`, no bound).  The quadrature
+methods (`"agq"`, `"laplace"` and their mu-referenced variants) bound
+each node's log value for a subject; the original nlmixr's gnlmm used
+-700 and 400.  A finite bound is an error for a method that does not
+apply it, such as FOCEI (`nAGQ = 0`).  A clamped Laplace fit
+(`nAGQ = 1`) uses finite differences.  These replace `agqLow` and
+`agqHi`, which still work with a warning.}
 
 \item{agqRule}{Quadrature rule used when `nAGQ > 1`: `"hermite"`
 (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
@@ -80,8 +81,9 @@ the run (again after a theta-reset restart) and then keeps it fixed, so
 the objective no longer moves with the conditional etas (the integrating
 stage of NONMEM's `STIELTJES`).
 `"prior"` uses one grid on `N(0, Omega)` for every subject, which needs
-a fine grid when the data are informative.  Only `"mode"` has an
-analytic gradient and covariance.}
+a fine grid when the data are informative.  Only `"mode"` has a
+forward analytic gradient and an analytic covariance; `adjointGrad = TRUE`
+gives the gradient of the others with `nAGQ > 1`.}
 
 \item{agqCheck}{When `TRUE`, an `est="agq"` fit's objective is
 re-evaluated at the final estimates with `nAGQ` and `nAGQ + 2` nodes

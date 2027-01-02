@@ -81,6 +81,7 @@ nmTest({
     .decline(.base, .d, "the adjoint gradient needs fast = TRUE", fast = FALSE)
     .decline(.base, .d, "outerTrustHessian = \"analytic\" is not covered", outerTrustHessian = "analytic")
     .decline(.base, .d, "AGQ or Laplace (nAGQ > 0) is not covered", nAGQ = 3L)
+    .decline(.base, .d, "nAGQ > 1 without interaction is not covered", nAGQ = 3L, interaction = FALSE)
     .decline(.base, .d, "detHessian = \"conditional\" is not covered", detHessian = "conditional")
   })
   test_that("trust with outerTrustHessian = 'analytic' is not declined when the sweep Hessian serves the fit", {

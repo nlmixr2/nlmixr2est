@@ -1384,6 +1384,9 @@
       if (.foceiUsesAr(ui)) {
         return(.foceiAnalyticFallback("an ar() residual"))
       }
+      if (.llikClampLaplace(ui)) {
+        return(.foceiAnalyticFallback("a finite llikLow/llikHi clamp"))
+      }
       if (.foceiCholSECovActive(ui)) {
         return(.foceiAnalyticFallback(.foceiCholSECovReason))
       }
@@ -1604,11 +1607,9 @@
       # leaves it returns the nAGQ=1 Laplace cov stamped covMethod="analytic" -- finite, no
       # error -- and the gate must sit above the routing, not in the assembler.  foceiOnly and
       # censored route to AssembleRFR (no qx/qw); IOV would hand the node callback xi-space
-      # etas and un-rescaled a/A; agqLow/agqHi kinks the objective (inner.cpp clamps each
+      # etas and un-rescaled a/A; llikLow/llikHi kinks the objective (inner.cpp clamps each
       # node's lik).  cholSECov is already declined at the top of this hook.
       if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
-        .agqLo <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf)))
-        .agqHi <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf)))
         .why <- if (isTRUE(ef$residRead)) {
           "a residual-error parameter that the predictions read"
         } else if (isTRUE(ef$foceiOnly)) {
@@ -1617,8 +1618,8 @@
           "censored observations"
         } else if (length(iovVars) > 0L) {
           "inter-occasion variability (IOV)"
-        } else if (isTRUE(is.finite(.agqLo)) || isTRUE(is.finite(.agqHi))) {
-          "a finite agqLow/agqHi node clamp"
+        } else if (.llikClampOn(ui)) {
+          "a finite llikLow/llikHi node clamp"
         } else if (!identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
           "a grid not centred on each EBE"
         } else {
@@ -2423,6 +2424,10 @@
 #' @return named list `THETA_n_ -> list(etaDir, scale)` (empty when none)
 #' @noRd
 .foceiMuRefCovScale <- function(ui) {
+  # the adjoint split scales these coefficients itself (.foceiAdjointSplit type 2)
+  if (isTRUE(rxode2::rxGetControl(ui, "adjointGrad", FALSE))) {
+    return(list())
+  }
   # a fit that forms the analytic outer Hessian keeps a direction of its own for each coefficient: the Hessian reads the
   # coefficient's second-order rows, which the closed-form row does not carry
   if (isTRUE(.foceiOuterWantsHessian(ui))) {
@@ -2639,6 +2644,7 @@
   llik = .foceiOuterLlik(ui),
   minimal = FALSE,
   adj = NULL,
+  adjPlain = FALSE,
   unify = NULL,
   sym = TRUE
 ) {
@@ -2677,6 +2683,7 @@
         paste(
           c(
             "|adj",
+            if (adjPlain) "plain",
             adj$adjTheta,
             adj$type,
             adj$scale,
@@ -3536,7 +3543,7 @@
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
       .hsWhy <- NULL
-      .hs <- if ((minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
+      .hs <- if (!isTRUE(third) && (minimal || (.minAsked && .dosed)) && .foceiHessianSweepPlan(ui)$ask) {
         if (identical(.foceiHessianSweepCurv(.covMap, .fDirs), NA)) {
           .hsWhy <- "an extended mu-referenced scale that reads a theta and a covariate is not covered by the sweep"
         }
@@ -3548,7 +3555,16 @@
       # adjointGrad: the first-order model becomes its adjoint expansion
       .adj <- NULL
       if (!is.null(adj)) {
-        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, .dose, .pastLines, adj, as.character(.s$..mtime))
+        .adj <- .foceiAdjointBody(
+          .modTxt,
+          .st,
+          .mfDirs,
+          .dose,
+          .pastLines,
+          adj,
+          plain = adjPlain,
+          mtime = as.character(.s$..mtime)
+        )
         if (is.character(.adj)) {
           return(.foceiAnalyticNote(.adj))
         }
@@ -3640,6 +3656,7 @@
           llik,
           minimal = FALSE,
           adj = adj,
+          adjPlain = adjPlain,
           unify = unify,
           sym = FALSE
         ))
@@ -5577,6 +5594,9 @@
   if (.foceiUsesAr(ui)) {
     return(.foceiAnalyticFallback("an ar() residual"))
   }
+  if (.llikClampLaplace(ui)) {
+    return(.foceiAnalyticFallback("a finite llikLow/llikHi clamp"))
+  }
   if (.foceiCholSECovActive(ui)) {
     return(.foceiAnalyticFallback(.foceiCholSECovReason))
   }
@@ -5618,16 +5638,14 @@
   # AGQ scope -- see .foceiCalcRanalytic for why this must gate above the routing (IOV is
   # already declined outright on this path).
   if (as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L) {
-    .agqLo <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "agqLow", -Inf)))
-    .agqHi <- suppressWarnings(as.numeric(rxode2::rxGetControl(ui, "agqHi", Inf)))
     .why <- if (isTRUE(ef$residRead)) {
       "a residual-error parameter that the predictions read"
     } else if (isTRUE(ef$foceiOnly)) {
       "a general or multi-endpoint residual variance"
     } else if (.hasCens) {
       "censored observations"
-    } else if (isTRUE(is.finite(.agqLo)) || isTRUE(is.finite(.agqHi))) {
-      "a finite agqLow/agqHi node clamp"
+    } else if (.llikClampOn(ui)) {
+      "a finite llikLow/llikHi node clamp"
     } else if (!identical(rxode2::rxGetControl(ui, "agqCenter", "mode"), "mode")) {
       "a grid not centred on each EBE"
     } else {

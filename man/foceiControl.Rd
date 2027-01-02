@@ -223,8 +223,8 @@ foceiControl(
   mcetaTrace = FALSE,
   warm = c("calc", "save", "none"),
   nAGQ = 0,
-  agqLow = -Inf,
-  agqHi = Inf,
+  llikLow = -Inf,
+  llikHi = Inf,
   agqRule = c("hermite", "legendre", "stieltjes"),
   agqNsd = 3,
   agqGrid = c(nr = 3, ns = 2, r0 = 0.6, r1 = 0.9),
@@ -1577,13 +1577,14 @@ disables AGQ; `1` is equivalent to Laplace. Cost grows quickly with
 ETAs: once the EBE is found, expect `nAGQ^neta` (even `nAGQ`) or
 `(nAGQ^neta)-1` (odd `nAGQ`) additional evaluations per subject.}
 
-\item{agqLow}{The lower bound for adaptive quadrature
-log-likelihood. By default this is -Inf; in the original nlmixr's
-gnlmm it was -700.}
-
-\item{agqHi}{The upper bound for adaptive quadrature
-log-likelihood.  By default this is Inf; in the original nlmixr's
-gnlmm was 400.}
+\item{llikLow, llikHi}{Lower and upper bound of a log-likelihood
+contribution (default `-Inf` and `Inf`, no bound).  The quadrature
+methods (`"agq"`, `"laplace"` and their mu-referenced variants) bound
+each node's log value for a subject; the original nlmixr's gnlmm used
+-700 and 400.  A finite bound is an error for a method that does not
+apply it, such as FOCEI (`nAGQ = 0`).  A clamped Laplace fit
+(`nAGQ = 1`) uses finite differences.  These replace `agqLow` and
+`agqHi`, which still work with a warning.}
 
 \item{agqRule}{Quadrature rule used when `nAGQ > 1`: `"hermite"`
 (adaptive Gauss-Hermite, `nAGQ` nodes per eta), `"legendre"`
@@ -1610,8 +1611,9 @@ the run (again after a theta-reset restart) and then keeps it fixed, so
 the objective no longer moves with the conditional etas (the integrating
 stage of NONMEM's `STIELTJES`).
 `"prior"` uses one grid on `N(0, Omega)` for every subject, which needs
-a fine grid when the data are informative.  Only `"mode"` has an
-analytic gradient and covariance.}
+a fine grid when the data are informative.  Only `"mode"` has a
+forward analytic gradient and an analytic covariance; `adjointGrad = TRUE`
+gives the gradient of the others with `nAGQ > 1`.}
 
 \item{agqCheck}{When `TRUE`, an `est="agq"` fit's objective is
 re-evaluated at the final estimates with `nAGQ` and `nAGQ + 2` nodes
@@ -1709,9 +1711,9 @@ steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
 lag time with steady-state or `ADDL` doses, a modeled rate or duration with
 steady-state doses or an eta, replace/multiply records,
 `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
-parameter, a lag, rate or duration reading time, AGQ or `ll()` endpoints,
-an analytic outer Hessian, an estimated boxCox/yeoJohnson lambda with
-`LIMIT` (M2/M4) data, an `etaPolish` other than `"none"`, ...) says so
+parameter, a lag, rate or duration reading time, an analytic outer Hessian, an
+estimated boxCox/yeoJohnson lambda with `LIMIT` (M2/M4) data, an `etaPolish`
+other than `"none"`, ...) says so
 once and keeps the forward gradient.  A fixed `mtime()` (from constants or
 subject-constant covariates) is covered; one that moves would need the
 time-jump term of the switch in the backward sweep, which rxode2's adjoint
@@ -1741,6 +1743,13 @@ modeled bioavailability or lag, steady-state doses the engine does not
 cross and `linCmt()` keep the forward gradient there.  An eta in a modeled
 duration is covered without steady-state doses, and a modeled rate is
 covered when rxode2 forms its second-order jump.
+With `nAGQ > 1` (adaptive quadrature) the node trajectories each get one backward sweep (on a states-only
+adjoint model for Gaussian endpoints), the dependence of the node placement on the inner Hessian one
+more seed set at the mode, solved once after the nodes; `agqCenter`, `llikLow` / `llikHi` and `cholSEOpt` are
+differentiated.  `ll()` endpoints and an estimated boxCox/yeoJohnson lambda are covered.
+An observation at a zero prediction under an `ll()`-written error that depends on the prediction is a
+constant with `agqCenter = "start"` or `"prior"`; with `"mode"`, or when its value still follows a
+parameter, the fit says so and uses finite differences.
 The objective is evaluated with the first-order mode correction (the
 Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 first-order error in the inner mode is cancelled with the multiplier of the
