@@ -45,16 +45,11 @@
 #'   ordinary (non-mu) thetas instead
 #' @noRd
 .muRefSharedMu <- function(ui) {
-  .mr <- ui$muRefDataFrame
-  if (is.null(.mr) || nrow(.mr) == 0L) {
+  .p <- .muRefUse(ui)$pairs
+  if (is.null(.p) || nrow(.p) == 0L) {
     return(character(0))
   }
-  .shared <- .foceiSharedThetas(ui)
-  .etaOcc <- .foceiEtaOccurrence(ui)
-  .th <- as.character(.mr$theta)
-  .et <- as.character(.mr$eta)
-  .badEta <- .et %in% names(.etaOcc) & .etaOcc[.et] != 1L
-  unique(.th[.th %in% .shared | .badEta])
+  unique(as.character(.p$theta[.p$thetaUses > 1L | .p$etaUses != 1L]))
 }
 
 #' Classify theta/eta pairs for the mu-referenced FOCEI family
@@ -105,12 +100,9 @@
 
   # a group whose theta, eta or estimated coefficient is used elsewhere cannot be
   # regressed; a fixed coefficient is only an offset, so sharing it is fine
+  .use <- .muRefUse(ui)
   .sharedMu <- .muRefSharedMu(ui)
-  .fixedThetas <- character(0)
-  if (!is.null(.iniDf)) {
-    .fixedThetas <- as.character(.iniDf$name[!is.na(.iniDf$ntheta) & !is.na(.iniDf$fix) & .iniDf$fix])
-  }
-  .sharedCoef <- setdiff(.foceiSharedThetas(ui), .fixedThetas)
+  .sharedCoef <- as.character(.use$cov$covariateParameter[.use$cov$coefUses > 1L & !(.use$cov$coefFixed %in% TRUE)])
   .covBad <- unique(as.character(.muRefCovDf$theta[
     .muRefCovDf$theta %in% .sharedMu | .muRefCovDf$covariateParameter %in% .sharedCoef
   ]))
@@ -138,7 +130,7 @@
   # Plain (covariate-free) mu-ref pairs eligible for an intercept-only
   # regression group: id-level, theta<->eta bijection in muRefDataFrame, a
   # diagonal non-IOV eta that enters the model in a single additive position
-  # (.foceiEtaOccurrence; a shared eta makes the theta+eta rewrite invalid).
+  # (`etaUses`; a shared eta makes the theta+eta rewrite invalid).
   if ("level" %in% names(.muRefDf)) {
     .idRows <- .muRefDf[is.na(.muRefDf$level) | .muRefDf$level == "id", , drop = FALSE]
   } else {
@@ -151,9 +143,8 @@
     .e2 <- .iniDf[is.na(.iniDf$ntheta), , drop = FALSE]
     .diagEtas <- as.character(.e2$name[.e2$neta1 == .e2$neta2])
   }
-  .thetaCount <- table(as.character(.muRefDf$theta))
   .etaCount <- table(as.character(.muRefDf$eta))
-  .etaOcc <- .foceiEtaOccurrence(ui)
+  .pairs <- .use$pairs
   .muPlainThetas <- character(0)
   .muPlainEtas <- character(0)
   for (.k in seq_len(nrow(.idRows))) {
@@ -168,7 +159,7 @@
     if (.th %in% .iovVars || .et %in% .iovVars) {
       next
     }
-    if (.thetaCount[[.th]] != 1L || .etaCount[[.et]] != 1L) {
+    if (.pairs$nEtaOnTheta[match(.th, .pairs$theta)] != 1L || .etaCount[[.et]] != 1L) {
       next
     }
     if (!(.et %in% .diagEtas)) {
@@ -177,7 +168,7 @@
     if (!is.null(.nonMuEtas) && .et %in% as.character(.nonMuEtas)) {
       next
     }
-    if (!(.et %in% names(.etaOcc)) || .etaOcc[[.et]] != 1L) {
+    if (.pairs$etaUses[match(.et, .pairs$eta)] != 1L) {
       next
     }
     .muPlainThetas <- c(.muPlainThetas, .th)

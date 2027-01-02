@@ -144,6 +144,14 @@
   # the inner model's linCmt() carry states, declared by the
   # augmented models too (.foceiLinCmtCarryPad())
   "foceiLinCmtCarryN",
+  # TRUE when the data has steady-state records and rxode2lincmt's direction
+  # carry cannot follow them: no outer gradient through the carry
+  "foceiLinCmtSsNoGrad",
+  # whether the data has steady-state records, so the carry reads their part
+  "foceiLinCmtSs",
+  # etas the inner problem differences: the data's records turned their carry off.
+  # Not NULL (maybe empty) when the data, not the call, set linCmtSensCarry = "none"
+  "foceiLinCmtFdEta",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
   "outerOptDefault",
@@ -522,6 +530,8 @@
 #'     gradient are taken at the same eta mode.  The Hessian is the exact second-order
 #'     one (no Gauss-Newton, no finite differences), so the modes apply to the
 #'     forward-sensitivity route of \code{fast=TRUE}; other fits are not changed.
+#'     With a polish and \code{nAGQ > 1} the quadrature nodes are evaluated once, at the
+#'     polished eta.
 #'     Passed on by \code{agqControl()} and \code{laplaceControl()}.
 #'
 #' @param hessEps is a double value representing the epsilon for the
@@ -1530,8 +1540,9 @@
 #'   lag time with steady-state or `ADDL` doses, a modeled rate or duration with
 #'   steady-state doses or an eta, replace/multiply records,
 #'   `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
-#'   parameter, an analytic outer Hessian, an estimated boxCox/yeoJohnson
-#'   lambda with `LIMIT` (M2/M4) data, ...) says so
+#'   parameter, a lag, rate or duration reading time, an analytic outer Hessian, an
+#'   estimated boxCox/yeoJohnson lambda with `LIMIT` (M2/M4) data, an `etaPolish`
+#'   other than `"none"`, ...) says so
 #'   once and keeps the forward gradient.  A fixed `mtime()` (from constants or
 #'   subject-constant covariates) is covered; one that moves would need the
 #'   time-jump term of the switch in the backward sweep, which rxode2's adjoint
@@ -1556,9 +1567,11 @@
 #'   and the per-subject finite difference above are the same there.  Censored
 #'   observations of a Gaussian, `t` or `cauchy` endpoint (transformed or not) are
 #'   covered, and those of other `ll()` endpoints keep their own density, as in the
-#'   objective.  Censored `t` endpoints with an estimated `nu`, an eta in a modeled bioavailability, lag, rate
-#'   or duration, steady-state doses the engine does not cross and `linCmt()`
-#'   keep the forward gradient there.
+#'   objective.  Censored `t` endpoints with an estimated `nu`, an eta in a
+#'   modeled bioavailability or lag, steady-state doses the engine does not
+#'   cross and `linCmt()` keep the forward gradient there.  An eta in a modeled
+#'   duration is covered without steady-state doses, and a modeled rate is
+#'   covered when rxode2 forms its second-order jump.
 #'   With `nAGQ > 1` (adaptive quadrature) the node trajectories each get one backward sweep (on a states-only
 #'   adjoint model for Gaussian endpoints), the dependence of the node placement on the inner Hessian one
 #'   more seed set at the mode, solved once after the nodes; `agqCenter`, `llikLow` / `llikHi` and `cholSEOpt` are
@@ -3037,6 +3050,10 @@ foceiControl <- function(
   )
   if (!is.null(.xtra$est)) {
     .ret$est <- .xtra$est
+  }
+  if (!is.null(.xtra$foceiLinCmtFdEta)) {
+    # a fit's own control: its data, not the call, set linCmtSensCarry = "none"
+    .ret$linCmtSensCarry <- "auto"
   }
   if (!is.null(.xtra$covMaxInnerIterations)) {
     checkmate::assertCount(.xtra$covMaxInnerIterations, positive = TRUE)
