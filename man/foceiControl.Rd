@@ -1713,7 +1713,7 @@ steady-state doses or an eta, replace/multiply records,
 `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
 parameter, a lag, rate or duration reading time, an analytic outer Hessian, an
 estimated boxCox/yeoJohnson lambda with `LIMIT` (M2/M4) data, an `etaPolish`
-other than \code{"none"}, ...) says so
+other than `"none"`, ...) says so
 once and keeps the forward gradient.  A fixed `mtime()` (from constants or
 subject-constant covariates) is covered; one that moves would need the
 time-jump term of the switch in the backward sweep, which rxode2's adjoint
