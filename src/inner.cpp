@@ -35471,8 +35471,6 @@ struct FoceiHessianCall {
   int status = -4;
 };
 
-// why the last outer Hessian call was refused (named in the error foceiOuterH raises, so R's warning says it)
-static std::string foceiHessianWhy;
 static void foceiHessianPrepare(void *ptr) {
   auto &d = *static_cast<FoceiHessianCall*>(ptr);
   try {
