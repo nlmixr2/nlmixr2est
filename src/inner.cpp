@@ -10429,9 +10429,11 @@ static void lapChainFill(const double *lhs, const OuterCols &C, int ko, arma::cu
 // log-density (likInner0's focei_tCensLl).  False leaves the row uncensored, as likInner0 scores it:
 // a distribution without a censored form, a t endpoint without its df, a prediction outside the
 // transform's domain.
-// aux = (endpoint code, lambda, low, high, t df); order 3 (cg[0..8]) or 4 (cg[0..13])
+// aux = (endpoint code, lambda, low, high, t df); order 3 (cg[0..8]) or 4 (cg[0..13]).  fOnScale: f is already on the
+// transformed scale (the Laplace sweep model writes rxTBS() itself, as the adjoint model does): only DV and LIMIT are
+// transformed here and the partials are in that f
 static bool censAuxPartials(const double *aux, double cens, double dv, double lim, double f, double r,
-                            int order, double *cg) {
+                            int order, double *cg, bool fOnScale = false) {
   const int yj = (int)aux[0];
   const double lam = aux[1], lo = aux[2], hi = aux[3];
   int yj0 = yj, dist = 0, trans = 0;
@@ -10444,7 +10446,7 @@ static bool censAuxPartials(const double *aux, double cens, double dv, double li
     return false;
   }
   double tb[5];
-  if (!censTbs4(f, lam, trans, lo, hi, tb) || !R_FINITE(tb[0])) return false;
+  if (!censTbs4(f, lam, fOnScale ? 2 : trans, lo, hi, tb) || !R_FINITE(tb[0])) return false;
   const double dvT = _powerD(dv, lam, yj, lo, hi);
   const double limT = R_FINITE(lim) ? _powerD(lim, lam, yj, lo, hi) : lim;
   return order == 4 ? censTaylorPartials4(cens, dvT, limT, tb, r, nu, cg) :
@@ -36091,7 +36093,7 @@ static bool lsNextObsCens(rx_solving_options_ind *ind, int &q, int &kk, int &cen
 static bool lsCensPartials(const FoceiGradPooledSetup &G, const double *aux, double cens, double dv, double lim,
                            double f, double r, double *D) {
   if (!(R_FINITE(r) && r > 0.0)) return false;   // a non-positive variance is scored uncensored, as likInner0 does
-  if (G.lsAux >= 0) return censAuxPartials(aux, cens, dv, lim, f, r, 4, D);
+  if (G.lsAux >= 0) return censAuxPartials(aux, cens, dv, lim, f, r, 4, D, true);
   censNormalPartials(cens, dv, lim, f, r, 3, D);
   censNormalPartials4(cens, dv, lim, f, r, D + 9);
   return true;
