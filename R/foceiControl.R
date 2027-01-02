@@ -141,6 +141,14 @@
   # the inner model's linCmt() carry states, declared by the
   # augmented models too (.foceiLinCmtCarryPad())
   "foceiLinCmtCarryN",
+  # TRUE when the data has steady-state records and rxode2lincmt's direction
+  # carry cannot follow them: no outer gradient through the carry
+  "foceiLinCmtSsNoGrad",
+  # whether the data has steady-state records, so the carry reads their part
+  "foceiLinCmtSs",
+  # etas the inner problem differences: the data's records turned their carry off.
+  # Not NULL (maybe empty) when the data, not the call, set linCmtSensCarry = "none"
+  "foceiLinCmtFdEta",
   # TRUE when the outer optimizer was defaulted (not user
   # specified); lets *f wrappers re-default under fast=TRUE
   "outerOptDefault",
@@ -3006,6 +3014,10 @@ foceiControl <- function(
   )
   if (!is.null(.xtra$est)) {
     .ret$est <- .xtra$est
+  }
+  if (!is.null(.xtra$foceiLinCmtFdEta)) {
+    # a fit's own control: its data, not the call, set linCmtSensCarry = "none"
+    .ret$linCmtSensCarry <- "auto"
   }
   if (!is.null(.xtra$covMaxInnerIterations)) {
     checkmate::assertCount(.xtra$covMaxInnerIterations, positive = TRUE)

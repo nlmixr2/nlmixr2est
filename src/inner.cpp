@@ -634,13 +634,12 @@ struct focei_options {
   int predHess2Offset = -1;
   int conditionalHess2Offset = -1;
   int hess2PredOffset = 0;     // rx_pred_ in rxHess2's own lhs (the inner model's may sit elsewhere: the unified model)
-  // rxHess2 carries linCmt()'s eta-space second-order carry (lhs rx_ecAdv_,
-  // #1498): its advance must see every record, doses included, so the lhs
-  // pass also visits the non-observation rows (their rows add nothing to H)
-  bool hess2AllRows = false;
   // rxHess2 reads linCmt()'s second-order values, which are NA where the
   // kernel cannot follow a dose: only then may a non-finite H fall back to FD
   bool hess2LinCmt = false;
+  // rxHess2's copy of an eta-space carry read (rx_ecNA_), NA for a subject the
+  // carry cannot follow: with the carry, only such a subject falls back
+  int hess2CarryRead = -1;
   bool conditionalHessianRequested = false;
   bool conditionalDetRequested = false;   // detHessian="conditional": full curvature in log|H|
   bool detHessFd = false;   // default Laplace: that curvature by finite differences where hess2 cannot give it
@@ -2867,7 +2866,7 @@ arma::mat grabRFmatFromInner(int id, bool predSolve) {
     kk = getIndIx(ind, j);
     curT = getTime(kk, ind);
     double *lhs = _neqScope.lhs();
-    if (isDose(getIndEvid(ind, kk))) {
+    if (lhsWalkOnly(getIndEvid(ind, kk))) {
       if (predSolve) {
         lhsWalkRecord(ind, j, lhsWalk);
         odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
@@ -3024,7 +3023,7 @@ arma::vec shi21EtaGeneral(arma::vec &eta, int id, int w) {
     kk = getIndIx(ind, j);
     curT = getTime(kk, ind);
     double *lhs = neqGuard.lhs();   // scope decides the buffer, not this loop
-    if (isDose(getIndEvid(ind, kk))) {
+    if (lhsWalkOnly(getIndEvid(ind, kk))) {
       lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
@@ -3083,7 +3082,7 @@ arma::vec shi21ThetaGeneral(arma::vec &theta, int id, int w) {
     kk = getIndIx(ind, j);
     curT = getTime(kk, ind);
     double *lhs = neqGuard.lhs();   // scope decides the buffer, not this loop
-    if (isDose(getIndEvid(ind, kk))) {
+    if (lhsWalkOnly(getIndEvid(ind, kk))) {
       lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxPred, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
@@ -3370,7 +3369,7 @@ static void getPopR(int id, arma::vec &rPop) {
     kk = getIndIx(ind, j);
     curT = getTime(kk, ind);
     double *lhs = _neqScope.lhs();
-    if (isDose(getIndEvid(ind, kk))) {
+    if (lhsWalkOnly(getIndEvid(ind, kk))) {
       lhsWalkRecord(ind, j, lhsWalk);
       odeLhs(rxInner, _rxId, curT, getOpIndSolve(op, ind, j), lhs);
       continue;
@@ -4084,8 +4083,8 @@ double likInner0(double *eta, int id) {
         // predSolve reads through the scope (which may need a private buffer);
         // the plain inner solve reads rxode2's slice as before.
         double *lhs = lhsStoreRowAt(lhsRows, j, lhsW, neqGuard ? neqGuard->lhs() : getIndLhs(ind));
-        if (isDose(getIndEvid(ind, kk))) {
-          foceiLlikObsNA(fInd, kk);
+        if (lhsWalkOnly(getIndEvid(ind, kk))) {
+          if (isDose(getIndEvid(ind, kk))) foceiLlikObsNA(fInd, kk);
           // Need to calculate for advan sensitivities
           if (predSolve) {
             lhsWalkRecord(ind, j, lhsWalk);
@@ -4476,6 +4475,15 @@ double likInner0(double *eta, int id) {
         naSens = likInner0SensNA(predSolve, densityOnly, lp, etam, fInd->llik);
         // Finalize eq. #12
         lp = -(lp - curOmegaInv() * etam);
+        // A finite prediction without an eta derivative (linCmt() where it has
+        // none): FOCEi's Hessian fails the subject, but a Laplace fit would keep
+        // its etas at 0 and return an objective that means nothing.  (naSens: likInner0Checked()
+        // below takes differences, or fails the subject.)  npag/npb read only the observations'
+        // densities, not lp
+        if (op_focei.needOptimHess && !densityOnly && !naSens && !op_focei.isNpag && !op_focei.isNpb &&
+            !lp.is_finite()) {
+          return likInner0Fail(fInd);
+        }
         // Partially finalize #10
         fInd->llik = -trace(fInd->llik - 0.5*(etam.t() * curOmegaInv() * etam));
         if (fInd->nNonNormal && op_focei.adjLik) {
@@ -4589,7 +4597,8 @@ static void conditionalInnerScore(FoceiInnerResult &result, double value,
 // model's lhs at that row (and, for the conditional model, its score in
 // result).  False when the conditional partials are not finite.
 static inline bool hess2ObsAdd(rx_solving_options_ind *ind, int kk2, int ne, double *lhs,
-                               mat &H, bool conditional, FoceiInnerResult &result) {
+                               mat &H, bool conditional, FoceiInnerResult &result, bool &carryNA) {
+  carryNA |= op_focei.hess2CarryRead >= 0 && R_IsNA(lhs[op_focei.hess2CarryRead]);
   double cp[9] = {};
   if (conditional) {
     double value;
@@ -4617,7 +4626,7 @@ static inline bool hess2ObsAdd(rx_solving_options_ind *ind, int kk2, int ne, dou
 // One second-order solve supplies the conditional value, gradient and Hessian.
 static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
                                 rx_solving_options_ind *ind, mat &H, bool conditional,
-                                FoceiInnerResult &result) {
+                                FoceiInnerResult &result, bool &carryNA) {
   rx = getRxSolve_();
   int _rxId = getRxId(id);
   rx_solving_options *op = getSolvingOptions(rx);
@@ -4655,13 +4664,13 @@ static bool calcModelEtaHessian(double *eta, int id, focei_ind *fInd,
   for (int jj = 0; jj < getIndNallTimes(ind); ++jj) {
     setIndIdx(ind, jj);
     int kk2 = getIndIx(ind, jj);
-    bool obs2 = getIndEvid(ind, kk2) == 0;
-    if (!obs2 && !op_focei.hess2AllRows) continue;        // observations only
+    int evid2 = getIndEvid(ind, kk2);
+    if (evid2 != 0 && !lhsWalkOnly(evid2)) continue;
     double curT2 = getTime(kk2, ind);
     lhsWalkRecord(ind, jj, lhsWalk);
     odeLhs(rxHess2, _rxId, curT2, getOpIndSolve(op, ind, jj), lhs);
-    // a dose row: the eta-space carry advanced through the record
-    if (obs2 && !hess2ObsAdd(ind, kk2, ne, lhs, H, conditional, result)) return false;
+    // another record: lag() and linCmt()'s eta-space carry step through it
+    if (evid2 == 0 && !hess2ObsAdd(ind, kk2, ne, lhs, H, conditional, result, carryNA)) return false;
   }
   for (int jc = 0; jc < ne; ++jc)
     for (int ic = 0; ic <= jc; ++ic) {
@@ -4719,6 +4728,11 @@ static void penEtaHessAdd(arma::mat &H, int id, double *eta, focei_ind *fInd) {
   H = 0.5 * (H + H.t());
 }
 
+// May a model eta Hessian that is not finite not be replaced by the finite difference?  carryNA: the linCmt()
+// carry cannot follow the subject
+static bool etaHessNoFd(bool conditional, bool carryNA) {
+  return conditional || !op_focei.needOptimHess || (op_focei.fast && !op_focei.hess2LinCmt && !carryNA);
+}
 // The exact (second-order model) eta Hessian into H: 1 when H is it, 0 when
 // the finite difference is to be used instead (no second-order model, or its
 // Hessian is not finite for this subject and the fit can fall back), -1 when
@@ -4728,15 +4742,15 @@ static int calcEtaHessianModel(double *eta, int id, focei_ind *fInd,
                                FoceiInnerResult *evaluation) {
   if (op_focei.predHess2Offset < 0 && !conditional) return 0;
   FoceiInnerResult result;
-  if (calcModelEtaHessian(eta,id,fInd,ind,H,conditional,result)) {
+  bool carryNA = false;
+  if (calcModelEtaHessian(eta,id,fInd,ind,H,conditional,result,carryNA)) {
     if (!_etaRidgeTrial) fInd->hess2Fail = 0;
     if (evaluation) *evaluation = std::move(result);
     return 1;
   }
   // a trial eta takes the finite difference only where the mode it leaves did
   if (_etaRidgeTrial && !fInd->hess2Fail) return -1;
-  if (!op_focei.detHessFd &&
-      (conditional || !op_focei.needOptimHess || (op_focei.fast && !op_focei.hess2LinCmt))) return -1;
+  if (!op_focei.detHessFd && etaHessNoFd(conditional, carryNA)) return -1;
   // The exact Hessian is not finite for this subject (a linCmt() second-order
   // read the kernel cannot follow reads NA; under fast = FALSE any failure of
   // the second-order solve): the finite difference, for this evaluation only, so the
@@ -19405,7 +19419,7 @@ void impThetaSensCollect(int id, const arma::mat& S, impThetaSensData& out,
       LhsWalk lhsWalk;
       for (int jj = 0; jj < getIndNallTimes(ind) && ko < nobs; ++jj) {
         setIndIdx(ind, jj); kk = getIndIx(ind, jj); curT = getTime(kk, ind);
-        if (isDose(getIndEvid(ind, kk))) {
+        if (lhsWalkOnly(getIndEvid(ind, kk))) {
           lhsWalkRecord(ind, jj, lhsWalk);
           odeLhs(tsModel, _rxId, curT, getOpIndSolve(op, ind, jj), lhs);
           continue;
@@ -19461,7 +19475,7 @@ void impThetaSensCollect(int id, const arma::mat& S, impThetaSensData& out,
     LhsWalk lhsWalk;
     for (int jj = 0; jj < getIndNallTimes(ind) && ko < nobs; ++jj) {
       setIndIdx(ind, jj); kk = getIndIx(ind, jj); curT = getTime(kk, ind);
-      if (!isDose(getIndEvid(ind, kk)) && getIndEvid(ind, kk) != 0) continue;
+      if (getIndEvid(ind, kk) == 9) continue;
       lhsWalkRecord(ind, jj, lhsWalk);
       odeLhs(tsModel, _rxId, curT, getOpIndSolve(op, ind, jj), lhs);
       if (getIndEvid(ind, kk) == 0) {
@@ -20020,8 +20034,8 @@ Environment foceiFitCpp_(Environment e){
       op_focei.conditionalHess2Offset = -1;
       op_focei.hess2PredOffset = op_focei.predOffset;
       op_focei.varianceHess2Offset = -1;
-      op_focei.hess2AllRows = false;
       op_focei.hess2LinCmt = false;
+      op_focei.hess2CarryRead = -1;
       op_focei.hess2Neq = 0;
       op_focei.hess2Nlhs = 0;
       if (model.containsElementNamed("innerHess2")) {
@@ -20035,8 +20049,8 @@ Environment foceiFitCpp_(Environment e){
           op_focei.hess2PredOffset = lhsIndexOr(odeSlotHess2, "rx_pred_", op_focei.predOffset);
           op_focei.predHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2pred_1_1__");
           op_focei.varianceHess2Offset = odeSwapLhsIndex(odeSlotHess2, "rx__d2r_1_1__");
-          op_focei.hess2AllRows = odeSwapLhsIndex(odeSlotHess2, "rx_ecAdv_") >= 0;
           op_focei.hess2LinCmt = odeSwapSlotNdiffHess(odeSlotHess2);
+          op_focei.hess2CarryRead = odeSwapLhsIndex(odeSlotHess2, "rx_ecNA_");
           if (op_focei.varianceHess2Offset >= 0) {
             op_focei.conditionalHess2Offset = op_focei.predHess2Offset;
             op_focei.predHess2Offset = -1;
@@ -20601,8 +20615,8 @@ RObject vaeInnerSetup_(Environment e) {
   op_focei.predHess2Offset = -1;
   op_focei.conditionalHess2Offset = -1;
   op_focei.varianceHess2Offset = -1;
-  op_focei.hess2AllRows = false;
   op_focei.hess2LinCmt = false;
+  op_focei.hess2CarryRead = -1;
   op_focei.hess2Neq = 0;
   op_focei.hess2Nlhs = 0;
   setupAq0_(e);

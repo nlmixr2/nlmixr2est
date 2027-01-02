@@ -71,7 +71,8 @@
   "(rxode2 PR 1517): remove R/foceiLinCmtCarryInterval.R and its calls in",
   ".rxFoceiLinCmtCarryMidCovs() and .rxFoceiLinCmtCarryCovInterval()",
   "(R/foceiLinCmtCarryCompose.R), .carryTwinInterps() (helper-lincmt-carry.R), the",
-  "probe's skips in test-focei-lincmt-carry-fit.R and test-focei-lincmt-carry-iov.R",
+  "probe's skips in test-focei-lincmt-carry-fit.R, test-focei-lincmt-carry-iov.R",
+  "and test-focei-lincmt-carry-fit-fallback.R",
   "and its check in test-focei-lincmt-carry-emit.R, and this block"
 )
 

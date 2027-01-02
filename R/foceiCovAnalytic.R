@@ -2619,6 +2619,7 @@
       .foceiMuRefExt(ui),
       "|lcn",
       rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L),
+      if (isTRUE(rxode2::rxGetControl(ui, "foceiLinCmtSsNoGrad", FALSE))) "|ssng",
       if (isTRUE(third) && order >= 2L) "|f3",
       if (isTRUE(llik)) "|llk",
       if (.foceiOuterShare(ui)) "|shr",
@@ -3569,8 +3570,7 @@
       .modTxt <- paste(c(.head, .epi), collapse = "\n")
       # (the forward model too: it can size the pool, and the peers it declares less than read by position)
       .modTxt <- .foceiPoolParamLine(.modTxt)
-      # no splitBolus() in the augmented model -- it translates the already-split
-      # dataSav, so declaring it would split the doses twice (.foceiPreProcessData)
+      # splitBolus() is added at compile time (.nlmixr2estSplitBolus())
       # eventSens="jump" attaches rxode2's analytic event/dosing-parameter sensitivities
       # (forward variational jumps at dose times) for the sensitivity compartments.  `cols`
       # precomputes solve-output column names/index maps; `cores` carries the fit's rxControl thread
