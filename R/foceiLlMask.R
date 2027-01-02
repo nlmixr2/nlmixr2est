@@ -215,14 +215,14 @@
 #' `rx_pred_` becomes the masked form for the derivatives; `.foceiLlUnmaskInner()` puts it back.
 #' @param s symengine environment of the inner model
 #' @param ui model UI
+#' @param logDensity whether `rx_pred_` is a log-density; `ui` is only read for the default
 #' @return nothing, called for its side effects on `s`
 #' @noRd
-.foceiLlMaskInner <- function(s, ui) {
+.foceiLlMaskInner <- function(s, ui, logDensity = .foceiLlFlatOn(ui, TRUE, c("norm", "dnorm", "t", "cauchy"))) {
   s$..llMask <- NULL
   s$..llPredRaw <- NULL
   # rx_pred_ is a prediction, not a log-density, for a Gaussian-like endpoint built without llik
-  s$..llMaskOn <- .foceiLlFlatOn(ui, TRUE, c("norm", "dnorm", "t", "cauchy")) &&
-    !any(startsWith(as.character(s$..laggedVars), "rx_ar"))
+  s$..llMaskOn <- logDensity && !any(startsWith(as.character(s$..laggedVars), "rx_ar"))
   if (!s$..llMaskOn) {
     return(invisible())
   }

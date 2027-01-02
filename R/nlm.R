@@ -697,7 +697,7 @@ attr(rxUiGet.nlmParams, "rstudio") <- "params()"
   .pred <- get("rx_pred_", envir = s)
   list(
     defs = .defs,
-    byDef = split(.lag$lines, rep(seq_along(.defs), each = length(.pars))),
+    byDef = .lag$byDef,
     dfe = function(k, sign = 1) {
       .d <- .lag$dfe(.pred, .pars[k]) * sign
       list(se = .d, txt = .lag$txt(.d, .pars[k]))
@@ -884,6 +884,8 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
   .s <- .nlmFamilyThetaS(x, type)
   .stateVars <- rxode2stateOde(.s)
   .predMinusDv <- rxode2::rxGetControl(x[[1]], "predMinusDv", TRUE)
+  # differentiate with the frozen operands as constants; nls's rx_pred_ is a residual, masked alike
+  .foceiLlMaskInner(.s, x[[1]], logDensity = TRUE)
   .grd <- rxode2::rxExpandFEta_(
     .stateVars,
     .s$..maxTheta,
@@ -937,6 +939,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
       )
     }
   }
+  .foceiLlUnmaskInner(.s)
   if (.zero$all) {
     stop("none of the predictions depend on 'THETA'", call. = FALSE)
   }
@@ -1057,6 +1060,7 @@ attr(rxUiGet.nlmHdTheta, "rstudio") <- emptyenv()
       # rx_pred_ (looked up by name)
       attr(.s$..linCmtCarryThetaPairs, "carryCovInterval")$copies,
       .prd,
+      .foceiLlMaskLines(.s$..llMask),
       .s$..HdTheta,
       .fr$f_line,
       .fr$r_line,
