@@ -243,6 +243,14 @@
   bounds, where the transform is `NaN`, e.g.
   `2 DV outside (0, 1) on logit endpoint 'p'` (#1674).
 
+- The one-sweep outer Hessian serves every dosing record that rxode2 forms (steady states, multiply, replace and
+  compartment-off records, a lag) also when `f()`, `alag()`, `rate()` or `dur()` reads an eta or theta, and equations and an `f()` that read the time,
+  with an rxode2 that reports `sweepJumpRule`.  An `mtime()` or time switch that moves with a parameter, an equation that reads the time since a dose
+  (`tad()`, `tlast()`, ...) whose lag time moves with one, an `alag()`, `rate()` or `dur()` that reads that time, an `f()` that reads `tlast0()` or
+  `tfirst0()` under such a lag time, and an equation that reads the time with
+  `rxControl(nonmem = TRUE)`, keep the exact Hessian from finite-differenced third-order sensitivities.
+- The one-sweep outer Hessian and `adjointGrad = TRUE` serve a time switch at a covariate (`t < SW`), whose companion model
+  did not compile, so that the fit lost its exact Hessian.
 - The exact outer Hessian of `outerOpt = "trust"` (main's and the one-sweep one,
   `options(nlmixr2est.outerHessianSweep = TRUE)`) now serves AGQ with a finite
   `agqLow`/`agqHi`, and with the option the covariance takes its R from the sweep

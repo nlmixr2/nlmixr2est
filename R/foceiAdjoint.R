@@ -30,12 +30,12 @@
 #' below keep those fits on the forward gradient.  An rxode2 that fixes one of them reports it as `TRUE` in
 #' `rxode2::.rxAdjointDoseFixes()` (a named logical with any of `ss2`, `lagSs`, `lagAddl`, `rateDurSs`,
 #' `etaRateDur`, `etaDoseSs`, `etaLagInf`, `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`,
-#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`), and that row stops declining without any
-#' change here.
+#' `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`, `etaFRateDurTied`, `sweepJumpRule`), and that row
+#' stops declining without any change here.
 #' `options(nlmixr2est.adjointDoseCaps)` (a named logical) overrides it, for tests.
 #' @return named logical: `ss2`, `lagSs`, `lagAddl`, `rateDurSs`, `etaRateDur`, `etaDoseSs`, `etaLagInf`,
 #'   `etaRateDurSs`, `etaRateDurSs2`, `ssInfusionThreads`, `etaFixedRateF`, `etaFRateDur`, `etaLagInfRetrans`,
-#'   `etaFRateDurTied`
+#'   `etaFRateDurTied`, `sweepJumpRule`
 #' @noRd
 .foceiAdjointDoseCaps <- function() {
   .k <- c(
@@ -52,7 +52,8 @@
     "etaFixedRateF",
     "etaFRateDur",
     "etaLagInfRetrans",
-    "etaFRateDurTied"
+    "etaFRateDurTied",
+    "sweepJumpRule"
   )
   .r <- stats::setNames(rep(FALSE, length(.k)), .k)
   .f <- .nmRxFun(".rxAdjointDoseFixes")
@@ -463,20 +464,7 @@
     # an event time that moves with a parameter needs a time-jump term rxode2's sweep does not have (rxode2
     # itself refuses one); a fixed one (constants, covariates) is only a stop.  `x$mtime` holds the generated
     # mtime() lines, the time switches rxode2 declares for `t >= g(theta, eta)` included
-    mtime = function(x) {
-      # (the prologue lines that ride with them, rx_time_pk among them, are not event times)
-      .rhs <- sub("^[^~=]*[~=]", "", grep("^\\s*mtime\\(", x$mtime, value = TRUE))
-      if (any(grepl("(^|[^A-Za-z0-9_.])(THETA|ETA)(\\[|_)[0-9]+", .rhs))) {
-        return("an mtime() or time switch moving with a parameter is not covered")
-      }
-      # the fixed value is inlined into the expansion (.foceiAdjointMtimeInline()), which reads it at every step
-      .re <- paste0(
-        "(^|[^A-Za-z0-9_.])(",
-        paste(c("t", "time", "tad", "tafd", "tlast", "tfirst", x$facts$tv), collapse = "|"),
-        ")($|[^A-Za-z0-9_.])"
-      )
-      if (any(grepl(.re, .rhs))) "an mtime() reading time or a time-varying covariate is not covered"
-    },
+    mtime = function(x) .foceiAdjointMtimeWhy(x$mtime, x$facts$tv),
     pkTime = function(x) {
       if (any(grepl("(?<![A-Za-z0-9_.])rx_time_pk(?![A-Za-z0-9_.])", c(x$lines, x$dose), perl = TRUE))) {
         "time in a statement that reads no state is not covered"
@@ -844,18 +832,19 @@
 #'
 #' The variable is defined by the `mtime()` line of the model's prologue, which neither the expansion nor its
 #' companion sees; its value (constants and covariates only, a moving one is declined) is read directly.  The
-#' last declaration goes first: one may read an earlier one, whose own pass then expands it.
+#' last declaration goes first: one may read an earlier one, whose own pass then expands it.  A time switch that
+#' does not move (`t < WT`) is a plain `rx_tsw_<k>_~g` line of the same prologue and is written out the same way.
 #' @param modTxt augmented-model body
 #' @param mtime the model's generated `mtime()` lines
-#' @return `modTxt` with each mtime variable replaced by its parenthesized value
+#' @return `modTxt` with each mtime and switch variable replaced by its parenthesized value
 #' @noRd
 .foceiAdjointMtimeInline <- function(modTxt, mtime) {
-  .re <- "^\\s*mtime\\(\\s*([A-Za-z._][A-Za-z0-9._]*)\\s*\\)\\s*[~=]\\s*(.*?);?\\s*$"
+  .re <- "^\\s*(?:mtime\\(\\s*([A-Za-z._][A-Za-z0-9._]*)\\s*\\)|(rx_tsw_[0-9]+_))\\s*[~=]\\s*(.*?);?\\s*$"
   for (.l in rev(grep(.re, .foceiUnbracket(mtime), value = TRUE, perl = TRUE))) {
-    .v <- gsub(".", "\\.", sub(.re, "\\1", .l, perl = TRUE), fixed = TRUE)
+    .v <- gsub(".", "\\.", sub(.re, "\\1\\2", .l, perl = TRUE), fixed = TRUE)
     modTxt <- gsub(
       paste0("(?<![A-Za-z0-9_.])", .v, "(?![A-Za-z0-9_.])"),
-      paste0("(", sub(.re, "\\2", .l, perl = TRUE), ")"),
+      paste0("(", sub(.re, "\\3", .l, perl = TRUE), ")"),
       modTxt,
       perl = TRUE
     )
@@ -885,6 +874,77 @@
   }))
   .copy <- setdiff(.copy, .lhs)
   if (length(.copy) == 0L) character(0) else paste0(.copy, "(0)=0*THETA_1_")
+}
+
+#' Shared sub-expression definitions that some model lines read
+#'
+#' `rxode2::.rxSens(share = TRUE)` writes the sensitivity equations over `rx_expr_*~rhs` definitions (an
+#' lhs that stays out of the output); the equations read them. The reverse sweeps (the adjoint expansion,
+#' the Hessian sweep) take the ODE, dosing and initial-condition lines apart from the outputs, so the
+#' definitions the kept lines read (and those the definitions read in turn) go with them, in model order.
+#' @param lines model lines
+#' @param roots text that reads definitions (the lines kept, the output expressions)
+#' @return logical, `TRUE` for each line that is a definition `roots` reads
+#' @noRd
+.foceiShareDefs <- function(lines, roots) {
+  .re <- "^\\s*(rx_expr_[A-Za-z0-9_.]*)\\s*~"
+  .isDef <- grepl(.re, lines)
+  .need <- rep(FALSE, length(lines))
+  if (!any(.isDef)) {
+    return(.need)
+  }
+  .nm <- ifelse(.isDef, sub(paste0(.re, ".*$"), "\\1", lines), NA_character_)
+  .tok <- function(.x) unique(unlist(strsplit(.x, "[^A-Za-z0-9_.]+")))
+  .seen <- .tok(roots)
+  repeat {
+    .new <- .isDef & .nm %in% .seen & !.need
+    if (!any(.new)) {
+      return(.need)
+    }
+    .need <- .need | .new
+    .seen <- unique(c(.seen, .tok(lines[.new])))
+  }
+}
+
+#' Output expressions with the shared sub-expression definitions written into them
+#'
+#' `rxode2::.rxAdjointExpand()` differentiates the output expressions as they are and its companion does not
+#' compute the model's `rx_expr_*~rhs` temporaries, so an output may not read one.  A definition reads only
+#' earlier ones, so writing them in from the last to the first leaves none.
+#' @param lines model lines
+#' @param expr output expressions
+#' @return `expr` without shared definitions
+#' @noRd
+.foceiShareInline <- function(lines, expr) {
+  .re <- "^\\s*(rx_expr_[A-Za-z0-9_.]*)\\s*~\\s*(.*)$"
+  for (.l in rev(grep(.re, lines, value = TRUE))) {
+    .tok <- paste0("(?<![A-Za-z0-9_.])", sub(.re, "\\1", .l), "(?![A-Za-z0-9_.])")
+    expr <- gsub(.tok, paste0("(", sub(.re, "\\2", .l), ")"), expr, perl = TRUE)
+  }
+  expr
+}
+
+#' Why a sweep cannot take these `mtime()` lines
+#'
+#' An event time that moves with a parameter needs a time-jump term rxode2's sweeps do not have (rxode2 itself
+#' refuses one); a fixed one (constants, constant covariates) is only a stop, and its value is inlined into the
+#' expansion (`.foceiAdjointMtimeInline()`), which reads it at every step.
+#' @param mtime the generated `mtime()` lines, the time switches rxode2 declares for `t >= g(theta, eta)`
+#'   included (the prologue lines that ride with them, `rx_time_pk` among them, are not event times)
+#' @param tv covariates that vary within a subject
+#' @return character(1) or `NULL`
+#' @noRd
+.foceiAdjointMtimeWhy <- function(mtime, tv) {
+  .rhs <- sub("^[^~=]*[~=]", "", grep("^\\s*mtime\\(", mtime, value = TRUE))
+  if (any(grepl("(^|[^A-Za-z0-9_.])(THETA|ETA)(\\[|_)[0-9]+", .rhs))) {
+    return("an mtime() or time switch moving with a parameter is not covered")
+  }
+  .re <- paste0(
+    "(^|[^A-Za-z0-9_.])(",
+    paste(c("t", "time", "tad", "tafd", "tlast", "tfirst", tv), collapse = "|"),
+    ")($|[^A-Za-z0-9_.])"
+  )
+  if (any(grepl(.re, .rhs))) "an mtime() reading time or a time-varying covariate is not covered"
 }
 
 #' Replace the augmented model by its adjoint expansion
@@ -957,6 +1017,9 @@
     .n <- .ren[.sens(.j, .k)]
     if (is.na(.n) || !.n %in% .base) NA_character_ else unname(.n)
   }
+  # (the jumps differentiate the right-hand sides, so those are read with their shared definitions written in: a state
+  # inside a definition would count as not read and get no jump)
+  .odeB <- .foceiShareInline(.lines, .lines[.isOde][.base %in% st])
   .lapJ <- if (!is.null(lap)) {
     list(
       sg = function(.j) {
@@ -966,7 +1029,7 @@
       weight = lap$weight
     )
   }
-  .jump <- .foceiAdjointDoseJumps(c(.lines[.isOde][.base %in% st], dose), dose, mfDirs, .tan, split$facts, .lapJ)
+  .jump <- .foceiAdjointDoseJumps(c(.odeB, dose), dose, mfDirs, .tan, split$facts, .lapJ)
   if (is.character(.jump)) {
     return(.jump)
   }
@@ -974,7 +1037,18 @@
   .jump$lines <- .foceiUnbracket(.jump$lines)
   # the directive stays in the model (rxode2's split is idempotent): its translation finds the copies of a
   # steady-state dose through the model's splitBolus() targets
-  .rev <- c(.jump$lines, .rev)
+  # the shared sub-expressions that these lines read come first; the kernel outputs have theirs written in
+  .outs <- outs
+  if (is.null(.outs)) {
+    .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
+  }
+  .outRhs <- function(.nm) {
+    .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines[.isOut], value = TRUE)
+    if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
+  }
+  .outE <- .foceiShareInline(.lines, vapply(.outs, .outRhs, character(1)))
+  .dfs <- .foceiShareDefs(.lines, c(.rev, .jump$lines))
+  .rev <- c(.lines[.dfs], .jump$lines, .rev)
   # the sweep's quadrature parameters: the swept thetas, then the eta directions
   .cs <- c(split$adjTheta, mfDirs)
   # a quadrature parameter that only the outputs read has no reverse term, only its explicit
@@ -987,15 +1061,6 @@
   if (any(!.thIn)) {
     .rev <- c(sprintf("param(%s)", paste(.cs[!.thIn], collapse = ", ")), .rev)
   }
-  # kernel outputs: f, R, then df/deta_k and dR/deta_k
-  .outRhs <- function(.nm) {
-    .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines[.isOut], value = TRUE)
-    if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
-  }
-  .outs <- outs
-  if (is.null(.outs)) {
-    .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", mfDirs), paste0("rx_rvar1_", mfDirs))
-  }
   .x <- rxode2::.rxAdjointExpand(
     rxode2::rxModelVars(paste(.rev, collapse = "\n")),
     .cs,
@@ -1006,7 +1071,7 @@
       .stiff <- .nmRxFun(".rxAdjointMethodStiff")
       !is.null(.stiff) && isTRUE(.stiff("liblsodaadj"))
     },
-    outputs1 = vapply(.outs, .outRhs, character(1))
+    outputs1 = .outE
   )
   if (!setequal(.x$st, .base)) {
     return("adjoint base-state layout mismatch")

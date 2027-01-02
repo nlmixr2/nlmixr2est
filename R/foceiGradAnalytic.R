@@ -1085,10 +1085,16 @@ rxUiGet.foceiOuter <- function(x, ...) {
     } else {
       .foceiLapAugModel(.ui, .dir, .adj)
     }
-    if (!is.null(.am) && !is.null(.foceiAdjointSetup(.am, sweepOnly = .swServes))) {
-      return(.am)
+    .why <- .foceiAnalyticWhy$detail
+    if (!is.null(.am)) {
+      # only what the companion build itself notes explains its failure
+      .foceiAnalyticNote(NULL)
+      if (!is.null(.foceiAdjointSetup(.am, sweepOnly = .swServes))) {
+        .foceiAnalyticWhy$detail <- .why
+        return(.am)
+      }
+      .why <- paste(c("the adjoint companion did not build", .foceiAnalyticWhy$detail), collapse = ": ")
     }
-    .why <- if (is.null(.am)) .foceiAnalyticWhy$detail else "the adjoint companion did not build"
     if (is.null(.why)) .why <- "the adjoint model build declined"
   }
   # the gradient reads only S_eta,dir: build the minimal second-order grid unless a consumer reads
@@ -1107,6 +1113,11 @@ rxUiGet.foceiOuter <- function(x, ...) {
   if (.min && is.null(.dirLL) && .plan$ask && !is.null(.am) && is.null(.am$hs)) {
     .plan$why <- if (!is.null(.am$hsWhy)) {
       .am$hsWhy
+    } else if (.foceiHessianSweepJump()) {
+      paste0(
+        "its model did not build (a dosing modifier that reads a state, delay(), or tangent states that are not ",
+        "closed)"
+      )
     } else {
       paste0(
         "its model did not build (a dosing modifier that reads a direction together with steady-state doses, ",

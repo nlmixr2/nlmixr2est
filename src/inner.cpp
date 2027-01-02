@@ -10089,6 +10089,9 @@ struct OuterCols {
 // Laplace adjoint outputs of a censored fit: f, r, their q eta derivatives, kappa_f, kappa_r, the row's transform
 // (yj, lambda, low, hi) and the t degrees of freedom nu
 static inline int lapCensCols(int neta) { return 9 + 2 * neta; }
+// the censored block of the Laplace sweep model's outputs: cf, cr, cf1, cr1, ckf, ckr (the row's transform and t df
+// are plain columns of the model, lsAux, not outputs of the sweep)
+static inline int lsCensCols(int neta) { return 2 * neta + 4; }
 struct FoceiGradPooledSetup : OuterCols {
   bool ok = false;
   int neta = 0, nth = 0, nsg = 0, nom = 0, nLam = 0, censOpt = 0;
@@ -10426,9 +10429,11 @@ static void lapChainFill(const double *lhs, const OuterCols &C, int ko, arma::cu
 // log-density (likInner0's focei_tCensLl).  False leaves the row uncensored, as likInner0 scores it:
 // a distribution without a censored form, a t endpoint without its df, a prediction outside the
 // transform's domain.
-// aux = (endpoint code, lambda, low, high, t df); order 3 (cg[0..8]) or 4 (cg[0..13])
+// aux = (endpoint code, lambda, low, high, t df); order 3 (cg[0..8]) or 4 (cg[0..13]).  fOnScale: f is already on the
+// transformed scale (the Laplace sweep model writes rxTBS() itself, as the adjoint model does): only DV and LIMIT are
+// transformed here and the partials are in that f
 static bool censAuxPartials(const double *aux, double cens, double dv, double lim, double f, double r,
-                            int order, double *cg) {
+                            int order, double *cg, bool fOnScale = false) {
   const int yj = (int)aux[0];
   const double lam = aux[1], lo = aux[2], hi = aux[3];
   int yj0 = yj, dist = 0, trans = 0;
@@ -10441,7 +10446,7 @@ static bool censAuxPartials(const double *aux, double cens, double dv, double li
     return false;
   }
   double tb[5];
-  if (!censTbs4(f, lam, trans, lo, hi, tb) || !R_FINITE(tb[0])) return false;
+  if (!censTbs4(f, lam, fOnScale ? 2 : trans, lo, hi, tb) || !R_FINITE(tb[0])) return false;
   const double dvT = _powerD(dv, lam, yj, lo, hi);
   const double limT = R_FINITE(lim) ? _powerD(lim, lam, yj, lo, hi) : lim;
   return order == 4 ? censTaylorPartials4(cens, dvT, limT, tb, r, nu, cg) :
@@ -10593,10 +10598,10 @@ static void loadGradPooledSetupLs(List st, FoceiGradPooledSetup &G) {
   G.lsKap = as<int>(st["lsKap"]);
   G.lsType = _ivFrom(st["lsType"]); G.lsSrc = _ivFrom(st["lsSrc"]); G.lsScale = _ivFrom(st["lsScale"]);
   if (st.containsElementNamed("lsCens")) { G.lsCens = as<int>(st["lsCens"]); G.lsCt = as<int>(st["lsCt"]); }
-  // censored: predf, f1, lkap (neta + 2), cf, cr, cf1, cr1, ckf, ckr (2 neta + 4) and the five transform outputs
+  // the sweep's outputs: predf, f1, lkap (neta + 2) and, for a censored fit, the censored block
   if (st.containsElementNamed("lsAux")) G.lsAux = as<int>(st["lsAux"]);
   G.lsOn = G.lsKap >= 0 && (int)G.lsType.size() == G.nth && G.hsDim[3] == 0 &&
-    G.hsDim[2] == (G.lsCens >= 0 && G.lsCt >= 0 ? 3 * G.neta + 11 : G.neta + 2);
+    G.hsDim[2] == G.neta + 2 + (G.lsCens >= 0 && G.lsCt >= 0 ? lsCensCols(G.neta) : 0);
 }
 // The sweep Hessian's companion model (hsTrans), when rxode2 has the engine entry points
 static void loadGradPooledSetupSweepCols(List st, FoceiGradPooledSetup &G);
@@ -35829,14 +35834,19 @@ static std::vector<int> hsSrc(const FoceiGradPooledSetup &g, int nmf, int ndir) 
   for (int k = 0; k < g.nsg; ++k) src[(size_t)(g.nd + k)] = nmf + g.sigCol[(size_t)k] - 1;
   return src;
 }
+// a subject the sweep has no rows for: rxode2's own reason (its pending warnings) is printed with ours
+static void hsRefused(int id, const std::string &where) {
+  nmFlushRxSolveWarn(5);
+  foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) + " in the backward sweep" + where +
+    " (the solve failed or a quadrature was not finite; rxode2's warning, when it gives one, says why)";
+}
 // the trajectory at eta = 0: only R0's second derivatives, with its own covariate scales
 static bool hsCorrectionPop(const FoceiGradPooledSetup &g, int id, const std::vector<int> &ok2,
                             const std::vector<char> &pre2, const VaeOuterE &p0, const arma::mat &Q0,
                             const std::vector<int> &src, const arma::vec &del, const arma::mat &curv,
                             arma::mat &corr0) {
   if (!ok2[(size_t)id] || !pre2[(size_t)id]) {
-    foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) +
-      " in the backward sweep at eta = 0 (the solve failed or a quadrature was not finite)";
+    hsRefused(id, " at eta = 0");
     return false;
   }
   const arma::vec cw = hsCurvWeight(g, p0, nullptr, &del, nullptr, nullptr, (int)src.size());
@@ -35910,8 +35920,7 @@ static bool foceiHessianSweepSolve(const FoceiGradPooledSetup &g, const std::vec
   for (int id = 0; id < ns; ++id) {
     const VaeOuterE &e = base[(size_t)id];
     if (!ok[(size_t)id] || !pre[(size_t)id] || !e.ok) {
-      foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) +
-        " in the backward sweep (the solve failed or a quadrature was not finite)";
+      hsRefused(id, "");
       return false;
     }
     const arma::vec *dl = pop != nullptr ? nullptr : &del[(size_t)id];
@@ -35948,9 +35957,7 @@ static bool foceiHessianSweepSubject(const FoceiGradPooledSetup &g, const std::v
   }
   const VaeOuterE &e = Es[(size_t)id];
   if (!ok[(size_t)id] || !pre[(size_t)id] || !e.ok) {
-    foceiHessianWhy = "the engine refused subject " + std::to_string(id + 1) +
-      " in the backward sweep of an AGQ " + (kind == 1 ? "node" : "mode") +
-      " (the solve failed or a quadrature was not finite)";
+    hsRefused(id, std::string(" of an AGQ ") + (kind == 1 ? "node" : "mode"));
     return false;
   }
   const arma::mat curv = hsCurvMat(g, theta, ndir);
@@ -35993,7 +36000,7 @@ struct LsCtx {
 // second derivative, gt' Psi_gg gt with gt the outputs' tangents (ng x nDir).  Hi empty: no kappa set.
 static void lsCensObs(int ne, const double *g, const arma::mat &gt, const double *D, const arma::mat &Hi,
                       double *seed, size_t stride, arma::cube &C) {
-  const int ng = 2 * ne + 4, kf = 2 + 2 * ne, kr = kf + 1;
+  const int ng = lsCensCols(ne), kf = 2 + 2 * ne, kr = kf + 1;
   const arma::vec af(const_cast<double *>(g) + 2, ne, false, true);
   const arma::vec ar(const_cast<double *>(g) + 2 + ne, ne, false, true);
   arma::vec v(ng);
@@ -36088,7 +36095,7 @@ static bool lsNextObsCens(rx_solving_options_ind *ind, int &q, int &kk, int &cen
 static bool lsCensPartials(const FoceiGradPooledSetup &G, const double *aux, double cens, double dv, double lim,
                            double f, double r, double *D) {
   if (!(R_FINITE(r) && r > 0.0)) return false;   // a non-positive variance is scored uncensored, as likInner0 does
-  if (G.lsAux >= 0) return censAuxPartials(aux, cens, dv, lim, f, r, 4, D);
+  if (G.lsAux >= 0) return censAuxPartials(aux, cens, dv, lim, f, r, 4, D, true);
   censNormalPartials(cens, dv, lim, f, r, 3, D);
   censNormalPartials4(cens, dv, lim, f, r, D + 9);
   return true;
@@ -36129,7 +36136,7 @@ static int lsCb0Seed(int cSub, int nobs, double *outSeed, int *pairSet, const Ls
   (*X.ok)[(size_t)cSub] = 0; (*X.pre)[(size_t)cSub] = 0;
   if (lapPenalized(cSub)) return -1;
   arma::vec kap(nobs, arma::fill::zeros);
-  const int ng = G.lsCens >= 0 ? 2 * ne + 4 : 0;
+  const int ng = G.lsCens >= 0 ? lsCensCols(ne) : 0;
   // per observation: g, then its tangents, then the endpoint code of a transformed or t fit
   arma::mat cz(ng * (1 + nDir) + lsAuxRows(G, ng), nobs, arma::fill::zeros);
   arma::cube &T = (*X.T)[(size_t)cSub];

@@ -583,7 +583,8 @@ nmTest({
     .b <- fit(FALSE, TRUE, "trust", "r")
     # the covariance step's R came from the sweep
     expect_true(isTRUE(.a$f$env$covRSweep))
-    expect_gt(.a$f$env$nAdjSeeded, 0L)
+    # (every gradient came from the Hessian's own solve and the covariance step reads the sweep: no adjoint solve)
+    expect_equal(.a$f$env$nAdjSeeded, 0L)
     expect_gt(.a$f$env$covCalls[["sweep"]], 0L)
     expect_equal(.a$f$objf, .b$f$objf, tolerance = 1e-6)
     expect_equal(.a$f$parFixedDf$SE, .b$f$parFixedDf$SE, tolerance = 1e-5)
@@ -1217,6 +1218,11 @@ nmTest({
     .dig <- function(u) rxUiGet.foceiModelDigest(list(u))
     .bolus <- .mk(list(evPairs = TRUE))
     .ss2 <- .mk(list(evPairs = TRUE, anySs = TRUE, anySs2 = TRUE))
+    # an rxode2 that forms the rows builds one model for all data; the lists per kind of dose follow them
+    withr::with_options(list(nlmixr2est.adjointDoseCaps = c(sweepJumpRule = TRUE)), {
+      expect_identical(.dig(.bolus), .dig(.ss2))
+    })
+    withr::local_options(nlmixr2est.adjointDoseCaps = c(sweepJumpRule = FALSE))
     expect_false(identical(.dig(.bolus), .dig(.ss2)))
     expect_identical(.dig(.bolus), .dig(.mk(list(evPairs = TRUE))))
   })

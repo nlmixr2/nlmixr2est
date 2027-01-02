@@ -202,12 +202,12 @@ nmTest({
     # a subject without a linearized score (an ll() row) is left out; the
     # certain one has no label variance
     .pk[[1]][[1]]$s <- NULL
-    expect_warning(.lv <- .saemLinFimLabelVar(.w, .pk), "ll\\(\\) rows")
+    expect_warning(.lv <- .covSite(".saemLinFimLabelVar", .saemLinFimLabelVar(.w, .pk)), "ll\\(\\) rows")
     expect_equal(.lv, matrix(0, 2, 2))
     .X <- diag(2)
     expect_equal(.saemLinFimLabelCov(.X, diag(c(0.5, 0.5)), diag(2)), diag(c(2, 2)))
     expect_warning(
-      .r <- .saemLinFimLabelCov(.X, diag(2), diag(2)),
+      .r <- .covSite(".saemLinFimLabelCov", .saemLinFimLabelCov(.X, diag(2), diag(2))),
       "label variance left out"
     )
     expect_equal(.r, diag(2))
