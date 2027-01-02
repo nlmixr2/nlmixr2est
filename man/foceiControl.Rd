@@ -679,6 +679,8 @@ the new eta.  \code{"newton"} (default, from
 gradient are taken at the same eta mode.  The Hessian is the exact second-order
 one (no Gauss-Newton, no finite differences), so the modes apply to the
 forward-sensitivity route of \code{fast=TRUE}; other fits are not changed.
+With a polish and \code{nAGQ > 1} the quadrature nodes are evaluated once, at the
+polished eta.
 Passed on by \code{agqControl()} and \code{laplaceControl()}.}
 
 \item{hessEps}{is a double value representing the epsilon for the
@@ -1707,8 +1709,9 @@ steady-state, rate-infusion or mixed bolus/infusion record, `SS = 2`, a
 lag time with steady-state or `ADDL` doses, a modeled rate or duration with
 steady-state doses or an eta, replace/multiply records,
 `linCmt()`, `delay()`, an `mtime()` or time switch that moves with a
-parameter, AGQ or `ll()` endpoints, an analytic outer Hessian, an
-estimated boxCox/yeoJohnson lambda with `LIMIT` (M2/M4) data, ...) says so
+parameter, a lag, rate or duration reading time, AGQ or `ll()` endpoints,
+an analytic outer Hessian, an estimated boxCox/yeoJohnson lambda with
+`LIMIT` (M2/M4) data, an `etaPolish` other than `"none"`, ...) says so
 once and keeps the forward gradient.  A fixed `mtime()` (from constants or
 subject-constant covariates) is covered; one that moves would need the
 time-jump term of the switch in the backward sweep, which rxode2's adjoint
@@ -1733,9 +1736,11 @@ structural parameter.  The per-subject reversal check, the tolerance ladder
 and the per-subject finite difference above are the same there.  Censored
 observations of a Gaussian, `t` or `cauchy` endpoint (transformed or not) are
 covered, and those of other `ll()` endpoints keep their own density, as in the
-objective.  Censored `t` endpoints with an estimated `nu`, an eta in a modeled bioavailability, lag, rate
-or duration, steady-state doses the engine does not cross and `linCmt()`
-keep the forward gradient there.
+objective.  Censored `t` endpoints with an estimated `nu`, an eta in a
+modeled bioavailability or lag, steady-state doses the engine does not
+cross and `linCmt()` keep the forward gradient there.  An eta in a modeled
+duration is covered without steady-state doses, and a modeled rate is
+covered when rxode2 forms its second-order jump.
 The objective is evaluated with the first-order mode correction (the
 Lagrangian at the computed mode, half the multiplier times the inner score is added: the log-determinant's
 first-order error in the inner mode is cancelled with the multiplier of the

@@ -3,8 +3,9 @@ test_that(".simModelLaggedVars finds history-function arguments (#1173)", {
     a <- b + lag(c0) + diff(d, 2)
     e <- first(f) - last(g) + lead(h)
     k <- lag(1 + m)
+    n <- lag0(o, 1) + lead0(p)
   })
-  expect_setequal(.simModelLaggedVars(.x), c("c0", "d", "f", "g", "h"))
+  expect_setequal(.simModelLaggedVars(.x), c("c0", "d", "f", "g", "h", "o", "p"))
   expect_identical(.simModelLaggedVars(quote(a <- b)), character(0))
 })
 
