@@ -84,7 +84,7 @@
 #' @return logical
 #' @noRd
 .foceiHessianSweepOpt <- function(ui) {
-  rxode2::rxGetControl(ui, "outerOptTxt", "") %in% c("trust", "custom")
+  rxode2::rxGetControl(ui, "outerOptTxt", "") %in% c("trust", "custom") || .foceiOuterOptUserHessian(ui)
 }
 
 #' The grid decision of a trust fit that may use the sweep Hessian
@@ -103,12 +103,17 @@
   .ask <- isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
     .foceiHessianSweepOpt(ui) &&
     .foceiOuterWantsHessian(ui) &&
-    identical(caller, "focei") &&
-    is.null(dirLL)
+    identical(caller, "focei")
+  # an ll() / est = "laplace" fit: the sweep runs over the contracted model of its own (`rxUiGet.foceiOuterSweep`),
+  # with the Laplace adjoint's decline table (what that model and the engine cover)
+  .ll <- .ask && (!is.null(dirLL) || .foceiLapAdjScope(ui))
   .why <- if (!.ask) {
     NULL
   } else if (!.foceiHessianSweep()) {
     "the installed rxode2 does not provide the sweep (pair quadratures)"
+  } else if (.ll) {
+    .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
+    .foceiLapAdjDecline(list(ui = ui, dir = dirLL, facts = .facts), skip = .foceiLapSweepSkip)
   } else if (
     as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
       as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 0L
@@ -125,18 +130,20 @@
 #' Say once per fit that the sweep Hessian was asked for and main's route runs
 #' @param ui model UI
 #' @param why the reason
+#' @param keep what the fit keeps instead
 #' @noRd
-.foceiHessianSweepSay <- function(ui, why) {
+.foceiHessianSweepSay <- function(
+  ui,
+  why,
+  keep = "the exact Hessian from finite-differenced third-order sensitivities"
+) {
   # (a model bundle served from the cache says it again: rxUiGet.foceiModel)
   nlmixr2global$hsDecline <- list(why = why)
   .foceiDecline(
     ui,
     "outerHessianSweep",
     why,
-    sprintf(
-      "outer Hessian sweep: %s; keeping the exact Hessian from finite-differenced third-order sensitivities",
-      why
-    ),
+    sprintf("outer Hessian sweep: %s; keeping %s", why, keep),
     fun = .minfo
   )
 }
@@ -202,9 +209,21 @@
 #'   modifier that reads a direction is covered (rxode2's modifier rows of the companion): letters `m`
 #'   (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), then `;` and the
 #'   multiplied states, or `NA` (not known)
+#' @param extra further base states after z (the Laplace sweep's contracted states sigma)
+#' @param outs the seeded outputs (`NULL`: f, R and their eta derivatives)
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
-.foceiHessianSweepBody <- function(modTxt, st, mfDirs, fDirs, covMap, sigTh, doses = NA_character_) {
+.foceiHessianSweepBody <- function(
+  modTxt,
+  st,
+  mfDirs,
+  fDirs,
+  covMap,
+  sigTh,
+  doses = NA_character_,
+  extra = character(0),
+  outs = NULL
+) {
   # a theta-dependent extended mu-referenced scale adds (dc/dtheta) df/deta to the theta-theta block,
   # which the scaled sweep directions do not carry: the C++ sweep adds it from `curv`
   .curv <- .foceiHessianSweepCurv(covMap, fDirs)
@@ -214,27 +233,27 @@
   .lines <- strsplit(.foceiUnbracket(modTxt), "\n", fixed = TRUE)[[1]]
   .eta <- mfDirs[startsWith(mfDirs, "ETA_")]
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
-  .zn <- c(st, unlist(lapply(.eta, function(.e) .sens(st, .e))))
-  .ren <- stats::setNames(c(st, unlist(lapply(.eta, function(.e) paste0("rx_as_", st, "_", .e)))), .zn)
+  .zn <- c(st, unlist(lapply(.eta, function(.e) .sens(st, .e))), extra)
+  .ren <- stats::setNames(c(st, unlist(lapply(.eta, function(.e) paste0("rx_as_", st, "_", .e))), extra), .zn)
   .state <- function(.re) ifelse(grepl(.re, .lines), sub(.re, "\\1", .lines), "")
   .ode <- .state("^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$")
   .ic <- .state("^\\s*([A-Za-z0-9_.]+)\\(0\\)\\s*=.*$")
   .isDose <- grepl("^\\s*(f|alag|lag|rate|dur)\\(", .lines)
   # z: the states present (a pruned tangent has none), in the solve's order
-  .zx <- rep(st, 1L + length(.eta))[.zn %in% .ode]
-  .ze <- c(rep("", length(st)), rep(.eta, each = length(st)))[.zn %in% .ode]
+  .zx <- c(rep(st, 1L + length(.eta)), extra)[.zn %in% .ode]
+  .ze <- c(rep("", length(st)), rep(.eta, each = length(st)), rep("", length(extra)))[.zn %in% .ode]
   .zn <- .zn[.zn %in% .ode]
   .rev <- c(.lines[.ode %in% .zn], .lines[.isDose], .lines[.ic %in% .zn])
   .outRhs <- function(.nm) {
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines, value = TRUE)
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
-  .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", .eta), paste0("rx_rvar1_", .eta))
+  .outs <- if (is.null(outs)) c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", .eta), paste0("rx_rvar1_", .eta)) else outs
   .outE <- .foceiShareInline(.lines, vapply(.outs, .outRhs, character(1)))
   # the shared sub-expressions of the sensitivity text that these lines read come first
   .rev <- c(.lines[.foceiShareDefs(.lines, .rev)], .rev)
   .fix <- function(.t) {
-    for (.o in names(.ren)[-seq_along(st)]) {
+    for (.o in names(.ren)[.ren != names(.ren)]) {
       .t <- gsub(.o, .ren[[.o]], .t, fixed = TRUE)
     }
     .t
@@ -595,13 +614,18 @@
 .foceiHessianSweepCompCache <- new.env(parent = emptyenv())
 
 #' A compiled companion of an adjoint expansion, loaded
-#' @param am augmented model (`augMod`, `adj`)
+#' @param am augmented model (`augMod`, `adj`; `comp`: the bundle's compiled companion, when it has one)
 #' @param text the companion's text (the VJP companion)
-#' @return its `trans` and state count, or NULL when it does not build
+#' @return its `trans`, state count and model, or NULL when it does not build
 #' @noRd
 .foceiHessianSweepCompanion <- function(am, text) {
   .key <- digest::digest(list(rxode2::rxModelVars(am$augMod)$md5, text))
   .m <- get0(.key, envir = .foceiHessianSweepCompCache, inherits = FALSE)
+  # the fit's model bundle carries the compiled companion (from this session or the on-disk cache)
+  if (is.null(.m) && inherits(am$comp, "rxode2")) {
+    .m <- am$comp
+    assign(.key, .m, envir = .foceiHessianSweepCompCache)
+  }
   # a library another fit unloaded is loaded again; the engine resolves the dydt by name
   if (!is.null(.m) && !isTRUE(tryCatch(rxode2::rxDynLoad(.m), error = function(e) FALSE))) {
     .m <- NULL
@@ -630,7 +654,19 @@
     assign(.key, .m, envir = .foceiHessianSweepCompCache)
   }
   .mv <- rxode2::rxModelVars(.m)
-  list(trans = .mv$trans, n = length(.mv$state))
+  list(trans = .mv$trans, n = length(.mv$state), model = .m)
+}
+
+#' The compiled companion of an outer model (its sweep or adjoint tables), for the fit's model bundle
+#' @param am outer-model list (`hs` or `adj`), or NULL
+#' @return rxode2 model, or NULL
+#' @noRd
+.foceiHessianSweepCompanionOf <- function(am) {
+  .text <- if (!is.null(am$hs)) am$hs$text else am$adj$jacComp$text
+  if (is.null(.text)) {
+    return(NULL)
+  }
+  tryCatch(.foceiHessianSweepCompanion(am, .text)$model, error = function(e) NULL)
 }
 
 #' Read the data facts the sweep Hessian's decline table needs (trust fits that ask for it)
@@ -641,6 +677,10 @@
 .foceiHessianSweepPrepare <- function(ui, data) {
   if (.foceiHessianSweep() && .foceiHessianSweepOpt(ui)) {
     rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, .foceiDoseData(ui, data)))
+    # an ll() / est = "laplace" fit: the facts the Laplace decline table reads
+    if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) && .foceiLapAdjScope(ui)) {
+      rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, data))
+    }
   }
   invisible(NULL)
 }

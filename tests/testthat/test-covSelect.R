@@ -114,7 +114,7 @@ test_that("a failed FOCEi covariance step names the parameters its R or S lacks 
   expect_match(.r$warnings[2], "^covariance step failed: (tka, tcl|tcl, tka) collinear$")
   # fewer subjects than parameters: S is singular whatever the data
   .r <- .fail(.e9(NULL, matrix(1, 3, 3)), nsub = 2L)
-  expect_identical(.r$warnings[2], "covariance step failed: 2 subjects < 3 parameters")
+  expect_identical(.r$warnings[2], "covariance step failed: 2 subjects <= 3 parameters")
   # the outcomes say so too
   .e <- .e9(NULL, diag(c(4, 1, 0)))
   .r <- .covSelectWarnings(.covSelectFocei(.e, 1L, 1L, 2L, "r", "s", FALSE, FALSE, 1e-5))

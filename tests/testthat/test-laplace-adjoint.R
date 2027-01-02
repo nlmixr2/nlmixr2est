@@ -303,6 +303,12 @@ nmTest({
   })
 
   test_that("a lag time without a random effect is covered", {
+    # rxode2 before PR 2671 prunes the first-order rows of a theta that only moves the dose (here tlag): its
+    # forward gradient entry is wrong in rxode2, so the adjoint gradient cannot be compared with it
+    skip_if_not(
+      any(grepl(".rxSensEventParams(", deparse(rxode2::.rxSens), fixed = TRUE)),
+      "the installed rxode2 prunes the first-order rows of a theta that only moves a dose (rxode2 PR 2671)"
+    )
     .skipAdj()
     .lagMod <- function() {
       ini({
@@ -358,13 +364,14 @@ nmTest({
       )
       list(x = par, convergence = 0L, message = "probe")
     }
-    # (one outer iteration: with none the optimizer is not called)
-    .r <- .fitMsg(mod, dat, .ctl(TRUE, iter = 1L, outerOpt = .hook))
+    # (one outer iteration: with none the optimizer is not called; innerOpt = "trust": the forward fit differences its
+    # inner Hessian, and the step it picks turns n1qn1's 3e-9 stopping distance from the mode into 3e-6 of the objective)
+    .r <- .fitMsg(mod, dat, .ctl(TRUE, iter = 1L, outerOpt = .hook, innerOpt = "trust"))
     expect_length(grep("adjointGrad:", .r$msg, value = TRUE, fixed = TRUE), 0L)
     expect_gt(.r$fit$env$nAdjSeeded, 0L)
     expect_true(length(.st$g) > 0L && all(is.finite(.st$g)))
     expect_equal(.st$g, .st$fd, tolerance = tolerance)
-    expect_equal(.st$f, .fit(mod, dat, FALSE)$objf, tolerance = 1e-6)
+    expect_equal(.st$f, .fit(mod, dat, FALSE, innerOpt = "trust")$objf, tolerance = 1e-6)
   }
   # theophylline with the observations below 1.5 censored (M3: CENS = 1, DV = the limit)
   .censData <- function(limit = NULL) {
@@ -967,7 +974,11 @@ nmTest({
         cp ~ add(add.sd)
       })
     }
-    .g <- .grads(.cov, nlmixr2data::theo_sd)
+    # theo_sd's WT is constant within every subject: the weight drifts over the record here (up to +25% at 24 h)
+    .d <- nlmixr2data::theo_sd
+    .d$WT <- .d$WT * (1 + 0.25 * .d$TIME / 24)
+    expect_true(all(tapply(.d$WT, .d$ID, function(.w) length(unique(.w))) > 1L))
+    .g <- .grads(.cov, .d)
     expect_gt(.g$f1$env$nAdjSeeded, 0L)
     expect_true(all(c("wcl", "wv") %in% names(.g$adj$gradient)))
     expect_equal(.g$adj$gradient, .g$fwd$gradient[names(.g$adj$gradient)], tolerance = 1e-6)
