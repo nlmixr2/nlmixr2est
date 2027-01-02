@@ -10089,6 +10089,9 @@ struct OuterCols {
 // Laplace adjoint outputs of a censored fit: f, r, their q eta derivatives, kappa_f, kappa_r, the row's transform
 // (yj, lambda, low, hi) and the t degrees of freedom nu
 static inline int lapCensCols(int neta) { return 9 + 2 * neta; }
+// the censored block of the Laplace sweep model's outputs: cf, cr, cf1, cr1, ckf, ckr (the row's transform and t df
+// are plain columns of the model, lsAux, not outputs of the sweep)
+static inline int lsCensCols(int neta) { return 2 * neta + 4; }
 struct FoceiGradPooledSetup : OuterCols {
   bool ok = false;
   int neta = 0, nth = 0, nsg = 0, nom = 0, nLam = 0, censOpt = 0;
@@ -10593,10 +10596,10 @@ static void loadGradPooledSetupLs(List st, FoceiGradPooledSetup &G) {
   G.lsKap = as<int>(st["lsKap"]);
   G.lsType = _ivFrom(st["lsType"]); G.lsSrc = _ivFrom(st["lsSrc"]); G.lsScale = _ivFrom(st["lsScale"]);
   if (st.containsElementNamed("lsCens")) { G.lsCens = as<int>(st["lsCens"]); G.lsCt = as<int>(st["lsCt"]); }
-  // censored: predf, f1, lkap (neta + 2), cf, cr, cf1, cr1, ckf, ckr (2 neta + 4) and the five transform outputs
+  // the sweep's outputs: predf, f1, lkap (neta + 2) and, for a censored fit, the censored block
   if (st.containsElementNamed("lsAux")) G.lsAux = as<int>(st["lsAux"]);
   G.lsOn = G.lsKap >= 0 && (int)G.lsType.size() == G.nth && G.hsDim[3] == 0 &&
-    G.hsDim[2] == (G.lsCens >= 0 && G.lsCt >= 0 ? 3 * G.neta + 11 : G.neta + 2);
+    G.hsDim[2] == G.neta + 2 + (G.lsCens >= 0 && G.lsCt >= 0 ? lsCensCols(G.neta) : 0);
 }
 // The sweep Hessian's companion model (hsTrans), when rxode2 has the engine entry points
 static void loadGradPooledSetupSweepCols(List st, FoceiGradPooledSetup &G);
@@ -35993,7 +35996,7 @@ struct LsCtx {
 // second derivative, gt' Psi_gg gt with gt the outputs' tangents (ng x nDir).  Hi empty: no kappa set.
 static void lsCensObs(int ne, const double *g, const arma::mat &gt, const double *D, const arma::mat &Hi,
                       double *seed, size_t stride, arma::cube &C) {
-  const int ng = 2 * ne + 4, kf = 2 + 2 * ne, kr = kf + 1;
+  const int ng = lsCensCols(ne), kf = 2 + 2 * ne, kr = kf + 1;
   const arma::vec af(const_cast<double *>(g) + 2, ne, false, true);
   const arma::vec ar(const_cast<double *>(g) + 2 + ne, ne, false, true);
   arma::vec v(ng);
@@ -36129,7 +36132,7 @@ static int lsCb0Seed(int cSub, int nobs, double *outSeed, int *pairSet, const Ls
   (*X.ok)[(size_t)cSub] = 0; (*X.pre)[(size_t)cSub] = 0;
   if (lapPenalized(cSub)) return -1;
   arma::vec kap(nobs, arma::fill::zeros);
-  const int ng = G.lsCens >= 0 ? 2 * ne + 4 : 0;
+  const int ng = G.lsCens >= 0 ? lsCensCols(ne) : 0;
   // per observation: g, then its tangents, then the endpoint code of a transformed or t fit
   arma::mat cz(ng * (1 + nDir) + lsAuxRows(G, ng), nobs, arma::fill::zeros);
   arma::cube &T = (*X.T)[(size_t)cSub];
