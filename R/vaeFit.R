@@ -414,6 +414,7 @@
     nRegGrad = as.integer(.fit$nRegGrad),
     nRegFallback = as.integer(.fit$nRegFallback),
     nStage2 = as.integer(.fit$nStage2),
+    nEtaRefine = as.integer(.fit$nEtaRefine),
     covSelectMethodUsed = .modes$used,
     covNearTie = .covNearTie,
     nCovHysteresis = if (is.null(.fit$nCovHysteresis)) 0L else as.integer(.fit$nCovHysteresis),

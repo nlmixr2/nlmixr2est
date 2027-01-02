@@ -233,6 +233,8 @@
     # the advance's parameters over the interval ending at the row
     covInterval = attr(pairs, "carryCovInterval"),
     thetasInterval = .rxFoceiLinCmtCarryCovSub(.txt[9:15], attr(pairs, "carryCovInterval")),
+    # read a steady state's own part of the Jacobian (which1 = -15)
+    ssPart = isTRUE(attr(pairs, "carrySsPart")),
     zero = rep("0", 7),
     nP = .nP,
     trk = .trk$col,

@@ -2,6 +2,17 @@
 
 ## Bug fixes
 
+- The analytic covariance of a model with inter-occasion variability and censored data treated the censored
+  observations as measured ones.  It now has the censored terms (#2701).
+
+- A residual-error parameter that the predictions, an ODE, `f()`, `alag()`, an initial value or the time of a switch
+  (`t >= 5*add.sd`) also read (e.g. `cp <- central/v + 0.2*add.sd`, or a bias correction `exp(add.sd^2/2)`) had a
+  wrong analytic gradient and analytic covariance with `fast = TRUE` / `covType = "analytic"` (#2699).  It now has the
+  derivative of a structural parameter.
+- FOCEi family: an estimate that ended at an upper bound below 1, or at a lower bound below -1, was reported just
+  outside that bound (by about 1e-7 for a bound near 1, more for a large negative lower bound).  With the current
+  lotri such a fit could not be fitted again ("lotri syntax errors above").  The estimate now stays inside its bounds.
+
 - `$etaBar`, the eta normality tests and the inter-occasion shrinkage counted an occasion that a subject does
   not have as a deviation of 0.  Only the occasions present in the data count now; `$iov` itself is unchanged
   (#2570).
@@ -17,6 +28,10 @@
 - A `saem` fit with inter-occasion variability no longer computes the `-2LL` while it is built (`logLik = FALSE`, the
   default): correcting the parameter count read `logLik`, which ran the quadrature over every per-occasion eta (with 7
   occasions 19683 nodes, several minutes).  It is computed when first asked for, with the same value.
+
+- A `fix()`ed or computed component of an additive plus proportional residual error is no longer left out of the
+  analytic residual variance: `foce` with `fast = TRUE` used a wrong gradient, and `agq` reported wrong standard
+  errors with `covMethod = "analytic"` (#2531).
 
 - An analytic eta sensitivity that is not a number is no longer read as a slope of 0 (default Laplace of a `linCmt()`
   model returned a wrong objective).  The subject takes finite differences and the fit says so.
@@ -73,6 +88,8 @@
 - Calling `foceiLikLoad()` or `foceiLikUnload()` while a fit is running (for example from an `outerOpt`
   function) is an error; it crashed R.  A fit replaces a system loaded before it, so `foceiLikRun()` after a fit
   now stops and asks for a reload; it crashed R or evaluated the fit's problem.
+- `foceiLikRun()` also stops and asks for a reload after `rxode2::rxSolveFree()` (which crashed R) or another
+  `rxSolve()` took the place of the loaded solve.
 
 ## New features
 
@@ -108,13 +125,26 @@
 
 - A `rate()` or `dur()` that reads a state now runs without the analytic outer gradient and second-order
   models; with `fast = TRUE` and `est = "laplace"` the objective and the etas were wrong, without a message.
+- The inner exact Hessian of a `ll()` or conditional Laplace fit, and the full second-order outer grid of a
+  model with modeled `f()`, `alag()`, `rate()` or `dur()`, solve each second-order sensitivity pair once.
 
 - FOCEi reads each record's model outputs from rxode2's store of the solve instead of evaluating the model a
   second time, so a `linCmt()` objective evaluation is faster.  Results are unchanged.  Needs an rxode2 whose
   `rxLhsStoreSet()` keeps peer-model rows and transform values.
 
+- `est = "laplace"` (and `ll()` models) with `options(nlmixr2est.outerHessianSweep = TRUE)` now get the exact outer
+  Hessian (the observed information of the full Laplace objective, omega block included) from one seeded reverse
+  sweep over the solves, as `est = "focei"` already did: `outerOpt = "trust"` with `outerTrustHessian = "analytic"`
+  uses it, and so does the covariance step (R and S).  A model the sweep does not cover says why at set-up and keeps
+  the finite-difference Hessian.  The objective and the gradient are unchanged.  Censored Gaussian observations
+  (M2 / M3 / M4) are covered with the forward gradient as well as with `adjointGrad = TRUE`, and so are censored
+  observations of transformed Gaussian (`lnorm`, `boxCox`, ... with a fixed lambda), `t()` and `cauchy()`
+  endpoints (#1871).  With an rxode2 that has `rxTBSd3()`, this Hessian and the exact gradient of
+  `ll()` / Laplace fits (`fast = TRUE`) keep their precision for `logitNorm()` / `probitNorm()` predictions close to
+  a bound; an older rxode2 differences the transform there, with an error that grows as 1 / distance (#2337).
+
 - A speed route that is asked for but declined (`adjointGrad`, `covGrad`, the outer and covariance
-  Hessian sweeps, `covMethod = "analytic"`, `sensPrune`, `etaPolish`) now says why once per fit, and the
+  Hessian sweeps, `covMethod = "analytic"`, `dropZeroSens`, `etaPolish`) now says why once per fit, and the
   reason is kept in `fit$env$declines`.  Before, several of these declines were silent.
 - The forward outer model of a `fast = TRUE` fit is now written from a shared expression
   graph, which cuts the set-up time of large models (warfarin PK/PD Laplace: 181 to 61.5 s).
@@ -367,6 +397,17 @@
 
 ## Bug fixes
 
+- The records that the VAE and VI data preparation, `augPred()`, `predict()` and the adjoint checks count as observations
+  or doses, in data not yet through `etTrans()`, come from rxode2's new `etTransEvid()` instead of a copy of its rules,
+  so a `NaN` `DV` or `AMT` is read as the solve reads it.  rxode2 5.1.8, which has no such function, keeps its reading.
+
+- `est = "vae"` no longer returns estimates far from the truth when a structural parameter without a random effect is
+  correlated with one that has it, like Km with Vmax (#2651).  The regression of such a parameter used the encoder's
+  approximate etas, whose error moved it a little at every iteration, with `nonMuTheta = "regress"` and, more slowly,
+  `"grad"`.  It now uses the conditional modes of the etas.  The residual error, which was too high in these fits, and
+  the reported etas and objective use them too.  Fits without such a parameter or a regressed covariate coefficient, and
+  fits with `mStepObjective = "elbo"`, are unchanged.
+
 - `logLik()`, AIC and BIC now count the mu-referenced parameters for the methods that estimate them by
   regression, like `mfocei` and `ifocei`.  They were left out of the degrees of freedom, so AIC and BIC were
   too low and adding a mu-referenced covariate had no penalty (#2656).
@@ -472,6 +513,67 @@
   flags 11, 12 and 13 (`SS = 3`) as the steady-state doses they are.  Before, an eta in
   `alag()` of a lagged `SS = 3` infusion written that way gave a silently wrong adjoint
   gradient.  The adjoint also counts an `SS = 3` constant infusion (`AMT = 0`) as a dose.
+- `linCmt()` fits with a lagged dose and a covariate that changes at that dose's record had
+  approximate etas and objective (for example 417.27 where the ODE model gives 417.37), without a
+  message.  The FOCEi, importance sampling and nlm record walks left out the hidden record rxode2
+  puts at the dose's own time, where the covariate changes.  `lag()` of a calculated variable
+  missed it too.  A lagged `ss = 2` dose is exact now too.
+
+- `est = "laplace"` stops, as `est = "focei"` does, when no subject's likelihood has an eta derivative.  A `linCmt()`
+  model with an eta in `f()` and an `ss = 2` dose returned an objective without meaning (for example 1140.74 where the
+  ODE model gives 581.87), without a message.  Such a model is now solved as ODEs; where it cannot be (data that
+  number the compartments), both say that `linCmt()` has no sensitivity to `f()` for such a dose and name the ODE form.
+
+- `linCmt()` models with a time-varying covariate and `evid = 2` records: the sensitivity carry is
+  off for them, and the FOCEi family now differences those etas, so the objective is the ODE
+  model's (it was only approximate).  A refit with the control of such a fit differences them too.
+
+- `linCmt()` models with a time-varying covariate and steady-state doses (`fast = TRUE`):
+  - Records coded with classic event ids (for example `EVID = 110`) had a silently wrong outer
+    gradient, and in some data a wrong objective or "Could not fit data" (for example an IV model
+    with `EVID = 111`, a steady state that starts from the current amounts).  Both now match.
+  - Records coded with an `SS` column switched the sensitivity carry off, so the objective was
+    only approximate.  It now equals the ODE model's (for example 77.65 is corrected to 76.80),
+    so such fits give different results than before.
+  - This needs an rxode2lincmt with nlmixr2/rxode2lincmt#107, and for `ss = 2` an rxode2 with
+    nlmixr2/rxode2#2923.  With an older one the carry is off for such data, classic event ids
+    included: the FOCEi family differences those etas instead, without an analytic gradient, and
+    says that its objective is approximate.
+  - The nlm family and `nls` had the same wrong gradient after a steady-state dose.  It is now
+    exact; with an older rxode2lincmt or rxode2 they use finite differences there and say so.
+    An rxode2 without nlmixr2/rxode2#2923 crashed R there, also with constant covariates; their
+    models now have no carry states with it.
+  - With `evid = 2` records and constant covariates the etas keep their analytic derivatives
+    (`est = "flaplace"` stopped).
+  - A `linCmt()` model without etas with an `ss = 2` dose stopped with "cannot identify
+    parameters for sensitivity analysis".
+  - `est = "laplace"` with `fast = TRUE` stopped, or returned a wrong objective, when rxode2
+    reached the steady state by iteration: the second-order carry reads nothing there, and the
+    eta Hessian is now differenced for those subjects.
+  - `est = "nlm"` and the other methods of its family crashed R with `linCmt()`, a covariate and
+    a steady-state dose.  The repair is in nlmixr2/rxode2#2923.
+  - The check of rxode2 for an `ss = 2` dose no longer moves the random number streams.
+
+- `est = "saem"` took the first output of its model for the prediction.  In a model that reads `lag()`, `lag0()`
+  or `diff()` of a calculated variable that output is the calculated variable, so the estimates were wrong
+  without a message.  The prediction is now found by name, and such a variable is also evaluated at the dose and
+  `EVID = 2` records, as `rxSolve()` does.  A `tte()` endpoint with a covariate on the hazard had the same fault.
+  Fits of other models are unchanged.
+- `est = "nlme"` now defines such a variable in its model instead of stopping with "required for solving".
+
+- `covsInterpolation = "linear"` no longer stops a model without etas (`nlm` and its family, or `focei`)
+  with "cannot identify parameters for sensitivity analysis".
+
+- `nlm` and the other optimizers of that family gave a wrong gradient for a
+  `linCmt()` model with several endpoints and a covariate on a parameter that
+  changes over time: the one `linCmt()` call, written once per endpoint, was taken
+  for several, so the sensitivity was not carried from record to record.
+
+- With several endpoints, `est = "nlminb"` could return the initial estimates: its
+  objective, which comes from the prediction model, was 0 because that model read
+  the endpoint (`CMT`) column in the numbering of the sensitivity model.  The
+  gradient of a finite-differenced `f()`, `alag()`, `rate()` or `dur()` parameter
+  (`eventSens = "fd"`) was 0 for the same reason.
 
 - A bounded optimizer step with exactly one parameter searched its whole range without looking at the start, and
   could end far away at a worse value.  `est = "vae"` with one theta without an eta and the default
@@ -485,6 +587,11 @@
   `linCmt()` models with a covariate that changes at such a record, whatever `covsInterpolation` was.  They now read the
   covariates FOCEi and `rxSolve()` read.
 - `augPred()` of a model with `mtime()` no longer stops with "'amt' value NA for dose event".
+
+- A fit of a model with `splitBolus()` now solves a steady-state dose into every target.  The estimation
+  models did not declare the split, so the steady-state record of one target wiped the other (predictions
+  of 0 where `rxSolve()` gives 190), and doses pushed by `evid_()` were not split.  It needs an rxode2 that
+  does not split a translated table with many doses at one time a second time.
 - The warning that a mixed `linCmt()` + ODE model is solved as ODEs no longer says this is slower: in timed
   FOCEi and Laplace fits the ODE form was the faster one.  Estimates and objective are unchanged.
 
@@ -1335,8 +1442,9 @@
   four-point form; standard errors move by less than 1%.
   `impmapControl(covCrossLegs = 4)` (or `impCovControl(covCrossLegs = 4)` for
   `setCov(fit, "imp")`) restores the four-point form (#1696).
-- `foceiControl(sensPrune = TRUE)` (default `getOption("nlmixr2est.sensPrune",
-  fast)`, so on for `fast = TRUE`) leaves structurally zero sensitivity states, such as the depot's
+- `foceiControl(dropZeroSens = TRUE)` (default `getOption("nlmixr2est.dropZeroSens",
+  TRUE)`; the old name `sensPrune=` and option `nlmixr2est.sensPrune` still work, with a
+  one-time message for the argument; giving both with different values is an error) leaves structurally zero sensitivity states, such as the depot's
   sensitivity to clearance, out of the inner and outer sensitivity models of a
   FOCEi-family fit.  The objective and gradients are unchanged to solver
   tolerance.  It needs an rxode2 whose `.rxSens()` has `prune=` and has no

@@ -71,7 +71,8 @@
   "(rxode2 PR 1517): remove R/foceiLinCmtCarryInterval.R and its calls in",
   ".rxFoceiLinCmtCarryMidCovs() and .rxFoceiLinCmtCarryCovInterval()",
   "(R/foceiLinCmtCarryCompose.R), .carryTwinInterps() (helper-lincmt-carry.R), the",
-  "probe's skips in test-focei-lincmt-carry-fit.R and test-focei-lincmt-carry-iov.R",
+  "probe's skips in test-focei-lincmt-carry-fit.R, test-focei-lincmt-carry-iov.R",
+  "and test-focei-lincmt-carry-fit-fallback.R",
   "and its check in test-focei-lincmt-carry-emit.R, and this block"
 )
 
@@ -434,6 +435,40 @@ test_that("slot-146 work-around: warns only for a release with rxPeerSolvable()"
 test_that("slot-146 work-around: rxode2's rxPeerSolvable()", {
   skip_on_cran()
   .w <- .depSlot146Warning()
+  if (!is.null(.w)) {
+    warning(.w, call. = FALSE)
+  }
+  succeed()
+})
+
+.depEtTransEvidRemove <- paste(
+  "rxode2's etTransEvid(): remove .nmEtTransEvid518(), .nmEtTransEvid518Col(), .nmRateDurIsDose() and .nmCmtOff(), and call",
+  "rxode2::etTransEvid() without the NULL check in .nmEtTransEvid() (R/utils.R);",
+  "the fallback test and the etTransEvid checks in test-utils.R; and this block"
+)
+
+# The etTransEvid() block's warning for the installed rxode2
+.depEtTransEvidWarning <- function(present = !is.null(.nmRxFun("etTransEvid"))) {
+  .depWorkaroundWarning(.rxode2Version(), "5.1.8.9000", .depEtTransEvidRemove, present = present)
+}
+
+.depBlocks$etTransEvid <- list(
+  remove = .depEtTransEvidRemove,
+  anchor = "utils.R",
+  symbols = c("etTransEvid", "nmEtTransEvid518", "nmCmtOff")
+)
+
+test_that("etTransEvid() work-around: warns only for a release with it", {
+  local_mocked_bindings(.rxode2Version = .depVersion519)
+  expect_null(.depEtTransEvidWarning(present = FALSE))
+  expect_match(.depEtTransEvidWarning(present = TRUE), "rxode2 5.1.9 is a release after 5.1.8.9000", fixed = TRUE)
+  local_mocked_bindings(.rxode2Version = .depVersionDev)
+  expect_null(.depEtTransEvidWarning(present = TRUE))
+})
+
+test_that("etTransEvid() work-around: rxode2's etTransEvid()", {
+  skip_on_cran()
+  .w <- .depEtTransEvidWarning()
   if (!is.null(.w)) {
     warning(.w, call. = FALSE)
   }
