@@ -107,9 +107,9 @@ nmTest({
     withr::local_options(nlmixr2est.objLagrangian = FALSE)
     .plain <- .fit()
     # at the default solver tolerance the two routes stop at different etas: the pruned layout takes other
-    # solver steps, so the tight 1e-12 tolerance is what makes them agree; sensPrune = FALSE keeps the state
+    # solver steps, so the tight 1e-12 tolerance is what makes them agree; dropZeroSens = FALSE keeps the state
     # layout of the plain fit
-    .fast <- .fit(fast = TRUE, etaPolish = "none", sensPrune = FALSE) # the polish moves fast etas to the mode
+    .fast <- .fit(fast = TRUE, etaPolish = "none", dropZeroSens = FALSE) # the polish moves fast etas to the mode
     expect_gt(.fast$env$nAnalyticGradDirect, 0)
     expect_equal(.fast$objf, .plain$objf, tolerance = 1e-8)
     expect_equal(

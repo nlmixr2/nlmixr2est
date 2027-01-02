@@ -119,7 +119,8 @@
 #'     objective (bounds from the `ini()` lower/upper), blended with the M-step gain.
 #'     `mStepObjective` selects which objective that regression targets.  This
 #'     recovers a no-random-effect population parameter without adding a spurious
-#'     random effect.  `nonMuEtaOmega` is unused in this mode.
+#'     random effect.  `nonMuEtaOmega` is unused in this mode.  The etas are
+#'     re-optimized for every candidate value (see `mStepObjective`).
 #'   * `"grad"`: same target as `"regress"` but stepped with the EXACT analytic
 #'     outer gradient (Almquist sensitivity equations, the machinery behind
 #'     `foceiControl(fast=TRUE)`) instead of a derivative-free search: one
@@ -164,10 +165,15 @@
 #'     (2025): it keeps the quantity being optimized equal to the objective the
 #'     fit reports, and it is the functional the analytic outer gradient
 #'     differentiates, so `nonMuTheta = "grad"` optimizes one target rather than
-#'     stepping one and scoring another.
+#'     stepping one and scoring another.  The objective holds at the conditional
+#'     modes of the etas, so with a regressed theta or covariate coefficient the
+#'     M-step and the reported etas use the modes, found by Newton steps from the
+#'     encoder's posterior means.
 #'   * `"elbo"`: the reference behavior -- the plain variational bound
 #'     (frozen-eta joint likelihood, no Laplace term), matching the M-step in
-#'     Rohleff et al. (2025).  Use it to reproduce the reference implementation.
+#'     Rohleff et al. (2025), at the encoder's posterior means.  Use it to
+#'     reproduce the reference implementation.  A theta that is strongly
+#'     correlated with a mu-referenced one, like Km with Vmax, can run away.
 #'     The analytic outer gradient does not apply to this objective, so
 #'     `nonMuTheta = "grad"` is downgraded to `"regress"` with a note in
 #'     `$runInfo`.

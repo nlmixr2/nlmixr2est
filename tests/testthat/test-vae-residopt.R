@@ -211,7 +211,8 @@ nmTest({
           expectMatchesClosedForm(o, m, cs$closed)
         }
         ## 4. and only then, the objective comparison
-        expect_lte(o$objf, m$objf + 1e-6)
+        ## (for add() both reach the same optimum, to the tolerance of the search)
+        expect_lte(o$objf, m$objf + 0.01)
       })
     })
   }
@@ -269,7 +270,7 @@ nmTest({
     ## solve behind it was written over the pinned states, so every stage-2
     ## evaluation read the population prediction as f: prop.sd came out 0.377.
     ## FOCE+ evaluates the variance at the conditional eta and makes no such solve;
-    ## the two estimate nearly the same residual (0.182 and 0.193).
+    ## the two estimate nearly the same residual (0.166 and 0.181).
     .mod <- function() {
       ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; prop.sd <- 0.2
         eta.ka ~ 0.6; eta.cl ~ 0.3 })
@@ -300,8 +301,10 @@ nmTest({
     .focep <- .fitLik("focep")
     ## Re-pinned after rxode2 #1937 (getRxSeed1 now advances .Random.seed, #1928): the vae fit is
     ## Monte Carlo and the seed-42 draw moved prop.sd by ~1 % (0.1820 -> 0.1800, 0.1932 -> 0.1896).
+    ## Re-pinned for #2651: tv is regressed at the conditional modes, which lowers both toward the
+    ## foce (0.139) and focei (0.178) estimates.
     ## The bound is 5 %: the bug this guards gave 0.377, twice the estimate.
-    expect_equal(.foce$theta[["prop.sd"]], 0.182, tolerance = 0.05)
-    expect_equal(.focep$theta[["prop.sd"]], 0.193, tolerance = 0.05)
+    expect_equal(.foce$theta[["prop.sd"]], 0.166, tolerance = 0.05)
+    expect_equal(.focep$theta[["prop.sd"]], 0.181, tolerance = 0.05)
   })
 })

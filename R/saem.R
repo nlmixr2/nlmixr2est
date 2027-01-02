@@ -2399,6 +2399,7 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
     )
     # Must run before .saemMixFix(), or ui$theta silently falls back to ini()
     # values for every param.
+    .ret$est <- "saem"
     .nlmixr2FitUpdateParams(.ret)
     # Builds mixList/mixNum/mixIcov; must run before nlmixr2CreateOutputFromUi.
     .saemMixFix(.ret, .ui)
@@ -2416,7 +2417,6 @@ nmObjGetFoceiControl.saem <- function(x, ...) {
       rm(list = "control", envir = .ui)
     }
     .ret$message <- "" # no message for now
-    .ret$est <- "saem"
     .saemControlToFoceiControl(.ret)
     # later hooks (IOV, bounded transforms) can drop the temporary-eta transforms
     .ui <- .saemRestorePseudoTransforms(.ui, env$saemPseudoTransforms)

@@ -81,7 +81,7 @@ nmObjHandleControlObject.stieltjesControl <- function(control, env) {
     names(.l),
     function(.n) {
       !(.n %in% names(.src)) ||
-        .n %in% c("covGrad", "covGradDefault") ||
+        .n %in% c("covGrad", "covGradDefault", "dropZeroSens", "dropZeroSensDefault") ||
         !isTRUE(all.equal(.l[[.n]], .src[[.n]]))
     },
     logical(1)
