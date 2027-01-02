@@ -2634,14 +2634,18 @@
       # literal symbol `.l` into the model text (#1115).  `S()` is idempotent on
       # a Basic, so this is a no-op for every expression that already worked.
       .Dn <- function(.e, .v) symengine::D(symengine::S(.e), .foceiSEsym(.v))
-      # a log-density's operands frozen by rxode2's protected arithmetic are constants to the derivatives
-      # (#2253); a Gaussian endpoint built without llik has its prediction here, the (f,R) and covariance models
+      # the operands of f and R (or of the log-density) frozen by rxode2's protected arithmetic are constants to
+      # the derivatives (#2253, #2435), as in the inner model
       .llOn <- isTRUE(llik) || .foceiLlFlatOn(ui, FALSE, c("norm", "dnorm"))
       .predRaw <- .pred
+      .rvarRaw <- .rvar
+      .cens <- if (isTRUE(third)) .foceiLapCensArgs(ui, .s)
       .mask <- NULL
-      if (.llOn && !.foceiUsesLagVar(ui)) {
-        .mask <- .foceiLlMask(.pred, c(.st, .lcc$conc))
-        .pred <- .mask$pred
+      if (!.foceiUsesLagVar(ui)) {
+        .mask <- .foceiLlMaskAll(c(list(pred = .pred), list(rvar = .rvar)[!is.null(.rvar)], .cens), c(.st, .lcc$conc))
+        .pred <- .mask$exprs$pred
+        .rvar <- .mask$exprs$rvar
+        .cens <- .mask$exprs[names(.cens)]
       }
       # Name of a sensitivity state.  A direction that moves no state has none (zero).  In the symmetric
       # layout (.symL) each unordered set of directions is one state: a direction that is not an eta first,
@@ -2778,7 +2782,8 @@
               ),
               ui,
               .s,
-              c(.st, dirs)
+              c(.st, dirs),
+              .cens
             )
             for (.cd in if (is.null(.sp)) character(0) else .covDirs) {
               .m <- .covMap[[.cd]]
@@ -3128,7 +3133,7 @@
           ),
           vapply(which(!.pr2mod), function(.r) .emitPair("rx_rvar2_", .P2r$i[.r], .P2r$j[.r], NULL, dirs), character(1))
         )
-        .rvarL <- c(paste0("rx_rvarf_=", .toRxS(.rvar)), .rL1, .rL2)
+        .rvarL <- c(paste0("rx_rvarf_=", .toRxS(.rvarRaw)), .rL1, .rL2)
       }
       # Residual-variance sigma sensitivities: for each error parameter the variance R
       # depends on (an error-model theta appearing in rx_r_), emit dR/dsigma
@@ -3344,9 +3349,10 @@
           .pastLines,
           .lcc$lines,
           .foceiLinCmtCarryPad(ui, .s),
+          # ahead of the shared subexpressions, which can read the masks
+          .foceiLlMaskLines(.mask$nodes, .toRx),
           .fDefs,
           .predfL,
-          .foceiLlMaskLines(.mask$nodes, .toRx),
           .fL1,
           .fL2,
           .f3L,
@@ -3359,6 +3365,13 @@
         ),
         collapse = "\n"
       )
+      # the sweep and the adjoint differentiate the outputs again: they take f and R masked, and the masks' lines
+      .maskOut <- if (length(.mask$nodes)) {
+        list(
+          lines = .foceiLlMaskLines(.mask$nodes, .toRx),
+          out = c(rx_predf_ = .toRx(.pred), rx_rvarf_ = if (is.null(.rvar)) "0" else .toRx(.rvar))
+        )
+      }
       # the sweep Hessian's companion of the minimal model
       # (a modeled dosing modifier keeps the full grid; the sweep then runs on it: its z is the leading block there too)
       .hsWhy <- NULL
@@ -3367,14 +3380,32 @@
           .hsWhy <- "an extended mu-referenced scale that reads a theta and a covariate is not covered by the sweep"
         }
         tryCatch(
-          .foceiHessianSweepBody(.modTxt, .st, .mfDirs, .fDirs, .covMap, .sigTh, .foceiHessianSweepDoses(ui)),
+          .foceiHessianSweepBody(
+            .modTxt,
+            .st,
+            .mfDirs,
+            .fDirs,
+            .covMap,
+            .sigTh,
+            .foceiHessianSweepDoses(ui),
+            mask = .maskOut
+          ),
           error = function(e) NULL
         )
       }
       # adjointGrad: the first-order model becomes its adjoint expansion
       .adj <- NULL
       if (!is.null(adj)) {
-        .adj <- .foceiAdjointBody(.modTxt, .st, .mfDirs, .dose, .pastLines, adj, as.character(.s$..mtime))
+        .adj <- .foceiAdjointBody(
+          .modTxt,
+          .st,
+          .mfDirs,
+          .dose,
+          .pastLines,
+          adj,
+          as.character(.s$..mtime),
+          mask = .maskOut
+        )
         if (is.character(.adj)) {
           return(.foceiAnalyticNote(.adj))
         }
