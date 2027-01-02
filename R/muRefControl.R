@@ -447,6 +447,8 @@ nmObjGetFoceiControl.ilaplace <- function(x, ...) {
   if (identical(.cls, target)) {
     return(do.call(target, .ctl))
   }
+  # a defaulted outer optimizer re-defaults for the target method (#2136)
+  .ctl <- .foceiDropDefaultOuterOpt(.ctl)
   # foceiControl is the BASE control: its defaults are neutral and encode no method
   # identity of their own (interaction/nAGQ/foce are ordinary user settings there), so
   # every field passes through -- which is also exactly what shipped before this helper

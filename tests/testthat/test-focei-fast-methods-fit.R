@@ -69,6 +69,8 @@ nmTest({
       expect_equal(sum(fF$env$nGradDecline), 0L, info = est)
       expect_false(grepl("analytic\\+fd", fF$extra), label = est)
       expect_match(fF$extra, if (grepl("^i", est)) "mu: irls" else "mu: lin", info = est)
+      # no analytic outer Hessian for the mu family: nlminb, not trust (#2136)
+      expect_match(fF$extra, "outer: nlminb", info = est)
     }
   })
 
