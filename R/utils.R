@@ -37,13 +37,13 @@
   suppressWarnings(as.double(x))
 }
 
-#' Which records turn a compartment off: a negative or "-name" CMT
+#' Which records turn a compartment off: a negative (once truncated) or "-name" CMT
 #' @param cmt the CMT column
 #' @return logical, one per row
 #' @noRd
 .nmCmtOff <- function(cmt) {
   if (is.numeric(cmt)) {
-    return(!is.na(cmt) & cmt < 0)
+    return(!is.na(cmt) & cmt <= -1)
   }
   .c <- as.character(cmt)
   !is.na(.c) & startsWith(.c, "-")
@@ -106,84 +106,111 @@
   invisible(d)
 }
 
-# the installed rxode2's etTrans() readings, asked once per session
-.nmEtTransEnv <- new.env(parent = emptyenv())
-
-#' How the installed rxode2's `etTrans()` reads two records
+#' The EVID `etTrans()` reads each record as
 #'
-#' rxode2 5.1.8 keeps an EVID 0 record with a missing DV and a nonzero AMT as
-#' an observation, dropping its dose, and reads a missing MDV (standing in for
-#' the EVID) with a zero AMT as a dose.  Later rxode2 reads the first as a dose
-#' and the second as EVID 2, each with a warning.  The mirrors here follow
-#' whichever the installed rxode2 does, from one `etTrans()` probe of each.
-#' A probe that errors is taken as rxode2 5.1.8's reading.
-#' @return list of `obsAmtDose` (the first record is a dose) and `mdvNaNoDose`
-#'   (the second is EVID 2), each `TRUE` or `FALSE`
+#' rxode2's `etTransEvid()`, the code `etTrans()` itself uses, or for an rxode2
+#' without it [.nmEtTransEvid518()].  The columns are read as numbers first, as
+#' FOCEi reads them, so a DV of "." is missing.
+#' @param d data frame with upper-case names
+#' @return integer vector, one per row: 0 for an observation, 1 for a dose, `NA`
+#'   without a TIME
 #' @noRd
-.nmEtTransReadings <- function() {
-  if (is.null(.nmEtTransEnv$readings)) {
-    .nmEtTransEnv$readings <- tryCatch(.nmEtTransProbe(), error = .nmEtTransOldReading)
+.nmEtTransEvid <- function(d) {
+  .d <- list()
+  for (.col in c("EVID", "TIME", "MDV", "DV", "AMT", "RATE", "DUR", "SS", "II")) {
+    .d[[.col]] <- if (!is.null(d[[.col]])) .nmAsDouble(d[[.col]])
   }
-  .nmEtTransEnv$readings
-}
-
-#' rxode2 5.1.8's readings, as `.nmEtTransReadings()` returns them
-#' @param e the probe's error, unused
-#' @return list with `obsAmtDose` and `mdvNaNoDose` both `FALSE`
-#' @noRd
-.nmEtTransOldReading <- function(e) {
-  list(obsAmtDose = FALSE, mdvNaNoDose = FALSE)
-}
-
-#' `.nmEtTransReadings()`'s two `etTrans()` probes
-#' @return the list `.nmEtTransReadings()` returns
-#' @noRd
-.nmEtTransProbe <- function() {
-  .mv <- rxode2::rxModelVars("d/dt(y) <- 0")
-  .a <- suppressWarnings(rxode2::etTrans(
-    data.frame(ID = 1, TIME = c(0, 1), EVID = 0, AMT = c(1, 0), DV = c(NA, 1)),
-    .mv
-  ))
-  .b <- suppressWarnings(rxode2::etTrans(
-    data.frame(ID = 1, TIME = c(0, 1), MDV = c(NA, 0), AMT = 0, DV = c(NA, 1)),
-    .mv
-  ))
-  list(
-    obsAmtDose = any(.a$AMT[.a$TIME == 0] %in% 1),
-    mdvNaNoDose = any(.b$EVID %in% 2L)
-  )
+  .d$CMT <- d[["CMT"]]
+  .f <- .nmRxFun("etTransEvid")
+  if (is.null(.f)) {
+    return(.nmEtTransEvid518(.d, nrow(d)))
+  }
+  if (length(.d) == 0L) {
+    return(rep(0L, nrow(d)))
+  }
+  .f(.d)
 }
 
 #' Which records carry a rate or duration that is dose information
-#'
-#' As `etTrans()` reads it (its `etRateDurIsDose()`): a RATE or DUR that is
-#' positive or modeled (-1, -2).
-#' @param d data frame with upper-case names
-#' @return logical, one per row
+#' @param d list of numeric columns
+#' @param n number of records
+#' @return logical, one per record: a RATE or DUR that is positive or modeled (-1, -2)
 #' @noRd
-.nmRateDurIsDose <- function(d) {
-  .ret <- rep(FALSE, nrow(d))
-  for (.col in c("RATE", "DUR")) {
-    .x <- d[[.col]]
-    if (!is.null(.x)) {
-      .x <- .nmAsDouble(.x)
-      .ret <- .ret | (!is.na(.x) & (.x > 0 | .x %in% c(-1, -2)))
-    }
+.nmRateDurIsDose <- function(d, n) {
+  .ret <- rep(FALSE, n)
+  for (.x in d[intersect(names(d), c("RATE", "DUR"))]) {
+    .ret <- .ret | (.x > 0 | .x %in% c(-1, -2)) %in% TRUE
   }
   .ret
 }
 
+#' The EVID column of [.nmEtTransEvid518()], before the DV, MDV and CMT are read
+#'
+#' @inheritParams .nmEtTransEvid518
+#' @param amt the amounts, 0 without an AMT column
+#' @param off logical, the records whose CMT turns a compartment off
+#' @param later is the installed rxode2 later than 5.1.8?
+#' @return integer vector, one per record
+#' @noRd
+.nmEtTransEvid518Col <- function(d, n, amt, off, later) {
+  if (!is.null(d$EVID)) {
+    .evid <- suppressWarnings(as.integer(d$EVID))
+    .evid[is.na(.evid)] <- 0L
+    return(.evid)
+  }
+  .rate <- .nmRateDurIsDose(d, n)
+  if (is.null(d$MDV)) {
+    return(ifelse((.nmIsNA(amt) | amt %in% 0) & !.rate, 0L, 1L))
+  }
+  .evid <- suppressWarnings(as.integer(d$MDV))
+  .evid[.evid %in% 1L & amt %in% 0] <- 2L
+  if (later && !is.null(d$AMT)) {
+    .evid[is.na(.evid) & amt %in% 0 & !.rate & !off] <- 2L
+  }
+  .evid[is.na(.evid)] <- 1L
+  .evid
+}
+
+#' The reading of the records by an rxode2 without `etTransEvid()`
+#'
+#' rxode2 5.1.8 keeps an EVID 0 record with a missing DV and a nonzero AMT as
+#' an observation, and reads a missing MDV standing in for the EVID as a dose.
+#' Later versions read the first as a dose and the second, with a zero AMT and
+#' no rate or duration, as EVID 2; a NaN AMT is missing to them.
+#' @param d list of columns, as [.nmEtTransEvid()] makes it
+#' @param n number of records
+#' @return as [.nmEtTransEvid()]
+#' @noRd
+.nmEtTransEvid518 <- function(d, n) {
+  .later <- utils::packageVersion("rxode2") > "5.1.8"
+  .amt <- if (is.null(d$AMT)) rep(0, n) else d$AMT
+  .off <- if (is.null(d$CMT)) rep(FALSE, n) else .nmCmtOff(d$CMT)
+  .evid <- .nmEtTransEvid518Col(d, n, .amt, .off, .later)
+  .noObs <- .off
+  if (!is.null(d$EVID) && !is.null(d$MDV)) {
+    .noObs <- .noObs | suppressWarnings(as.integer(d$MDV)) %in% 1L
+  }
+  if (!is.null(d$DV)) {
+    .noDv <- .nmIsNA(d$DV)
+    .noObs <- .noObs | (.noDv & ((if (.later) is.na(.amt) else .nmIsNA(.amt)) | .amt %in% 0))
+    if (.later) {
+      # a missing EVID is not read as that dose, so it stays 0
+      .given <- if (is.null(d$EVID)) rep(TRUE, n) else !is.na(suppressWarnings(as.integer(d$EVID)))
+      .evid[.evid == 0L & .given & .noDv & !.noObs] <- 1L
+    }
+  }
+  .evid[.noObs & .evid == 0L] <- 2L
+  if (!is.null(d$TIME)) {
+    .evid[.nmIsNA(d$TIME)] <- NA_integer_
+  }
+  .evid
+}
+
 #' Which records of an event table are observations
 #'
-#' The records `etTrans()` keeps as observations (EVID 0), so data that has not
-#' been through it agrees with what a solve returns, in every case
-#' test-utils.R compares: a TIME; an EVID of 0 or missing; an MDV other than 1;
-#' a CMT that does not turn a compartment off; and a DV or a nonzero AMT --
-#' except that an EVID 0 record with no DV and a nonzero, non-NaN AMT is a dose
-#' when the installed rxode2 reads it so ([.nmEtTransReadings()]).  DV, TIME
-#' and AMT are read with `as.double()`, so a DV of "." is missing, and EVID and
-#' MDV are truncated to integers, as `etTrans()` reads them; like its `ISNA()`,
-#' a `NaN` is not missing, except in that dose reading, which uses `ISNAN()`.
+#' The records `etTrans()` keeps as observations (EVID 0), as [.nmEtTransEvid()]
+#' reads them, so data that has not been through it agrees with what a solve
+#' returns.
 #' @param d data frame with upper-case `TIME`, `EVID` and `DV`, and optionally
 #'   `MDV`, `CMT` and `AMT`; [.nmWithEvid()] gives data without an EVID column one
 #' @return logical, one per row
@@ -193,37 +220,14 @@
     stop("the data needs DV, EVID and TIME columns to find its observations", call. = FALSE)
   }
   .nmAssertEventColumns(d)
-  .evid <- suppressWarnings(as.integer(.nmAsDouble(d[["EVID"]])))
-  .obs <- !.nmIsNA(.nmAsDouble(d[["TIME"]])) & (is.na(.evid) | .evid == 0L)
-  .mdv <- d[["MDV"]]
-  if (!is.null(.mdv)) {
-    .obs <- .obs & !(suppressWarnings(as.integer(.nmAsDouble(.mdv))) %in% 1L)
-  }
-  .cmt <- d[["CMT"]]
-  if (!is.null(.cmt)) {
-    .obs <- .obs & !.nmCmtOff(.cmt)
-  }
-  .dv <- .nmAsDouble(d[["DV"]])
-  .amt <- d[["AMT"]]
-  .a <- if (is.null(.amt)) rep(0, nrow(d)) else .nmAsDouble(.amt)
-  # with no DV, a nonzero (or NaN) amount keeps the record an observation
-  .obs <- .obs & (!.nmIsNA(.dv) | (!.nmIsNA(.a) & !(.a %in% 0)))
-  if (.nmEtTransReadings()$obsAmtDose) {
-    # rxode2 reads an EVID 0 record with no DV (ISNAN(), so NaN too) and a
-    # nonzero, non-NaN amount as that dose
-    .obs <- .obs & !(.evid %in% 0L & is.na(.dv) & !is.na(.a) & .a != 0)
-  }
-  .obs
+  .nmEtTransEvid(d) %in% 0L
 }
 
 #' Data with the EVID column FOCEi and `etTrans()` give data without one
 #'
 #' With no AMT column either, every record is EVID 0, as `.foceiPreProcessData()`
-#' sets it.  Otherwise `etTrans()` takes an MDV column as the EVID (a missing MDV
-#' is a dose, and MDV 1 with a zero AMT is EVID 2) and no longer reads it as an
-#' MDV, so it is dropped; without one a nonzero AMT is a dose.  A missing MDV
-#' with a zero AMT and no rate or duration is EVID 2 when the installed rxode2
-#' reads it so ([.nmEtTransReadings()]).
+#' sets it.  Otherwise it is the EVID [.nmEtTransEvid()] reads, whatever the DV;
+#' an MDV column stands for the EVID there, so it is dropped.
 #' @param d data frame with upper-case names
 #' @return `d`, with an integer EVID column when it had none
 #' @noRd
@@ -232,24 +236,11 @@
   if (!is.null(d[["EVID"]])) {
     return(d)
   }
-  .amt <- d[["AMT"]]
-  if (is.null(.amt)) {
+  if (is.null(d[["AMT"]])) {
     d$EVID <- rep(0L, nrow(d))
     return(d)
   }
-  .amt <- .nmAsDouble(.amt)
-  .mdv <- d[["MDV"]]
-  if (is.null(.mdv)) {
-    d$EVID <- ifelse(.nmIsNA(.amt) | .amt %in% 0, 0L, 1L)
-    return(d)
-  }
-  .evid <- suppressWarnings(as.integer(.nmAsDouble(.mdv)))
-  .evid[.evid %in% 1L & .amt %in% 0] <- 2L
-  if (.nmEtTransReadings()$mdvNaNoDose) {
-    .evid[is.na(.evid) & .amt %in% 0 & !.nmRateDurIsDose(d)] <- 2L
-  }
-  .evid[is.na(.evid)] <- 1L
-  d$EVID <- .evid
+  d$EVID <- .nmEtTransEvid(d[setdiff(names(d), c("DV", "TIME"))])
   d$MDV <- NULL
   d
 }

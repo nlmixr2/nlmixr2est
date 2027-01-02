@@ -36,6 +36,11 @@
   if (rxode2::rxGetControl(ui, "foceiLinCmtCarryN", 0L) == 0L && any(vapply((9:15)[.tvSlot], .etaIn, logical(1)))) {
     return("an eta on a time-varying linCmt() parameter without the carry")
   }
+  if (isTRUE(rxode2::rxGetControl(ui, "foceiLinCmtSsNoGrad", FALSE))) {
+    return(
+      "steady-state doses with a time-varying linCmt() parameter: this rxode2lincmt's carry has no derivative for them"
+    )
+  }
   if (any(grepl("^rx_(f|lag|alag|rate|dur)_.+_$", ls(envir = s, all.names = TRUE)))) {
     return("a modeled dose with a time-varying linCmt() parameter")
   }
@@ -70,7 +75,7 @@
 #' @return nothing (sets the internal control `foceiLinCmtCarryN`)
 #' @noRd
 .foceiNoteLinCmtCarryN <- function(ui, inner) {
-  if (inherits(inner, "rxode2")) {
+  if (inherits(inner, "rxode2") || is.character(inner)) {
     .n <- sum(rxode2::rxModelVars(inner)$flags["linCmtCarry"], na.rm = TRUE)
     rxode2::rxAssignControlValue(ui, "foceiLinCmtCarryN", .n)
   }

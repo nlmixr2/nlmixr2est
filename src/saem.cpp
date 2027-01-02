@@ -927,6 +927,34 @@ extern t_calc_lhs saem_lhs;
 extern t_update_inis saem_inis;
 extern arma::ivec _saemGenCensIx;
 
+// saem model's lhs column of rx_pred_; a lag()ged calculated variable is an
+// output ahead of it (see setupRx())
+static int _saemPredIx = 0;
+// a solved model reads lag(), diff(), ... of a calculated variable
+static bool _saemLhsHist = false;
+
+// One record of a subject's post-solve walk
+//
+// Observations are always evaluated.  The other records rxSolve() evaluates
+// are, too, when the model reads a calculated variable of an earlier record.
+// @param ind the subject's solving options
+// @param j record index
+// @param w the walk's state
+// @param calc called with the record's time; runs its calc_lhs
+// @return true for an observation
+// @noRd
+template <class F>
+static inline bool saemWalkRecord(rx_solving_options_ind *ind, int j, LhsWalk &w, F calc) {
+  setIndIdx(ind, j);
+  int kk = getIndIx(ind, j);
+  int evid = getIndEvid(ind, kk);
+  if (evid != 0 && !(_saemLhsHist && lhsWalkOnly(evid))) return false;
+  double t = 0.0;
+  lhsWalkRecord(ind, j, w, &t);
+  calc(t);
+  return evid == 0;
+}
+
 // Log-likelihood of one general-likelihood observation, censoring included
 //
 // A censored (or M2) observation of a normal, t or Cauchy endpoint is scored
@@ -1931,7 +1959,7 @@ public:
             if (phi0Fix[(size_t)c]) continue;
             if (!(hi[c] > lo[c])) continue;
             gPhi0Coord = c;
-            gPhi0Work[c] = brentFmin(lo[c], hi[c], gPhi0Obj1D, nonMuThetaTol);
+            gPhi0Work[c] = boundedMin1D(gPhi0Obj1D, gPhi0Work[c], lo[c], hi[c], nonMuThetaTol);
           }
         }
       }
@@ -2023,12 +2051,9 @@ public:
     double pred = 0.0;
     LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
-      setIndIdx(ind, j);
-      int kk = getIndIx(ind, j);
-      if (getIndEvid(ind, kk) != 0) continue;
-      double curT = getTime(kk, ind);
-      lhsWalkRecord(ind, j, lhsWalk);
-      odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
+      if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
+            odeLhs(rxPred, i, t, getOpIndSolve(op, ind, j), lhs);
+          })) continue;
       pred += lhs[_saemPhi1PredOffset];
     }
     return pred;
@@ -2051,12 +2076,9 @@ public:
     double *lhs = neqGuard.lhs();
     LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
-      setIndIdx(ind, j);
-      int kk = getIndIx(ind, j);
-      if (getIndEvid(ind, kk) != 0) continue;
-      double curT = getTime(kk, ind);
-      lhsWalkRecord(ind, j, lhsWalk);
-      odeLhs(rxHess2, i, curT, getOpIndSolve(op, ind, j), lhs);
+      if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
+            odeLhs(rxHess2, i, t, getOpIndSolve(op, ind, j), lhs);
+          })) continue;
       rowPred += lhs[_saemPhi1H2PredOffset];
       int r = 0;
       for (int jc = 0; jc < nphi1; ++jc)
@@ -2592,6 +2614,7 @@ public:
         if (contrib > xmax) contrib = xmax;
         else if (contrib < double_xmin) contrib = double_xmin;
         resk += w * contrib;
+        if (weightCol >= 0 && _mixSsr.n_elem > 0) _mixSsr(i_subj, weightCol, b) += contrib;
       }
     } else {
       for (int i = 0; i < (int)y_cur.size(); i++) {
@@ -2615,6 +2638,7 @@ public:
         else if (r_ji_sq < double_xmin) r_ji_sq = double_xmin;
         double w = (weightCol < 0) ? 1.0 : mixWeights(i_subj, weightCol);
         resk += w * r_ji_sq;
+        if (weightCol >= 0 && _mixSsr.n_elem > 0) _mixSsr(i_subj, weightCol, b) += r_ji_sq;
       }
     }
     return resk;
@@ -2905,11 +2929,10 @@ public:
     double *lhs = neqGuard.lhs();
     LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
-      setIndIdx(ind, j);
+      if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
+            odeLhs(rxPred, i, t, getOpIndSolve(op, ind, j), lhs);
+          })) continue;
       int kk = getIndIx(ind, j);
-      if (getIndEvid(ind, kk) != 0) continue;
-      lhsWalkRecord(ind, j, lhsWalk);
-      odeLhs(rxPred, i, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
       // FOCEi's log-density leaves out the transform's log-Jacobian, as in
       // saemReadRowsPooled()
       double cur = lhs[_saemPhi1PredOffset] +
@@ -2979,21 +3002,18 @@ public:
       if (doParam[j] == 1) setIndParPtr(ind, (int)j, phi(k++));
     }
     if (!modeRowSolveInd(i, op, ind)) return false;
-    double *lhs = getIndLhs(ind);
     iniSubjectE(i, 1, ind, op, _rx, saem_inis);
+    double *lhs = getIndLhs(ind);
     LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
-      setIndIdx(ind, j);
-      int kk = getIndIx(ind, getIndIdx(ind));
-      double curT = getTime(kk, ind);
-      if (getIndEvid(ind, kk) == 0) {
-        lhsWalkRecord(ind, j, lhsWalk);
-        saem_lhs(i, curT, getOpIndSolve(op, ind, j), lhs);
-        double ll = saemGenLikCens(lhs, hasRxCens(_rx) ? getIndCens(ind, kk) : 0.0,
-                                   hasRxLimit(_rx) ? getIndLimit(ind, kk) : R_NegInf,
-                                   lhs[0]);
-        modeRowPush(ind, kk, ll, f, cens, lim);
-      }
+      if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
+            saem_lhs(i, t, getOpIndSolve(op, ind, j), lhs);
+          })) continue;
+      int kk = getIndIx(ind, j);
+      double ll = saemGenLikCens(lhs, hasRxCens(_rx) ? getIndCens(ind, kk) : 0.0,
+                                 hasRxLimit(_rx) ? getIndLimit(ind, kk) : R_NegInf,
+                                 lhs[_saemPredIx]);
+      modeRowPush(ind, kk, ll, f, cens, lim);
     }
     return true;
   }
@@ -3996,6 +4016,8 @@ public:
     mixOwnLam0 = conv_to<uvec>::from(lam0);
     mixOwnTheta.set_size(mixOwn0.n_elem);
     mixPostW.zeros(N, std::max(nMix, 1));
+    if (nMix > 1) _mixSsr.zeros(N, nMix, nendpnt);
+    else _mixSsr.reset();
     // the initial phiM draws carry the phi0 search variance; an owned column is
     // never resampled, so start it at the population value
     for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
@@ -4137,6 +4159,111 @@ public:
       d1logk(l0) = sc;
       d2logk(l0, nlambda + e) = -de / gamma2_phi1(e);
       d2logk(nlambda + e, l0) = -de / gamma2_phi1(e);
+    }
+  }
+
+  // Subject i's complete-data score if it belonged to component j, less terms
+  // that do not depend on j; d1/d0 are its phi deviations.
+  vec mixSubjScore(int i, unsigned int j, const rowvec &d1, const rowvec &d0, int nb) {
+    vec sc(nb, fill::zeros);
+    const rowvec mc = Mcovariables.row(i);
+    if (nlambda1 > 0) {
+      mat Md1 = (IGamma2_phi1 * (d1.t() * mc)).t();
+      sc.subvec(0, nlambda1 - 1) = Md1(ind_cov1);
+    }
+    if (nlambda0 > 0) {
+      mat Md0 = (IGamma2_phi0 * (d0.t() * mc)).t();
+      sc.subvec(nlambda1, nlambda - 1) = Md0(ind_cov0);
+    }
+    if (nphi1 > 0) sc.subvec(nlambda, nlambda + nphi1 - 1) = 0.5 * (d1 % d1).t() / gamma2_phi1;
+    for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
+      unsigned int e = mixOwnEta1(o);
+      sc(nlambda1 + mixOwnLam0(o)) = (mixOwnComp(o) == j) ? dot(IGamma2_phi1.row(e), d1) : 0.0;
+    }
+    // additive log-sigma2 score (fillResidLogSigma2) from this chain's SSR
+    if (_mixSsr.n_elem > 0) {
+      for (int b = 0; b < nendpnt; b++) {
+        int idx = residEpIdx[b];
+        if (idx < 0 || res_mod(b) != rmAdd) continue;
+        sc(nlambda + nphi1 + idx) = 0.5 * _mixSsr(i, j, b) / sigma2[b];
+      }
+    }
+    return sc;
+  }
+
+  // The chain-k score replaces each subject's label with its weight, which
+  // keeps the mean but drops the label variance Louis' identity needs in
+  // E[d1 d1'] (#2280).  Adds sum_i Cov_z(s_i) to D11.  phi1Of(j)/phi0Of(j)
+  // give the rows component j reads; wOf(i, j) the label posterior.
+  template <typename F1, typename F0, typename FW>
+  void mixLabelScoreVar(int k, F1 phi1Of, F0 phi0Of, FW wOf, mat &D11) {
+    // the regress assignment fixes the labels: no label variance
+    if (mixProbRegress) return;
+    const int nb = D11.n_rows;
+    mat s(nb, nMix);
+    vec w(nMix);
+    for (int i = 0; i < N; i++) {
+      vec m(nb, fill::zeros);
+      for (int j = 0; j < nMix; j++) {
+        w(j) = wOf(i, j);
+        if (w(j) <= 0.0) continue;
+        const rowvec d1 = phi1Of(j).row(i + k * N) - mprior_phi1.row(i);
+        const rowvec d0 = phi0Of(j).row(i + k * N) - mprior_phi0.row(i);
+        s.col(j) = mixSubjScore(i, j, d1, d0, nb);
+        m += w(j) * s.col(j);
+      }
+      const double sw = sum(w.elem(find(w > 0.0)));
+      if (sw <= 0.0) continue;
+      m /= sw;
+      for (int j = 0; j < nMix; j++) {
+        if (w(j) <= 0.0) continue;
+        const vec dv = s.col(j) - m;
+        D11 += (w(j) / sw) * dv * dv.t();
+      }
+    }
+  }
+
+  // the label weight of the FIM's complete-data Hessian: under msaem the mean
+  // of the chains' own posteriors, as the chain scores use them
+  double mixFimW(int i, unsigned int j) {
+    if (mixSampleMethod != 1 || mixProbRegress || mixPostWRow.n_rows != (unsigned int)(N * nmc) ||
+        mixPostWRow.n_cols <= j) {
+      return mixShiftW(i, j);
+    }
+    double w = 0.0;
+    for (int k = 0; k < nmc; k++) w += mixPostWRow(i + k * N, j);
+    return w / nmc;
+  }
+
+  // msaem: chain k's score and Hessian take the label at that chain's own
+  // posterior mixPostWRow, not the pooled one, so Louis' E[d1 d1' | eta_k] is
+  // m m' + Var with one center (#2280).  The entries that do not depend on the
+  // label cancel, as both weights sum to one.
+  void mixChainScoreShift(int k, const mat &phi1k, const mat &phi0k, vec &d1logk, mat &d2logk) {
+    if (mixProbRegress || mixPostWRow.n_rows != (unsigned int)(N * nmc)) return;
+    const int nb = d1logk.n_elem;
+    for (int i = 0; i < N; i++) {
+      const rowvec d1 = phi1k.row(i) - mprior_phi1.row(i);
+      const rowvec d0 = phi0k.row(i) - mprior_phi0.row(i);
+      for (int j = 0; j < nMix; j++) {
+        const double dw = mixPostWRow(i + k * N, j) - mixShiftW(i, j);
+        if (dw == 0.0) continue;
+        d1logk += dw * mixSubjScore(i, (unsigned int)j, d1, d0, nb);
+        for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
+          if (mixOwnComp(o) != (unsigned int)j) continue;
+          const unsigned int e = mixOwnEta1(o), l0 = nlambda1 + mixOwnLam0(o);
+          const double h = -dw * d1(e) / gamma2_phi1(e);
+          d2logk(l0, nlambda + e) += h;
+          d2logk(nlambda + e, l0) += h;
+        }
+        if (_mixSsr.n_elem == 0) continue;
+        for (int b = 0; b < nendpnt; b++) {
+          const int idx = residEpIdx[b];
+          if (idx < 0 || res_mod(b) != rmAdd) continue;
+          const int col = nlambda + nphi1 + idx;
+          d2logk(col, col) -= 0.5 * dw * _mixSsr(i, j, b) / sigma2[b];
+        }
+      }
     }
   }
 
@@ -4607,6 +4734,7 @@ public:
           Statphi12 = Statphi12 + phi1k.t() * phi1k;
           Statphi02 = Statphi02 + phi0k.t() * phi0k;
 
+          if (_mixSsr.n_elem > 0) _mixSsr.zeros();
           for (int b = 0; b < nendpnt; b++) {
             double resk = 0.0;
             for (int mHyp = 0; mHyp < nMix; mHyp++) {
@@ -4648,8 +4776,14 @@ public:
           vec d1logk = join_cols(d1_mu_phi1, join_cols(d1_mu_phi0, join_cols(d1_loggamma2_phi1, d1_logsigma2)));
           // msaem: every component reads the one trajectory (rows of chain k only)
           mixShiftScore(0, [&](unsigned int) -> const mat & { return phi1k; }, d1logk, d2logk);
+          // one trajectory: only shared-eta theta and residual scores vary by
+          // label, taken at this chain's own posterior
+          mixChainScoreShift(k, phi1k, phi0k, d1logk, d2logk);
           D1 = D1 + d1logk;
           D11 = D11 + d1logk * d1logk.t();
+          mixLabelScoreVar(0, [&](unsigned int) -> const mat & { return phi1k; },
+                           [&](unsigned int) -> const mat & { return phi0k; },
+                           [&](int i, int j) { return mixPostWRow(i + k * N, j); }, D11);
 
           vec w2phi = -0.5 * sdg1;
           for (int j = 0, l = 0; j < nphi1; j++) {
@@ -4944,6 +5078,7 @@ public:
             Statphi01.row(i) += phi0_w;
           }
 
+          if (_mixSsr.n_elem > 0) _mixSsr.zeros();
           for (int b = 0; b < nendpnt; b++) {
             double resk = 0.0;
             for (int jMix = 0; jMix < nMix; jMix++) {
@@ -4985,6 +5120,9 @@ public:
                         d1logk, d2logk);
           D1 = D1 + d1logk;
           D11 = D11 + d1logk * d1logk.t();
+          mixLabelScoreVar(k, [&](unsigned int j) -> const mat & { return phi1_mix(j); },
+                           [&](unsigned int j) -> const mat & { return phi0_mix(j); },
+                           [&](int i, int j) { return mixShiftW(i, j); }, D11);
 
           vec w2phi = -0.5 * sdg1;
           for (int j = 0, l = 0; j < nphi1; j++) {
@@ -6233,7 +6371,7 @@ public:
         for (unsigned int o = 0; o < mixOwn0.n_elem; o++) {
           unsigned int l0 = nl1 + mixOwnLam0(o), e = mixOwnEta1(o);
           vec w(N);
-          for (int i = 0; i < N; i++) w(i) = mixShiftW(i, mixOwnComp(o));
+          for (int i = 0; i < N; i++) w(i) = mixFimW(i, mixOwnComp(o));
           DDa(l0, l0) += accu(w) * IGamma2_phi1(e, e) - CGamma20(mixOwnLam0(o), mixOwnLam0(o));
           // cross-information with the mu-referenced thetas, through Omega's
           // correlations with the shared eta
@@ -6760,6 +6898,8 @@ private:
   mat mixPostW;
   // msaem's per-row (subject x chain) posterior, the SA-phase recentering weights
   mat mixPostWRow;
+  // a mixture chain's unweighted residual SSR per subject, component, endpoint
+  cube _mixSsr;
   // Two-level (IOV) models: phi1 columns sharing a non-zero group id are one
   // occasion parameter observed at different levels, so they estimate ONE
   // variance (Psi).  0 means the column has its own.  See R/saemIov.R.
@@ -8507,12 +8647,10 @@ static void saemReadRowsPooled(mat &g, int &elt, bool &hasNan, int nInd) {
     double *lhs = neqGuard.lhs();
     LhsWalk lhsWalk;
     for (int j = 0; j < nAll; ++j) {
-      setIndIdx(ind, j);
+      if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
+            odeLhs(rxPred, i, t, getOpIndSolve(op, ind, j), lhs);
+          })) continue;
       int kk = getIndIx(ind, j);
-      if (getIndEvid(ind, kk) != 0) continue;
-      double curT = getTime(kk, ind);
-      lhsWalkRecord(ind, j, lhsWalk);
-      odeLhs(rxPred, i, curT, getOpIndSolve(op, ind, j), lhs);
       double cur = lhs[_saemPhi1PredOffset];
       // The pooled pred model is FOCEi's, whose log-density leaves the transform's
       // log-Jacobian to tbsLik; saem scores this row directly, so add it here.
@@ -8660,17 +8798,16 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
   const bool hasCens = hasRxCens(_rx), hasLimit = hasRxLimit(_rx);
   for (int id = 0; id < _Nnlmixr2; ++id) {
     rx_solving_options_ind *ind = getSolvingOptionsInd(_rx, id);
-    double *lhs = getIndLhs(ind);
     iniSubjectE(id, 1, ind, op, _rx, saem_inis);
+    // after iniSubjectE(), which moves the subject to this thread's lhs row:
+    // lag() of a calculated variable reads the previous record there
+    double *lhs = getIndLhs(ind);
     LhsWalk lhsWalk;
     for (int j = 0; j < getIndNallTimes(ind); ++j) {
-      setIndIdx(ind, j);
-      int kk = getIndIx(ind, getIndIdx(ind));
-      int evid = getIndEvid(ind, kk);
-      // Only observations are read; dose rows feed nothing downstream.
-      if (evid != 0) continue;
-      lhsWalkRecord(ind, j, lhsWalk);
-      saem_lhs((int)id, getTime(kk, ind), getOpIndSolve(op, ind, j), lhs);
+      if (!saemWalkRecord(ind, j, lhsWalk, [&](double t) {
+            saem_lhs(id, t, getOpIndSolve(op, ind, j), lhs);
+          })) continue;
+      int kk = getIndIx(ind, j);
       const double cens = hasCens ? getIndCens(ind, kk) : 0.0;
       const double limit = hasLimit ? getIndLimit(ind, kk) : R_NegInf;
       const uword nSens = _saemPhi0SensIx.n_elem;
@@ -8684,7 +8821,7 @@ static void saemReadRowsNative(mat &g, int &elt, bool &hasNan, int _Nnlmixr2) {
         }
         _saemPhi0SensG(elt, c) = d;
       }
-      double cur = saemGenLikCens(lhs, cens, limit, lhs[0]);
+      double cur = saemGenLikCens(lhs, cens, limit, lhs[_saemPredIx]);
       if (std::isnan(cur)) {
         cur = 1.0e99;
         hasNan = true;
@@ -8836,6 +8973,13 @@ void setupRx(List &opt, SEXP evtIn, int nmc, int N) {
   RObject obj = opt[".rx"];
   List mv = _rxode2_rxModelVars_(obj);
   parNames = mv[RxMv_params];
+  // a user-written model without rx_pred_ predicts with its first output
+  CharacterVector lhsNames = mv[RxMv_lhs];
+  _saemPredIx = 0;
+  for (int k = 0; k < lhsNames.size(); ++k) {
+    if (lhsNames[k] == "rx_pred_") _saemPredIx = k;
+  }
+  _saemLhsHist = saemOptHas(opt, "saemLhsHist") && as<bool>(opt["saemLhsHist"]);
 
   // Phase 4 (SAEM general-likelihood theta plan): a general-lik fit whose
   // saemPhi1TargetMap resolved (R/saemPhi1Inner.R) attaches saemPhi1Pred
@@ -9027,6 +9171,19 @@ SEXP saemNelderTest(SEXP inTol, SEXP inAbs) {
               &nfcall, &ynewlo, xmin, &iprint);
   }
   return NumericVector::create(_["f"] = ynewlo, _["nfcall"] = (double)nfcall);
+}
+
+// Test-only: boundedMin1D() (minqaC.h) on an R function, or (resid)
+// boundedResidOptC() with one parameter.
+//[[Rcpp::export]]
+double boundedMin1DTest(Rcpp::Function fn, double x0, double lo, double hi,
+                        bool whole = true, bool resid = false) {
+  auto f = [&](double v) { return as<double>(fn(v)); };
+  if (resid) {
+    return boundedResidOptC(1, &x0, &lo, &hi, [&](const double *v) { return f(*v); }, 0.0,
+                            10000, whole).x[0];
+  }
+  return boundedMin1D(f, x0, lo, hi, std::pow(DBL_EPSILON, 0.25), whole);
 }
 
 // Test-only wrapper for the SA gains (saemGains.h): one row per kiter, columns
