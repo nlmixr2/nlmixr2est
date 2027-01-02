@@ -73,6 +73,20 @@ test_that("the model cache digest keys the carry column count", {
   expect_identical(.carryUiCov()$foceiModelDigest, .d32)
 })
 
+test_that("the model cache digest keys the steady-state reads", {
+  # the inner model gets the which1 = -15 line only with an rxode2lincmt that
+  # has it, and the outer model depends on the direction carry
+  local_mocked_bindings(.rxFoceiLinCmtCarrySsPartCapable = function() FALSE)
+  .d0 <- .carryUiCov()$foceiModelDigest
+  local_mocked_bindings(.rxFoceiLinCmtCarrySsPartCapable = function() TRUE)
+  .d1 <- .carryUiCov()$foceiModelDigest
+  expect_false(identical(.d0, .d1))
+  .ui <- .carrySetControl(.carryUiCov(), "auto")
+  .d2 <- .ui$foceiModelDigest
+  rxode2::rxAssignControlValue(.ui, "foceiLinCmtSsNoGrad", TRUE)
+  expect_false(identical(.ui$foceiModelDigest, .d2))
+})
+
 test_that("more than four carry-eligible pairs fails loudly at model build", {
   skip_if_not(.rxFoceiLinCmtCarryCapable())
   # five pairs and their five trackers need 10 of an 8-column rxode2's

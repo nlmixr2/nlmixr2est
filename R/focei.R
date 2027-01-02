@@ -3677,7 +3677,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     return(NULL)
   }
   .lines <- .foceiEcCarryLines(.g, .txt, .neta, .E)
-  .lines <- c(.lines, .foceiEcD2PredLines(.pc$predSym, .eta))
+  # rx_ecNA_: calcEtaHessian() asks it whether the carry can follow the subject
+  .lines <- c(.lines, .foceiEcD2PredLines(.pc$predSym, .eta), "rx_ecNA_=rx_ecC1_")
   .rLines <- NULL
   if (conditional) {
     .rLines <- .foceiEcD2PredLines(
@@ -5249,8 +5250,8 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
 #' @return `foceiModelList`
 #' @noRd
 .innerInternal <- function(ui, s, skip = character(), plainOuter = NULL) {
-  ## Interpolation is carried into the generated models, splitBolus() is not:
-  ## these models solve the pre-split $dataSav (see .foceiPreProcessData()).
+  ## Interpolation is carried into the generated models here; splitBolus() is
+  ## added when they are compiled (.nlmixr2estSplitBolus()).
   .foceiRxPrologue(ui, s)
   if (exists("..maxTheta", s)) {
     .eventTheta <- rep(0L, s$..maxTheta)
@@ -5977,8 +5978,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## text; it depends on the control, on whether the loaded rxode2 has the
   ## carry sentinels and on how many carry columns it has (the pairs past
   ## them keep the standard gradient), so all three key the cache, as do
-  ## whether rxode2lincmt takes the eta-carry stride sentinel and how many
-  ## directions that carry takes.
+  ## whether rxode2lincmt takes the eta-carry stride sentinel, how many
+  ## directions that carry takes and whether the model reads a steady state's
+  ## own part (which1 = -15, only for a linCmt() model and data with a steady state).  Steady-state data without a
+  ## direction carry for it has no outer model.
   ## covsInterpolation gates the substitution ("linear" skips it), so it must
   ## key the cache too, else a locf build would be reused for a linear fit
   .linCmtCarry <- paste0(
@@ -5991,6 +5994,10 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
     .foceiEcStrideCapable(),
     ",",
     .foceiEcDirMax(),
+    ",",
+    .foceiUsesLinCmt(.ui) && .rxFoceiLinCmtCarrySsPartOn(.ui),
+    ",",
+    isTRUE(rxode2::rxGetControl(.ui, "foceiLinCmtSsNoGrad", FALSE)),
     ",",
     paste(rxode2::rxGetControl(.ui, "rxControl", NULL)$covsInterpolation, collapse = ",")
   )
@@ -6044,8 +6051,9 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 45 (44: another open pull request): extended mu-referencing expands inside exponents, so more
   ## thetas reuse an eta's sensitivity states.
   ## Version 48 (46, 47: other open pull requests): dropZeroSens defaults to TRUE for every route.
-  ## Version 49 (46, 47: other open pull requests): the adjoint set-ups carry the blocks of their base states.
-  .cacheFormat <- 49L
+  ## Version 50 (46, 47, 49: other open pull requests): the linCmt() carry reads a steady state's own part.
+  ## Version 51 (49: another open pull request): the adjoint set-ups carry the blocks of their base states.
+  .cacheFormat <- 51L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
@@ -7646,8 +7654,8 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   }
   ## The normModel carries splitBolus(), so the etTrans() below splits the doses
   ## once here and $dataSav holds the split events for every estimation method.
-  ## That is why no generated model re-emits splitBolus() -- a generated model
-  ## that declares it splits the already-split doses a second time.
+  ## The compiled models declare it too (.nlmixr2estSplitBolus()) for the solve;
+  ## rxode2 does not split a translated table a second time.
   .norm <- if (.foceiDataUsesMvL(ui)) ui$mvL$model["normModel"] else ui$mv0$model["normModel"]
   .mod <- rxode2::rxModelVars(.foceiAdjointDoseSplit(.norm, .foceiToCmtLinesAndDvid(ui), env))
   .strCmpP <- .mod$strCmpParams
@@ -8879,11 +8887,35 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     .foceiSensPruneDeclines(ui, env$data)
   }
   # linCmt() sensitivity carry (3b): the carry recurrence steps once per
-  # dose/observation row and does not model the steady-state fixed-point
-  # reset, and likInner0's lhs walk skips evid=2 rows (unlike the solve),
-  # so ss or evid=2 data would silently desync the carry.  Data-aware
-  # fallback to the standard gradient, stashed before the model build.
+  # record.  The lhs walks evaluate evid=2 rows as the solve does
+  # (lhsWalkOnly(), src/inner.h), but the carry is not tested on them yet, so
+  # such data keeps the fallback to the standard gradient, stashed before the
+  # model build.
   local({
+    # steady-state records: the carry needs rxode2lincmt's read of the steady
+    # state's own part, and the outer gradient its direction carry to follow them
+    .ss <- .rxFoceiLinCmtHasSs(env$data)
+    .ssBad <- .ss && !.rxFoceiLinCmtCarrySsServed(env$data)
+    .ssNoGrad <- .ss && !.rxFoceiLinCmtCarrySsCapable()
+    rxode2::rxAssignControlValue(ui, "foceiLinCmtSsNoGrad", .ssNoGrad)
+    rxode2::rxAssignControlValue(ui, "foceiLinCmtSs", .ss)
+    # a restart: the earlier pass turned the carry off, not the call, so decide
+    # again (foceiControl() does the same for a refit with a fit's own control)
+    if (!is.null(rxode2::rxGetControl(ui, "foceiLinCmtFdEta", NULL))) {
+      rxode2::rxAssignControlValue(ui, "linCmtSensCarry", "auto")
+      rxode2::rxAssignControlValue(ui, "foceiLinCmtFdEta", NULL)
+    }
+    # a restart does not repeat what this fit already said
+    .say <- function(msg) {
+      if (!restart) {
+        warning(msg, call. = FALSE)
+      }
+    }
+    .noF <- if (.ss) .rxFoceiLinCmtNoFSs2(ui, env$data)
+    if (!is.null(.noF)) {
+      # said again where the fit stops (every subject failed)
+      .say(.noF)
+    }
     if (!identical(rxode2::rxGetControl(ui, "linCmtSensCarry", "auto"), "auto")) {
       return(invisible(NULL))
     }
@@ -8899,6 +8931,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     # covariate on an eligible pair this is an error, not a silent skip
     .interp <- rxode2::rxGetControl(ui, "rxControl", NULL)$covsInterpolation
     if (identical(as.integer(.interp), 0L) || identical(.interp, "linear")) {
+      # only an eta of a linCmt() model can carry; ui$foceiEtaS needs an eta
+      if (rxode2::.rxLinNcmt(ui)["numLin"] <= 0L || all(is.na(ui$iniDf$neta1))) {
+        return(invisible(NULL))
+      }
       .s <- ui$foceiEtaS
       .rxFoceiLinCmtCarryEligible(
         list(ui),
@@ -8910,15 +8946,37 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
       )
       return(invisible(NULL))
     }
+    .rdUp <- .rd
+    names(.rdUp) <- toupper(names(.rdUp))
+    .bad <- "EVID" %in% names(.rdUp) && any(.rdUp[["EVID"]] == 2L, na.rm = TRUE)
     # only warn when the model would actually have used the carry
     .pairs <- tryCatch(.foceiLinCmtCarryPairs(ui), error = function(e) NULL)
     if (is.null(.pairs) || nrow(.pairs) == 0L) {
       return(invisible(NULL))
     }
-    .why <- .linCmtCarryDataWhy(.pairs, .foceiDoseData(ui, .rd))
+    .const <- rxode2::rxGetControl(ui, "foceiConstCovs", NULL)
+    # exact without the carry when no covariate changes within a subject
+    .ssBad <- .ssBad && !all(.rxFoceiLinCmtCarryConstPairs(.pairs, .const))
+    # an approximate carry is kept where the fit stops without one
+    .ssKeep <- .ssBad && .rxFoceiCarryLagSs2(.pairs, .rd, .const)
+    .ssWhy <- "old rxode2/rxode2lincmt: steady-state linCmt() objective is approximate"
+    .why <- if (.bad) {
+      "evid=2 rows"
+    } else if (.ssBad && !.ssKeep) {
+      .ssWhy
+    }
+    if (is.null(.why)) {
+      .why <- .linCmtCarryDataWhy(.pairs, .foceiDoseData(ui, .rd))
+    }
     if (!is.null(.why)) {
       rxode2::rxAssignControlValue(ui, "linCmtSensCarry", "none")
-      warning(.why, ": linCmt() carry gradient off for this fit", call. = FALSE)
+      # without the carry these etas have no exact sensitivity (unless their covariates are constant within
+      # every subject): records it cannot follow difference them.  Set, also empty, whenever the data turn it off
+      .fd <- if (.bad || .ssBad) .pairs$eta[!.rxFoceiLinCmtCarryConstPairs(.pairs, .const)] else character(0)
+      rxode2::rxAssignControlValue(ui, "foceiLinCmtFdEta", unique(as.integer(gsub("[^0-9]", "", .fd))))
+      .say(if (identical(.why, .ssWhy)) .why else paste0(.why, ": linCmt() carry gradient off for this fit"))
+    } else if (.ssKeep) {
+      .say(.ssWhy)
     }
   })
   # Building the optimization environment (`ui$foceiOptEnv`) is where the
@@ -8954,6 +9012,10 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
   nlmixrWithTiming("setup", {
     .foceiPreProcessData(.data, .env, ui, .control$rxControl)
   })
+  .fdEta <- rxode2::rxGetControl(ui, "foceiLinCmtFdEta", NULL)
+  if (length(.fdEta) > 0L && !is.null(.env$model$eventEta)) {
+    .env$model$eventEta[.fdEta] <- 1L
+  }
   # Mu-referenced-FOCEI-family (mfocei/ifocei/...): the covariate
   # *values* matrix needs the dataset, which only exists after
   # .foceiPreProcessData() populates .env$dataSav -- the index arrays
@@ -9062,7 +9124,13 @@ attr(rxUiGet.foceiOptEnv, "rstudio") <- emptyenv()
     return(.foceiFamilyReturn(env, ui, ..., method = method, est = est, addFoceiObjf = addFoceiObjf, restart = TRUE))
   }
   if (inherits(.ret0, "try-error")) {
-    stop("Could not fit data\n  ", attr(.ret0, "condition")$message, call. = FALSE)
+    .noF <- tryCatch(.rxFoceiLinCmtNoFSs2(ui, env$data), error = function(e) NULL)
+    stop(
+      "Could not fit data\n  ",
+      attr(.ret0, "condition")$message,
+      if (!is.null(.noF)) paste0("\n  ", .noF, "; write the model as ODEs (rxode2::linToOde())"),
+      call. = FALSE
+    )
   }
   # the probe's re-fit fills its own environment; finish that one
   .env <- .ret0
