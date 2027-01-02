@@ -13152,7 +13152,7 @@ NumericVector foceiSetup_(const RObject &obj,
       std::vector<std::string>::iterator it = std::find(have.begin(), have.end(), alias);
       if (it == have.end()) continue;
       addNm.push_back(pn);
-      addFrom.push_back(from);
+      addFrom.push_back((int)(it - have.begin()));
     }
     if (!addNm.empty()) {
       int n0 = params.size();
