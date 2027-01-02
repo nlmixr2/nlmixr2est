@@ -136,14 +136,14 @@ nmTest({
       "rxode2 without the shared prior kernel (nlmixr2/rxode2#1270)"
     )
     # the prior holds tv away from the mean of its etas, which moves the best tcl:
-    # the mean of eta.cl alone leaves tcl near 1.02
+    # the mean of eta.cl alone leaves tcl near 1.12
     .pri <- function() {
       ini({
         tka <- 0.4
         tcl <- c(0.95, 1, 3)
         tv <- 3.45
         prior(tv) ~ dnorm(3.2, 0.02)
-        eta.cl + eta.v ~ c(0.1, 0.05, 0.05)
+        eta.cl + eta.v ~ fix(0.1, 0.06, 0.08)
         add.sd <- 0.7
       })
       model({
@@ -154,5 +154,31 @@ nmTest({
       })
     }
     .expectAtBound(.fit(.pri, "impmap"), "tcl", 0.95, "impmap")
+  })
+
+  test_that("a prior that is not log-concave still moves a mu intercept to the right bound (#2715)", {
+    skip_on_cran()
+    skip_if_not(
+      exists("rxPriorBuildSpec", envir = asNamespace("rxode2"), inherits = FALSE),
+      "rxode2 without the shared prior kernel (nlmixr2/rxode2#1270)"
+    )
+    # between the bounds the prior's tail curves up more than the data curve down
+    .cau <- function() {
+      ini({
+        tka <- 0.4
+        tcl <- c(0.92, 0.935, 0.95)
+        tv <- 3.45
+        prior(tcl) ~ dcauchy(0.9, 0.02)
+        eta.cl ~ 0.1
+        add.sd <- 0.7
+      })
+      model({
+        ka <- exp(tka)
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .expectAtBound(.fit(.cau, "impmap"), "tcl", 0.92, "impmap")
   })
 })
