@@ -63,7 +63,7 @@ inline bool newtonRidgeChol(const arma::mat &H, arma::mat &L, const NewtonRidge 
   });
 }
 
-// Maximize g's - s'Hs/2 over the box lo <= s <= hi (lo <= 0 <= hi) by a primal active set that
+// For positive definite H, maximize g's - s'Hs/2 over the box lo <= s <= hi (lo <= 0 <= hi) by a primal active set that
 // starts at s = 0.  solveFree(Hf, gf, idx, d) solves for the direction d of the free coordinates
 // idx, with s holding the part taken so far, and returns whether it could.  With no bound in
 // reach this is one solve and s = d.

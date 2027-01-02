@@ -19219,7 +19219,10 @@ static bool impMuInterceptBox(int nsub, arma::vec &delta) {
   priorGradHessFor(th, grad0, Hp);
   const arma::mat &Oi = curOmegaInv();
   const arma::vec score = Oi.rows(et) * etaSum + grad0;
-  const arma::mat H = (double)nsub * Oi.submat(et, et) - Hp;
+  const arma::mat Hdata = (double)nsub * Oi.submat(et, et);
+  arma::mat H = Hdata - Hp;
+  // a prior that is not log-concave here (a Cauchy tail) gives its score only
+  if (!H.is_sympd()) H = Hdata;
   if (!newtonBoxStep(H, score, lo, hi, delta,
                      [](const arma::mat &Hf, const arma::vec &gf, const arma::uvec &, arma::vec &d) {
     return arma::solve(d, Hf, gf, arma::solve_opts::no_approx) && d.is_finite();
