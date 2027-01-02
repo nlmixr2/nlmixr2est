@@ -175,7 +175,8 @@
 #'
 #' The sandwich is usable only when `Rinv` and `solve(S)` both are: built from
 #' an indefinite `Rinv` it is still positive semi-definite, so it can pass the
-#' check on its own.
+#' check on its own.  An S with too few subjects (`.covSFewSubjects()`) gives
+#' neither.
 #' @param Rinv full Hessian inverse (`.fdFullCov`)
 #' @param S full score cross-product (`.fdFullS`), or `NULL`
 #' @return named list ("r", "s", "r,s") of `.covGuard()` results, the matrices
@@ -196,6 +197,13 @@
   }
   if (!.shapes$r$ok || !.shapes$s$ok) {
     .shapes[["r,s"]] <- list(ok = FALSE, reason = paste0("needs a positive-definite ", if (.shapes$r$ok) "S" else "R"))
+  }
+  .few <- if (is.matrix(S)) .covSFewSubjects(S) else ""
+  if (nzchar(.few)) {
+    .shapes$s <- list(ok = FALSE, reason = paste0("is not PD: ", .few))
+    if (.shapes$r$ok) {
+      .shapes[["r,s"]] <- .shapes$s # an unusable R keeps its own reason
+    }
   }
   .shapes
 }
@@ -281,7 +289,8 @@
         rm(list = .slot, envir = .ret)
       }
     }
-  } else {
+  } else if (!(grepl("subjects <=? ", .full[[.type]]$reason) && any(grepl("subjects <=? ", .ret$covTried$outcome)))) {
+    # the theta-only step already said that there are too few subjects
     .covRejectWarn(.ret, .covFullName(.type), .full[[.type]]$reason)
   }
   for (.n in names(.nat)) {
@@ -361,6 +370,24 @@
   }
   if (isTRUE(.ret$covRSweep)) {
     .src <- "sweep"
+    # the exact information of parameters that are not separately identified is singular: say so (a
+    # finite-difference R hides it in its noise).  Condition number of R scaled to a unit diagonal, threshold 1e8
+    .R <- get0("R", envir = .ret, inherits = FALSE)
+    .d <- if (is.matrix(.R) && all(is.finite(.R)) && all(diag(.R) > 0)) 1 / sqrt(diag(.R))
+    .k <- if (!is.null(.d)) {
+      tryCatch(kappa(.R * tcrossprod(.d), exact = TRUE), error = function(e) NA_real_)
+    } else {
+      NA_real_
+    }
+    if (is.finite(.k) && .k > 1e8) {
+      message(sprintf(
+        paste0(
+          "covariance R from the sweep: numerically singular (condition number %.1e of the scaled matrix, above 1e8); ",
+          "a combination of parameters is not identified and its standard errors are not meaningful"
+        ),
+        .k
+      ))
+    }
   } else if (!(is.numeric(.control$covMethod) && identical(as.integer(.control$covMethod), 0L))) {
     .why <- get0("covSweepWhy", envir = .ret, inherits = FALSE)
     if (is.null(.why)) {
