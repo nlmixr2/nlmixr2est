@@ -2,6 +2,10 @@
 
 ## Bug fixes
 
+- `imp`, `impmap` and `qrpem` with `ar()` gave a wrong objective and wrong estimates when the correlation was modeled or
+  fixed: the importance weights left it out.  Models with `delay()` ignored `past()` in the weights.  Both now take the
+  weights from the full model, as does `interaction = FALSE` (#1704).
+
 - The analytic covariance of a model with inter-occasion variability and censored data treated the censored
   observations as measured ones.  It now has the censored terms (#2701).
 

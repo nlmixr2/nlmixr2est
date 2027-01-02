@@ -101,6 +101,56 @@ nmTest({
     expect_false(grepl("combSens", paste(deparse(rxUiDeparse(.f$control, "ctl")), collapse = "")))
   })
 
+  test_that("ar(), delay() and interaction=FALSE keep the weights off the separate model", {
+    # model() line(s) of .modOde's endpoint and center replaced
+    .with <- function(center, end, extra = "") {
+      rxode2::rxode2(eval(parse(text = paste0(
+        "function() {
+          ini({
+            tka <- 0.45; tcl <- 1; tv <- 3.45; trho <- 0.2
+            eta.cl ~ 0.1; eta.v ~ 0.05
+            add.sd <- 0.7
+          })
+          model({
+            ka <- exp(tka)
+            cl <- exp(tcl + eta.cl)
+            v <- exp(tv + eta.v)
+            rho <- expit(trho)
+            d / dt(depot) <- -ka * depot
+            d / dt(center) <- ka * depot - cl / v * ", center, "\n", extra, "
+            cp <- center / v
+            cp ~ ", end, "
+          })
+        }"
+      ))))
+    }
+    .plain <- .with("center", "add(add.sd)")
+    expect_true(.impmapThetaSensDensityOk(.plain))
+    # a modeled correlation is not an `ar` row of $iniDf
+    .ar <- .with("center", "add(add.sd) + ar(rho)")
+    expect_false("ar" %in% .ar$iniDf$err)
+    expect_false(.impmapThetaSensDensityOk(.ar))
+    .past <- .with("delay(center, 1.5)", "add(add.sd)", "past(center, 1.5) <- 20 * exp(eta.v)")
+    expect_false(.impmapThetaSensDensityOk(.past))
+
+    .fit <- function(ui, ...) {
+      rxode2::rxSetSeed(42)
+      suppressWarnings(suppressMessages(nlmixr2(
+        ui,
+        nlmixr2data::theo_sd,
+        "imp",
+        impControl(print = 0L, nIter = 3L, isample = 100L, covMethod = "", calcTables = FALSE, ...)
+      )))
+    }
+    .auto <- .fit(.ar)
+    expect_true(.auto$control$combSens)
+    expect_equal(.auto$objf, .fit(.ar, combSens = TRUE)$objf)
+    # asked for, the separate model gives the M-step columns but not the weights
+    expect_false(.fit(.ar, combSens = FALSE)$control$impThetaSensDensity)
+    expect_true(.fit(.plain)$control$impThetaSensDensity)
+    expect_false(.fit(.plain, interaction = FALSE)$control$impThetaSensDensity)
+  })
+
   test_that("an ITS control keeps the user's combSens=NULL through re-validation", {
     .ctl <- itsControl()
     .ctl$combSens <- FALSE
