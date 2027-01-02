@@ -6,7 +6,8 @@
 #' when the value does not move along `p` either: evaluated again at `p + h`, `h = 1e-4 (1 + |p|)` (and the
 #' states at `s + h ds/dp`), it is unchanged.  The estimation then takes every derivative along `p` as zero.
 #' A row whose value still moves (another term, or a coefficient of the protected one) keeps its
-#' generated derivatives.  A log-density with a `linCmt()` call gets no guards.  A lagged value
+#' generated derivatives, from which `.foceiLlMask()` leaves out the frozen operands (#2253).  A log-density
+#' with a `linCmt()` call gets no guards, only that mask.  A lagged value
 #' (`lag()`, a `tte()` endpoint's carried hazard) steps along its sensitivity, guarded the same way.
 #' @param pred symengine log-density
 #' @param value name of the model's output holding `pred` (`rx_pred_`, `rx_predf_`)
@@ -179,6 +180,7 @@
     .i <- lag$defVar[k]
     .hit <- .hitName(.i)
     .rhs <- lag$rhs[[k]]
+    .dRhs <- if (is.null(lag$rhsMask)) .rhs else lag$rhsMask[[k]]
     .src <- match(symengine::get_str(.rhs), lag$vars)
     if (!is.na(.src)) {
       # a snapshot copies the hit and step of the variable it reads
@@ -196,7 +198,7 @@
       vapply(
         dirs,
         function(d) {
-          .sens <- if (.last) paste0("rx_lsens_", .i, "_", d) else paste0("(", lag$txt(lag$dfe(.rhs, d), d), ")")
+          .sens <- if (.last) paste0("rx_lsens_", .i, "_", d) else paste0("(", lag$txt(lag$dfe(.dRhs, d), d), ")")
           paste0(
             .step(.i, d),
             "=",
