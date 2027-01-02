@@ -82,6 +82,7 @@
   for (.r in cx$rows) {
     .l <- c(.l, paste0("rx_lcCarryKP", .r, "_~", .kp[.r + 1L]))
   }
+  .l <- c(.l, .rxFoceiLinCmtCarrySsKp(cx))
   .absD <- paste(paste0("abs(rx_lcCarryD", cx$rows, "_)"), collapse = "+")
   .absL <- paste(paste0("abs(rx_lcCarryL", cx$rows, "_)"), collapse = "+")
   .scale <- paste(paste0("abs(rx_lcCarryA", cx$rows, "_)+abs(rx_lcCarryPA", cx$rows, "_)"), collapse = "+")
@@ -93,6 +94,51 @@
     paste0("rx_lcCarryDel_~ifelse((", .absD, ")>1e-8*(", .scale, ")+1e-300,1,0)"),
     paste0("rx_lcCarryDelP_~ifelse((", .absL, ")>1e-8*(", .scale, ")+1e-300,1,0)")
   )
+}
+
+#' K_r P_r as the row's input uses it, with a steady state's own parameters
+#'
+#' An added steady state (ss = 2) is a record of its own at the dose's data
+#' time: it moves the amounts, but not with the lag, so what is there before
+#' it must drop out of the lag's derivative.  The term of the next row takes
+#' away K (P + A_ss) with the record's own parameters, so the term here has
+#' to add K P with those, not with the interval's.  A read of which1 = -15
+#' tells such a record; for a steady state that replaces the amounts P is 0.
+#' @noRd
+.rxFoceiLinCmtCarrySsKp <- function(cx) {
+  if (!.rxFoceiLinCmtCarrySsLagOn(cx)) {
+    return(character(0))
+  }
+  .own <- .rxFoceiCarryRhsTxt(
+    cx$ncmt,
+    cx$oral0,
+    as.numeric(cx$trans),
+    cx$slotExpr,
+    paste0("rx_lcCarryPA", cx$rows, "_")
+  )
+  c(
+    paste0(
+      "rx_lcCarrySs_~ifelse(abs(",
+      .rxFoceiLinCmtCarryCall(cx$pfx, -15L, cx$central, cx$trans, cx$zero),
+      ")>0,1,0)"
+    ),
+    paste0(
+      "rx_lcCarryKPd",
+      cx$rows,
+      "_~rx_lcCarrySs_*(",
+      .own[cx$rows + 1L],
+      ")+(1-rx_lcCarrySs_)*rx_lcCarryKP",
+      cx$rows,
+      "_"
+    )
+  )
+}
+
+#' Does an alag() channel's term need the parameters of a steady-state record?
+#' Not when each interval has its end record's (no `covInterval`).
+#' @noRd
+.rxFoceiLinCmtCarrySsLagOn <- function(cx) {
+  cx$anyLag && cx$ssPart && !is.null(cx$covInterval)
 }
 
 #' Lines emitted once per row after every pair (with the last pair): keep

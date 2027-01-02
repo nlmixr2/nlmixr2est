@@ -169,8 +169,7 @@ rxUiGet.nlmeRxModelFD <- function(x, ...) {
   .cmt <- rxUiGet.foceiCmtPreModel(x, ...)
   # mtime() lines are re-emitted here (#919); see .mtimeLinesStr()
   .cmt <- .addPreModelLines(.cmt, rxUiGet.interpLinesStr(x, ...), .mtimeLinesStr(.s))
-  ## no splitBolus() here -- the doses were already split when the data was
-  ## translated (see .foceiPreProcessData())
+  ## splitBolus() is added at compile time (.nlmixr2estSplitBolus())
   .par <- c(setdiff(rxUiGet.saemParamsToEstimateCov(x, ...), .nlmeResidExclude(x[[1]])), x[[1]]$covariates)
   .par <- paste0("params(", paste(.par, collapse = ","), ")")
   paste(c(.par, .cmt, .ret, .foceiToCmtLinesAndDvid(x[[1]])), collapse = "\n")

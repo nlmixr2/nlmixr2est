@@ -130,6 +130,10 @@ foceiLapCensPartials <- function(cens, dv, lim, f, r, yj, lambda, low, hi, nu) {
     .Call(`_nlmixr2est_foceiLapCensPartials`, cens, dv, lim, f, r, yj, lambda, low, hi, nu)
 }
 
+foceiLapCensPartials4 <- function(cens, dv, lim, f, r, yj, lambda, low, hi, nu) {
+    .Call(`_nlmixr2est_foceiLapCensPartials4`, cens, dv, lim, f, r, yj, lambda, low, hi, nu)
+}
+
 foceiLapChain <- function(M, lap, iiF, jjF, nd, i3, j3, k3) {
     .Call(`_nlmixr2est_foceiLapChain`, M, lap, iiF, jjF, nd, i3, j3, k3)
 }
@@ -237,6 +241,26 @@ covFullRepair_ <- function(R, cholSEtol, cholAccept) {
 #' @export
 sqrtm <- function(m) {
     .Call(`_nlmixr2est_sqrtm`, m)
+}
+
+#' @noRd
+foceiDiffNaturalSize_ <- function(f, a) {
+    .Call(`_nlmixr2est_foceiDiffNaturalSize_`, f, a)
+}
+
+#' Differences next to a moving event for the analytic covariance (`DiffPoints`)
+#'
+#' @param at,p,m values at the centre, +h and -h, observations in rows
+#' @param h the step
+#' @param noise the relative noise of the solves
+#' @param p2,m2 values at +h/2 and -h/2, or `NULL`
+#' @param widths the number of columns of each group that has its own units, or `NULL` for one group
+#' @param least the least size each column is judged by, or `NULL`
+#' @return the derivatives at the centre: central without `p2`, and `NULL` when a jump may lie between
+#'   the two points; with `p2` one side per observation, and `NULL` when both sides of one hold a jump
+#' @noRd
+foceiDiffRows_ <- function(at, p, m, h, noise, p2 = NULL, m2 = NULL, widths = NULL, least = NULL) {
+    .Call(`_nlmixr2est_foceiDiffRows_`, at, p, m, h, noise, p2, m2, widths, least)
 }
 
 #' Fit/Evaluate FOCEi

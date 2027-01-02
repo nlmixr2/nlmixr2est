@@ -80,10 +80,11 @@ nmTest({
       o <- stats::optim(c(0, 0), obj, control = list(reltol = 1e-14, maxit = 2000))
       stats::optim(o$par, obj, control = list(reltol = 1e-14, maxit = 2000))$par
     }))
-    f0 <- .fit(dat, fast = FALSE)
+    # the objectives are compared to 1e-8: the default inner search stops about 1.5e-5 short of the mode (2e-7 here)
+    f0 <- .fit(dat, fast = FALSE, sigdig = 10)
     expect_equal(unname(as.matrix(f0$eta[, -1])), unname(ref), tolerance = 1e-2)
-    expect_equal(.fit(dat, fast = TRUE)$objective, f0$objective, tolerance = 1e-8)
-    expect_equal(.fit(dat, fast = TRUE, adjointGrad = TRUE)$objective, f0$objective, tolerance = 1e-8)
+    expect_equal(.fit(dat, fast = TRUE, sigdig = 10)$objective, f0$objective, tolerance = 1e-8)
+    expect_equal(.fit(dat, fast = TRUE, adjointGrad = TRUE, sigdig = 10)$objective, f0$objective, tolerance = 1e-8)
     # the conditional Hessians need analytic eta sensitivities, which such a model does not have
     expect_equal(
       .fit(dat, fast = TRUE, innerHessian = "conditional", innerOpt = "trust")$objective,

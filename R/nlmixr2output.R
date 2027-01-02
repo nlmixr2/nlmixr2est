@@ -1206,7 +1206,7 @@ vcov.nlmixr2FitCoreSilent <- vcov.nlmixr2FitCore
   # A method that does not use the bounds of a mixture proportion can end
   # outside them.  Such bounds were never applied, so the fit keeps the range
   # of a probability; widening them to the estimate would report it at a bound.
-  # An applied bound stays, also when the optimizer steps over it by its margin.
+  # An applied bound stays.
   .mix <- tryCatch(.ui$mixProbs, error = function(e) character(0))
   .est <- get0("est", envir = x, inherits = FALSE)
   if (.mixBoundsUnused(.mix, .est, get0("control", envir = x, inherits = FALSE))) {

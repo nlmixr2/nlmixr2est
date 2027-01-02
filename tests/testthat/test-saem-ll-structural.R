@@ -37,8 +37,10 @@ nmTest({
     # tka and tv reach the likelihood only through linCmt(): phi0, not temporary etas
     expect_true(any(grepl("temporary eta for eta-less likelihood theta(s): add.sd", .f$runInfo, fixed = TRUE)))
     expect_true(any(grepl("numerical (bobyqa): tka, tcl, tv", .f$runInfo, fixed = TRUE)))
-    for (.n in c("tka", "tcl", "tv", "add.sd")) {
-      expect_equal(fixef(.f)[[.n]], fixef(.ref)[[.n]], tolerance = 0.1, info = .n)
+    # log parameters: 0.1 is 10% of ka, cl or v, and covers the spread of the seeds
+    for (.n in c("tka", "tcl", "tv")) {
+      expect_lt(abs(fixef(.f)[[.n]] - fixef(.ref)[[.n]]), 0.1, label = .n)
     }
+    expect_equal(fixef(.f)[["add.sd"]], fixef(.ref)[["add.sd"]], tolerance = 0.1)
   })
 })
