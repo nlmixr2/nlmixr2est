@@ -4616,6 +4616,8 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
   # block (like .combTheta) because likInner0 reads predOffset+k arithmetically
   # through rx__sens_rx_r__BY_ETA_<neta>___; inner.cpp resolves these by name.
   .censCols <- c(.foceiCensLlikCols(.s), .s$..predFEtaSens, .s$..censREta)
+  # a log-density row that hits rxode2's protected arithmetic is a constant (#2228); read by name
+  .llFlat <- .foceiLlFlatInner(.s)
   .s$..inner <- paste(
     c(
       .preLhs,
@@ -4640,6 +4642,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       .s$..REta,
       .combTheta,
       .censCols,
+      .llFlat,
       .adjLhs,
       .s$..stateInfo["statef"],
       .s$..stateInfo["dvid"],
@@ -4678,6 +4681,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
         .adjLhs,
         .s$..HdEta2,
         .s$..RdEta2,
+        .llFlat,
         .s$..stateInfo["statef"],
         .s$..stateInfo["dvid"],
         ""
@@ -4924,6 +4928,7 @@ rxUiGet.foceiEnv <- function(x, ...) {
   .sumProd <- rxode2::rxGetControl(x[[1]], "sumProd", FALSE)
   .optExpression <- rxode2::rxGetControl(x[[1]], "optExpression", TRUE)
   .cores <- .optExprCores(x[[1]])
+  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]]) && !.foceiUsesLagVar(x[[1]])
   .rxFinalizeInner(.s, .sumProd, .optExpression, .cores)
   .rxFinalizePred(.s, .sumProd, .optExpression, .cores)
   .s$..outer <- NULL
@@ -4956,6 +4961,7 @@ rxUiGet.foceEnv <- function(x, ...) {
   .sumProd <- rxode2::rxGetControl(x[[1]], "sumProd", FALSE)
   .optExpression <- rxode2::rxGetControl(x[[1]], "optExpression", TRUE)
   .cores <- .optExprCores(x[[1]])
+  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]]) && !.foceiUsesLagVar(x[[1]])
   .rxFinalizeInner(.s, .sumProd, .optExpression, .cores)
   .rxFinalizePred(.s, .sumProd, .optExpression, .cores)
   .s$..outer <- NULL
@@ -6029,7 +6035,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## Version 45 (44: another open pull request): extended mu-referencing expands inside exponents, so more
   ## thetas reuse an eta's sensitivity states.
   ## Version 48 (46, 47: other open pull requests): dropZeroSens defaults to TRUE for every route.
-  .cacheFormat <- 48L
+  ## Version 49: ll() inner, 2nd-order and outer models carry the rx_llflat_<dir>_ guards (#2228).
+  .cacheFormat <- 49L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
