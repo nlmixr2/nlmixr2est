@@ -59,6 +59,10 @@
   control$est <- est
   control[names(extra)] <- extra
   ui$control <- control
+  # the data check .foceiFamilyReturn() makes, before the models are built: these events need the full grid
+  if (isTRUE(rxode2::rxGetControl(ui, "dropZeroSens", FALSE))) {
+    .foceiSensPruneDeclines(ui, data)
+  }
   .env <- ui$foceiOptEnv
   .env$ui <- ui
   .env$est <- est
@@ -247,6 +251,7 @@ foceiLikLoad <- function(
   est = "focei",
   ...
 ) {
+  .foceiLikNoFit("foceiLikLoad")
   likelihood <- match.arg(likelihood)
   scale <- match.arg(scale)
   checkmate::assertLogical(thetaSens, len = 1, any.missing = FALSE)
@@ -467,6 +472,16 @@ foceiLikRun <- function(theta, eta, type = c("joint", "cond"), cores = rxode2::g
   stats::setNames(.ll, .h$idLvl)
 }
 
+#' Stop when a running fit holds the one FOCEi inner problem
+#' @param what the calling function
+#' @return nothing
+#' @noRd
+.foceiLikNoFit <- function(what) {
+  if (foceiFitRunning_()) {
+    stop(what, "() cannot be used while a fit is running: the fit holds the FOCEi inner problem", call. = FALSE)
+  }
+}
+
 #' Unload the general FOCE-family likelihood from memory
 #'
 #' Frees the FOCEi inner problem set up by [foceiLikLoad()].  A no-op (returns
@@ -480,6 +495,7 @@ foceiLikUnload <- function() {
   if (is.null(nlmixr2global$foceiLikEnv)) {
     return(invisible(FALSE))
   }
+  .foceiLikNoFit("foceiLikUnload")
   foceiLikUnload_()
   nlmixr2global$foceiLikEnv <- NULL
   invisible(TRUE)

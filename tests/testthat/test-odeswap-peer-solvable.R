@@ -55,6 +55,8 @@ test_that("a carried linCmt() fit pools its pred peer without the carry states (
   expect_true(is.finite(.fit$objective))
   # the pred model only drops the carry states of the pure linCmt() inner model,
   # which rxode2 solves in closed form (nlmixr2/rxode2#2436)
+  .m <- .odeSwapInfo()$models
+  expect_lt(.m$neq[.m$name %in% "pred"], .m$neq[.m$name %in% "inner"])
   expect_gt(.odeSwapInfo()$peerAskedN, .asked0)
   expect_equal(.odeSwapInfo()$peerRefusedN, .refused0)
 })
