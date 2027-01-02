@@ -139,7 +139,7 @@ nmTest({
       .m1114,
       .d1114,
       est = "focei",
-      control = foceiControl(print = 0, scaleType = "norm", outerOpt = "nlminb")
+      control = foceiControl(print = 0, scaleType = "norm", outerOpt = "nlminb", fast = FALSE)
     )
     fitNorm <- .r$fit
     # The fit is reported honestly: no worse-than-initial warning ...
@@ -170,7 +170,7 @@ nmTest({
       .m1114,
       .d1114,
       est = "focei",
-      control = foceiControl(print = 0, scaleType = "norm", outerOpt = "nlminb", innerOpt = "n1qn1")
+      control = foceiControl(print = 0, scaleType = "norm", outerOpt = "nlminb", innerOpt = "n1qn1", fast = FALSE)
     )
     fitN1 <- .r$fit
     expect_false(any(grepl(.worseRegex, .r$w)))
@@ -200,7 +200,7 @@ nmTest({
       .m1114,
       .d1114,
       est = "focei",
-      control = foceiControl(print = 0, outerOpt = "nlminb", scaleLinear = "inverse")
+      control = foceiControl(print = 0, outerOpt = "nlminb", scaleLinear = "inverse", fast = FALSE)
     )
     fitDefault <- .r$fit
     expect_false(any(grepl(.worseRegex, .r$w)))

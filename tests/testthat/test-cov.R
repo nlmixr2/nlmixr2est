@@ -606,7 +606,8 @@ nmTest({
   })
 
   test_that("the post-fit mu recompute differentiates the marginal likelihood", {
-    .ctl <- foceiControl(print = 0, calcTables = FALSE)
+    # the finite-difference covariance; fast = "auto" would give this linCmt() model the analytic one (#2096)
+    .ctl <- foceiControl(print = 0, calcTables = FALSE, fast = FALSE)
     .mf <- suppressWarnings(nlmixr2(.oneCmt, nlmixr2data::theo_sd, est = "mfocei", control = .ctl))
     expect_identical(.mf$covMethod, "r,s (full)")
     # the recompute is a FOCEi refit of the full model at the fit's estimates that reports
@@ -617,7 +618,8 @@ nmTest({
       maxOuterIterations = 0L,
       maxInnerIterations = 0L,
       covMaxInnerIterations = 1000L,
-      etaMat = .mf$etaMat
+      etaMat = .mf$etaMat,
+      fast = FALSE
     )
     .ref <- suppressWarnings(nlmixr2(.mf$finalUi, nlmixr2data::theo_sd, est = "focei", control = .refCtl))
     expect_identical(.ref$covMethod, "r,s (full)")
@@ -629,7 +631,7 @@ nmTest({
     expect_lt(.maxRel(.seOf(.mf), .seOf(.zeroOuterRef(.mf, "r,s", covFull = TRUE))), 0.01)
     # an "analytic" request outside the analytic scope (linCmt) falls back to the
     # finite-difference sandwich, which is marginal too, and says so
-    .an <- foceiControl(print = 0, calcTables = FALSE, covMethod = "analytic")
+    .an <- foceiControl(print = 0, calcTables = FALSE, covMethod = "analytic", fast = FALSE)
     # the post-fit recompute's warning is reported once: raised, or kept in $runInfo
     # with the run's other warnings when warnings are collected
     .acc <- new.env(parent = emptyenv())

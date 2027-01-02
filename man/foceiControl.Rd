@@ -43,10 +43,10 @@ foceiControl(
   covImpCrossLegs = 2L,
   covPrecursor = c("fd", "analytic"),
   covShortcut = FALSE,
-  covGrad = fast,
+  covGrad = isTRUE(fast),
   corWarn = 0.95,
   covFull = TRUE,
-  fast = FALSE,
+  fast = "auto",
   dropZeroSens = .foceiDropZeroSensOption(),
   sensPrune = NULL,
   outerShare = TRUE,
@@ -499,29 +499,37 @@ model, a generalized log-likelihood, \code{gillKcov = 0} or
 \code{covDerivMethod = "forward"}.}
 
 \item{fast}{When \code{TRUE}, compute the outer (population) gradient
-analytically from Almquist (2015) sensitivity equations instead of by
-finite differences, and use the Eq-48 random-effect extrapolation for the
-next inner-problem starting values.  Requires an analytic-scope model.
-Conditionally Gaussian endpoints route through the general (f,R)
-assembler, which covers more than the plain add/prop case -- multiple
-endpoints, combined and power error, both-sides transforms and estimated
-boxCox/yeoJohnson lambdas.  A single non-Gaussian
-(\code{ll()}/generalized) endpoint instead differentiates the
-log-density directly, giving an exact inner Hessian and analytic outer
-gradient.  Out of scope are \code{linCmt()}, \code{fo}, a theta
-mu-referenced by several random effects,
-and (for the non-Gaussian path) multiple endpoints, censoring or
-\code{nAGQ > 1}; those fall back to the finite-difference gradient with
-a message (linCmt() and out-of-scope log-likelihood models downgrade to
-\code{fast=FALSE} up front).  When unspecified,
-the outer optimizer defaults to \code{"trust"} for FOCEi and FOCE and
-\code{"nlminb"} for AGQ and \code{adjointGrad} (vs \code{"bobyqa"} for
-\code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
-\code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
-\code{foceif}) default this to \code{TRUE}.  With the default
-\code{outerOpt="trust"} the curvature comes from the damped-BFGS update
-(\code{outerTrustHessian="auto"}); the exact outer Hessian is
-\code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.}
+    analytically from Almquist (2015) sensitivity equations instead of by
+    finite differences, and use the Eq-48 random-effect extrapolation for the
+    next inner-problem starting values.  Requires an analytic-scope model.
+    Conditionally Gaussian endpoints route through the general (f,R)
+    assembler, which covers more than the plain add/prop case -- multiple
+    endpoints, combined and power error, both-sides transforms and estimated
+    boxCox/yeoJohnson lambdas.  A single non-Gaussian
+    (\code{ll()}/generalized) endpoint instead differentiates the
+    log-density directly, giving an exact inner Hessian and analytic outer
+    gradient.  Out of scope are \code{linCmt()}, \code{fo}, a theta
+    mu-referenced by several random effects,
+    and (for the non-Gaussian path) multiple endpoints, censoring or
+    \code{nAGQ > 1}; those fall back to the finite-difference gradient with
+    a message (linCmt() and out-of-scope log-likelihood models downgrade to
+    \code{fast=FALSE} up front).  When unspecified,
+    the outer optimizer defaults to \code{"trust"} for FOCEi and FOCE and
+    \code{"nlminb"} for AGQ and \code{adjointGrad} (vs \code{"bobyqa"} for
+    \code{fast=FALSE}); pairing \code{fast=TRUE} with a derivative-free
+    \code{outerOpt} reverts to \code{fast=FALSE}.  The \code{*f} methods (e.g.
+    \code{foceif}) default this to \code{TRUE}.  With the default
+    \code{outerOpt="trust"} the curvature comes from the damped-BFGS update
+    (\code{outerTrustHessian="auto"}); the exact outer Hessian is
+    \code{outerTrustHessian="analytic"}, and \code{"hybrid"} reseeds BFGS from it.
+
+    The default, \code{"auto"}, chooses by model: a closed-form model (no
+    ODEs; a \code{linCmt()} model without a modeled \code{f()}, lag, rate,
+    duration or initial amount counts too) fit by \code{focei}, \code{foce} or
+    \code{focep} (or their mu-referenced variants) that is in the analytic
+    scope above uses \code{fast=TRUE} with its default outer optimizer
+    (unless another gradient-based \code{outerOpt} is given); every other
+    fit uses \code{fast=FALSE}.}
 
 \item{dropZeroSens}{When \code{TRUE}, the inner and outer
 sensitivity models leave out structurally zero sensitivity states (zero
@@ -542,7 +550,7 @@ with different values is an error.}
 \code{fast=TRUE} gradient writes each repeated sub-expression once, which
 shortens the set-up of large models; the gradient is the same to round-off.
 It needs an rxode2 whose \code{.rxSens()} has \code{share=}, and has no
-effect with \code{adjointGrad=TRUE}.}
+effect with \code{adjointGrad=TRUE} or for a \code{linCmt()} model.}
 
 \item{priorMethod}{Which of the shared prior kernel's three omega
     conventions (nlmixr2/rxode2#1270) to evaluate an \code{ini({})}
@@ -1093,7 +1101,9 @@ of each solve.}
 For \code{"nlminb"}, \code{"auto"}, \code{"hybrid"} and \code{"bfgs"} leave
 curvature to its BFGS approximation; \code{"analytic"} and \code{"fd"} request a Hessian.
 For \code{"trust"}, \code{"auto"} (default) is \code{"bfgs"}, which reached
-the exact-Hessian optimum in less time.  \code{"hybrid"} is the
+the exact-Hessian optimum in less time, except for a \code{linCmt()} model,
+where it is \code{"hybrid"} (BFGS alone needs several times the
+iterations there).  \code{"hybrid"} is the
 damped-BFGS update reseeded from the analytical outer Hessian on its first
 curvature call and every \code{outerTrustHybridEvery} after.  \code{"analytic"}
 uses the analytical outer Hessian at every iteration.  Both require
@@ -1476,9 +1486,10 @@ sd, c = power exponent (1 in the proportional case).}
 prediction of exactly 0.  `"focei"` (default) uses the prediction as is:
 a residual variance of 0 is taken as 1 and a tiny one is floored, as the
 FOCEi likelihood always has, for every endpoint and estimation method.
-`"legacy"` keeps each method's earlier handling (for example a
-`dnorm()` endpoint's unguarded variance, or rxode2ll's `llikNorm()` in
-the nlm family).}
+`"legacy"` keeps each method's earlier handling (for example the
+unguarded variance of an endpoint with `dnorm()` in the model, or
+rxode2ll's `llikNorm()` in the nlm family); FOCEi and Laplace fits of
+other Gaussian endpoints use the `"focei"` rule either way.}
 
 \item{badSolveObjfAdj}{The objective function adjustment when the
 ODE system cannot be solved.  It is based on each individual bad

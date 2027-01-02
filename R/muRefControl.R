@@ -462,7 +462,13 @@ nmObjGetFoceiControl.ilaplace <- function(x, ...) {
     names(.ctl),
     function(.n) {
       # a setting and its defaulted flag travel together, so neither is rebuilt alone
-      if (!(.n %in% names(.src)) || .n %in% c("covGrad", "covGradDefault", "dropZeroSens", "dropZeroSensDefault")) {
+      .travel <- c("covGrad", "covGradDefault", "dropZeroSens", "dropZeroSensDefault",
+                   "outerOptDefault", "relTolDefault", "fastAuto")
+      if (!(.n %in% names(.src)) || .n %in% .travel) {
+        return(TRUE)
+      }
+      # an explicit optimizer, even the default one, is kept as asked for
+      if (.n %in% c("outerOpt", "outerOptTxt", "outerOptFun") && !isTRUE(.ctl$outerOptDefault)) {
         return(TRUE)
       }
       !isTRUE(all.equal(.ctl[[.n]], .src[[.n]]))
