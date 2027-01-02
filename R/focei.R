@@ -6052,7 +6052,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## thetas reuse an eta's sensitivity states.
   ## Version 48 (46, 47: other open pull requests): dropZeroSens defaults to TRUE for every route.
   ## Version 50 (46, 47, 49: other open pull requests): the linCmt() carry reads a steady state's own part.
-  .cacheFormat <- 50L
+  ## Version 51 (49: another open pull request): the adjoint set-ups carry the blocks of their base states.
+  .cacheFormat <- 51L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.
