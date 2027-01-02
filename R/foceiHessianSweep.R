@@ -109,8 +109,13 @@
     return(.why)
   }
   .lines <- strsplit(modTxt, "\n", fixed = TRUE)[[1]]
-  .eq <- grep("^\\s*(d/dt\\(|rx_(predf|rvarf|f1|rvar1)_)", .lines, value = TRUE)
-  .dose <- function(.kind) grep(paste0("^\\s*(", .kind, ")\\("), .lines, value = TRUE)
+  # (with the shared sub-expressions they read)
+  .read <- function(.re) {
+    .l <- grepl(.re, .lines)
+    .lines[.l | .foceiShareDefs(.lines, .lines[.l])]
+  }
+  .eq <- .read("^\\s*(d/dt\\(|rx_(predf|rvarf|f1|rvar1)_)")
+  .dose <- function(.kind) .read(paste0("^\\s*(", .kind, ")\\("))
   .hist <- "(tad|tafd|tlast|tfirst)0?"
   if (any(.foceiReads(.dose("alag|lag|rate|dur"), .hist))) {
     return("an alag(), rate() or dur() that reads the time since a dose is not covered")
