@@ -2305,7 +2305,8 @@ static void impMStepThetaCollect(ImpOuterState& st, int iter, arma::vec& g, arma
 // relative to each theta's own magnitude.  H is Gauss-Newton and hence positive
 // semi-definite, so the damping only improves its conditioning and rotates the
 // step toward a scaled gradient step.
-static bool impMStepDampedStep(const arma::vec& g, const arma::mat& H, arma::vec& step) {
+template <class Rel>
+static bool impMStepDampedStep(const arma::vec& g, const arma::mat& H, arma::vec& step, Rel rel) {
   double hscale = H.is_finite() ? arma::abs(H.diag()).max() : 0.0;
   if (!R_finite(hscale) || hscale <= 0.0) hscale = 1.0;
   // Start AT lambda = 1e-8, not at 0.  Reaching here means H already
@@ -2320,7 +2321,7 @@ static bool impMStepDampedStep(const arma::vec& g, const arma::mat& H, arma::vec
   // rather than silently returning a least-squares answer.
   return newtonRidgeSolve(H, g, step, NewtonRidge{1e-8, 0.0, 100.0, hscale, 12},
                           arma::solve_opts::no_approx, 0.0,
-                          [](const arma::vec &cand) { return impStructStepRel(cand) <= IMP_MSTEP_TRUST; });
+                          [&](const arma::vec &cand) { return rel(cand) <= IMP_MSTEP_TRUST; });
 }
 
 // The Newton step on the non-mu structural thetas is only as trustworthy
@@ -2350,16 +2351,30 @@ static bool impMStepDampedStep(const arma::vec& g, const arma::mat& H, arma::vec
 // fit.  The sanity bound alongside it is deliberately loose: it exists to
 // catch a step no honest M-step would ever propose, not to shape normal
 // ones.
+//
+// A theta with ini() bounds stays inside them: newtonBoxStep() solves for the
+// thetas that are not held at a bound, each solve under the rules above.
 static void impMStepThetaStep(const arma::vec& g, const arma::mat& H) {
-  arma::vec step;
-  double rc = 0.0;
-  if (H.is_finite()) rc = arma::rcond(H);
-  bool wellCond = R_finite(rc) && rc > 1e-10;
-  if (wellCond && arma::solve(step, H, g) && step.is_finite() &&
-      impStructStepRel(step) <= IMP_MSTEP_SANE) {
-    impUpdateStructThetas(step);
-  } else if (impMStepDampedStep(g, H, step)) {
-    nMStepDamped++;
+  arma::vec step, lo, hi;
+  bool damped = false;
+  impStructStepBox(lo, hi);
+  auto solveFree = [&](const arma::mat& Hf, const arma::vec& gf, const arma::uvec& idx, arma::vec& d) {
+    auto rel = [&](const arma::vec& cand) {
+      arma::vec full = step; // the part taken so far counts too
+      full.elem(idx) += cand;
+      return impStructStepRel(full);
+    };
+    double rc = Hf.is_finite() ? arma::rcond(Hf) : 0.0;
+    if (R_finite(rc) && rc > 1e-10 && arma::solve(d, Hf, gf) && d.is_finite() &&
+        rel(d) <= IMP_MSTEP_SANE) {
+      return true;
+    }
+    if (!impMStepDampedStep(gf, Hf, d, rel)) return false;
+    damped = true;
+    return true;
+  };
+  if (newtonBoxStep(H, g, lo, hi, step, solveFree)) {
+    if (damped) nMStepDamped++;
     impUpdateStructThetas(step);
   } else {
     // Even heavily damped the step will not come inside the trust region
@@ -2956,4 +2971,17 @@ void impOuter(Environment e) {
 
   // Restore the solve core count if it was forced serial for the mixture EM.
   if (st.savedCores > 0) impSetSolveCores(st.savedCores);
+}
+
+// Test-only: newtonBoxStep() (newtonStep.h) with a plain solve; an empty vector when it fails
+//[[Rcpp::export]]
+arma::vec newtonBoxStepTest(const arma::mat& H, const arma::vec& g, const arma::vec& lo, const arma::vec& hi) {
+  if (H.n_rows != g.n_elem || H.n_cols != g.n_elem || lo.n_elem != g.n_elem || hi.n_elem != g.n_elem) {
+    Rcpp::stop("'H', 'g', 'lo' and 'hi' must have matching dimensions");
+  }
+  arma::vec s;
+  bool ok = newtonBoxStep(H, g, lo, hi, s, [](const arma::mat& Hf, const arma::vec& gf, const arma::uvec&, arma::vec& d) {
+    return arma::solve(d, Hf, gf, arma::solve_opts::no_approx) && d.is_finite();
+  });
+  return ok ? s : arma::vec();
 }

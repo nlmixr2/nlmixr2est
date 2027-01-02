@@ -291,6 +291,20 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// newtonBoxStepTest
+arma::vec newtonBoxStepTest(const arma::mat& H, const arma::vec& g, const arma::vec& lo, const arma::vec& hi);
+RcppExport SEXP _nlmixr2est_newtonBoxStepTest(SEXP HSEXP, SEXP gSEXP, SEXP loSEXP, SEXP hiSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type H(HSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type g(gSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type lo(loSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type hi(hiSEXP);
+    rcpp_result_gen = Rcpp::wrap(newtonBoxStepTest(H, g, lo, hi));
+    return rcpp_result_gen;
+END_RCPP
+}
 // foceiCheckIndCounts_
 void foceiCheckIndCounts_(Rcpp::IntegerMatrix counts);
 RcppExport SEXP _nlmixr2est_foceiCheckIndCounts_(SEXP countsSEXP) {

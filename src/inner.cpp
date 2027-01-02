@@ -1395,6 +1395,8 @@ struct focei_options {
   IntegerVector impThetaSensIdx; // 0-based theta indices with a d(f)/d(theta) sensitivity output
   std::vector<int> impThetaSensFdCol; // columns of impThetaSensIdx that are differenced instead
   IntegerVector impOmegaFixedEta; // 0-based eta indices whose Omega diagonal is fixed
+  // ini() bounds of every theta, which the imp-family M-step keeps; empty for other methods
+  std::vector<double> impThetaLower, impThetaUpper;
 };
 
 focei_options op_focei;
@@ -12765,6 +12767,13 @@ NumericVector foceiSetup_(const RObject &obj,
     if (foceiO.containsElementNamed("impOmegaFixedEta"))
       op_focei.impOmegaFixedEta = as<IntegerVector>(foceiO["impOmegaFixedEta"]);
   }
+  op_focei.impThetaLower.clear();
+  op_focei.impThetaUpper.clear();
+  if (op_focei.isImpmap && foceiO.containsElementNamed("impThetaLower") &&
+      foceiO.containsElementNamed("impThetaUpper")) {
+    op_focei.impThetaLower = as<std::vector<double>>(foceiO["impThetaLower"]);
+    op_focei.impThetaUpper = as<std::vector<double>>(foceiO["impThetaUpper"]);
+  }
   // The nonparametric engines are NOT isImpmap, but they do call the shared
   // M-step helpers: npagOuter runs impMuInterceptStep() (which iterates
   // op_focei.impMuThetaIdx) and impGetOmegaFixedEta().  R computes both maps for
@@ -19150,6 +19159,87 @@ double impUpdateMuThetas() {
   return updateMuGroups();
 }
 
+// ini() bounds of theta th in the imp-family M-step (infinite for other methods)
+static inline void impThetaBounds(int th, double &lower, double &upper) {
+  lower = R_NegInf;
+  upper = R_PosInf;
+  if (th < (int)op_focei.impThetaLower.size()) lower = op_focei.impThetaLower[th];
+  if (th < (int)op_focei.impThetaUpper.size()) upper = op_focei.impThetaUpper[th];
+}
+
+// Unbounded shift of one simple mu intercept (theta th, eta et), whose etas sum
+// to s.  s - nsub*delta is the score of the (unnormalized) Gaussian log-lik
+// "sum_i(eta_i - delta)" in delta; delta=s/nsub is its zero.  When th is
+// prior-referenced, fold in the prior's own score/curvature (evaluated
+// at the current th, i.e. delta=0 -- new_theta = th_old + delta, so the
+// prior's gradient/Hessian w.r.t. delta at delta=0 is identical to its
+// gradient/Hessian w.r.t. theta at th_old, no extra chain rule needed):
+// joint stationarity (s - nsub*delta) + grad0 + Hp*delta = 0.  Exact for
+// a Gaussian prior (Hp then delta-independent); a one-step Newton
+// correction otherwise -- see updateMuGroups()'s identical derivation.
+static double impMuInterceptShift(int th, int et, double s, int nsub) {
+  if (!priorSpecReferencesTheta(th)) return s / (double)nsub;
+  std::vector<int> idx(1, th);
+  arma::vec grad0; arma::mat Hp;
+  priorGradHessFor(idx, grad0, Hp);
+  // the data score (s - nsub*delta) is on the LL scale once weighted by
+  // eta's precision
+  double wk = curOmegaInv()(et, et);
+  if (!(wk > 0) || !R_FINITE(wk)) wk = 1.0;
+  double denom = wk * (double)nsub - Hp(0, 0);
+  return (std::fabs(denom) > 1e-8) ? (wk * s + grad0[0]) / denom : s / (double)nsub;
+}
+
+// Shift of each simple mu intercept that maximizes the M-step objective inside the
+// ini() bounds.  With correlated etas, one held at its bound moves the best value
+// of the others.  Returns false when no bound is in the way, of this joint maximum
+// or of an intercept's own shift (or the joint solve fails).
+static bool impMuInterceptBox(int nsub, arma::vec &delta) {
+  const int n = op_focei.impMuThetaIdx.size();
+  if (n == 0 || op_focei.impThetaLower.empty()) return false;
+  arma::vec etaSum(op_focei.neta, arma::fill::zeros);
+  for (int id = 0; id < nsub; ++id) {
+    for (int j = 0; j < (int)op_focei.neta; ++j) etaSum[j] += inds_focei[id].eta[j];
+  }
+  std::vector<int> th(n);
+  arma::uvec et(n);
+  arma::vec lo(n), hi(n), grad0;
+  arma::mat Hp;
+  bool anyBound = false;
+  for (int g = 0; g < n; ++g) {
+    th[g] = op_focei.impMuThetaIdx[g];
+    et[g] = op_focei.impMuEtaIdx[g];
+    double lower, upper, cur = op_focei.fullTheta[th[g]];
+    impThetaBounds(th[g], lower, upper);
+    anyBound = anyBound || R_FINITE(lower) || R_FINITE(upper);
+    lo[g] = std::min(0.0, lower - cur);
+    hi[g] = std::max(0.0, upper - cur);
+  }
+  if (!anyBound) return false;
+  priorGradHessFor(th, grad0, Hp);
+  const arma::mat &Oi = curOmegaInv();
+  const arma::vec score = Oi.rows(et) * etaSum + grad0;
+  const arma::mat Hdata = (double)nsub * Oi.submat(et, et);
+  arma::mat H = Hdata - Hp;
+  if (!H.is_sympd()) {
+    // a prior that is not log-concave here (a Cauchy tail): keep its concave part only
+    arma::vec ev;
+    arma::mat V;
+    if (!arma::eig_sym(ev, V, arma::mat(-Hp))) return false;
+    H = Hdata + V * arma::diagmat(arma::clamp(ev, 0.0, arma::datum::inf)) * V.t();
+  }
+  if (!newtonBoxStep(H, score, lo, hi, delta,
+                     [](const arma::mat &Hf, const arma::vec &gf, const arma::uvec &, arma::vec &d) {
+    return arma::solve(d, Hf, gf, arma::solve_opts::no_approx) && d.is_finite();
+  })) return false;
+  for (int g = 0; g < n; ++g) {
+    if (delta[g] == lo[g] || delta[g] == hi[g]) return true;
+    const double own = impMuInterceptShift(th[g], (int)et[g], etaSum[et[g]], nsub);
+    if (own < lo[g] || own > hi[g]) return true;
+  }
+  return false;
+}
+
 // EM update for the simple mu-referenced intercepts (thetas that are the
 // population mean of an eta, with no covariates -- these are not handled by the
 // covariate regression in updateMuGroups()).  Operates on the current per-subject
@@ -19162,34 +19252,20 @@ void impMuInterceptStep() {
   if (nsub == 0) return;
   IntegerVector &thIdx = op_focei.impMuThetaIdx;
   IntegerVector &etIdx = op_focei.impMuEtaIdx;
+  arma::vec boxed;
+  const bool useBox = impMuInterceptBox(nsub, boxed);
   for (int g = 0; g < thIdx.size(); ++g) {
     int th = thIdx[g], et = etIdx[g];
     double s = 0.0;
     for (int id = 0; id < nsub; ++id) s += inds_focei[id].eta[et];
-    // s - nsub*delta is the score of the (unnormalized) Gaussian log-lik
-    // "sum_i(eta_i - delta)" in delta; delta=s/nsub is its zero.  When th is
-    // prior-referenced, fold in the prior's own score/curvature (evaluated
-    // at the current th, i.e. delta=0 -- new_theta = th_old + delta, so the
-    // prior's gradient/Hessian w.r.t. delta at delta=0 is identical to its
-    // gradient/Hessian w.r.t. theta at th_old, no extra chain rule needed):
-    // joint stationarity (s - nsub*delta) + grad0 + Hp*delta = 0.  Exact for
-    // a Gaussian prior (Hp then delta-independent); a one-step Newton
-    // correction otherwise -- see updateMuGroups()'s identical derivation.
-    double delta;
-    if (priorSpecReferencesTheta(th)) {
-      std::vector<int> idx(1, th);
-      arma::vec grad0; arma::mat Hp;
-      priorGradHessFor(idx, grad0, Hp);
-      // the data score (s - nsub*delta) is on the LL scale once weighted by
-      // eta's precision
-      double wk = curOmegaInv()(et, et);
-      if (!(wk > 0) || !R_FINITE(wk)) wk = 1.0;
-      double denom = wk * (double)nsub - Hp(0, 0);
-      delta = (std::fabs(denom) > 1e-8) ? (wk * s + grad0[0]) / denom : s / (double)nsub;
-    } else {
-      delta = s / (double)nsub;
+    double delta = useBox ? boxed[g] : impMuInterceptShift(th, et, s, nsub);
+    double lower, upper, next = op_focei.fullTheta[th] + delta;
+    impThetaBounds(th, lower, upper);
+    if (next < lower || next > upper) {
+      next = next < lower ? lower : upper;
+      delta = next - op_focei.fullTheta[th];
     }
-    op_focei.fullTheta[th] += delta;
+    op_focei.fullTheta[th] = next;
     for (int id = 0; id < nsub; ++id) {
       rx_solving_options_ind *ind = getSolvingOptionsInd(rx, getRxId(id));
       inds_focei[id].eta[et] -= delta;
@@ -19324,6 +19400,27 @@ double impStructStepRel(const arma::vec& step) {
     if (rel > worst) worst = rel;
   }
   return worst;
+}
+
+// How far down (negative) a theta may step toward its lower bound: 90% of the
+// way, and never closer than FOCEi's margin.  Landing on the bound would stop
+// the fit when the model is singular there (a volume or residual SD of 0).
+static inline double impStepToLower(double th, double lower, double upper) {
+  if (!R_FINITE(lower)) return R_NegInf;
+  double stop = lower + boundMargin(lower, upper, 1e-8, 1e-8);
+  return std::min(0.0, std::max(0.9 * (lower - th), stop - th));
+}
+
+void impStructStepBox(arma::vec& lo, arma::vec& hi) {
+  IntegerVector &thIdx = op_focei.impThetaSensIdx;
+  lo.set_size(thIdx.size());
+  hi.set_size(thIdx.size());
+  for (int s = 0; s < thIdx.size(); ++s) {
+    double lower, upper, th = op_focei.fullTheta[thIdx[s]];
+    impThetaBounds(thIdx[s], lower, upper);
+    lo[s] = impStepToLower(th, lower, upper);
+    hi[s] = -impStepToLower(-th, -upper, -lower);
+  }
 }
 
 // Newton step on the non-mu structural thetas: add step[s] to theta

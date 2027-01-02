@@ -78,6 +78,10 @@ impQrPoints_ <- function(isample, neta, shift, scramble = "none", seed = 42L) {
     .Call(`_nlmixr2est_impQrPoints_`, isample, neta, shift, scramble, seed)
 }
 
+newtonBoxStepTest <- function(H, g, lo, hi) {
+    .Call(`_nlmixr2est_newtonBoxStepTest`, H, g, lo, hi)
+}
+
 foceiCheckIndCounts_ <- function(counts) {
     invisible(.Call(`_nlmixr2est_foceiCheckIndCounts_`, counts))
 }
