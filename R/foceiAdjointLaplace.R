@@ -162,7 +162,13 @@ NULL
 .foceiLapAugModel <- function(ui, dir, split, plain = FALSE, sweep = FALSE) {
   .key <- tryCatch(
     paste0(
-      if (plain) "lapplain|" else if (sweep) "lapSweep|" else "lap|",
+      if (plain) {
+        "lapplain|"
+      } else if (sweep) {
+        "lapSweep|"
+      } else {
+        "lap|"
+      },
       rxUiGet.foceiModelDigest(list(ui)),
       "|",
       paste(c(split$dirs, split$adjTheta, split$type, split$scale), collapse = ","),
@@ -427,7 +433,9 @@ NULL
     )
     .outs <- c(.outs, vapply(.cSe, .toRx, ""))
     # the adjoint's transform and df columns are plain outputs; the sweep carries them as `.cAux`
-    if (!sweep) .outs <- c(.outs, setNames(.tbs, c("rx_cyj_", "rx_clam_", "rx_clo_", "rx_chi_", "rx_cnu_")))
+    if (!sweep) {
+      .outs <- c(.outs, setNames(.tbs, c("rx_cyj_", "rx_clam_", "rx_clo_", "rx_chi_", "rx_cnu_")))
+    }
     # the sweep of a transformed or t endpoint: each row's transform and df (values, not moving with a direction)
     if (sweep && .foceiLapCensAux(ui)) {
       .ex <- .foceiLapCensAuxExprs(ui, .s, c(.st, .eta, split$adjTheta, .foceiLapEstThetas(ui)))
