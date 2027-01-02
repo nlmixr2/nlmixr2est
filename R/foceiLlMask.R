@@ -210,18 +210,18 @@
   }))
 }
 
-#' Mask the inner model's log-density in its symengine environment
+#' Mask a model's log-density in its symengine environment
 #'
 #' `rx_pred_` becomes the masked form for the derivatives; `.foceiLlUnmaskInner()` puts it back.
-#' @param s symengine environment of the inner model
+#' @param s symengine environment of the inner or theta-sensitivity model
 #' @param ui model UI
+#' @param on is `rx_pred_` a log-density?  By default not for a Gaussian-like endpoint built without llik
 #' @return nothing, called for its side effects on `s`
 #' @noRd
-.foceiLlMaskInner <- function(s, ui) {
+.foceiLlMaskInner <- function(s, ui, on = .foceiLlFlatOn(ui, TRUE, c("norm", "dnorm", "t", "cauchy"))) {
   s$..llMask <- NULL
   s$..llPredRaw <- NULL
-  # rx_pred_ is a prediction, not a log-density, for a Gaussian-like endpoint built without llik
-  s$..llMaskOn <- .foceiLlFlatOn(ui, TRUE, c("norm", "dnorm", "t", "cauchy")) &&
+  s$..llMaskOn <- on &&
     !any(startsWith(as.character(s$..laggedVars), "rx_ar"))
   if (!s$..llMaskOn) {
     return(invisible())
