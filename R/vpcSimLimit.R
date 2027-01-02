@@ -58,12 +58,15 @@
 #' other random number is needed, and a draw far from the bound is unchanged.
 #'
 #' @param eps quoted name of the residual draw
+#' @param mean,sd quoted mean and standard deviation of the (transformed)
+#'   observation; with `ar()` they are conditional on the previous residual
 #' @param lower,upper bounds on the scale of the data
 #' @return list of quoted model lines; the truncated draw is `rx.vpcEps`
 #' @noRd
-.vpcSimTruncLines <- function(eps, lower, upper) {
+.vpcSimTruncLines <- function(eps, mean, sd, lower, upper) {
   .z <- function(bound) {
-    bquote((rxTBS(.(bound), rx_lambda_, rx_yj_, rx_low_, rx_hi_) - rx_pred_) / sqrt(rx_r_))
+    .tbs <- bquote(rxTBS(.(bound), rx_lambda_, rx_yj_, rx_low_, rx_hi_))
+    bquote((.(.tbs) - rx.vpcMean) / rx.vpcSd)
   }
   # the bound itself is used once the probability beyond it underflows
   if (!is.finite(upper)) {
@@ -95,10 +98,44 @@
       }
     })
   }
-  # without residual error the simulation is the prediction
+  # without (new) residual error the draw is not used; an infinite prediction
+  # (log(0) at a dose) would make the ar() state NaN for the later records
   list(
+    bquote(rx.vpcMean ~ .(mean)),
+    bquote(rx.vpcSd ~ .(sd)),
     bquote(rx.vpcEps ~ .(eps)),
-    bquote(if (rx_r_ > 0) .(.lines))
+    bquote(if (rx.vpcSd > 0 && abs(rx.vpcMean) < 1e300) .(.lines))
+  )
+}
+
+#' Mean and standard deviation in the residual line of a simulation model
+#'
+#' The line is `sim <- rxTBSi(rx_pred_ + sd * eps, ...)`, or with `ar()`
+#' `rx.arNew.<var> <- phi * <previous residual> + sd * eps`.
+#'
+#' @param line quoted model line
+#' @param var endpoint variable
+#' @return list with the quoted `mean` and `sd`; `NULL` for any other line
+#' @noRd
+.vpcSimResidual <- function(line, var) {
+  .sum <- line[[3]]
+  .ar <- identical(line[[2]], as.name(paste0("rx.arNew.", var)))
+  if (identical(line[[2]], quote(sim)) && is.call(.sum) && length(.sum) > 1L) {
+    .sum <- .sum[[2]]
+  } else if (!.ar) {
+    return(NULL)
+  }
+  .eps <- as.name(paste0("rxerr.", var))
+  .isCall <- function(x, op) {
+    is.call(x) && length(x) == 3L && identical(x[[1]], op)
+  }
+  if (!.isCall(.sum, quote(`+`)) || !.isCall(.sum[[3]], quote(`*`)) ||
+    !identical(.sum[[3]][[3]], .eps)) {
+    return(NULL)
+  }
+  list(
+    mean = if (.ar) bquote(rx_pred_ + .(.sum[[2]])) else .sum[[2]],
+    sd = .sum[[3]][[2]]
   )
 }
 
@@ -111,12 +148,17 @@
 .vpcSimTruncate <- function(model, bounds) {
   .addLines <- function(line) {
     .w <- which(paste0("rxerr.", bounds$var) %in% all.names(line))
-    if (length(.w) != 1L || !identical(line[[2]], quote(sim))) {
+    .res <- if (length(.w) == 1L) .vpcSimResidual(line, bounds$var[.w])
+    if (is.null(.res)) {
       return(list(line))
     }
-    .eps <- str2lang(paste0("rxerr.", bounds$var[.w]))
-    .new <- do.call(substitute, list(line, setNames(list(quote(rx.vpcEps)), as.character(.eps))))
-    c(.vpcSimTruncLines(.eps, bounds$lower[.w], bounds$upper[.w]), list(.new))
+    .eps <- as.name(paste0("rxerr.", bounds$var[.w]))
+    .sub <- setNames(list(quote(rx.vpcEps)), as.character(.eps))
+    .new <- do.call(substitute, list(line, .sub))
+    .lines <- .vpcSimTruncLines(
+      .eps, .res$mean, .res$sd, bounds$lower[.w], bounds$upper[.w]
+    )
+    c(.lines, list(.new))
   }
   .walk <- function(x) {
     if (!is.call(x)) {

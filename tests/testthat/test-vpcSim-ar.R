@@ -86,6 +86,92 @@ nmTest({
     expect_equal(cor(.w), 0.9^abs(outer(.t, .t, "-")), tolerance = 0.03)
   })
 
+  # censored at 7.5 with the M4 bound 7; small later doses keep it in reach
+  .arCens <- function(n) {
+    .d <- .arData(n)
+    .d$AMT[.d$AMT == 100] <- 10
+    .d$CENS <- as.integer(.d$EVID == 0 & .d$TIME == 3)
+    .d$DV[.d$CENS == 1] <- 7.5
+    .d$LIMIT <- ifelse(.d$CENS == 1, 7, NA_real_)
+    .d
+  }
+
+  # each draw is uniform on its conditional truncated normal distribution
+  .expectTruncated <- function(sim, trans = identity) {
+    expect_true(all(is.finite(sim$sim)))
+    expect_gt(min(sim$sim), 7 - 1e-6)
+    .ip <- matrix(trans(sim$ipred), ncol = 5, byrow = TRUE)
+    .e <- matrix(trans(sim$sim), ncol = 5, byrow = TRUE) - .ip
+    .sd <- if (identical(trans, identity)) 0.5 else 0.05
+    for (i in 1:5) {
+      .m <- if (i == 1) 0 else 0.9 * .e[, i - 1]
+      .s <- if (i == 1) .sd else .sd * sqrt(1 - 0.9^2)
+      .p0 <- pnorm(trans(7) - .ip[, i], .m, .s)
+      if (i > 1) {
+        expect_gt(mean(.p0), 0.01)
+      }
+      # where nearly all is beyond the bound this loses its precision
+      .w <- .p0 < 1 - 1e-8
+      .u <- (pnorm(.e[, i], .m, .s) - .p0)[.w] / (1 - .p0[.w])
+      expect_gt(suppressWarnings(stats::ks.test(.u, "punif")$p.value), 0.001)
+    }
+  }
+
+  test_that("the ar() residual is truncated at LIMIT given the previous one", {
+    skip_if(.oldRxode2(), "rxode2 without nlmixr2/rxode2#3087")
+    .expectTruncated(vpcSim(.posthoc(.ar, .arCens(40)), n = 100))
+  })
+
+  test_that("a prediction of 0 at the dose does not spoil a log-normal ar() residual", {
+    skip_if(.oldRxode2(), "rxode2 without nlmixr2/rxode2#3087")
+    # an oral dose, so that the concentration is 0 at the dose
+    .oral <- function() {
+      ini({
+        tcl <- log(4)
+        tv <- log(30)
+        eta.cl ~ 0.01
+        add.sd <- 0.05
+        rho <- c(0, 0.9, 1)
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        v <- exp(tv)
+        d/dt(depot) <- -5 * depot
+        d/dt(central) <- 5 * depot - cl / v * central
+        cp <- central / v
+        cp ~ lnorm(add.sd) + ar(rho)
+      })
+    }
+    # log(0) is -Inf without safeLog
+    .expectTruncated(vpcSim(.posthoc(.oral, .arCens(40)), n = 100, safeLog = FALSE), log)
+  })
+
+  test_that("with two endpoints only the ar() one with a LIMIT is truncated", {
+    skip_if(.oldRxode2(), "rxode2 without nlmixr2/rxode2#3087")
+    .two <- .ar |>
+      rxode2::model(cp ~ lnorm(add.sd) + ar(rho)) |>
+      rxode2::model(
+        {
+          eff <- 10 + cp
+          eff ~ add(b.sd)
+        },
+        append = TRUE
+      ) |>
+      rxode2::ini(add.sd = 0.05, b.sd = 20)
+    .d <- .arCens(20)
+    .d$DVID <- "cp"
+    .e <- .d[.d$EVID == 0, ]
+    .e$DVID <- "eff"
+    .e$DV <- 10
+    .e$CENS <- 0L
+    .e$LIMIT <- NA_real_
+    .d <- rbind(.d, .e)
+    .d <- .d[order(.d$ID, .d$TIME, -.d$EVID), ]
+    .sim <- vpcSim(.posthoc(.two, .d), n = 50)
+    .expectTruncated(.sim[.sim$CMT == "cp", ], log)
+    expect_lt(min(.sim$sim[.sim$CMT == "eff"]), 0)
+  })
+
   test_that("npde works with an ar() residual error", {
     skip_if(.oldRxode2(), "rxode2 without nlmixr2/rxode2#3087")
     .fit <- .posthoc(.ar, .arData(6), table = tableControl(npde = TRUE, nsim = 100))
