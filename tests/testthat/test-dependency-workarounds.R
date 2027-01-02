@@ -514,7 +514,8 @@ test_that("slot-147 work-around: rxode2's rxLhsStoreSet()", {
 .depMuRefUseRemove <- paste(
   "the local ui$muRefUse for an rxode2 without it (rxode2 PR 2599): remove",
   ".muRefUseLocal() and its call in .muRefUse() (R/foceiCovAnalytic.R), the",
-  "fallback test in test-muref-use.R, and this block"
+  "fallback test in test-muref-use.R, its line in",
+  "helper-cov-analytic-declines.R, and this block"
 )
 
 # Does the installed rxode2 have ui$muRefUse?

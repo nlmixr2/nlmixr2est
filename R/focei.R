@@ -5491,7 +5491,6 @@ attr(rxUiGet.predDfFocei, "rstudio") <- NA
   nlmixr2global$foceiUnifyInner <- .innerMv
   .outerAm <- if (.skipOuter) NULL else tryCatch(rxUiGet.foceiOuter(list(ui)), error = function(e) NULL)
   nlmixr2global$foceiUnifyInner <- NULL
-  nlmixr2global$foceiPoolParams <- NULL
   if (.unifyInner) {
     inner <- if (isTRUE(.outerAm$innerUnified) && .foceiUnifyLhsOk(.outerAm$augMod, .innerMv)) {
       .outerAm$augMod

@@ -38,7 +38,8 @@
   .rxSolveGetControlForNlmixr = "fit has no covariance matrix, so thetas are fixed across studies",
   .saemFitModel = ".mstepNote",
   .thetaBoundWarn = "estimate at its bound: ",
-  .thetaZeroGradWarn = "zero final gradient: "
+  .thetaZeroGradWarn = "zero final gradient: ",
+  priorsFromFit = "the fit has no standard error for "
 )
 
 # whether a warning call is the one `except` names for function `n`
