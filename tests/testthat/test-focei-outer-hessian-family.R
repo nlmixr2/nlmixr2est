@@ -13,7 +13,8 @@ test_that("FOCE and AGQ curvature includes their objective-specific terms", {
     AMT = 0,
     EVID = 0
   )
-  for (family in c("FOCE", "FOCE+", "AGQ3", "AGQ5")) {
+  # FOCEAGQ3: AGQ without interaction, R frozen at eta = 0 at every node
+  for (family in c("FOCE", "FOCE+", "AGQ3", "AGQ5", "FOCEAGQ3")) {
     for (inner in c("n1qn1", "trust")) {
       observed <- NULL
       optimizer <- function(par, fn, gr, lower, upper, control) {
@@ -53,9 +54,9 @@ test_that("FOCE and AGQ curvature includes their objective-specific terms", {
         fast = TRUE,
         outerOpt = optimizer,
         innerOpt = inner,
-        interaction = !(family %in% c("FOCE", "FOCE+")),
+        interaction = !(family %in% c("FOCE", "FOCE+", "FOCEAGQ3")),
         foce = if (family == "FOCE+") "foce+" else "nonmem",
-        nAGQ = if (startsWith(family, "AGQ")) as.integer(sub("AGQ", "", family)) else 0L,
+        nAGQ = if (grepl("AGQ", family, fixed = TRUE)) as.integer(sub(".*AGQ", "", family)) else 0L,
         print = 0,
         covMethod = "",
         calcTables = FALSE,
@@ -68,8 +69,10 @@ test_that("FOCE and AGQ curvature includes their objective-specific terms", {
         scaleTo = 0,
         rxControl = rxode2::rxControl(atol = 1e-11, rtol = 1e-11)
       )
-      .nlmixr(model, data, "focei", control = control)
+      fit <- .nlmixr(model, data, "focei", control = control)
       expect_type(observed, "list")
+      # the curvature is checked against the analytic gradient, not finite differences
+      expect_gt(attr(nlmixr2ObjGrad(fit), "nAnalyticGradDirect"), 0)
       expect_equal(observed$hessian, t(observed$hessian), tolerance = 1e-10)
       expect_lt(norm(observed$hessian - observed$reference, "F") / norm(observed$reference, "F"), 2e-3)
       expect_lt(observed$drift, 1e-7)
