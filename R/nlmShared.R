@@ -755,6 +755,7 @@
   .control <- .ui$control
   .data <- env$data
   .foceiNoteConstCovs(.ui, .data)
+  .nlmFamilyLinCmtSs(.ui, .data)
   .ret <- new.env(parent = emptyenv())
   .ret$table <- env$table
   nlmixrWithTiming("setup", {
@@ -833,6 +834,33 @@
   .env <- .ret$env
   .env$method <- method
   .ret
+}
+
+#' Tell the nlm-family model build about the data's steady-state records
+#'
+#' Sets `foceiLinCmtSs` (the linCmt() carry reads a steady state's own part),
+#' `linCmtSsNoCarry` (an rxode2 without nlmixr2/rxode2#2923 crashes in the
+#' prediction solve beside a model with carry states once it reaches a steady
+#' state, so there is none) and `linCmtSsFd`: the carry is not there or cannot
+#' follow the records, and a covariate may change within a subject, so the
+#' model's own gradient would be wrong.
+#' @param ui rxode2 ui with its control
+#' @param data the fit's data
+#' @return nothing, called for side effects
+#' @noRd
+.nlmFamilyLinCmtSs <- function(ui, data) {
+  if (!.foceiUsesLinCmt(ui) || length(ui$allCovs) == 0L) {
+    return(invisible())
+  }
+  .ss <- .rxFoceiLinCmtHasSs(data)
+  rxode2::rxAssignControlValue(ui, "foceiLinCmtSs", .ss)
+  .noCarry <- .ss && !.rxFoceiLinCmtSsLag()
+  rxode2::rxAssignControlValue(ui, "linCmtSsNoCarry", .noCarry)
+  .fd <- .ss &&
+    (.noCarry || !.rxFoceiLinCmtCarrySsServed(data)) &&
+    .linCmtCarryMayVary(ui$allCovs, as.data.frame(data))
+  rxode2::rxAssignControlValue(ui, "linCmtSsFd", .fd)
+  invisible()
 }
 
 #' Hand the nlm problem its likelihood-penalty theta map

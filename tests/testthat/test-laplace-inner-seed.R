@@ -103,7 +103,7 @@ nmTest({
     # an earlier lag at the start: one inner iteration leaves subjects 1 and 2 where the Hessian is indefinite
     .fit1 <- function(covMethod = "") {
       .fit(
-        mod = suppressMessages(rxode2::ini(rxode2::rxode2(.mod), tlag = -1.6)),
+        mod = suppressMessages(rxode2::ini(rxode2::rxode2(.mod), tlag = -1.5)),
         fast = FALSE,
         innerOpt = "n1qn1",
         maxInnerIterations = 1L,
@@ -116,8 +116,8 @@ nmTest({
     .h <- stats::optimHess(
       .e,
       function(p) {
-        # .cp() has tlag = -0.8, and the prior stays on the eta of the model with tlag = -1.6
-        .q <- p - c(0, 0, 0.8)
+        # .cp() has tlag = -0.8, and the prior stays on the eta of the model with tlag = -1.5
+        .q <- p - c(0, 0, 0.7)
         .nll(1, .q) + sum((p^2 - .q^2) / c(0.1, 0.1, 0.05)) / 2
       },
       control = list(ndeps = rep(1e-5, 3))
