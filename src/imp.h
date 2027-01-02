@@ -158,6 +158,8 @@ void impPriorStructThetaCorrect(int nsub, arma::vec& g, arma::mat& H);
 // Fisher-scoring correction otherwise).  No-op when there is no prior
 // touching omega.  See src/inner.cpp for the derivation.
 void impPriorOmegaCorrect(arma::mat& Omega, int nsub);
+// -2*log p(theta, Omega) at the current estimates (0 without a prior)
+double impPriorObjTerm();
 // population likelihood penalty in the omega M-step (inner.cpp)
 bool impPenOmegaCorrect(arma::mat &Omega, int nsub, const arma::mat &omMask,
                         const std::vector<int> &omFixedEta, const arma::mat &Om0);

@@ -2,6 +2,11 @@
 
 ## Bug fixes
 
+- The importance-sampling covariance (`covMethod = "imp"`) of a model with `ini({})` priors now includes the prior's
+  curvature, as the FOCEi R-matrix does; it used the data likelihood alone.  Recomputed on another fit, e.g. by
+  `setCov()`, it follows that fit's `priorMethod`.  With priors, `est = "its"` moves an implicit `covMethod` to `"r"`,
+  as FOCEi does (see **Changed defaults**) (#1989).
+
 - The analytic covariance of a model with inter-occasion variability and censored data treated the censored
   observations as measured ones.  It now has the censored terms (#2701).
 
