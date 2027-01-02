@@ -4928,7 +4928,7 @@ rxUiGet.foceiEnv <- function(x, ...) {
   .sumProd <- rxode2::rxGetControl(x[[1]], "sumProd", FALSE)
   .optExpression <- rxode2::rxGetControl(x[[1]], "optExpression", TRUE)
   .cores <- .optExprCores(x[[1]])
-  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]]) && !.foceiUsesLagVar(x[[1]])
+  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]])
   .rxFinalizeInner(.s, .sumProd, .optExpression, .cores)
   .rxFinalizePred(.s, .sumProd, .optExpression, .cores)
   .s$..outer <- NULL
@@ -4961,7 +4961,7 @@ rxUiGet.foceEnv <- function(x, ...) {
   .sumProd <- rxode2::rxGetControl(x[[1]], "sumProd", FALSE)
   .optExpression <- rxode2::rxGetControl(x[[1]], "optExpression", TRUE)
   .cores <- .optExprCores(x[[1]])
-  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]]) && !.foceiUsesLagVar(x[[1]])
+  .s$..llFlatOn <- .foceiLlFlatOn(x[[1]])
   .rxFinalizeInner(.s, .sumProd, .optExpression, .cores)
   .rxFinalizePred(.s, .sumProd, .optExpression, .cores)
   .s$..outer <- NULL
@@ -6036,7 +6036,8 @@ rxUiGet.foceiModelDigest <- function(x, ...) {
   ## thetas reuse an eta's sensitivity states.
   ## Version 48 (46, 47: other open pull requests): dropZeroSens defaults to TRUE for every route.
   ## Version 49: ll() inner, 2nd-order and outer models carry the rx_llflat_<dir>_ guards (#2228).
-  .cacheFormat <- 49L
+  ## Version 50: so does the inner model of a lag() or tte() model (#2256).
+  .cacheFormat <- 50L
   ## The augmented outer model's sensitivity direction map (which theta reuses an eta's
   ## direction) is decided by code, not by the model text, so it keys the bundle too: a
   ## bundle compiled for another map would serve wrong gradient columns.

@@ -295,4 +295,205 @@ nmTest({
     expect_equal(.g$gradient, .g2$gradient, tolerance = 1e-6)
     expect_equal(.c$fit$eta$eta.l, .f2$eta$eta.l, tolerance = 1e-6)
   })
+
+  # A lag()ged value or a tte() endpoint (#2256): the probe steps a lagged value along its eta
+  # sensitivity.  The analytic outer gradient declines these models, so the guard keeps the inner mode
+  # and the objective those without the frozen rows.
+  .countData <- function(n, seed) {
+    .t <- 1:8
+    .d <- data.frame(ID = rep(seq_len(n), each = length(.t)), TIME = rep(.t, n), EVID = 0L)
+    .d$ON <- as.integer(.d$TIME <= 4)
+    .d$DV <- rxode2::rxWithSeed(seed, rxode2::rxpois(2, n = nrow(.d)))
+    .d$DV[.d$ON == 0] <- 1
+    .d
+  }
+  # the objective at tl, without and with the frozen rows
+  .objPair <- function(model, d, d2, tl) {
+    .o <- function(dat) {
+      suppressMessages(suppressWarnings(nlmixr2(rxode2::ini(model, tl = tl), dat, "laplace", .ctl())))$objective
+    }
+    .o(d) - .o(d2)
+  }
+
+  # DV * log(mu) is frozen once the exposure is off, while symengine's d/d eta.l of it is DV; the
+  # lagged term is off there too
+  .poisLag <- function() {
+    ini({
+      tl <- 0.5
+      eta.l ~ 0.2
+    })
+    model({
+      mu <- exp(tl + eta.l) * ON
+      lam <- mu
+      ll(err) ~ DV * log(mu) - mu - lgamma(DV + 1) - 0.1 * ON * lag0(lam, 1)
+    })
+  }
+
+  test_that("an ll() row frozen along an eta is a constant beside a lag()ged value", {
+    skip_on_cran()
+    .d <- .countData(20L, 7)
+    .d2 <- .d[.d$ON == 1, ]
+    .c <- .capFit(.poisLag, .d)
+    expect_equal(.guarded(.c$lhs, "rx_llflat_ETA_1__"), "inner")
+    .f2 <- suppressMessages(suppressWarnings(nlmixr2(.poisLag, .d2, "laplace", .ctl())))
+    expect_equal(.c$fit$eta$eta.l, .f2$eta$eta.l, tolerance = 1e-6)
+    expect_equal(.objPair(.poisLag, .d, .d2, 0.4), .objPair(.poisLag, .d, .d2, 0.6), tolerance = 1e-6)
+  })
+
+  # the inner model's guard of eta.l on rows switched on, on, off, off, off, on
+  .lagFlags <- function(model, params = c("THETA[1]" = 0.5, "ETA[1]" = 0.1)) {
+    .ui <- rxode2::.copyUi(rxode2::rxode2(model))
+    assign("control", laplaceControl(fast = TRUE), envir = .ui)
+    .s <- suppressMessages(rxUiGet.foceEnv(list(.ui)))
+    .d <- data.frame(id = 1, time = 1:6, evid = 0, DV = 1, ON = c(1, 1, 0, 0, 0, 1))
+    rxode2::rxSolve(
+      rxode2::rxode2(.s$..inner),
+      .d,
+      params = params,
+      returnType = "data.frame"
+    )$rx_llflat_ETA_1__
+  }
+
+  test_that("a protected row whose lag()ged value still moves keeps its derivatives", {
+    skip_on_cran()
+    # the lagged term is not switched off: on the first row off it still reads the last exposure
+    .m <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        lam <- mu
+        ll(err) ~ DV * log(mu) - mu - lgamma(DV + 1) - 0.1 * lag0(lam, 1)
+      })
+    }
+    expect_equal(.lagFlags(.m), c(0, 0, 0, 1, 1, 0))
+  })
+
+  test_that("a lag()ged value frozen by the protection in its own definition does not step", {
+    skip_on_cran()
+    # v is log(0) once the exposure is off, but its generated eta sensitivity is 1
+    .m <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        v <- log(mu)
+        ll(err) ~ DV * lag0(v, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.m), c(0, 0, 0, 1, 1, 1))
+  })
+
+  test_that("a protected value read through diff0() or another lag()ged variable is guarded", {
+    skip_on_cran()
+    # diff0(v) still moves on the first row off (through the last exposure), then is frozen
+    .d0 <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        v <- log(mu)
+        ll(err) ~ DV * diff0(v, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.d0), c(0, 0, 0, 1, 1, 0))
+    # b reads a and its history; the log-density reads b's history, frozen from the 2nd row off
+    .ab <- function() {
+      ini({
+        tl <- 0.5
+        eta.l ~ 0.2
+      })
+      model({
+        mu <- exp(tl + eta.l) * ON
+        a <- log(mu)
+        b <- lag0(a, 1) + a
+        ll(err) ~ DV * lag0(b, 1) - 0.5 * ON
+      })
+    }
+    expect_equal(.lagFlags(.ab), c(0, 0, 0, 0, 1, 1))
+  })
+
+  test_that("a lag()ged variable that reads its own history gets guards that compile", {
+    skip_on_cran()
+    # a running sum dividing by a theta: its hit reads only the history of its own hit
+    .m <- function() {
+      ini({
+        tl <- 0.5
+        cl <- 1
+        eta.l ~ 0.2
+      })
+      model({
+        cumx <- lag0(cumx, 1) + ON / (cl * exp(eta.l))
+        mu <- exp(tl + 0.1 * cumx) * ON
+        ll(err) ~ DV * log(mu) - mu - lgamma(DV + 1)
+      })
+    }
+    expect_equal(
+      suppressWarnings(.lagFlags(.m, c("THETA[1]" = 0.5, "THETA[2]" = 1, "ETA[1]" = 0.1))),
+      c(0, 0, 1, 1, 1, 0)
+    )
+  })
+
+  test_that("a protected lag()ged variable defined twice gives no guards", {
+    .lag <- list(
+      vars = "v",
+      nHist = 0L,
+      hist = function(e) e,
+      txt = function(e, p) rxode2::rxFromSE(e),
+      defVar = c(1L, 1L),
+      rhs = list(symengine::S("log(ETA_1_)"), symengine::S("v + 1")),
+      histVar = integer(0)
+    )
+    .p <- symengine::S("DV * log(v)")
+    .sens <- function(...) 0
+    expect_identical(.foceiLlFlatLines(.p, "rx_pred_", "ETA_1_", character(0), .sens, lag = .lag), character(0))
+    .lag$defVar <- 1L
+    .lag$rhs <- .lag$rhs[1]
+    expect_match(.foceiLlFlatLines(.p, "rx_pred_", "ETA_1_", character(0), .sens, lag = .lag)[1], "^rx_llhitv_1_=")
+  })
+
+  # the same count rows beside a tte() endpoint sharing the eta
+  .poisTte <- function() {
+    ini({
+      tl <- 0.5
+      th <- -1.5
+      eta.l ~ 0.2
+    })
+    model({
+      lam <- exp(tl + eta.l) * ON
+      haz <- exp(th + eta.l)
+      ll(cnt) ~ DV * log(lam) - lam - lgamma(DV + 1)
+      ev ~ tte(haz)
+    })
+  }
+
+  test_that("an ll() row frozen along an eta is a constant beside a tte() endpoint", {
+    skip_on_cran()
+    skip_if_not(.nlmixr2estRxode2HasTte(), "rxode2 without tte() endpoints")
+    .n <- 30L
+    .c <- .countData(.n, 7)
+    .c$EVID <- NULL
+    .c$DVID <- 1L
+    .e <- do.call(
+      rbind,
+      lapply(seq_len(.n), function(.i) {
+        .te <- rxode2::rxWithSeed(100 + .i, rxode2::rxexp(0.2, n = 1))
+        data.frame(ID = .i, TIME = c(0, min(.te, 8)), DVID = 2L, ON = 1L, DV = c(0, as.numeric(.te < 8)))
+      })
+    )
+    .d <- rbind(.c[, names(.e)], .e)
+    .d <- .d[order(.d$ID, .d$TIME, .d$DVID), ]
+    .d2 <- .d[!(.d$DVID == 1L & .d$ON == 0L), ]
+    .cf <- .capFit(.poisTte, .d)
+    expect_equal(.guarded(.cf$lhs, "rx_llflat_ETA_1__"), "inner")
+    .f2 <- suppressMessages(suppressWarnings(nlmixr2(.poisTte, .d2, "laplace", .ctl())))
+    expect_equal(.cf$fit$eta$eta.l, .f2$eta$eta.l, tolerance = 1e-6)
+    expect_equal(.objPair(.poisTte, .d, .d2, 0.4), .objPair(.poisTte, .d, .d2, 0.6), tolerance = 1e-6)
+  })
 })
