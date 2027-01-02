@@ -1,6 +1,7 @@
 nmTest({
   # agqControl(interaction = FALSE, adjointGrad = TRUE): FOCE-AGQ on the adjoint route.  FOCE keeps R at its eta = 0
-  # value; with an R that does not move with eta that is every node's R, so the objective is FOCEI-AGQ's.
+  # value; with an R that does not move with eta that is every node's R, so the objective is FOCEI-AGQ's.  An R that
+  # reads the prediction is R0 of the eta = 0 solve at every node: its seeds are swept on that solve.
   .skipAdj <- function() {
     skip_on_cran()
     skip_if_not_installed("nlmixr2data")
@@ -46,7 +47,7 @@ nmTest({
       cp ~ add(add.sd) + prop(prop.sd)
     })
   }
-  # an additive sd that moves with an eta: FOCE's eta = 0 R is not the nodes' R
+  # an additive sd that moves with an eta: R at eta = 0 is not the nodes' own R
   .etaSdMod <- function() {
     ini({
       tka <- log(1.5)
@@ -157,20 +158,55 @@ nmTest({
     expect_equal(as.integer(.f$foceiControl$interaction), 0L)
   })
 
-  test_that("FOCE-AGQ with an error that reads the prediction declines once, to the gradient without the option", {
+  test_that("FOCE-AGQ with an error that reads the prediction: R0 swept on the eta = 0 solve (gradient = difference)", {
     .skipAdj()
-    .r <- .fitMsg(.propMod, TRUE)
-    expect_equal(sum(grepl("FOCE-AGQ with an error that reads the prediction is not covered", .r$msg)), 1L)
+    # a grid on the mode carries the inner mode's tolerance into the difference; a fixed grid does not
+    for (.o in list(
+      list(k = 3L, tol = 3e-4),
+      list(k = 2L, tol = 3e-4),
+      list(agqCenter = "start", tol = 1e-6),
+      list(agqCenter = "prior", tol = 1e-6)
+    )) {
+      .r <- do.call(.gradFd, c(list(.propMod), .o[names(.o) != "tol"]))
+      expect_gt(.r$fit$env$nAdjSeeded, 0L)
+      expect_lt(max(abs(.r$g - .r$fd)) / max(abs(.r$g)), .o$tol)
+    }
+  })
+
+  test_that("FOCE-AGQ with an error that reads the prediction: 1 and 4 threads agree, a fit runs", {
+    .skipAdj()
+    expect_identical(
+      .foceiGradDirect(.fit(.propMod, TRUE, cores = 1L)),
+      .foceiGradDirect(.fit(.propMod, TRUE, cores = 4L))
+    )
+    .f <- .fit(.propMod, TRUE, iter = 200L)
+    expect_gt(.f$env$nAdjSeeded, 0L)
+    expect_true(is.finite(.f$objf))
+  })
+
+  test_that("FOCE-AGQ with foce = \"foce+\" and an error that reads the prediction declines once", {
+    .skipAdj()
+    .r <- .fitMsg(.propMod, TRUE, foce = "foce+")
+    expect_equal(sum(grepl("foce+\" and an error that reads the prediction is not covered", .r$msg, fixed = TRUE)), 1L)
     expect_equal(.r$fit$env$nAdjSeeded, 0L)
-    .f0 <- .fit(.propMod, FALSE)
+    .f0 <- .fit(.propMod, FALSE, foce = "foce+")
     expect_equal(.r$fit$objf, .f0$objf)
   })
 
-  test_that("FOCE-AGQ with a residual variance that moves with an eta declines at run time", {
+  test_that("FOCE-AGQ with a residual variance that moves with an eta: R0 at eta = 0 (gradient = difference)", {
     .skipAdj()
-    .r <- .fitMsg(.etaSdMod, TRUE)
+    for (.o in list(list(k = 3L, tol = 3e-4), list(agqCenter = "start", tol = 1e-6))) {
+      .r <- do.call(.gradFd, c(list(.etaSdMod), .o[names(.o) != "tol"]))
+      expect_gt(.r$fit$env$nAdjSeeded, 0L)
+      expect_lt(max(abs(.r$g - .r$fd)) / max(abs(.r$g)), .o$tol)
+    }
+  })
+
+  test_that("FOCE-AGQ, foce = \"foce+\": a residual variance that moves with an eta declines at run time", {
+    .skipAdj()
+    .r <- .fitMsg(.etaSdMod, TRUE, foce = "foce+")
     expect_equal(sum(grepl("residual variance that moves with an eta", .r$msg)), 1L)
-    .f0 <- .fit(.etaSdMod, FALSE)
+    .f0 <- .fit(.etaSdMod, FALSE, foce = "foce+")
     expect_equal(.r$fit$objf, .f0$objf)
   })
 })
