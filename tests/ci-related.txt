@@ -23,3 +23,5 @@
 ^src/(censEst\.(cpp|h)|censTail\.h)$ ^(cens-m2m3-tail|focei-cens|focei-ll-fast-cens|focei-grad-lambda-limit|focei-outer-hessian-censor|nlm-cens)$
 # the rows of rxode2's lhs store that likInner0() reads
 ^src/(inner\.(cpp|h)|odeSwap\.(cpp|h)|rxode2Optional\.h)$ ^(focei-lhs-store|lhs-walk-newind)$
+# the outer optimizer's bounds
+^src/inner\.cpp$ ^(focei-bound-margin|mix-bounds)$

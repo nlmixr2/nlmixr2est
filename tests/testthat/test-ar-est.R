@@ -66,13 +66,38 @@ nmTest({
     .ff <- .nlmixr(.mF, .dat, est = "focei", control = foceiControl(print = 0))
     .corF <- unname(.ff$parFixedDf["ar1.cor", "Estimate"])
     .sdF <- unname(.ff$parFixedDf["add.sd", "Estimate"])
-    # The bands hold with or without a bobyqa stationarity restart (#1196, driven by
-    # test-focei-bobyqa-stationary-1196.R).  rxode2#1937 changed the seeded draws, so
-    # the objective target follows the data actually simulated; cor/sd hold on both.
-    .objfTarget <- if (sum(.dat$DV, na.rm = TRUE) > 12340) -1222.1 else -1266.6
-    expect_equal(.ff$objf, .objfTarget, tolerance = 5e-4)
-    expect_equal(.corF, 0.69, tolerance = 0.03)
-    expect_equal(.sdF, 0.4, tolerance = 0.05)
+    # the Laplace -2LL from the closed-form solution, whatever data the seed gives
+    .obs <- .dat[.dat$EVID == 0, ]
+    .m2ll <- function(p) {
+      .ka <- exp(p[["tka"]])
+      .v <- exp(p[["tv"]])
+      .one <- function(d) {
+        .phi <- p[["ar1.cor"]]^diff(d$TIME)
+        .var <- p[["add.sd"]]^2 * c(1, 1 - .phi^2)
+        .nll <- function(eta) {
+          .k <- exp(p[["tcl"]] + eta) / .v
+          .r <- d$DV - 100 * .ka / (.v * (.ka - .k)) * (exp(-.k * d$TIME) - exp(-.ka * d$TIME))
+          .e <- .r - c(0, .phi * .r[-length(.r)])
+          sum(log(.var) + .e^2 / .var) / 2 + (eta^2 / p[["om"]] + log(p[["om"]])) / 2
+        }
+        .o <- optimize(.nll, c(-1.5, 1.5), tol = 1e-9)
+        .h <- 1e-3
+        .d2 <- (.nll(.o$minimum + .h) - 2 * .o$objective + .nll(.o$minimum - .h)) / .h^2
+        2 * .o$objective + log(.d2)
+      }
+      sum(vapply(split(.obs, .obs$ID), .one, double(1)))
+    }
+    .par <- c(.ff$theta, om = .ff$omega[1, 1])
+    expect_equal(.ff$objf, .m2ll(.par), tolerance = 5e-4)
+    # and the estimates are at its minimum
+    .ml <- optim(
+      .par,
+      .m2ll,
+      control = list(maxit = 1500, reltol = 1e-10, parscale = c(0.1, 0.1, 0.05, 0.05, 0.05, 0.02))
+    )
+    expect_equal(.ff$objf, .ml$value, tolerance = 5e-4)
+    expect_equal(.corF, .ml$par[["ar1.cor"]], tolerance = 0.03)
+    expect_equal(.sdF, .ml$par[["add.sd"]], tolerance = 0.05)
   })
 
   test_that("ar() combines with the log-likelihood residuals (+dnorm/+dt/+dcauchy) under focei", {
