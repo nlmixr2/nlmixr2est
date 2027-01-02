@@ -105,25 +105,11 @@
     return(sp)
   }
   .n <- length(sp$syms)
-  .g <- function(.v, .def) {
-    symengine::S(if (exists(.v, envir = s, inherits = FALSE)) get(.v, envir = s) else .def)
-  }
   .f <- symengine::S(get("rx_pred_f_", envir = s))
   .sd <- symengine::S(get("rx_rll_", envir = s))
   if (.foceiLapCensAux(ui)) {
-    .aux <- list(
-      rx_cyj_ = .g("rx_yj_", 2),
-      rx_clam_ = .g("rx_lambda_", 1),
-      rx_clow_ = .g("rx_low_", 0),
-      rx_chi_ = .g("rx_hi_", 1),
-      rx_cnu_ = .foceiLapCensNuSym(.foceiLapCensNu(ui), ui, s)
-    )
-    .moves <- vapply(
-      .aux,
-      function(.e) any(vapply(symengine::free_symbols(.e), symengine::get_str, "") %in% act),
-      logical(1)
-    )
-    if (any(.moves)) {
+    .aux <- .foceiLapCensAuxExprs(ui, s, act)
+    if (is.null(.aux)) {
       return(sp)
     }
     sp$censAux <- .aux
@@ -132,4 +118,31 @@
   sp$syms <- c(sp$syms, paste0("rx_u", .n + 1:2, "_"))
   sp$cens <- .n + 1:2
   sp
+}
+
+#' The value columns of a censored row's endpoint: code, transform and t degrees of freedom
+#'
+#' @param ui rxode2 ui
+#' @param s symengine environment of the outer model
+#' @param act names of the states and of the direction symbols
+#' @return named list of symengine expressions (`rx_cyj_`, `rx_clam_`, `rx_clow_`, `rx_chi_`, `rx_cnu_`), or
+#'   `NULL` when one of them moves with a state or direction (it is then not a plain value)
+#' @noRd
+.foceiLapCensAuxExprs <- function(ui, s, act = character(0)) {
+  .g <- function(.v, .def) {
+    symengine::S(if (exists(.v, envir = s, inherits = FALSE)) get(.v, envir = s) else .def)
+  }
+  .aux <- list(
+    rx_cyj_ = .g("rx_yj_", 2),
+    rx_clam_ = .g("rx_lambda_", 1),
+    rx_clow_ = .g("rx_low_", 0),
+    rx_chi_ = .g("rx_hi_", 1),
+    rx_cnu_ = .foceiLapCensNuSym(.foceiLapCensNu(ui), ui, s)
+  )
+  .moves <- vapply(
+    .aux,
+    function(.e) any(vapply(symengine::free_symbols(.e), symengine::get_str, "") %in% act),
+    logical(1)
+  )
+  if (any(.moves)) NULL else .aux
 }
