@@ -19221,8 +19221,13 @@ static bool impMuInterceptBox(int nsub, arma::vec &delta) {
   const arma::vec score = Oi.rows(et) * etaSum + grad0;
   const arma::mat Hdata = (double)nsub * Oi.submat(et, et);
   arma::mat H = Hdata - Hp;
-  // a prior that is not log-concave here (a Cauchy tail) gives its score only
-  if (!H.is_sympd()) H = Hdata;
+  if (!H.is_sympd()) {
+    // a prior that is not log-concave here (a Cauchy tail): keep its concave part only
+    arma::vec ev;
+    arma::mat V;
+    if (!arma::eig_sym(ev, V, arma::mat(-Hp))) return false;
+    H = Hdata + V * arma::diagmat(arma::clamp(ev, 0.0, arma::datum::inf)) * V.t();
+  }
   if (!newtonBoxStep(H, score, lo, hi, delta,
                      [](const arma::mat &Hf, const arma::vec &gf, const arma::uvec &, arma::vec &d) {
     return arma::solve(d, Hf, gf, arma::solve_opts::no_approx) && d.is_finite();
