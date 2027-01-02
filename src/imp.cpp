@@ -2976,6 +2976,9 @@ void impOuter(Environment e) {
 // Test-only: newtonBoxStep() (newtonStep.h) with a plain solve; an empty vector when it fails
 //[[Rcpp::export]]
 arma::vec newtonBoxStepTest(const arma::mat& H, const arma::vec& g, const arma::vec& lo, const arma::vec& hi) {
+  if (H.n_rows != g.n_elem || H.n_cols != g.n_elem || lo.n_elem != g.n_elem || hi.n_elem != g.n_elem) {
+    Rcpp::stop("'H', 'g', 'lo' and 'hi' must have matching dimensions");
+  }
   arma::vec s;
   bool ok = newtonBoxStep(H, g, lo, hi, s, [](const arma::mat& Hf, const arma::vec& gf, const arma::uvec&, arma::vec& d) {
     return arma::solve(d, Hf, gf, arma::solve_opts::no_approx) && d.is_finite();

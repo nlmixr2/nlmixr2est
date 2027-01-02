@@ -48,6 +48,7 @@ test_that("newtonBoxStep() finds the maximum of a quadratic inside a box", {
   .h <- matrix(c(2, 0.5, 0.5, 1), 2)
   expect_equal(drop(newtonBoxStepTest(.h, c(1, 2), rep(-Inf, 2), rep(Inf, 2))), solve(.h, c(1, 2)))
   expect_length(newtonBoxStepTest(matrix(0, 2, 2), c(1, 2), rep(-1, 2), rep(1, 2)), 0L)
+  expect_error(newtonBoxStepTest(diag(2), c(1, 1), c(-1, -1), numeric(0)), "matching dimensions")
 })
 
 nmTest({

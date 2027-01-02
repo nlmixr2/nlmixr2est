@@ -19191,9 +19191,9 @@ static double impMuInterceptShift(int th, int et, double s, int nsub) {
 }
 
 // Shift of each simple mu intercept that maximizes the M-step objective inside the
-// ini() bounds.  Needed only when some intercept's own shift would leave them:
-// with correlated etas, one held at its bound moves the best value of the others.
-// Returns false when no bound is in the way (or the joint solve fails).
+// ini() bounds.  With correlated etas, one held at its bound moves the best value
+// of the others.  Returns false when no bound is in the way, of this joint maximum
+// or of an intercept's own shift (or the joint solve fails).
 static bool impMuInterceptBox(int nsub, arma::vec &delta) {
   const int n = op_focei.impMuThetaIdx.size();
   if (n == 0 || op_focei.impThetaLower.empty()) return false;
@@ -19216,20 +19216,20 @@ static bool impMuInterceptBox(int nsub, arma::vec &delta) {
     hi[g] = std::max(0.0, upper - cur);
   }
   if (!anyBound) return false;
-  bool out = false;
-  for (int g = 0; g < n && !out; ++g) {
-    const double own = impMuInterceptShift(th[g], (int)et[g], etaSum[et[g]], nsub);
-    out = own < lo[g] || own > hi[g];
-  }
-  if (!out) return false;
   priorGradHessFor(th, grad0, Hp);
   const arma::mat &Oi = curOmegaInv();
   const arma::vec score = Oi.rows(et) * etaSum + grad0;
   const arma::mat H = (double)nsub * Oi.submat(et, et) - Hp;
-  return newtonBoxStep(H, score, lo, hi, delta,
-                       [](const arma::mat &Hf, const arma::vec &gf, const arma::uvec &, arma::vec &d) {
+  if (!newtonBoxStep(H, score, lo, hi, delta,
+                     [](const arma::mat &Hf, const arma::vec &gf, const arma::uvec &, arma::vec &d) {
     return arma::solve(d, Hf, gf, arma::solve_opts::no_approx) && d.is_finite();
-  });
+  })) return false;
+  for (int g = 0; g < n; ++g) {
+    if (delta[g] == lo[g] || delta[g] == hi[g]) return true;
+    const double own = impMuInterceptShift(th[g], (int)et[g], etaSum[et[g]], nsub);
+    if (own < lo[g] || own > hi[g]) return true;
+  }
+  return false;
 }
 
 // EM update for the simple mu-referenced intercepts (thetas that are the
