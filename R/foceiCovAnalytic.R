@@ -707,7 +707,8 @@
           s$times,
           tol = solveTol,
           withR = FALSE,
-          sigSel = .sigSel
+          sigSel = .sigSel,
+          label = ids[i]
         )
       }
       if (is.null(E)) {
@@ -893,7 +894,8 @@
         s$times,
         tol = solveTol,
         withR = TRUE,
-        sigSel = .sigSel
+        sigSel = .sigSel,
+        label = ids[i]
       )
     }
     if (is.null(E)) {
@@ -1159,7 +1161,7 @@
     E <- if (.batch) {
       .EsAll[[i]]
     } else {
-      .foceiAnalyticSolveSubjectFD3(am, c(th, setNames(eta0, etav)), s$ev, s$times, tol = solveTol)
+      .foceiAnalyticSolveSubjectFD3(am, c(th, setNames(eta0, etav)), s$ev, s$times, tol = solveTol, label = ids[i])
     }
     if (is.null(E)) {
       return(.foceiAnalyticFallback(paste0("subject ", ids[i], ": a failed sensitivity solve"), scope = FALSE))
@@ -3658,6 +3660,34 @@
   c(as.vector(E$A), if (withR) as.vector(E$AR), if (rsig) c(as.vector(E$RsigDir), as.vector(E$Rsig2)))
 }
 
+#' The columns of each slot of [.foceiAnalyticFD3Flat]'s vector, per observation
+#' @param nd,nsig directions and Route A sigma columns
+#' @param withR,rsig as for [.foceiAnalyticFD3Flat]
+#' @return named integer vector
+#' @noRd
+.foceiAnalyticFD3Widths <- function(nd, nsig, withR, rsig = FALSE) {
+  .w <- c(A = nd * nd, AR = if (withR) nd * nd, RsigDir = if (rsig) nd * nsig, Rsig2 = if (rsig) nsig * nsig)
+  storage.mode(.w) <- "integer"
+  .w
+}
+
+#' The least size a change of each column of [.foceiAnalyticFD3Widths] is judged by
+#'
+#' Second derivatives that cancel (the log of an exponential) leave the error of the
+#' solves, which must not be judged by its own size.
+#' @param E a solve's sensitivities
+#' @param widths the columns of each slot
+#' @return numeric vector, 0 for a slot without a natural size
+#' @noRd
+.foceiAnalyticFD3Least <- function(E, widths) {
+  .ret <- lapply(names(widths), function(.s) {
+    .of <- switch(.s, A = list(E$f, E$a), AR = list(E$R, E$aR), list(NULL))
+    .v <- if (any(vapply(.of, is.null, logical(1)))) NULL else foceiDiffNaturalSize_(.of[[1L]], .of[[2L]])
+    if (length(.v) == widths[[.s]]) .v else numeric(widths[[.s]])
+  })
+  unlist(.ret)
+}
+
 #' The slots of a difference of [.foceiAnalyticFD3Flat]'s vector, by name
 #' @param v the differenced vector
 #' @param nobs,nd,nsig observations, directions and Route A sigma columns
@@ -3665,12 +3695,7 @@
 #' @return list of `A`, and `AR`, `RsigDir` and `Rsig2` when present
 #' @noRd
 .foceiAnalyticFD3Unflat <- function(v, nobs, nd, nsig, withR, rsig = FALSE) {
-  .n <- c(
-    A = nobs * nd * nd,
-    AR = if (withR) nobs * nd * nd,
-    RsigDir = if (rsig) nobs * nd * nsig,
-    Rsig2 = if (rsig) nobs * nsig * nsig
-  )
+  .n <- nobs * .foceiAnalyticFD3Widths(nd, nsig, withR, rsig)
   .dim <- list(A = c(nobs, nd, nd), AR = c(nobs, nd, nd), RsigDir = c(nobs, nd, nsig), Rsig2 = c(nobs, nsig, nsig))
   .end <- cumsum(.n)
   .ret <- lapply(names(.n), function(.s) array(v[.end[[.s]] - .n[[.s]] + seq_len(.n[[.s]])], .dim[[.s]]))
@@ -3723,10 +3748,78 @@
   T3
 }
 
-#' Subject `i`'s central difference of `slot` from the batched solves at step h (`s`)
+#' Every subject's derivatives of the values across a difference that may straddle a
+#' moving event: central, or one side per observation (`foceiDiffRows_()`) where the
+#' two points jump, at a smaller step when both sides do
+#' @param at list of each subject's values at the centre, observations in rows
+#' @param pair function of the step that returns `list(p, m)` in the shape of `at`, or `NULL`
+#' @param h the step
+#' @param noise the relative noise of the solves
+#' @param widths the columns of each slot, which have their own units ([.foceiAnalyticFD3Widths])
+#' @param least list of each subject's least sizes ([.foceiAnalyticFD3Least])
+#' @return `NULL` when a solve fails; a subject's element is `NULL` when an observation
+#'   has a jump on both sides
 #' @noRd
-.foceiAnalyticCentral <- function(s, i, slot) {
-  (s$Ep[[i]][[slot]] - s$Em[[i]][[slot]]) / (2 * s$h)
+.foceiAnalyticJumpDiff <- function(at, pair, h, noise, widths = NULL, least = list(NULL)) {
+  .diff <- function(at, p, m, least, h, p2 = NULL, m2 = NULL) {
+    foceiDiffRows_(at, p, m, h, noise, p2, m2, widths, least)
+  }
+  .one <- function(h) {
+    .s1 <- pair(h)
+    if (is.null(.s1)) {
+      return(NULL)
+    }
+    .d <- Map(.diff, at, .s1$p, .s1$m, least, h)
+    if (!any(vapply(.d, is.null, logical(1)))) {
+      return(.d)
+    }
+    .s2 <- pair(h / 2)
+    if (is.null(.s2)) {
+      return(NULL)
+    }
+    Map(.diff, at, .s1$p, .s1$m, least, h, .s2$p, .s2$m)
+  }
+  .d <- .one(h)
+  if (!is.null(.d) && any(vapply(.d, is.null, logical(1)))) {
+    .d <- .one(h / 16)
+  }
+  .d
+}
+
+#' One subject's difference by the step search, unless its two points straddle a moving
+#' event: then by the rule of the batched route ([.foceiAnalyticJumpDiff])
+#' @param sc the step search's result: difference `gr` and step `h`, which solved on both sides
+#' @param at,pair,noise,widths,least as for [.foceiAnalyticJumpDiff], for the one subject
+#' @param wide the batched route's step
+#' @param label the subject's ID
+#' @return the difference, as a vector
+#' @noRd
+.foceiAnalyticShiSides <- function(sc, at, pair, wide, noise, widths, least, label) {
+  .jumps <- function(h) {
+    .s <- pair(h)
+    if (is.null(.s)) {
+      NA
+    } else {
+      is.null(foceiDiffRows_(at, .s$p[[1L]], .s$m[[1L]], h, noise, widths = widths, least = least))
+    }
+  }
+  .far <- .jumps(max(sc$h, wide))
+  # NA: the probe left a parameter's domain, so the search's own two points are judged
+  if (isFALSE(.far) || (is.na(.far) && !.jumps(sc$h))) {
+    return(sc$gr)
+  }
+  # the wide step can be coarse for an eta on a small scale, where the search's own is not
+  for (.h in unique(c(wide, min(wide, sc$h)))) {
+    .d <- .foceiAnalyticJumpDiff(list(at), pair, .h, noise, widths, list(least))
+    if (!is.null(.d) && !is.null(.d[[1L]])) {
+      return(as.vector(.d[[1L]]))
+    }
+  }
+  # no side is free of a jump at these steps: the search's difference stays
+  if (.jumps(sc$h)) {
+    .covWarn(paste0("covariance: subject ", label, ": observation between two moving event times"))
+  }
+  sc$gr
 }
 
 #' Solve the direction-set 2nd-order model for one subject and recover the
@@ -3748,7 +3841,8 @@
   .fdEps = 7e-7,
   tol = 1e-10,
   withR = FALSE,
-  sigSel = NULL
+  sigSel = NULL,
+  label = ""
 ) {
   dirs <- aug$dirs
   nd <- length(dirs)
@@ -3786,6 +3880,11 @@
   # the step's two sides are checked without solving again.
   .tried <- new.env(parent = emptyenv())
   Aflat <- function(.tt) {
+    # a point the step search already solved is not solved again
+    .k <- match(.tt[.tried$idx], .tried$x)
+    if (!is.na(.k) && .tried$ok[.k]) {
+      return(.tried$v[[.k]])
+    }
     E <- .foceiAnalyticSolveFA(aug, setNames(.tt, names(params)), ev, times, tol = tol)
     .v <- if (is.null(E)) NULL else .foceiAnalyticFD3Flat(E, .hasR, .dRsig)
     # shi21Central takes a result of another length as a failed solve too
@@ -3795,12 +3894,16 @@
     .ok <- length(.v) == length(f0) && all(is.finite(.v))
     .tried$x <- c(.tried$x, .tt[.tried$idx])
     .tried$ok <- c(.tried$ok, .ok)
+    .tried$v <- c(.tried$v, list(.v))
     if (!.ok) {
       return(NULL)
     }
     .v
   }
   .T3 <- .foceiAnalyticFD3Alloc(nobs, neta, nd, nsig, .hasR, .dRsig)
+  .noise <- max(1e-7, 1e3 * max(tol, na.rm = TRUE))
+  .widths <- .foceiAnalyticFD3Widths(nd, nsig, .hasR, .dRsig)
+  .least <- .foceiAnalyticFD3Least(E0, .widths)
   for (li in seq_len(neta)) {
     idx <- match(dirs[.etaDir[li]], names(params)) # this eta's coordinate in params
     if (is.na(idx)) {
@@ -3809,6 +3912,7 @@
     .tried$idx <- idx
     .tried$x <- numeric(0)
     .tried$ok <- logical(0)
+    .tried$v <- list()
     sc <- shi21CentralWrap(Aflat, params, f0, idx, .fdEps) # C++ shi21Central
     # A failed solve reaches shi21Central as NaN.  With every solve failing, or the
     # plus side only, it returns a zero difference; with the minus side only, a
@@ -3834,7 +3938,22 @@
       }
       return(NULL)
     }
-    .T3 <- .foceiAnalyticFD3Store(.T3, li, .foceiAnalyticFD3Unflat(sc$gr, nobs, nd, nsig, .hasR, .dRsig))
+    .pair <- function(h) {
+      .p <- Aflat(replace(params, idx, params[idx] + h))
+      .m <- if (is.null(.p)) NULL else Aflat(replace(params, idx, params[idx] - h))
+      if (is.null(.m)) NULL else list(p = list(matrix(.p, nobs)), m = list(matrix(.m, nobs)))
+    }
+    .gr <- .foceiAnalyticShiSides(
+      sc,
+      matrix(f0, nobs),
+      .pair,
+      1e-3 * max(abs(params[idx]), 1),
+      .noise,
+      .widths,
+      .least,
+      label
+    )
+    .T3 <- .foceiAnalyticFD3Store(.T3, li, .foceiAnalyticFD3Unflat(.gr, nobs, nd, nsig, .hasR, .dRsig))
   }
   # the residual-variance slots whenever the solve has them, as the batched route
   # carries them; AthR only when differenced
@@ -3974,7 +4093,6 @@
   .rsig <- nsig > 0L
   # the sigma slots' eta-derivatives are differenced with AR (withR) under Route A
   .dRsig <- withR && .rsig
-  .slots <- c("A", if (withR) "AR", if (.dRsig) c("RsigDir", "Rsig2"))
   .T3 <- lapply(E0, function(E) .foceiAnalyticFD3Alloc(nrow(E$a), neta, nd, nsig, withR, .dRsig))
   # one central difference at the base's tolerance: its O(h^2) and tol/h errors stay far
   # below the solver's on R (a Richardson pair at 1e-12 cost ~10x for no visible change)
@@ -3994,16 +4112,39 @@
     }
     list(Ep = Ep, Em = Em, h = h)
   }
+  # one subject's values, observations in rows
+  .flat <- function(E) matrix(.foceiAnalyticFD3Flat(E, withR, .dRsig), nrow(E$a))
+  .f0 <- lapply(E0, .flat)
+  .noise <- max(1e-7, 1e3 * max(tol, na.rm = TRUE))
+  .widths <- .foceiAnalyticFD3Widths(nd, nsig, withR, .dRsig)
+  .least <- lapply(E0, .foceiAnalyticFD3Least, .widths)
   for (li in seq_len(neta)) {
     # ETA_li coordinate == ebes column li
     h <- fdEps * max(abs(ebes[, li]), 1)
-    s1 <- .cdiff(li, h)
-    if (is.null(s1)) {
+    .d <- .foceiAnalyticJumpDiff(
+      .f0,
+      function(h) {
+        .s <- .cdiff(li, h)
+        if (is.null(.s)) NULL else list(p = lapply(.s$Ep, .flat), m = lapply(.s$Em, .flat))
+      },
+      h,
+      .noise,
+      .widths,
+      .least
+    )
+    if (is.null(.d)) {
+      return(NULL)
+    }
+    # both sides jump for a subject: the callers go on subject by subject
+    if (any(vapply(.d, is.null, logical(1)))) {
       return(NULL)
     }
     for (i in seq_len(nsub)) {
-      .d <- setNames(lapply(.slots, function(.s) .foceiAnalyticCentral(s1, i, .s)), .slots)
-      .T3[[i]] <- .foceiAnalyticFD3Store(.T3[[i]], li, .d)
+      .T3[[i]] <- .foceiAnalyticFD3Store(
+        .T3[[i]],
+        li,
+        .foceiAnalyticFD3Unflat(as.vector(.d[[i]]), nrow(E0[[i]]$a), nd, nsig, withR, .dRsig)
+      )
     }
   }
   for (i in seq_len(nsub)) {

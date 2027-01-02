@@ -630,6 +630,22 @@
   optimizers (`outerOpt = "newuoa"`) use no bounds: both now warn that narrower bounds are not used. When the
   estimate ends outside bounds that were not used, the fit shows the bounds [0, 1] instead. With more than two
   components the warning comes once, and only where something is estimated.
+- `est = "saem"` took the first output of its model for the prediction.  In a model that reads `lag()`, `lag0()`
+  or `diff()` of a calculated variable that output is the calculated variable, so the estimates were wrong
+  without a message.  The prediction is now found by name, and such a variable is also evaluated at the dose and
+  `EVID = 2` records, as `rxSolve()` does.  A `tte()` endpoint with a covariate on the hazard had the same fault.
+  Fits of other models are unchanged.
+- `est = "nlme"` now defines such a variable in its model instead of stopping with "required for solving".
+
+- A `fast = TRUE` fit gave a wrong gradient or outer Hessian when an observation lay next to the stop of an infusion
+  that moves with an eta (`f()`, `rate()`, `dur()`, `alag()`): the derivatives were differenced across the stop,
+  where the second-order sensitivities jump.  This concerned the gradient of `ll()` models without a third-order
+  block (observation within about 0.01 % of the stop), and the gradient of `detHessian = "conditional"`, the exact
+  outer Hessian and the analytic covariance (within about 0.1 %, also when it solves subject by subject).  Each
+  observation now uses its own side of the stop.  The covariance from differences of the exact gradient
+  (`covGrad`) takes each subject's side of the stop.  Where an observation lies between two stops
+  too close for either side, the analytic covariance differences across them, subject by subject, and says so.
+
 - A gradient optimizer added with `foceiOuterOptRegister()` could not use `control$hessian`: the fit built
   the minimal second-order model and the call failed with status -4.  Register it with the new argument
   `hessian = TRUE` to get the exact outer Hessian; without it the error now says so.
