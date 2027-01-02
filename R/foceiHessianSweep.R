@@ -71,6 +71,8 @@
     } else {
       "replace, multiply, compartment-off, EVID = 2, missing-DV or MDV = 1 records are not covered"
     }
+  } else if (isTRUE(.f$resetModInf)) {
+    "a reset (EVID = 3 or 4) after the start of a modeled rate() or dur() infusion, which it may cut, is not covered"
   } else {
     NULL
   }
@@ -82,7 +84,7 @@
 #' @return logical
 #' @noRd
 .foceiHessianSweepOpt <- function(ui) {
-  rxode2::rxGetControl(ui, "outerOptTxt", "") %in% c("trust", "custom")
+  rxode2::rxGetControl(ui, "outerOptTxt", "") %in% c("trust", "custom") || .foceiOuterOptUserHessian(ui)
 }
 
 #' The grid decision of a trust fit that may use the sweep Hessian
@@ -101,12 +103,17 @@
   .ask <- isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) &&
     .foceiHessianSweepOpt(ui) &&
     .foceiOuterWantsHessian(ui) &&
-    identical(caller, "focei") &&
-    is.null(dirLL)
+    identical(caller, "focei")
+  # an ll() / est = "laplace" fit: the sweep runs over the contracted model of its own (`rxUiGet.foceiOuterSweep`),
+  # with the Laplace adjoint's decline table (what that model and the engine cover)
+  .ll <- .ask && (!is.null(dirLL) || .foceiLapAdjScope(ui))
   .why <- if (!.ask) {
     NULL
   } else if (!.foceiHessianSweep()) {
     "the installed rxode2 does not provide the sweep (pair quadratures)"
+  } else if (.ll) {
+    .facts <- rxode2::rxGetControl(ui, "adjointDataFacts", NULL)
+    .foceiLapAdjDecline(list(ui = ui, dir = dirLL, facts = .facts), skip = .foceiLapSweepSkip)
   } else if (
     as.integer(rxode2::rxGetControl(ui, "nAGQ", 1L)) > 1L &&
       as.integer(rxode2::rxGetControl(ui, "interaction", 1L)) == 0L
@@ -123,18 +130,20 @@
 #' Say once per fit that the sweep Hessian was asked for and main's route runs
 #' @param ui model UI
 #' @param why the reason
+#' @param keep what the fit keeps instead
 #' @noRd
-.foceiHessianSweepSay <- function(ui, why) {
+.foceiHessianSweepSay <- function(
+  ui,
+  why,
+  keep = "the exact Hessian from finite-differenced third-order sensitivities"
+) {
   # (a model bundle served from the cache says it again: rxUiGet.foceiModel)
   nlmixr2global$hsDecline <- list(why = why)
   .foceiDecline(
     ui,
     "outerHessianSweep",
     why,
-    sprintf(
-      "outer Hessian sweep: %s; keeping the exact Hessian from finite-differenced third-order sensitivities",
-      why
-    ),
+    sprintf("outer Hessian sweep: %s; keeping %s", why, keep),
     fun = .minfo
   )
 }
@@ -200,9 +209,21 @@
 #'   modifier that reads a direction is covered (rxode2's modifier rows of the companion): letters `m`
 #'   (multiply records), `2` (ss = 2 doses), `s` (steady-state doses), `i` (infusions), then `;` and the
 #'   multiplied states, or `NA` (not known)
+#' @param extra further base states after z (the Laplace sweep's contracted states sigma)
+#' @param outs the seeded outputs (`NULL`: f, R and their eta derivatives)
 #' @return list, or NULL when the sweep does not apply
 #' @noRd
-.foceiHessianSweepBody <- function(modTxt, st, mfDirs, fDirs, covMap, sigTh, doses = NA_character_) {
+.foceiHessianSweepBody <- function(
+  modTxt,
+  st,
+  mfDirs,
+  fDirs,
+  covMap,
+  sigTh,
+  doses = NA_character_,
+  extra = character(0),
+  outs = NULL
+) {
   # a theta-dependent extended mu-referenced scale adds (dc/dtheta) df/deta to the theta-theta block,
   # which the scaled sweep directions do not carry: the C++ sweep adds it from `curv`
   .curv <- .foceiHessianSweepCurv(covMap, fDirs)
@@ -212,25 +233,25 @@
   .lines <- strsplit(.foceiUnbracket(modTxt), "\n", fixed = TRUE)[[1]]
   .eta <- mfDirs[startsWith(mfDirs, "ETA_")]
   .sens <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
-  .zn <- c(st, unlist(lapply(.eta, function(.e) .sens(st, .e))))
-  .ren <- stats::setNames(c(st, unlist(lapply(.eta, function(.e) paste0("rx_as_", st, "_", .e)))), .zn)
+  .zn <- c(st, unlist(lapply(.eta, function(.e) .sens(st, .e))), extra)
+  .ren <- stats::setNames(c(st, unlist(lapply(.eta, function(.e) paste0("rx_as_", st, "_", .e))), extra), .zn)
   .state <- function(.re) ifelse(grepl(.re, .lines), sub(.re, "\\1", .lines), "")
   .ode <- .state("^\\s*d/dt\\(\\s*([^) ]+)\\s*\\).*$")
   .ic <- .state("^\\s*([A-Za-z0-9_.]+)\\(0\\)\\s*=.*$")
   .isDose <- grepl("^\\s*(f|alag|lag|rate|dur)\\(", .lines)
   # z: the states present (a pruned tangent has none), in the solve's order
-  .zx <- rep(st, 1L + length(.eta))[.zn %in% .ode]
-  .ze <- c(rep("", length(st)), rep(.eta, each = length(st)))[.zn %in% .ode]
+  .zx <- c(rep(st, 1L + length(.eta)), extra)[.zn %in% .ode]
+  .ze <- c(rep("", length(st)), rep(.eta, each = length(st)), rep("", length(extra)))[.zn %in% .ode]
   .zn <- .zn[.zn %in% .ode]
   .rev <- c(.lines[.ode %in% .zn], .lines[.isDose], .lines[.ic %in% .zn])
   .outRhs <- function(.nm) {
     .l <- grep(paste0("^\\s*", .nm, "\\s*="), .lines, value = TRUE)
     if (length(.l) == 0L) "0" else sub("^[^=]*=\\s*", "", .l[1])
   }
-  .outs <- c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", .eta), paste0("rx_rvar1_", .eta))
+  .outs <- if (is.null(outs)) c("rx_predf_", "rx_rvarf_", paste0("rx_f1_", .eta), paste0("rx_rvar1_", .eta)) else outs
   .outE <- vapply(.outs, .outRhs, character(1))
   .fix <- function(.t) {
-    for (.o in names(.ren)[-seq_along(st)]) {
+    for (.o in names(.ren)[.ren != names(.ren)]) {
       .t <- gsub(.o, .ren[[.o]], .t, fixed = TRUE)
     }
     .t
@@ -259,9 +280,10 @@
   # a dosing modifier that reads a direction has second-order event terms.  The engine forms them for
   # boluses when only bioavailabilities read one (`depBolus`), and for boluses and infusions when no modifier
   # reads a state and the equations do not read time (`depMove`): then not at steady state, but for a bolus
-  # whose lag time reads no direction.  A multiply record only on compartments whose bioavailability and lag time
-  # read no direction (the engine refuses the others mid-fit, when main's Hessian can no longer serve it).  Never
-  # with ss = 2 doses.
+  # whose lag time reads no direction.  A multiply record is served when none of the multiplied compartments has a
+  # lag time that reads a direction (also when its bioavailability does, if rxode2 reports `sweepMultFdep`), and is
+  # refused in R before the model is built otherwise: a refusal raised mid-fit cannot fall back to main's Hessian.
+  # Never with ss = 2 doses.
   .dl <- if (is.na(doses)) NA_character_ else strsplit(doses, ";", fixed = TRUE)[[1]]
   .fl <- if (is.na(doses)) NULL else strsplit(.dl[1], "", fixed = TRUE)[[1]]
   .bio <- isTRUE(.j$h2$depBolus) &&
@@ -376,9 +398,20 @@
   grepl(paste0("(^|[^A-Za-z0-9_.])", sym, "($|[^A-Za-z0-9_.])"), txt)
 }
 
+#' Does rxode2 reverse a multiply record on a compartment whose bioavailability reads a direction?
+#'
+#' nlmixr2/rxode2#2681 reports it as `sweepMultFdep` in `rxode2::.rxAdjointDoseFixes()`.
+#' @return logical
+#' @noRd
+.foceiHessianSweepMultFdep <- function() {
+  .f <- .nmRxFun(".rxAdjointDoseFixes")
+  !is.null(.f) && isTRUE(unname(.f()["sweepMultFdep"]))
+}
+
 #' Can the sweep reverse the data's multiply records?
 #'
-#' Only when no multiplied compartment has a bioavailability or lag time that reads a direction.
+#' Only when no multiplied compartment has a lag time that reads a direction.  A bioavailability may, with an
+#' rxode2 that reports `sweepMultFdep`.
 #' @param rev the sweep model's lines (dosing modifiers inlined)
 #' @param dirs the directions
 #' @param cmts the multiplied compartments, comma separated (`NA` when not known)
@@ -388,7 +421,8 @@
   if (is.na(cmts) || !nzchar(cmts)) {
     return(FALSE)
   }
-  .re <- "^\\s*(f|alag|lag)\\(\\s*([^) ]+)\\s*\\)\\s*(=|<-)(.*)$"
+  .mods <- if (.foceiHessianSweepMultFdep()) "(alag|lag)" else "(f|alag|lag)"
+  .re <- paste0("^\\s*", .mods, "\\(\\s*([^) ]+)\\s*\\)\\s*(=|<-)(.*)$")
   .mod <- rev[grepl(.re, rev)]
   .rd <- Reduce(`|`, lapply(dirs, function(.t) .foceiReads(sub(.re, "\\4", .mod), .t)), logical(length(.mod)))
   !any(strsplit(cmts, ",", fixed = TRUE)[[1]] %in% sub(.re, "\\2", .mod[.rd]))
@@ -400,10 +434,11 @@
 #' rxode2 whose pair rows cross event records (`evPairs`, nlmixr2/rxode2#2180) these are compartment-off
 #' and EVID 7 records (and lagged steady-state doses in classic EVID form); EVID 2, missing-DV, MDV = 1,
 #' replace and multiply records and steady-state doses (ss = 1 and ss = 2) are covered.  With an older
-#' rxode2 all of them are refused.
+#' rxode2 all of them are refused.  `resetModInf`: see `.foceiResetAfterModeledInf()`.
 #' @param ui model UI
 #' @param data the fit's data
-#' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, multCmt, anySs2), or NULL when the data cannot be read
+#' @return list(evBad, ss, evPairs, anySs, anyInf, anyMult, multCmt, anySs2, resetModInf), or NULL when the data
+#'   cannot be read
 #' @noRd
 .foceiHessianSweepFacts <- function(ui, data) {
   .rd <- .foceiEventFrame(data)
@@ -436,6 +471,7 @@
     evBad = if (.evPairs) any(.evid == 7) || .cmtOff else any(.evid %in% c(2, 7)) || .noObs || .rm || .cmtOff,
     ss = .ss,
     evPairs = .evPairs,
+    resetModInf = .foceiResetAfterModeledInf(.rd, .evid, .whI),
     # for a model whose dosing modifiers read a direction: steady-state doses, infusions, multiply records
     anySs = any(.col("SS") > 0, na.rm = TRUE) || any(.wh0 %in% c(9, 10, 19, 20, 40)),
     anyInf = any(.col("RATE") != 0, na.rm = TRUE) ||
@@ -446,6 +482,35 @@
     multCmt = if (any(.whI == 5)) NA_character_ else .foceiMultCmt(ui, .cmt[!is.na(.evid) & .evid == 6]),
     anySs2 = any(.col("SS") == 2, na.rm = TRUE) || any(.wh0 %in% c(19, 20))
   )
+}
+
+#' Does a reset come after the start of a modeled infusion of the same subject?
+#'
+#' The sweep's Hessian is wrong when a reset cuts a running infusion with a modeled `rate()` or `dur()` (`RATE`
+#' -1 or -2); where such an infusion ends depends on the parameters, so the data cannot tell that a later reset
+#' falls after it.
+#' @param rd event data frame with upper-case names
+#' @param evid its `EVID` column
+#' @param whI the rate digit of the classic EVIDs (8: modeled duration, 9: modeled rate)
+#' @return logical(1)
+#' @noRd
+.foceiResetAfterModeledInf <- function(rd, evid, whI) {
+  .mod <- logical(length(evid))
+  .mod[!is.na(evid) & evid > 100] <- whI %in% c(8, 9)
+  if ("RATE" %in% names(rd)) {
+    .mod <- .mod | suppressWarnings(as.numeric(rd[["RATE"]])) %in% c(-1, -2)
+  }
+  .reset <- evid %in% c(3, 4)
+  if (!any(.mod) || !any(.reset)) {
+    return(FALSE)
+  }
+  .id <- if ("ID" %in% names(rd)) as.character(rd[["ID"]]) else character(length(evid))
+  .time <- if ("TIME" %in% names(rd)) suppressWarnings(as.numeric(rd[["TIME"]])) else numeric(0)
+  if (length(.time) != length(evid) || anyNA(.time[.mod | .reset])) {
+    return(TRUE) # clock times: the order is not known here
+  }
+  .start <- tapply(.time[.mod], .id[.mod], min)
+  any(.time[.reset] > .start[.id[.reset]], na.rm = TRUE)
 }
 
 #' The states the multiply records hit
@@ -547,13 +612,18 @@
 .foceiHessianSweepCompCache <- new.env(parent = emptyenv())
 
 #' A compiled companion of an adjoint expansion, loaded
-#' @param am augmented model (`augMod`, `adj`)
+#' @param am augmented model (`augMod`, `adj`; `comp`: the bundle's compiled companion, when it has one)
 #' @param text the companion's text (the VJP companion)
-#' @return its `trans` and state count, or NULL when it does not build
+#' @return its `trans`, state count and model, or NULL when it does not build
 #' @noRd
 .foceiHessianSweepCompanion <- function(am, text) {
   .key <- digest::digest(list(rxode2::rxModelVars(am$augMod)$md5, text))
   .m <- get0(.key, envir = .foceiHessianSweepCompCache, inherits = FALSE)
+  # the fit's model bundle carries the compiled companion (from this session or the on-disk cache)
+  if (is.null(.m) && inherits(am$comp, "rxode2")) {
+    .m <- am$comp
+    assign(.key, .m, envir = .foceiHessianSweepCompCache)
+  }
   # a library another fit unloaded is loaded again; the engine resolves the dydt by name
   if (!is.null(.m) && !isTRUE(tryCatch(rxode2::rxDynLoad(.m), error = function(e) FALSE))) {
     .m <- NULL
@@ -582,7 +652,19 @@
     assign(.key, .m, envir = .foceiHessianSweepCompCache)
   }
   .mv <- rxode2::rxModelVars(.m)
-  list(trans = .mv$trans, n = length(.mv$state))
+  list(trans = .mv$trans, n = length(.mv$state), model = .m)
+}
+
+#' The compiled companion of an outer model (its sweep or adjoint tables), for the fit's model bundle
+#' @param am outer-model list (`hs` or `adj`), or NULL
+#' @return rxode2 model, or NULL
+#' @noRd
+.foceiHessianSweepCompanionOf <- function(am) {
+  .text <- if (!is.null(am$hs)) am$hs$text else am$adj$jacComp$text
+  if (is.null(.text)) {
+    return(NULL)
+  }
+  tryCatch(.foceiHessianSweepCompanion(am, .text)$model, error = function(e) NULL)
 }
 
 #' Read the data facts the sweep Hessian's decline table needs (trust fits that ask for it)
@@ -593,6 +675,10 @@
 .foceiHessianSweepPrepare <- function(ui, data) {
   if (.foceiHessianSweep() && .foceiHessianSweepOpt(ui)) {
     rxode2::rxAssignControlValue(ui, "hessianSweepFacts", .foceiHessianSweepFacts(ui, .foceiDoseData(ui, data)))
+    # an ll() / est = "laplace" fit: the facts the Laplace decline table reads
+    if (isTRUE(getOption("nlmixr2est.outerHessianSweep", FALSE)) && .foceiLapAdjScope(ui)) {
+      rxode2::rxAssignControlValue(ui, "adjointDataFacts", .foceiAdjointFacts(ui, data))
+    }
   }
   invisible(NULL)
 }

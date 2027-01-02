@@ -706,9 +706,21 @@ attr(rxUiGet.saemModel, "rstudio") <- "params(tcl)"
   .cmt <- rxUiGet.foceiCmtPreModel(x, ...)
   # mtime() lines are re-emitted here (#919); see .mtimeLinesStr()
   .cmt <- .addPreModelLines(.cmt, rxUiGet.interpLinesStr(x, ...), .mtimeLinesStr(.s))
-  ## no splitBolus() here -- saem solves the pre-split $dataSav, so declaring it
-  ## would split the doses twice (see .foceiPreProcessData())
+  ## splitBolus() is added at compile time (.nlmixr2estSplitBolus())
   paste(c(rxUiGet.saemParams(x, ...), .cmt, .ret, .foceiToCmtLinesAndDvid(x[[1]])), collapse = "\n")
+}
+
+#' Does a model read a calculated variable of an earlier record?
+#'
+#' @param rx compiled rxode2 model, or `NULL`
+#' @return `TRUE` when it uses `lag()`, `diff()`, ... of a calculated variable
+#' @noRd
+.saemReadsLhsHist <- function(rx) {
+  if (is.null(rx)) {
+    return(FALSE)
+  }
+  .mv <- rxode2::rxModelVars(rx)
+  .foceiLagRefs(rxode2::rxNorm(.mv), c(.mv$lhs, .mv$slhs), hist = TRUE)
 }
 
 #' Censoring outputs of a general-likelihood saem model
@@ -997,8 +1009,7 @@ rxUiGet.saemModelPred <- function(x, ...) {
   .aliasLhs <- sub("[ \t]*(<-|=|~).*$", "", .thetaEtaLines)
   .thetaEtaLines <-
     .thetaEtaLines[!(.dupAlias & !.lhsAssignedIn(strsplit(.ret, "\n")[[1]], .aliasLhs))]
-  ## as in rxUiGet.saemModel(), splitBolus() is left out: the events this model
-  ## solves have already been split
+  ## splitBolus() is added at compile time (.nlmixr2estSplitBolus())
   .ret <- c(
     rxUiGet.foceiParams(x, ...),
     rxUiGet.foceiCmtPreModel(x, ...),
