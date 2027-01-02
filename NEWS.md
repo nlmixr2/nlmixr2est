@@ -2,6 +2,11 @@
 
 ## Bug fixes
 
+- `imp`, `impmap`, `qrpem` and `its` ignored the `ini()` bounds of thetas without an eta, of mu-referenced typical
+  values and of residual-error parameters, without a message, so the estimate could end outside them (and with the
+  current lotri such a fit could not be fitted again).  The M-step now keeps every theta inside its bounds, and
+  `$runInfo` notes an estimate at its bound (#2715).
+
 - The analytic covariance of a model with inter-occasion variability and censored data treated the censored
   observations as measured ones.  It now has the censored terms (#2701).
 

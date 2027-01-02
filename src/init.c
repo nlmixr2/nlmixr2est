@@ -165,6 +165,7 @@ SEXP _nlmixr2est_saemBurnTrendTest(SEXP, SEXP);
 SEXP _nlmixr2est_saemGainsTest(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_saemNelderTest(SEXP, SEXP);
 SEXP _nlmixr2est_boundedMin1DTest(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP _nlmixr2est_newtonBoxStepTest(SEXP, SEXP, SEXP, SEXP);
 SEXP _nlmixr2est_saemPhi0NewtonN_(void);
 SEXP _nlmixr2est_npRegressNewtonN_(void);
 SEXP _nlmixr2est_npPosteriorFromLp_(SEXP, SEXP, SEXP);
@@ -487,6 +488,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"_nlmixr2est_saemGainsTest", (DL_FUNC) &_nlmixr2est_saemGainsTest, 6},
   {"_nlmixr2est_saemNelderTest", (DL_FUNC) &_nlmixr2est_saemNelderTest, 2},
   {"_nlmixr2est_boundedMin1DTest", (DL_FUNC) &_nlmixr2est_boundedMin1DTest, 6},
+  {"_nlmixr2est_newtonBoxStepTest", (DL_FUNC) &_nlmixr2est_newtonBoxStepTest, 4},
   {"_nlmixr2est_saemPhi0NewtonN_", (DL_FUNC) &_nlmixr2est_saemPhi0NewtonN_, 0},
   {"_nlmixr2est_npRegressNewtonN_", (DL_FUNC) &_nlmixr2est_npRegressNewtonN_, 0},
   {"_nlmixr2est_npPosteriorFromLp_", (DL_FUNC) &_nlmixr2est_npPosteriorFromLp_, 3},

@@ -2972,3 +2972,13 @@ void impOuter(Environment e) {
   // Restore the solve core count if it was forced serial for the mixture EM.
   if (st.savedCores > 0) impSetSolveCores(st.savedCores);
 }
+
+// Test-only: newtonBoxStep() (newtonStep.h) with a plain solve; an empty vector when it fails
+//[[Rcpp::export]]
+arma::vec newtonBoxStepTest(const arma::mat& H, const arma::vec& g, const arma::vec& lo, const arma::vec& hi) {
+  arma::vec s;
+  bool ok = newtonBoxStep(H, g, lo, hi, s, [](const arma::mat& Hf, const arma::vec& gf, const arma::uvec&, arma::vec& d) {
+    return arma::solve(d, Hf, gf, arma::solve_opts::no_approx) && d.is_finite();
+  });
+  return ok ? s : arma::vec();
+}
