@@ -35,7 +35,7 @@ nmTest({
     expect_equal(getValidNlmixrCtl.agqf(list(agqControl(outerOpt = "nlminb")))$outerOptTxt, "nlminb")
     # agqControl forwards ... to foceiControl, so fast is accepted directly too
     expect_true(agqControl(fast = TRUE)$fast)
-    expect_false(agqControl()$fast)
+    expect_equal(agqControl()$fast, "auto")
   })
 
   test_that("nAGQ=1: the AGQ dispatch reproduces the Laplace analytic gradient", {
