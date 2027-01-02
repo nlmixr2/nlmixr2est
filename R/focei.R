@@ -3891,10 +3891,11 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
 #' @return control with `fast = FALSE`
 #' @noRd
 .foceiDowngradeFast <- function(control) {
-  if (.foceiFastWasAuto(control$fast, control$fastAuto)) {
-    control$fastAuto <- FALSE
-  }
+  .wasAuto <- .foceiFastWasAuto(control$fast, control$fastAuto)
   control$fast <- FALSE
+  if (.wasAuto) {
+    control$fastAuto <- FALSE # set after fast, which a marked control records as explicit
+  }
   if (isTRUE(control$covGradDefault)) {
     control$covGrad <- FALSE
   }
@@ -3989,7 +3990,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
       !.foceiIsClosedForm(ui) ||
       !.foceiFastInScope(ui, env$data)
   ) {
-    return(control)
+    return(.foceiMarkFastAuto(control))
   }
   control$fast <- TRUE
   control$fastAuto <- TRUE
@@ -4004,7 +4005,7 @@ attr(rxUiGet.foceiHdEta2, "rstudio") <- emptyenv()
     .trust <- isTRUE(control$interaction == 1L) && isTRUE(control$nAGQ == 0)
     control <- .foceiOuterOptSet(control, if (.trust) "trust" else "nlminb")
   }
-  control
+  .foceiMarkFastAuto(control)
 }
 
 #' Does the model use `linCmt()` anywhere?
